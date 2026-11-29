@@ -83,7 +83,8 @@ export default defineConfig(({ mode }) => {
     define: {
       __DEV__: String(tier === "dev"),
       __OBSERVE__: String(tier !== "prod"),
-      __TEST__: benchmark || tier !== "dev" ? "false" : "true"
+      __TEST__: benchmark || tier !== "dev" ? "false" : "true",
+      __ASYNC__: process.env.SOLID_ASYNC === "false" ? "false" : "true"
     },
     resolve: { alias },
     test: {
