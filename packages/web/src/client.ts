@@ -517,7 +517,9 @@ function create(html, bypassGuard, flag) {
   // to the plain assignment.
   t.innerHTML = policy ? policy.createHTML(html) : html;
   const node = t.content.firstChild;
-  return flag === 2 ? node.firstChild : node;
+  const root = flag === 2 ? node.firstChild : node;
+  // Keep separately imported custom-element trees out of the inert template document (#5249).
+  return flag === 1 ? root : document.adoptNode(root);
 } /**
  * Compiler-emitted primitive; not for hand-written code.
  * @param flag
