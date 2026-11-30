@@ -117,7 +117,9 @@ describe("inside a flush", () => {
 
     setShow(false);
     expect(() => flush()).toThrow("boom");
-    expect(log).toEqual(["effect cleanup", "first"]);
+    // The effect's returned cleanup is the effect phase's: it runs once the
+    // seam is done, after the frame's `onCleanup`s.
+    expect(log).toEqual(["first", "effect cleanup"]);
     // The flush completed before rethrowing: the new branch is on screen.
     expect(seen).toEqual(["on", "off"]);
 
@@ -127,7 +129,8 @@ describe("inside a flush", () => {
     flush();
     expect(seen).toEqual(["on", "off", "on"]);
     expect(dispose).toThrow("boom");
-    expect(log).toEqual(["effect cleanup", "first", "effect cleanup", "first"]);
+    // (An imperative `dispose()` is no flush: the effect's cleanup runs in place.)
+    expect(log).toEqual(["first", "effect cleanup", "effect cleanup", "first"]);
   });
 
   it("an error boundary's content moves on; the error surfaces from the flush", () => {

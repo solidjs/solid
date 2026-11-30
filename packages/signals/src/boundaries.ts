@@ -30,19 +30,19 @@ import {
   CONFIG_STAGED_ERROR,
   CONFIG_FRAME,
   CONFIG_HELD,
-  CONFIG_OVERRIDE,
-  CONFIG_VERDICT,
   EFFECT_RENDER,
   EFFECT_TRACKED,
   EFFECT_USER,
   REACTIVE_DISPOSED,
-  REACTIVE_IN_HEAP,
-  REACTIVE_LANE_READ,
-  REACTIVE_PROBED,
+  REACTIVE_JOINED,
+  REACTIVE_STAGED_READ,
   REACTIVE_ZOMBIE,
   STATUS_ERROR,
   STATUS_PENDING,
-  STATUS_UNINITIALIZED
+  STATUS_UNINITIALIZED,
+  CONFIG_AHEAD,
+  CONFIG_COVERED,
+  CONFIG_FOLLOWS
 } from "./core/constants.js";
 import {
   computed,
@@ -51,14 +51,15 @@ import {
   runWithOwner,
   setSignal,
   signal,
-  untrack
+  untrack,
+  screening
 } from "./core/core.js";
 import { emitDiagnostic, forgetThrownRead, reportDiagnostic } from "./core/dev.js";
-import { shadowSeatRestore, shadowSeatSave, shadowSwapSeat } from "./core/seat.js";
 import { NotReadyError, unwrapStatusError } from "./core/error.js";
 import { isThenable } from "./core/async.js";
 import { reportClientError } from "./core/error-hooks.js";
 import { link } from "./core/graph.js";
+import { aheadHook, probed } from "./core/lane-hook.js";
 import { enqueueSub } from "./core/heap.js";
 import { cleanup, createOwner, dispose, getOwner } from "./core/owner.js";
 import {
@@ -70,14 +71,10 @@ import {
   haltReactivityAt,
   heldUnder,
   joinFuture,
-  passLane,
   schedule,
-  setPassLane,
   txOf,
   unhold,
-  type Transaction,
   installBoundaryHooks,
-  laneStageHook,
   swapHook
 } from "./core/scheduler.js";
 import { attrHooks } from "./core/attribution-hooks.js";
@@ -102,17 +99,6 @@ interface Boundary {
   _initialized: boolean;
   /** Loading: `on` changed this flush — collecting until the seam. */
   _armed: boolean;
-  /** The lane the arming pass was work of (a display-ahead read in `on`:
-   * `latest`, `isPending`): the swap it causes is that lane's — shown now,
-   * beside the held frame — not the frame's. `_lane` is set when the arm
-   * flips the boundary and consumed by the swap pass. */
-  _armLane: Transaction | null;
-  /** Next swap's lane. An error caught ahead carries the reader's lane;
-   * recovery of that fallback stays in its output's lane until it ends. */
-  _lane: Transaction | null;
-  /** DEV: the arm was display-ahead (a lane) — the fallback shows now,
-   * whatever holds the frame; no LOADING_ON_OUTSIDE_HOLD report. */
-  _ahead?: boolean;
   /** The output's last pass chose the fallback: readers under it are off
    * screen (`hiddenBy`). */
   _fallback: boolean;
@@ -206,14 +192,6 @@ function record(b: Boundary, node: Computed<any>, source = node): void {
  * decides). */
 function caught(b: Boundary, node: Computed<any>, error?: unknown, source = node): void {
   if (b._type === STATUS_ERROR) {
-    // The error's source is the retry target, but the reader's selected
-    // outcome owns publication. Do not lose a latest/optimistic lane when
-    // converting its error into fallback content.
-    // (Only the lane engine makes lanes: without it the clause folds away.)
-    const lane = laneStageHook
-      ? (passLane ?? (node._x?._transaction?._lane ? txOf(node) : null))
-      : null;
-    if (laneStageHook && !b._fallback) b._lane = lane;
     // An error boundary waits on what THREW (`StatusError.source`), not on
     // the reader that saw it, while the error is settled only when its
     // source is neither errored nor in flight and the reader is not pending
@@ -226,9 +204,7 @@ function caught(b: Boundary, node: Computed<any>, error?: unknown, source = node
     source = (error as { source?: Computed<any> })?.source ?? node;
     if (source._flags & REACTIVE_DISPOSED) source = node;
     const caught = unwrapStatusError(error);
-    // Subsequent errors update the existing fallback through this signal;
-    // its message must publish with the swap, including after a first show.
-    if (laneStageHook && lane) laneStageHook(b._error! as Computed<any>, lane, true, false);
+
     setSignal(b._error!, caught);
     reportClientError(caught, b._owner, source);
   }
@@ -244,7 +220,16 @@ function caught(b: Boundary, node: Computed<any>, error?: unknown, source = node
   // Already showing the fallback: one more reader to wait on changes
   // nothing on screen. The fallback is instantiated once per show — a later
   // error reaches it through the `error` accessor, which is why it is one.
-  if (!b._fallback) redraw(b);
+  // (Its output passed by a lane: that flag may say what the lane showed, so
+  // a catch from a frame's own reader re-derives the output all the same.)
+  if (
+    !b._fallback ||
+    (aheadHook &&
+      !screening() &&
+      b._output !== null &&
+      b._output._config & (CONFIG_COVERED | CONFIG_AHEAD | CONFIG_FOLLOWS))
+  )
+    redraw(b);
   if (revealHooks && b._reveal !== null) revealHooks._changed(b._reveal);
 }
 
@@ -255,11 +240,8 @@ function caught(b: Boundary, node: Computed<any>, error?: unknown, source = node
  * transaction with the arming frame's (#3540 `on: () => latest(dep)`). */
 function flip(b: Boundary): void {
   b._initialized = false;
-  b._lane = b._armLane;
   const o = b._output!;
-  if (!b._lane && o._config & CONFIG_HELD && txOf(o) !== flushTransaction) unhold(o);
-  if (laneStageHook && b._lane !== null && b._output !== null)
-    laneStageHook(b._output, b._lane, true, false);
+  if (o._config & CONFIG_HELD && txOf(o) !== flushTransaction) unhold(o);
 }
 
 export function redraw(b: Boundary): void {
@@ -293,7 +275,12 @@ function catchStatus(
     // under its parked pass drops the rows that read the error — are gone,
     // and left for the seam, they revealed the stale content outside the
     // hold (#4526).
-    if (collecting.size)
+    // (Not the pass a hold's flush made of an effect its lane showed in error
+    // ahead of it: the lane's pass shows the recovery, F-12.)
+    if (
+      collecting.size &&
+      !(aheadHook && node === getOwner() && flushTransaction && aheadHook(5, node as any))
+    )
       for (let b: Boundary | null | undefined = boundaryOf(node); b; b = b._parent)
         if (
           !((b._readers.get(node)?._statusFlags as number) & keeps(b, node)) &&
@@ -362,11 +349,7 @@ function heldRun(node: Computed<any>): boolean {
   // (D-17, F-1, #4987).
   // So is one whose content a guess lane carries beside it (#4999; lanes
   // only, `laneStageHook`).
-  if (
-    b === undefined ||
-    b._output!._config & (laneStageHook ? CONFIG_HELD | CONFIG_OVERRIDE : CONFIG_HELD)
-  )
-    return false;
+  if (b === undefined || b._output!._config & CONFIG_HELD) return false;
   (b._runs ??= new Set()).add(node);
   return true;
 }
@@ -433,15 +416,17 @@ export function prune(b: Boundary, pass?: boolean | 0): number {
       if (
         ((r._statusFlags & k || (s._statusFlags & k && reads(r, s))) &&
           !(mask & STATUS_ERROR && caughtBelow(b, r, s))) ||
-        (mask & STATUS_ERROR && s._config & CONFIG_STAGED_ERROR) ||
-        (r._config & CONFIG_VERDICT && r._flags & REACTIVE_IN_HEAP)
+        (mask & STATUS_ERROR && s._config & CONFIG_STAGED_ERROR)
       ) {
         if (pass === 0) break;
         continue;
       }
+      // (Not what a lane shows: that is on the screen now, whatever its hold commits later.)
       if (
         (s !== b._tree || b._armed) &&
-        (s._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD
+        s._config & CONFIG_HELD &&
+        // (A loading boundary only: an error one keeps the error its hold staged, D-41.)
+        !(b._type & STATUS_PENDING && s._config & CONFIG_AHEAD)
       ) {
         // Landed, held: the content is that transaction's — the output's
         // pass enters it and the reveal lands with the reader's run. The
@@ -507,7 +492,12 @@ function boundarySeam(): void {
           if (!(n._config & CONFIG_HELD))
             for (let d = n._deps; d; d = d._nextDep) {
               const h = d._dep as Computed<any>;
-              if (h._config & CONFIG_HELD && (n === r || !txOf(h)._open)) record(b, h);
+              if (
+                h._config & CONFIG_HELD &&
+                !(h._config & CONFIG_AHEAD) &&
+                (n === r || !txOf(h)._open)
+              )
+                record(b, h);
             }
     prune(b);
     const o = b._output!;
@@ -527,9 +517,13 @@ function boundarySeam(): void {
       b._readers.clear();
       b._initialized = true;
     }
-    if (__DEV__ && b._armed && !b._initialized && !b._ahead) reportOutsideHold(b);
+    if (__DEV__ && b._armed && !b._initialized) reportOutsideHold(b);
     b._armed = false;
     if (b._readers.size === 0) {
+      // (A fallback only its lane shows, the content in error there alone:
+      // the frame's pass has the content. Asked again once the lane has
+      // ended, F-12.)
+      if (b._fallback && aheadHook && aheadHook(5, b._tree as any)) continue;
       collecting.delete(b);
       if (b._fallback) redraw(b);
       if (revealHooks && b._reveal !== null) revealHooks._changed(b._reveal);
@@ -602,43 +596,11 @@ function reportOutsideHold(b: Boundary): void {
  * pending now; collecting for the rest of the flush either way. */
 function arm(b: Boundary): void {
   if (!b._initialized) {
-    // Already re-armed and on its fallback, as the frame's work — and the
-    // `on` pass arms again as lane work: its verdict was provisional (a
-    // memo of `isPending(m2)` is a watcher until the flush parks, then the
-    // holder's verdict lane's — verdict.ts), and the swap it asked for is
-    // display-ahead after all (#3528). Re-home the swap: the output re-runs
-    // as the lane's, shown now beside the held frame.
-    if (b._fallback && b._lane === null && b._armLane === null && passLane !== null) {
-      b._armLane = passLane;
-      if (__DEV__) b._ahead = true;
-      // The swap the frame's pass staged (held with the frame) is void: the
-      // lane's pass stages it anew (`flip` lists the output in the lane,
-      // which voids its staging), as a watcher's provisional value is
-      // voided at the seam (verdict.ts `verdictSeam`).
-      flip(b);
-      redraw(b);
-    }
     return;
   }
   b._armed = true;
   // The swap is the change's work: the output joins it (D-12, #3540).
   b._output!._config &= ~CONFIG_FRAME;
-  // A verdict read in `on` (`isPending`, or a memo of one — #3528's
-  // `createMemo(() => isPending(m2))`: the mark carries, core.ts `read`)
-  // whose frame has no transaction yet: the swap is still display-ahead — the frame gets one now (it lands
-  // at this very seam if nothing holds it), and the swap is its verdict
-  // lane's work, shown ahead of the frame's own runs (#3528).
-  let lane = passLane;
-  if (
-    lane === null &&
-    globalQueue._running &&
-    (getOwner() as Computed<any>)._config & CONFIG_VERDICT
-  ) {
-    joinFuture(null);
-    lane = GlobalQueue._verdictLane!(flushTransaction!);
-  }
-  b._armLane = lane;
-  if (__DEV__) b._ahead = lane !== null;
   collecting.add(b);
   const n = b._readers.size;
   heldUnder(b._owner, flushTransaction, r => record(b, r));
@@ -723,8 +685,6 @@ function createBoundary<T>(
     // Loading only: an error boundary has no first-content wait (`prune`).
     _initialized: type === STATUS_ERROR,
     _armed: false,
-    _armLane: null,
-    _lane: null,
     _fallback: false,
     _runs: null,
     _reveal: null,
@@ -764,8 +724,20 @@ function createBoundary<T>(
             return;
           }
         }
-        if (mounted) arm(b);
-        else mounted = true;
+        if (mounted) {
+          arm(b);
+          // An `on` that read only ahead shows the swap now, beside the held
+          // frame: the output passes over the screen too (D-17, S-21). One
+          // that plainly read what a hold has waits with it (S-49).
+          const self = getOwner() as Computed<any>;
+          if (
+            probed &&
+            probed.has(self) &&
+            !(self._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED)) &&
+            b._output !== null
+          )
+            GlobalQueue._lead(b._output);
+        } else mounted = true;
       })
     )._config |= CONFIG_REDERIVE;
   }
@@ -790,17 +762,7 @@ function createBoundary<T>(
       // re-arm's swap is the change's work (`arm`), until that swap commits
       // (D-12, #3540).
       const self = getOwner() as Computed<any>;
-      // Reading the retained tree need not read the leaf that recovered.
-      // Keep the ahead swap's lane for recovery as well as for the fallback;
-      // otherwise that successful answer is parked in the input's hold.
-      if (laneStageHook && b._type === STATUS_ERROR) {
-        if (b._fallback && self._config & CONFIG_OVERRIDE) b._lane ??= txOf(self);
-        if (b._lane !== null) {
-          setPassLane(b._lane);
-          self._flags |= REACTIVE_LANE_READ;
-          b._lane = null;
-        }
-      }
+
       if (!b._armed && !(self._config & CONFIG_HELD)) self._config |= CONFIG_FRAME;
       // Reveal order (reveal.ts): a gated slot shows its fallback — or, in a
       // collapsed tail, nothing — whatever its content's state; the
@@ -822,18 +784,19 @@ function createBoundary<T>(
           return fallback(b);
         }
       }
-      // A tree carrying a status is not read: an errored memo's re-read retries
-      // it (F-9), and a pending one read as lane work would serve its committed
-      // value (D-25) where the swap must still be the fallback. Linked, so its
-      // recovery re-derives this pass. A swap to the fallback staged in a hold
-      // leaves the content on screen: a lane pass derives it with its guesses
-      // (D-17, D-33, F-1, #4999).
-      const shown =
-        laneStageHook &&
-        !b._initialized &&
-        self._config & CONFIG_HELD &&
-        self._value !== b._fb?._value;
-      const status = tree._statusFlags & (STATUS_PENDING | STATUS_ERROR);
+
+      // In a pass over the screen, content a lane has a value for is not
+      // waiting, whatever its hold's pass of it is doing (F-6, F-11) — unless
+      // this boundary is on its fallback for it: an armed or fresh loading
+      // boundary keeps the fallback until what it waits on lands (F-4).
+      const status =
+        (aheadHook &&
+        screening() &&
+        tree._config & (CONFIG_COVERED | CONFIG_AHEAD) &&
+        !(type & STATUS_PENDING && isCollecting(b))
+          ? 0
+          : tree._statusFlags) &
+        (STATUS_PENDING | STATUS_ERROR);
       if (status !== 0) {
         link(tree, self);
         if (status & type) {
@@ -870,7 +833,7 @@ function createBoundary<T>(
           return fallback(b);
         // Readers under it still unready: the fallback, the tree untouched.
         // The seam re-derives this pass when they settle.
-        if (prune(b, true) !== 0 && !shown) return fallback(b);
+        if (prune(b, true) !== 0) return fallback(b);
       }
       let value: T;
       try {
@@ -900,7 +863,7 @@ function createBoundary<T>(
       // (#4856).
       if (isCollecting(b)) {
         if (tree._statusFlags & type & STATUS_PENDING) caught(b, tree);
-        if (b._readers.size !== 0) return shown && passLane ? value : fallback(b);
+        if (b._readers.size !== 0) return fallback(b);
       }
       b._initialized = true;
       // Observe: the fallback stops showing (a hide before its commit means
@@ -956,15 +919,6 @@ function createBoundary<T>(
 function fallback<T>(b: Boundary): T {
   // (The output's pass.)
   const out = getOwner() as Computed<any>;
-  // The swap a display-ahead re-arm asked for: this pass is the lane's — a
-  // lane read by construction (REACTIVE_LANE_READ: `recompute`'s tail keeps
-  // the pass in the lane).
-  if (b._lane !== null) {
-    if (__TEST__) shadowSwapSeat(out, b._lane);
-    setPassLane(b._lane);
-    out._flags |= REACTIVE_LANE_READ;
-    b._lane = null;
-  }
   // Observe: a loading boundary starts showing its fallback. The swap is the
   // output's value; the engine watches it and counts the fallback displayed
   // when the screen shows it (a commit, a landing, a lane's reveal).
@@ -996,17 +950,8 @@ function fallback<T>(b: Boundary): T {
     b._fb = runWithOwner(out._parent, () =>
       computed(() => b._show(b), { id: out.id, lazy: 1 as any })
     )!;
-  // The swap is structure (#3540): what the fallback reads ahead — a
-  // verdict (`latest()`), a lane — is the fallback's display-ahead, not the
-  // swap's: the output's pass stays where it was (F-6 stays inside the
-  // fallback, #4337).
-  const p = passLane;
-  const f = out._flags;
-  const saved = __TEST__ ? shadowSeatSave(out) : null;
   const v = read(b._fb) as T;
-  setPassLane(p);
-  if (__TEST__) shadowSeatRestore(out, saved);
-  out._flags ^= (out._flags ^ f) & (REACTIVE_PROBED | REACTIVE_LANE_READ);
+
   return v;
 }
 

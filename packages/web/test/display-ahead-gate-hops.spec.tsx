@@ -2,16 +2,15 @@
  * @jsxImportSource @solidjs/web
  * @vitest-environment jsdom
  *
- * S-58 (D-25): a display-ahead gate is the same mainline mount with any
- * number of memos between the probe and the branch. `<Show when={latest(s)
- * > 0}>` (two memos), the compiled ternary, a truthiness memo over the probe
- * with a branch memo reading it (one), and one memo that probes and mounts
- * (none) all keep the fallback through `m0`'s flight and attach at the
- * landing. PR #4708 pinned the one-hop form as never painting; with real
- * JSX it painted at the landing and tore only during the flight. The last
- * case is S-53′: the plain read under an errored boundary inside an action,
- * which the lane revealed with its hole empty until the mount under an open
- * action counted as waiting.
+ * S-58 (D-25): a display-ahead gate opens the same branch with any number
+ * of memos between the probe and the branch. `<Show when={latest(s) > 0}>`
+ * (two memos), the compiled ternary, a truthiness memo over the probe with a
+ * branch memo reading it (one), and one memo that probes and mounts (none)
+ * all show the branch with the gate, its plain read the screen's `0` through
+ * `m0`'s flight, and `1` at the landing (re-ruled 2026-11-26: no difference between `latest` and a guess). The last
+ * case is S-53′: the plain read under an errored boundary inside an action:
+ * the held recovery opens the gate ahead and the content shows the screen's
+ * value until the action lands.
  */
 import { expect, test } from "vitest";
 import { Errored, Show, action, createMemo, createSignal, flush, latest } from "solid-js";
@@ -62,7 +61,9 @@ for (const shape of ["Show", "ternary", "one-hop", "zero-hop"] as const)
     await tick();
     out.push(div.innerHTML);
     dispose();
-    expect(out.join(" | ")).toBe('<i>F</i> | <i>F</i> | <i>F</i> | <span data-a0="1">x</span>');
+    expect(out.join(" | ")).toBe(
+      '<i>F</i> | <span data-a0="0">x</span> | <span data-a0="0">x</span> | <span data-a0="1">x</span>'
+    );
   });
 test("S-53 prime: plain read under an errored boundary in an action", async () => {
   const div = document.createElement("div");
@@ -103,5 +104,6 @@ test("S-53 prime: plain read under an errored boundary in an action", async () =
   await tick();
   out.push(div.innerHTML);
   dispose();
-  expect(out.join(" | ")).toBe("<i>E</i> | <i>E</i> | <i>E</i> | <span>0</span>");
+  // The recovery shows ahead (S-53) and the branch it opens reads the screen's `s`.
+  expect(out.join(" | ")).toBe("<i>E</i> | <span>1</span> | <span>1</span> | <span>0</span>");
 });

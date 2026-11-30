@@ -2,12 +2,11 @@
  * @jsxImportSource @solidjs/web
  * @vitest-environment jsdom
  */
-// #4806: S-46 case 1 / S-58 case 1: a mount a display-ahead gate opens is born
-// held, whatever its child's shape. `latest(id) > 0` opens the Show ahead
-// while `setId(1)` is held on `detail(1)`; the fallback stays until the
-// landing. A fragment or text beside a hole is a memo the gate's pass
-// returns (#4720 collected only render effects); a function child mounts
-// under the slot's render effect, which reads the gate's verdict memo.
+// #4806: S-46 case 1 / S-58 case 1: the branch a display-ahead gate opens
+// shows with the gate and reads the screen, whatever its child's shape
+// (re-ruled 2026-11-26: no difference between `latest` and a guess).
+// `latest(id) > 0` opens the Show ahead while `setId(1)` is held on
+// `detail(1)`; the content shows the screen's `id` (0) until the landing.
 import { test, expect } from "vitest";
 import { Show, createMemo, createSignal, latest, flush } from "solid-js";
 import { render } from "../src/index.js";
@@ -46,10 +45,9 @@ const shapes: Record<string, (id: () => number) => any> = {
     </Show>
   )
 };
-// Text content is a mount too (ruled 2026-11-12): read in the gate's own
-// pass, it holds the verdict lane as a born-held element does.
+// Text content is the same read (ruled 2026-11-12): every shape shows alike.
 for (const [name, shape] of Object.entries(shapes))
-  test(`#4806 a display-ahead Show's content is born held: ${name}`, async () => {
+  test(`#4806 a display-ahead Show's content reads the screen: ${name}`, async () => {
     const asks = new Map<string, (v: any) => void>();
     const ask = (key: string) => new Promise<any>(res => asks.set(key, res));
     const c = document.body.appendChild(document.createElement("div"));
@@ -76,6 +74,7 @@ for (const [name, shape] of Object.entries(shapes))
     const landed = c.textContent;
     dispose();
     c.remove();
-    expect([loaded, held, landed]).toEqual(["0 d0 [none]", "0 d0 [none]", landed]);
     expect(landed!.startsWith("1 d1 ")).toBe(true);
+    // The held frame is the landed one with the screen's values: never `id` 1 beside `d0`.
+    expect([loaded, held]).toEqual(["0 d0 [none]", landed!.replace(/1/g, "0")]);
   });

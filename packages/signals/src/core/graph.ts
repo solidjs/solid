@@ -1,3 +1,4 @@
+import { aheadHook } from "./lane-hook.js";
 import {
   CONFIG_AUTO_DISPOSE,
   CONFIG_SLOT_NODE,
@@ -5,7 +6,8 @@ import {
   REACTIVE_RECOMPUTING_DEPS,
   REACTIVE_ZOMBIE,
   STATUS_PENDING,
-  NewSet
+  NewSet,
+  CONFIG_FOLLOWS
 } from "./constants.js";
 import { deleteFromHeap } from "./heap.js";
 import { disposeChildren, runCleanup } from "./owner.js";
@@ -63,6 +65,8 @@ export function unlinkSubs(link: Link): Link | null {
 
 export function trimStaleDeps(el: Computed<any>): void {
   const depsTail = el._depsTail;
+  // A node that also runs over the screen keeps both passes' links (F-11).
+  if (aheadHook && depsTail !== null && el._config & CONFIG_FOLLOWS) return;
   let toRemove = depsTail !== null ? depsTail._nextDep : el._deps;
   if (toRemove !== null) {
     do {

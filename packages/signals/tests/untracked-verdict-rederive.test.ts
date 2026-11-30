@@ -91,7 +91,9 @@ describe("untracked verdict reads", () => {
 
   it("a tracked isPending still re-derives its reader while a dependency is pending", async () => {
     const { pendingRuns, seen } = await runsWhilePending(data => isPending(data));
-    expect(pendingRuns).toBe(1);
+    // Two passes: the hold's own, which waits at `data()`, and the one over the
+    // screen, which reads `isPending` beside the shown value (D-25).
+    expect(pendingRuns).toBe(2);
     expect(seen.at(-1)).toBe("b-2");
   });
 

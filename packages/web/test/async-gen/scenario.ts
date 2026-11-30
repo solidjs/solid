@@ -94,7 +94,7 @@ function refArb(signals: number, memos: number): fc.Arbitrary<SrcRef> {
   return fc.oneof({ weight: 1, arbitrary: s }, { weight: 2, arbitrary: m });
 }
 
-function memoArb(signals: number, index: number): fc.Arbitrary<MemoDef> {
+export function memoArb(signals: number, index: number): fc.Arbitrary<MemoDef> {
   return fc.record({
     async: fc.boolean(),
     deps: fc.array(
@@ -117,7 +117,7 @@ function readArb(signals: number, memos: number): fc.Arbitrary<Read> {
   });
 }
 
-function treeArb(signals: number, memos: number): fc.Arbitrary<Node> {
+export function treeArb(signals: number, memos: number): fc.Arbitrary<Node> {
   const read = readArb(signals, memos);
   const { node } = fc.letrec<{ node: Node }>(tie => ({
     node: fc.oneof(

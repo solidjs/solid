@@ -1,13 +1,11 @@
 /**
- * #3851: a mount a verdict reader makes is a mainline mount. An action
+ * #3851: the branch a display-ahead gate opens shows with the gate. An action
  * holds `x = 1`; `<Show when={latest(x) > 0}>` opens at once (display-ahead)
- * and mounts a `<Loading>` whose content reads `x`. A verdict lane computes
- * the real outcome and its mounts stay mainline (A29's boundary exemption),
- * so the content reads the held `x` as the frame does: it waits behind the
- * fresh boundary's fallback and appears at the action's landing (A29's
- * boundary scope, 2026-10-06). Before, the content's first pass was staged
- * in the verdict lane its creator was in and showed `content 1` beside the
- * committed `x = 0`.
+ * and mounts a `<Loading>` whose content reads `x` plainly. The branch is the
+ * lane's, as under a guess (re-ruled 2026-11-26: no difference between
+ * `latest` and a guess): the content's plain read is the screen's `0`, so it
+ * shows `content 0` at once and `content 1` at the action's landing. What
+ * must never show is `content 1` beside the committed `x = 0`.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -84,11 +82,11 @@ async function mountUnderVerdict(contentInMemo: boolean | "async") {
   return screens;
 }
 
-describe("#3851: a verdict reader's mount stays mainline", () => {
-  it("the mounted boundary shows its fallback while the action holds the value", async () => {
+describe("#3851: the branch a display-ahead gate opens reads the screen", () => {
+  it("the mounted content shows the screen's value while the action holds the write", async () => {
     expect(await mountUnderVerdict(false)).toEqual([
       [0, "closed"],
-      [0, "fallback"],
+      [0, "content 0"],
       [1, "content 1"]
     ]);
   });
@@ -96,7 +94,7 @@ describe("#3851: a verdict reader's mount stays mainline", () => {
   it("same with the content in a memo", async () => {
     expect(await mountUnderVerdict(true)).toEqual([
       [0, "closed"],
-      [0, "fallback"],
+      [0, "content 0"],
       [1, "content 1"]
     ]);
   });
@@ -104,7 +102,7 @@ describe("#3851: a verdict reader's mount stays mainline", () => {
   it("same with an async content memo", async () => {
     expect(await mountUnderVerdict("async")).toEqual([
       [0, "closed"],
-      [0, "fallback"],
+      [0, "content 0"],
       [1, "content 1"]
     ]);
   });

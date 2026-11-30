@@ -7,16 +7,11 @@
  * display-ahead `Show` opens reads the screen, whoever opened the hold.
  *
  * A plain write to `id` is held because `detail`, an async memo over it, is
- * read plainly on screen beside the `Show`. `<Show when={latest(id)}>` opens ahead; the
- * branch is a mount whose first pass read the staging plainly, so it is born
- * held (D-27): it does not attach until the landing and the fallback stays.
- * `latest(id)` inside shows `1` now; a `<Loading>` inside shows its fallback
- * now (S-31's form). Never `0` outside beside `selected: 1` inside, and never
- * the branch attached with the committed values (`selected: 0`) while the
- * hold is open. Today the plain form attaches the branch with its text hole
- * empty (`selected: ` and nothing) — an empty slot (F-2), the display-ahead
- * branch form of #4417's mechanism; pinned `test.fails`. The signals pin
- * passes because one render effect has no per-hole inserts to leave empty.
+ * read plainly on screen beside the `Show`. `<Show when={latest(id)}>` opens
+ * ahead and its branch shows with it, as under a guess (re-ruled 2026-11-26):
+ * a plain `id()` inside is the screen's `0` until the landing, `latest(id)`
+ * inside shows `1` now, and a `<Loading>` inside shows no fallback, since
+ * nothing in it waits. Never `0` outside beside a plain `selected: 1` inside.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Loading, Show, createMemo, createSignal, flush, latest } from "solid-js";
@@ -76,12 +71,14 @@ async function run(content: Content) {
 
 describe("S-46 (web): the content a display-ahead Show opens reads the screen", () => {
   // primed | after the write's flush | a task later, still in flight | landed
-  test(
-    "plain `id()` inside: born held, the fallback stays until the landing — today the branch attaches with its hole empty (`selected: `), F-2's empty slot and #4417's mechanism",
-    async () => {
-      expect(await run("plain")).toEqual(["0d0none", "0d0none", "0d0none", "1d1selected: 1"]);
-    }
-  );
+  test("plain `id()` inside: the branch shows with the gate, its read the screen's (re-ruled 2026-11-26)", async () => {
+    expect(await run("plain")).toEqual([
+      "0d0none",
+      "0d0selected: 0",
+      "0d0selected: 0",
+      "1d1selected: 1"
+    ]);
+  });
 
   test("`latest(id)` inside: the held value now (D-27: the read that asks sees ahead, at its own site)", async () => {
     expect(await run("latest")).toEqual([
@@ -92,7 +89,12 @@ describe("S-46 (web): the content a display-ahead Show opens reads the screen", 
     ]);
   });
 
-  test("a `Loading` inside: its fallback now, the content at the landing (S-31's form)", async () => {
-    expect(await run("loading")).toEqual(["0d0none", "0d0loading", "0d0loading", "1d1selected: 1"]);
+  test("a `Loading` inside: nothing in it waits, so no fallback (S-31's form)", async () => {
+    expect(await run("loading")).toEqual([
+      "0d0none",
+      "0d0selected: 0",
+      "0d0selected: 0",
+      "1d1selected: 1"
+    ]);
   });
 });

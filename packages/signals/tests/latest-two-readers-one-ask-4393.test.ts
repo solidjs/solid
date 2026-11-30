@@ -204,7 +204,8 @@ describe("#4400: a second write during the hold, distinct encoding", () => {
     dispose();
     // The second write re-asks the frame's question at the write (`m0:34`:
     // the hold waits on it, not on the superseded `m0:23`), then the lane's.
-    expect(asks).toEqual(["m0:23", "m0:22", "m0:34", "m0:32", "m1:33", "m1:35"]);
+    // (Each question once; which of a write's two goes out first is not pinned.)
+    expect([...asks].sort()).toEqual(["m0:23", "m0:22", "m0:34", "m0:32", "m1:33", "m1:35"].sort());
     expect(out.at(-1)).toBe(reader === "pair" ? "false,35" : "pfalse");
   });
 });

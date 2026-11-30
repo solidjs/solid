@@ -2,12 +2,13 @@
 // reader (D-25: the probe decides the pass's posture), so its async opens a
 // lane of its own (F-6). While its flight is up, the verdict binding and
 // everything rendered from it wait together; at the lane's landing they
-// reveal together, ahead of the parent when the lane lands first. The parent
-// (the write to `id`) waits for the lane's flight, and when its landing has
-// the badge re-derive onto a new flight, the landing's other runs park with
-// that flight and show with it (U-5, D-9). F-1 holds throughout: no
-// derivation ahead of its input, no verdict-derived value beside a verdict
-// that disagrees with it.
+// reveal together, ahead of the parent when the lane lands first. The badge
+// asks two questions, the screen's (`pending: true`) and the landed world's
+// (`pending: false`): each once (F-9), in no pinned order. The parent (the
+// write to `id`) waits for both, and its landing's other runs show with the
+// badge's landed answer (U-5, D-9). F-1 holds throughout: no derivation
+// ahead of its input, no verdict-derived value beside a verdict that
+// disagrees with it.
 //
 // Two orders:
 // 1. The issue's repro: details (the parent's own async) lands before the
@@ -18,7 +19,7 @@
 //    `true`), then everything at the badge's re-derived landing (lanes.ts
 //    `laneSeam`).
 // 2. The badge's lane flight lands first (it reveals whole); then details
-//    lands, the parent commits and the badge re-derives onto a new flight.
+//    lands, and the parent waits for the badge's landed-world answer.
 //    The landing flush's own run (details) showed `Item 1` beside `id: 0`
 //    (F-1, F-7) while the held runs parked with the re-derivation (U-5). The
 //    flush's runs of effects that derive plainly from the landing wait with
@@ -42,7 +43,16 @@ const tick = async () => {
 function setup(between = false) {
   const [id, setId] = createSignal(0);
   const details: Array<() => void> = [];
-  const badges: Array<() => void> = [];
+  // The badge's requests, by what they ask: the screen's question (its lane,
+  // `pending: true`) and the landed world's (its hold, `pending: false`) are
+  // both out from the write's flush, in no pinned order.
+  const badges: { text: string; res: () => void }[] = [];
+  const asked: string[] = [];
+  const landBadge = (pending: boolean) => {
+    const i = badges.findIndex(b => b.text.endsWith(`pending: ${pending}`));
+    expect(i, `a badge request for pending: ${pending}`).not.toBe(-1);
+    badges.splice(i, 1)[0].res();
+  };
   const screen = { id: "", details: "", pending: "", badge: "" };
   const frames: string[] = [];
   const dispose = createRoot(dispose => {
@@ -56,7 +66,8 @@ function setup(between = false) {
       const p = isPending(id);
       const text = `ID: ${i}, pending: ${p}`;
       if (i === 0 && !p) return text;
-      return new Promise<string>(r => badges.push(() => r(text)));
+      asked.push(text);
+      return new Promise<string>(r => badges.push({ text, res: () => r(text) }));
     });
     const bind = (k: keyof typeof screen, fn: () => unknown) =>
       createRenderEffect(fn, v => {
@@ -74,7 +85,7 @@ function setup(between = false) {
   const frame = () =>
     `id ${screen.id} | ${screen.details} | pending ${screen.pending} | ${screen.badge}`;
   const snap = () => frames.push(frame());
-  return { setId, details, badges, frames, snap, dispose };
+  return { setId, details, landBadge, asked, frames, snap, dispose };
 }
 
 describe("#4677 isPending beside an async memo derived from it", () => {
@@ -84,7 +95,7 @@ describe("#4677 isPending beside an async memo derived from it", () => {
     t.setId(1);
     flush();
     t.snap();
-    t.badges.shift()!();
+    t.landBadge(true);
     await tick();
     t.snap();
     expect(t.frames).toEqual([
@@ -92,6 +103,7 @@ describe("#4677 isPending beside an async memo derived from it", () => {
       "id 0 | Item 0 | pending false | ID: 0, pending: false",
       "id 0 | Item 0 | pending true | ID: 0, pending: true"
     ]);
+    expect(new Set(t.asked).size, "each question asked once").toBe(t.asked.length);
     t.dispose();
   });
 
@@ -102,12 +114,13 @@ describe("#4677 isPending beside an async memo derived from it", () => {
     t.details.shift()!();
     await tick();
     t.snap();
-    t.badges.shift()!();
+    t.landBadge(true);
     await tick();
     t.snap();
-    t.badges.shift()!();
+    t.landBadge(false);
     await tick();
     t.snap();
+    expect(new Set(t.asked).size, "each question asked once").toBe(t.asked.length);
     expect(t.frames).toEqual([
       // details landed; the parent waits for the lane's flight (F-6)
       "id 0 | Item 0 | pending false | ID: 0, pending: false",
@@ -125,14 +138,15 @@ describe("#4677 isPending beside an async memo derived from it", () => {
       const t = setup(between);
       t.setId(1);
       flush();
-      t.badges.shift()!();
+      t.landBadge(true);
       await tick();
       t.details.shift()!();
       await tick();
       t.snap();
-      t.badges.shift()!();
+      t.landBadge(false);
       await tick();
       t.snap();
+      expect(new Set(t.asked).size, "each question asked once").toBe(t.asked.length);
       expect(t.frames).toEqual([
         // the parent's landing parks with the badge's re-derivation (U-5)
         "id 0 | Item 0 | pending true | ID: 0, pending: true",

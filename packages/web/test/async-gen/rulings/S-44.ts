@@ -8,7 +8,7 @@ export default {
   id: "S-44",
   title: "An outside input change under a guess is held with the guess's hold",
   rules: ["D-34", "F-1"],
-  status: "ruled-not-built",
+  status: "standing",
   issues: ["#4336"],
   pins: [
     "tests/optimistic-question-change-4336.test.ts",

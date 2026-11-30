@@ -41,11 +41,11 @@ export default {
           settle(),
           task, // 0,1,2 primed
           write(0, 2),
-          flush, // 3,4 setId(2): details(2) asked; badge(0, true) asked for the display
+          flush, // 3,4 setId(2): details(2) asked; badge(2, false) asked for the frame, badge(0, true) for the display
           settle(),
           task, // 5,6 details(2) lands
-          settle(),
-          task, // 7,8 badge(0, true) lands: the display; the landing asks badge(2, false)
+          settle(1),
+          task, // 7,8 badge(0, true) lands: the display; badge(2, false) is still out
           settle(),
           task // 9,10 the frame
         ]
@@ -61,7 +61,7 @@ export default {
         {
           after: 8,
           screen: "<span>vs0:0 vm0:1 ps0:true vm1:2 </span>",
-          note: "`isPending(id)` and `badge(0, true)` in one frame (F-6). The hold lands behind it and asks `badge(2, false)`; the landing's frame waits for that answer (F-1)"
+          note: "`isPending(id)` and `badge(0, true)` in one frame (F-6). The hold asked `badge(2, false)` at the write (2026-11-26: each question once, at the write) and waits for that answer (F-1)"
         },
         {
           after: 10,

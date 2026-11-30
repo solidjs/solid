@@ -32,7 +32,7 @@ import {
 import { clearInFlight } from "./async.js";
 import { clearDeps, unobserved } from "./graph.js";
 import { deleteFromHeap } from "./heap.js";
-import { dirtyQueue, globalQueue, pendingNodes, schedule } from "./scheduler.js";
+import { dirtyQueue, globalQueue, late, pendingNodes, schedule } from "./scheduler.js";
 import type { Computed, Disposable, Owner, Root } from "./types.js";
 
 // L2 (step 2): the parked frame. A pass parks the previous frame's children
@@ -190,15 +190,19 @@ export function disposeChildren(node: Owner, self: boolean = false, zombie?: boo
     node._prevSibling = null;
   }
   runDisposal(node, zombie);
-  // Final effect-returned cleanup fires at true disposal, after `_disposal`
-  // to mirror rerun ordering (compute-phase teardown first, cleanup last).
+  // The cleanup an effect returned is the effect phase's: torn down before a
+  // flush's seam is done, it runs when it is, ahead of that flush's effects.
   if (self && node._cleanup) {
     const effectCleanup = node._cleanup;
     node._cleanup = undefined;
-    const was = __DEV__ ? enterDisposal(false) : null;
-    runCleanup(effectCleanup);
-    if (__DEV__) exitDisposal(was);
+    late ? late.push(effectCleanup) : (__DEV__ ? runEffectCleanup : runCleanup)(effectCleanup);
   }
+}
+/** Dev: runs the cleanup an effect returned (imperative for the write guard). @internal */
+export function runEffectCleanup(fn: () => void): void {
+  const was = enterDisposal(false);
+  runCleanup(fn);
+  exitDisposal(was);
 }
 
 export function linkChild(parent: Owner, node: Owner): void {

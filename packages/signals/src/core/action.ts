@@ -151,9 +151,8 @@ export function action<Args extends any[], Y, R>(
       const it = genFn(...args);
       // The action's transaction, held open until the body returns. The
       // first slice's writes are carried by the tick's scheduled flush.
-      const t = newTransaction(false);
+      const t = newTransaction();
       t._open = 1;
-      t._acted = true;
       const q = nextQuestion();
       const done = (v?: R, e?: any, failed = false) => {
         resolveTx(t)._open--;

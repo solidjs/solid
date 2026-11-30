@@ -32,14 +32,7 @@ import {
   setSignal as writeSignal,
   untrack
 } from "./core.js";
-import {
-  CONFIG_OVERRIDE,
-  CONFIG_SLOT_NODE,
-  REACTIVE_REASK,
-  STATUS_PENDING,
-  STATUS_UNINITIALIZED,
-  EVENT_HANDLER_READ
-} from "./constants.js";
+import { CONFIG_SLOT_NODE, EVENT_HANDLER_READ } from "./constants.js";
 import { NotReadyError } from "./error.js";
 import type { Computed, Link, Owner, Root, Signal } from "./types.js";
 
@@ -880,87 +873,6 @@ function locationOf(subject: DiagnosticSubject | null | undefined): string | und
   return undefined;
 }
 
-/**
- * Records a diagnostic on the structured channel (listeners, captures) and
- * returns the entry. `subject` locates it: the current reactive `context` by
- * default (right for the synchronous rule checks — they fire inside the
- * scope that misbehaved); pass the node for scheduler-time findings whose
- * ambient context is the flush, or `null` for events that have no location
- * by nature. An `ownerPath` (or `loc`) already on the event wins over the
- * subject walk (hosts whose owners are not signals' owners compute their
- * own). Console output is a separate, dev-tier step — see `reportDiagnostic`.
- */
-const OPTIMISTIC_WRITE_BEFORE_LOAD_MESSAGE =
-  "[OPTIMISTIC_WRITE_BEFORE_LOAD] Optimistic write to a source that has not loaded yet. " +
-  "Before its first answer the source is loading, not showing a value to be optimistic over. " +
-  "Keep the pending items in a separate list (an outbox) until the source loads, " +
-  "or disable the action until the source has loaded.";
-
-/** DEV (#4656): an optimistic write to a derived optimistic store whose
- * first answer has not landed (`source`: the store's derive). An optimistic
- * memo does not guard (S-56); the store form keeps the guard until the store
- * engine can show such a guess: its screen stays loading while an untracked
- * read sees the guess. Called under `__DEV__` only. */
-export function devGuardOptimisticBeforeLoad(source: Computed<any> | null | undefined): void {
-  if (source && source._statusFlags & STATUS_UNINITIALIZED) {
-    emitDiagnostic({
-      code: "OPTIMISTIC_WRITE_BEFORE_LOAD",
-      kind: "write",
-      severity: "error",
-      message: OPTIMISTIC_WRITE_BEFORE_LOAD_MESSAGE,
-      data: { operation: "optimistic" }
-    });
-    throw new Error(OPTIMISTIC_WRITE_BEFORE_LOAD_MESSAGE);
-  }
-}
-
-const OPTIMISTIC_WRITE_WHILE_LOADING_MESSAGE =
-  "[OPTIMISTIC_WRITE_WHILE_LOADING] Optimistic write to a source that is loading a new question. " +
-  "The guess is an edit of the previous answer, and the new answer replaces it (D-34). " +
-  "Keep the control unavailable until the source has loaded (inside its `Loading`, or disabled " +
-  "while it is pending), or keep the pending change in a separate list until it lands.";
-
-/** A `refresh()` re-ask is the same question (D-34): its own, or every
- * source the node waits on re-asked. */
-const reasked = (n: any): boolean =>
-  !!(n._flags & REACTIVE_REASK || n._x?._reask) ||
-  (!!n._x?._pendingSources?.size &&
-    [...n._x._pendingSources].every(
-      (s: any) => s !== n && (s._flags & REACTIVE_REASK || s._x?._reask)
-    ));
-const warnedWhileLoading = new WeakSet<object>();
-
-/** DEV (#4795): an optimistic write to a source that has
- * answered before and is loading a new question (an input changed): the
- * setter composes on the previous answer, and the new one replaces the
- * guess (D-34). Not before the first answer (S-56: the setter gets
- * `undefined`), not over a `refresh()` (the same question), not a node
- * already carrying a guess. Once per source. Called under `__DEV__` only. */
-export function devWarnOptimisticWhileLoading(n: Computed<any> | null | undefined): void {
-  if (
-    n &&
-    (n._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) === STATUS_PENDING &&
-    !(n._config & CONFIG_OVERRIDE) &&
-    !reasked(n) &&
-    !warnedWhileLoading.has(n)
-  ) {
-    warnedWhileLoading.add(n);
-    reportDiagnostic(
-      emitDiagnostic(
-        {
-          code: "OPTIMISTIC_WRITE_WHILE_LOADING",
-          kind: "write",
-          severity: "warn",
-          message: OPTIMISTIC_WRITE_WHILE_LOADING_MESSAGE,
-          nodeName: (n as any)._name,
-          data: { operation: "optimistic" }
-        },
-        n
-      )
-    );
-  }
-}
-
 export function emitDiagnostic(
   event: Omit<DiagnosticEvent, "sequence">,
   subject: DiagnosticSubject | null | undefined = context
@@ -1671,4 +1583,23 @@ function attributedFlight(): number {
     if (match) return +match[1];
   }
   return 0;
+}
+
+const OPTIMISTIC_WRITE_BEFORE_LOAD_MESSAGE =
+  "[OPTIMISTIC_WRITE_BEFORE_LOAD] Optimistic write to a source that has not loaded yet. " +
+  "Before its first answer the source is loading, not showing a value to be optimistic over. " +
+  "Keep the pending items in a separate list (an outbox) until the source loads, " +
+  "or disable the action until the source has loaded.";
+
+/** DEV: an optimistic write to a source whose first answer has not landed
+ * (S-56). Called under `__DEV__` only; production ignores the write. */
+export function devGuardOptimisticBeforeLoad(): never {
+  emitDiagnostic({
+    code: "OPTIMISTIC_WRITE_BEFORE_LOAD",
+    kind: "write",
+    severity: "error",
+    message: OPTIMISTIC_WRITE_BEFORE_LOAD_MESSAGE,
+    data: { operation: "optimistic" }
+  });
+  throw new Error(OPTIMISTIC_WRITE_BEFORE_LOAD_MESSAGE);
 }

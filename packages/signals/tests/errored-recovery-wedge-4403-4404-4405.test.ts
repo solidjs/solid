@@ -155,10 +155,11 @@ it("#4403, the original's script: a held poisoning write, then a second action r
     act(2);
     flush();
     // A write to the slot the action holds joins it (D-8): m = 2 throws, an
-    // error staged with the hold — the screen keeps its frame (D-41).
+    // error staged with the hold. `latest(m)` shows it where it would show
+    // the value, whatever boundary sits between (D-41).
     set(1);
     await tick();
-    expect(app.screen()).toEqual({ span: true });
+    expect(app.screen()).toBe("[E m:2]");
     // m = 1, the committed value: the staged error is replaced, and the
     // readers that derived from it (`latest()` throws it) re-derive.
     act(0);

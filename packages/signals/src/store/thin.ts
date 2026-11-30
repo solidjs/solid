@@ -6,10 +6,10 @@
  * key's whole state: committed value, staging, holds and lanes are core's.
  */
 import { checkForeignRead } from "../core/copies.js";
-import { forEachDependent } from "../core/async.js";
 import {
   $REFRESH,
-  CONFIG_GUESS,
+  CONFIG_AHEAD,
+  CONFIG_COVERED,
   CONFIG_HELD,
   CONFIG_MANUAL_WRITE,
   REACTIVE_CHECK,
@@ -17,9 +17,7 @@ import {
   CONFIG_NO_SNAPSHOT,
   REACTIVE_RECOMPUTING_DEPS,
   CONFIG_SLOT_NODE,
-  CONFIG_OVERRIDE,
   CONFIG_STAGED_ERROR,
-  CONFIG_VERDICT,
   EFFECT_RENDER,
   NOT_PENDING,
   STATUS_ERROR,
@@ -42,8 +40,7 @@ import {
   slotSignal,
   tracking,
   untrackDepth,
-  untrack,
-  verdict
+  untrack
 } from "../core/core.js";
 import {
   asyncTailFlights,
@@ -62,15 +59,13 @@ import { insertIntoHeap } from "../core/heap.js";
 import {
   dirtyQueue,
   flushTransaction,
+  globalQueue,
   GlobalQueue,
   holdNode,
   installStoreHooks,
   joinFuture,
-  laneStageHook,
   list,
   queuePendingNode,
-  observeFlightHook,
-  passLane,
   question,
   resolveTx,
   schedule,
@@ -82,6 +77,7 @@ import { storeOwners, type StoreFamily } from "./target.js";
 import { thinParents } from "./thinParents.js";
 import { signalHook } from "../core/identities.js";
 import { affectsHooks } from "./hooks.js";
+import { aheadHook, probe } from "../core/lane-hook.js";
 import {
   $PROXY,
   $RECORD,
@@ -121,16 +117,14 @@ function release(node: any, settled?: boolean): void {
   if (node._subs !== null) return;
   // A staged write or a guess the node still carries: released at its
   // commit.
-  if (
-    node._pendingValue !== NOT_PENDING ||
-    node._config & (CONFIG_OVERRIDE | CONFIG_HELD | CONFIG_GUESS)
-  )
+  if (node._pendingValue !== NOT_PENDING || node._config & CONFIG_HELD)
     return void (staged ??= new Set()).add(node);
   // One a lane carried may come back while anything is still out (a
   // revert's kept guess, #4336): released once everything settled (S7).
-  if (node._x !== null && !settled) return void (laneCarried ??= new Set()).add(node);
+  if (node._x !== null && !settled) return;
   const t: Target = node._host;
   const key = node._key;
+  (t._fam as any)?.g?.delete(node);
   if (key === $TRACK) {
     if (t.k !== node || (t.l && node._value !== t.v)) return;
     t.k = null;
@@ -154,18 +148,6 @@ function release(node: any, settled?: boolean): void {
     // readers while the app holds the raw.
     t.n = t.h = null;
     if (t._fam !== null && t.k === null) t._fam.live.delete(t as any);
-  }
-}
-let laneCarried: Set<any> | null = null;
-/** At a commit: release the lane-carried nodes nobody reads that no live
- * transaction or lane still lists (thinOptimistic.ts). A derive's family
- * keeps them: its re-run can bring a displaced guess back (#4336). */
-export function releaseSettled(live: (n: any) => boolean): void {
-  const s = laneCarried;
-  if (s !== null) {
-    laneCarried = null;
-    for (const n of s)
-      live(n) || n._host._fam?.node ? (laneCarried ??= new Set()).add(n) : release(n, true);
   }
 }
 const ABSENT: any = Symbol(__DEV__ ? "ABSENT" : 0);
@@ -243,23 +225,6 @@ const lookupGetter = (Object.prototype as any).__lookupGetter__;
 const propertyIsEnumerable = Object.prototype.propertyIsEnumerable;
 const nodeOpts = { ownedWrite: true };
 let writing = 0;
-/** Optimistic families' guess hooks (thinOptimistic.ts installs them), so a
- * bundle without optimistic stores carries no guess engine. */
-let guess: ((n: Signal<any>, v: any) => void) | null = null;
-let guessed: ((n: Signal<any>) => any) | null = null;
-let under: ((n: Signal<any>) => any) | null = null;
-let echo: ((a: any, b: any) => boolean) | null = null;
-export function installThinGuesses(
-  w: typeof guess,
-  g: typeof guessed,
-  u: typeof under,
-  e: typeof echo
-): void {
-  echo = e;
-  guess = w;
-  guessed = g;
-  under = u;
-}
 /** The open setter is a user's (not the derive's draft or landing). */
 let userWrite = false;
 /** A derive's first, synchronous pass: its writes are the seed. */
@@ -388,7 +353,7 @@ function inDraft(t: Target): boolean {
     if (scopes[0] === s || scopes.includes(s) || (t._fam === null && t.ws === session)) return true;
     // A store with a setter is written from any store's open setter; an
     // optimistic setter's writes are its own store's guesses.
-    if (userWrite && t._fam?.ow && !(scopes[scopes.length - 1] as StoreFamily).opt) return true;
+    if (userWrite && t._fam?.ow) return true;
   }
   return writeOverride && t._fam !== null;
 }
@@ -405,38 +370,55 @@ let writerView = false;
 const placed = new WeakMap<object, [Signal<any>, any]>();
 /** A hold whose staging the open user setter read from its draft. */
 let draftRead: any = null;
+/** An optimistic store's write: the engine's guess on the key's node
+ * (thinOptimistic.ts; a bundle with no optimistic store does not carry it). */
+let guess: ((node: Signal<any>, v: any) => unknown) | null = null;
+/** What a guess written now composes on: the node as its newest guess has it. */
+let asGuessed: ((node: Signal<any>) => unknown) | null = null;
+/** The hold a node's guess shows ahead of, while it lives. */
+let guessHold: ((node: Signal<any>) => any) | null = null;
+/** Reconcile would write nothing into `a` from `b`: the server's echo of a guessed row (#3898). */
+let echo: ((a: any, b: any) => boolean) | null = null;
+export const installThinGuess = (
+  write: NonNullable<typeof guess>,
+  read: NonNullable<typeof asGuessed>,
+  hold: NonNullable<typeof guessHold>,
+  e: NonNullable<typeof echo>
+): void => void ((guess = write), (asGuessed = read), (guessHold = hold), (echo = e));
+/** The open user setter read what the guess on `node` changed: it depends on that guess (D-33). */
+const noteRead = (node: Signal<any>): void => void (draftRead = guessHold!(node) || draftRead);
 function peek(node: Signal<any>, t: Target, mode = 0): any {
-  if (writerView && guessed !== null && t._fam?.opt) return guessed(node);
-  // An optimistic family's user draft composes on what the user sees.
-  if (guessed !== null && t._fam?.opt && inDraft(t)) {
-    if (userWrite) {
-      // An action's read of a live guess is noted (#4788, D-33): core's
-      // read does it outside a computation.
-      // A presence read (mode 2) notes only a guess that changed presence (#4812).
-      const v = guessed(node);
-      if (mode && context === null) {
-        const p = mode === 1 ? placed.get(t.v) : undefined;
-        if (p !== undefined) {
-          const o = isWrappable(p[1]) ? p[1][(node as any)._key] : undefined;
-          if (isWrappable(v)) v !== o && placed.set(v, [p[0], o]);
-          else if (!Object.is(v, o)) read(p[0]);
-        }
-        if (
-          node._config & CONFIG_GUESS &&
-          (mode === 1 || (v === ABSENT) !== (under!(node) === ABSENT))
-        )
-          read(node);
-      }
-      return v;
-    }
-    // The derive writes the truth: it composes on the truth beneath a guess.
-    if (node._config & CONFIG_GUESS) return under!(node);
-  }
   if (inDraft(t)) {
+    // An optimistic store's setter composes on the store as it stands (F-11);
+    // its derive writes the truth beneath.
+    if (asGuessed !== null && userWrite && t._fam?.opt) {
+      const g = asGuessed(node);
+      // A setter that reads what another action's guess changed — a value, or
+      // whether a key is there; anything of a list, whose rows in order are
+      // one slot — depends on that guess (D-33).
+      const u = node._pendingValue !== NOT_PENDING ? node._pendingValue : node._value;
+      // (An optimistic list's rows in order are read through thinList.ts: reaching a
+      // row is navigation, and what is read of the row decides, below.)
+      if (
+        (t.r && !t.l) || mode === 1
+          ? !Object.is(g, u)
+          : mode === 2 && (g === ABSENT) !== (u === ABSENT)
+      )
+        draftRead = guessHold!(node) || draftRead;
+      // A row reached through a guessed order is navigation: what the setter
+      // reads of it decides — a value the row beneath that place does not have
+      // is a read of the order's guess (D-33).
+      const p = mode === 1 && context === null ? placed.get(t.v) : undefined;
+      if (p !== undefined) {
+        const o = isWrappable(p[1]) ? p[1][(node as any)._key] : undefined;
+        if (isWrappable(g)) g !== o && placed.set(g as object, [p[0], o]);
+        else if (!Object.is(g, o)) noteRead(p[0]);
+      }
+      return g;
+    }
     if (node._pendingValue === NOT_PENDING) return node._value;
     // A user setter that reads a held write joins its hold at its exit (D-33).
-    if (mode === 1 && userWrite && (node._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD)
-      draftRead = txOf(node);
+    if (mode === 1 && userWrite && node._config & CONFIG_HELD) draftRead = txOf(node);
     return node._pendingValue;
   }
   // Dev: a read after an await is reported by the trap, once per store
@@ -652,9 +634,7 @@ function keyNode(t: Target): Signal<any> {
 function track(t: Target): void {
   if (!inDraft(t) && getObserver() !== null) {
     read(keyNode(t));
-    if (t.ks)
-      for (const [q, o] of t.ks)
-        o._config & (CONFIG_GUESS | CONFIG_OVERRIDE) || q === question ? read(o) : t.ks.delete(q);
+    if (t.ks) for (const [q, o] of t.ks) q === question ? read(o) : t.ks.delete(q);
   }
 }
 /** One node write: core stages it. A derive's own write is its derive's
@@ -668,43 +648,103 @@ function put(t: Target, node: Signal<any>, v: any): void {
   // An optimistic family's user write is a guess (core's, per node: two
   // actions writing different keys never entangle); the derive's writes are
   // the truth beneath.
+  // A34 (3), #3612: a user write to a derivation another transaction
+  // holds is the draft's prior state; the hold re-derives over it.
   if (guess !== null && userWrite && t._fam?.opt) {
-    guess(node, v);
     ((t._fam as any).g ??= new Set()).add(node);
-  } else {
-    // A34 (3), #3612: a user write to a derivation another transaction
-    // holds is the draft's prior state; the hold re-derives over it.
-    if (
-      userWrite &&
-      t._fam?.node &&
-      (node._config & (CONFIG_HELD | CONFIG_MANUAL_WRITE)) === CONFIG_HELD &&
-      txOf(node) !== flushTransaction
-    )
-      heldHit = t._fam.node;
-    setSignal(node, v);
-    if (t.dv !== null && node !== t.dv) setSignal(t.dv, (x: number) => x + 1);
-    // The derive's write is a derivation; a user setter's a proposal.
-    if (t._fam !== null)
-      userWrite
-        ? (node._config |= CONFIG_MANUAL_WRITE)
-        : ((node._config &= ~CONFIG_MANUAL_WRITE), holdWithDerive(t, node));
-    if (
-      holdIn !== null &&
-      node._pendingValue !== NOT_PENDING &&
-      !(node._config & (CONFIG_HELD | CONFIG_OVERRIDE))
-    )
-      holdNode(node, holdIn);
-    // A continuation's write held with the derive: its readers re-run in
-    // the hold's flush, staged with it (F-10; store.ts `notifyContainer`).
-    if (!userWrite && !t._fam?.opt && flushTransaction === null && node._config & CONFIG_HELD)
-      joinFuture(txOf(node));
+    return void guess(node, v);
   }
+  if (
+    userWrite &&
+    t._fam?.node &&
+    node._config & CONFIG_HELD &&
+    !(node._config & CONFIG_MANUAL_WRITE) &&
+    txOf(node) !== flushTransaction
+  )
+    heldHit = t._fam.node;
+  // The answer to a question a list's guess was not written over lands
+  // beneath it, and the guess is made again over it at the flush (D-34).
+  if (
+    !userWrite &&
+    guessHold !== null &&
+    t.l &&
+    node === t.k &&
+    t.over &&
+    t.lg &&
+    guessHold(node)
+  ) {
+    // (With the transaction of the question that landed: the two show together.)
+    const d = t._fam!.node!;
+    (rebases ??= new Map()).set(t, d._config & CONFIG_HELD ? txOf(d) : flushTransaction);
+    // (A guess the screen shows keeps its slot; one it has not shown yet is
+    // over a truth its frame stages as any write.)
+    if (node._config & CONFIG_AHEAD) {
+      node._pendingValue = typeof v === "function" ? v(node._pendingValue) : v;
+      return schedule();
+    }
+  }
+  // The truth a hold commits for a node its lane already shows as that:
+  // nothing new to anyone (F-9).
+  // (Not a store that takes guesses: a guess's truth is judged at its commit.)
+  if (
+    aheadHook &&
+    !userWrite &&
+    !t._fam?.opt &&
+    node._config & CONFIG_HELD &&
+    node._config & CONFIG_AHEAD &&
+    typeof v !== "function" &&
+    Object.is(node._value, v)
+  ) {
+    node._pendingValue = v;
+    return;
+  }
+  // A re-ask's truth beneath a shown guess is its hold's to commit: the rest
+  // of the landing is not held with it (D-33, D-34).
+  if (
+    !userWrite &&
+    guessHold !== null &&
+    t._fam?.opt &&
+    node._config & CONFIG_HELD &&
+    node._config & CONFIG_AHEAD &&
+    // (A row's own field: a list's rows and length are one slot, and its truth joins the guess's hold.)
+    !t.r &&
+    t._fam.node?._x?._reask &&
+    guessHold(node)
+  ) {
+    node._pendingValue = typeof v === "function" ? v(node._pendingValue) : v;
+    return;
+  }
+  setSignal(node, v);
+  if (t.dv !== null && node !== t.dv) setSignal(t.dv, (x: number) => x + 1);
+  // The derive's write is a derivation; a user setter's a proposal.
+  if (t._fam !== null)
+    userWrite
+      ? (node._config |= CONFIG_MANUAL_WRITE)
+      : ((node._config &= ~CONFIG_MANUAL_WRITE), holdWithDerive(t, node));
+  if (holdIn !== null && node._pendingValue !== NOT_PENDING && !(node._config & CONFIG_HELD))
+    holdNode(node, holdIn);
+  // A continuation's write held with the derive: its readers re-run in
+  // the hold's flush, staged with it (F-10; store.ts `notifyContainer`).
+  if (!userWrite && !globalQueue._running && node._config & CONFIG_HELD) joinFuture(txOf(node));
 }
 /** The hold a landing's writes into a guess-made row wait in. */
 let holdIn: any = null;
+/** Lists whose answer landed beneath a guess that is re-based over it, with
+ * the frame of that answer (thinOptimistic.ts re-bases at the seam, D-34). */
+let rebases: Map<Target, any> | null = null;
+export function takeRebases(): Map<Target, any> | null {
+  const r = rebases;
+  rebases = null;
+  return r;
+}
+const beneath = (n: Signal<any>): any =>
+  n._pendingValue !== NOT_PENDING ? n._pendingValue : n._value;
 // A plain store list's reconcile pass bumps its structure node once, at the
 // end, not once per slot it writes (`reconcileTarget`).
 let bumpFor: Target | null = null;
+/** A structure bump's value is unique: a guess's bump and the bump of the
+ * truth beneath it are not the same structure (D-34). */
+let version = 0;
 let bumped = false;
 // `cur`: the caller's draft read of the key (`curOf`), on a plain store.
 function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
@@ -726,17 +766,21 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
   // A guess of an object the truth beneath echoes is that object (#3672):
   // its end compares against the truth's live value, not a copy's identity.
   if (echo !== null && userWrite && t._fam?.opt && isWrappable(v)) {
-    const u = node._config & CONFIG_GUESS ? under!(node) : node._value;
+    const u = beneath(node);
     if (u !== v && echo(u, v)) v = u;
   }
   // A derive's landing on a guess is its truth even when the truth beneath
   // was already this (A18): the guess is judged with the rest of the
   // landing, not left over a key set the landing moved.
-  if (Object.is(prev, v) && (userWrite || !(node._config & CONFIG_GUESS))) {
-    // A user write another action's guess already made is a read of that
-    // guess: the setter depends on it landing (D-33).
-    if (userWrite && guessed !== null && node._config & CONFIG_GUESS && context === null)
-      read(node);
+  if (Object.is(prev, v)) {
+    // Writing what another action's guess already shows depends on that guess (D-33).
+    if (
+      guessHold !== null &&
+      userWrite &&
+      t._fam?.opt &&
+      !Object.is(v, node._pendingValue !== NOT_PENDING ? node._pendingValue : node._value)
+    )
+      draftRead = guessHold(node) || draftRead;
     return;
   }
   if (__DEV__ && DEV.hooks.onStoreNodeUpdate && !(t.r && key === "length"))
@@ -760,23 +804,8 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
     // the two share (D-33). This action's bump goes to a key node of its
     // own, which the readers read beside it.
     let k = t.k;
-    if (
-      userWrite &&
-      guess !== null &&
-      !t.r &&
-      t._fam?.opt &&
-      k._config & CONFIG_GUESS &&
-      k._x!._q !== question
-    ) {
-      const ks = (t.ks ??= new Map());
-      let o = ks.get(question);
-      if (o === undefined) {
-        ks.set(question, (o = slot(t, 0, isEqual, $TRACK)));
-        forEachDependent(k as any, sub => link(o!, sub));
-      }
-      k = o;
-    }
-    put(t, k, (x: number) => x + 1);
+
+    put(t, k, ++version);
   }
 }
 
@@ -807,9 +836,6 @@ let stands: (t: Target) => boolean | 2 | 3 = () => false;
  * (#4561): its reads of guessed leaves this pass are the guess. */
 let serving: unknown = null;
 let standing: unknown = null;
-export function installThinStands(fn: typeof stands): void {
-  stands = fn;
-}
 function pullFamily(t: Target): void {
   const fw = t._fam!.node;
   if (fw === null || inDraft(t)) return;
@@ -822,7 +848,7 @@ function pullFamily(t: Target): void {
   if (fw._statusFlags & (STATUS_PENDING | STATUS_ERROR) || fw._config & CONFIG_STAGED_ERROR) {
     // Guesses that stand in for the flight (A17) are the display: a reader
     // is served the leaves and does not suspend on the derive.
-    if (verdict === null && fw._statusFlags & STATUS_PENDING) {
+    if (fw._statusFlags & STATUS_PENDING) {
       const st = stands(t);
       if (st) return void (st === 2 ? (serving = context) : st === 3 && (standing = context));
     }
@@ -836,52 +862,37 @@ function pullFamily(t: Target): void {
     )
       return;
     if (c?._deps !== undefined && fw._config & CONFIG_STAGED_ERROR) link(fw, c);
-    if (
-      observeFlightHook &&
-      fw._config & CONFIG_VERDICT &&
-      !(fw._flags & (EFFECT_RENDER << 21)) &&
-      tracking
-    )
-      for (let l = fw._deps; l; l = l._nextDep)
-        if ((l._dep as Computed<any>)._statusFlags & STATUS_PENDING) read(l._dep);
+
     read(fw);
   } else {
     let r: any = context;
     if (r?._root) r = r._parentComputed;
     if (r) pullComputed(fw, r);
-    untrack(() => read(fw));
+    // An answer another hold keeps beneath this store's guesses holds nothing
+    // new (D-34): a derivation outside that hold reads the leaves as the
+    // screen has them and re-derives at its landing, as a frame does (D-25).
     if (
-      observeFlightHook &&
-      fw._config & CONFIG_VERDICT &&
-      !(fw._flags & (EFFECT_RENDER << 21)) &&
-      tracking
-    ) {
-      const fam = t._fam!;
-      fam.w = 0;
-      for (let l = fw._deps; l; l = l._nextDep)
-        if ((l._dep as Computed<any>)._statusFlags & STATUS_PENDING) ((fam.w = 1), read(l._dep));
-    }
+      r &&
+      guess !== null &&
+      t._fam!.opt &&
+      fw._config & CONFIG_HELD &&
+      txOf(fw) !== flushTransaction &&
+      famGuessing(t._fam)
+    )
+      return void staleReader(r, txOf(fw));
+    untrack(() => read(fw));
   }
 }
 
 /** store.ts `holdWithDerive`: a derive's staging is its derive's. */
 function holdWithDerive(t: Target, node: Signal<any>): void {
   const fw = t._fam!.node;
-  if (
-    laneStageHook &&
-    passLane !== null &&
-    node._pendingValue !== NOT_PENDING &&
-    !(node._config & CONFIG_OVERRIDE)
-  ) {
-    list(node, passLane);
-    node._config |= CONFIG_OVERRIDE;
-    return;
-  }
+
   if (
     fw !== null &&
     fw._config & CONFIG_HELD &&
     node._pendingValue !== NOT_PENDING &&
-    !(node._config & (CONFIG_HELD | CONFIG_OVERRIDE))
+    !(node._config & CONFIG_HELD)
   ) {
     holdNode(node, txOf(fw));
     node._x!._reask = fw._x!._reask;
@@ -964,16 +975,20 @@ function writeSlot(t: Target, key: PropertyKey, v: any): void {
   }
   write(t, key, v);
 }
+/** A property defined through a draft with a getter or non-default attributes. */
+class Box {
+  constructor(public d: PropertyDescriptor) {}
+}
+/** `n` shows, or is about to show, a lane's value: a guess, or what a lane's pass wrote. */
+const carries = (n: any): boolean =>
+  n != null && (n._config & (CONFIG_COVERED | CONFIG_AHEAD)) !== 0;
+/** `n` carries a user's guess. */
+const isGuess = (n: any): boolean => guessHold !== null && n != null && !!guessHold(n);
 /** An optimistic family with a guess out. */
 function famGuessing(fam: any): boolean {
   if (fam.g) for (const n of fam.g) if (carries(n)) return true;
   return false;
 }
-/** A property defined through a draft with a getter or non-default attributes. */
-class Box {
-  constructor(public d: PropertyDescriptor) {}
-}
-const carries = (n: any): boolean => n != null && (n._config & CONFIG_OVERRIDE) !== 0;
 function hasGuess(t: Target): boolean {
   if (carries(t.k)) return true;
   if (t.n !== null) for (const k of Reflect.ownKeys(t.n)) if (carries(t.n[k as any])) return true;
@@ -1000,7 +1015,7 @@ function thinSlice(this: any, s?: number, e?: number): any[] {
       t.c === null &&
       (!tracked || standing === null) &&
       (getObserver() !== null ||
-        ((verdict === null || affectsHooks === null) &&
+        ((probe !== 2 || affectsHooks === null) &&
           !(__DEV__ && (asyncTailFlights !== 0 || (strictRead && strictReadActive()))))) &&
       !inDraft(t);
   if (__DEV__ && lean && getObserver() === null) checkForeignRead();
@@ -1032,15 +1047,10 @@ function frameRead(t: Target, node: Signal<any>, tracked: boolean): any {
   // A pass a refresh's re-ask holds while guesses stand in (D-34 ¶3, A17)
   // sees the screen plus the guesses: a leaf another write holds is its
   // committed value, read as a stale reader of that hold (A15, #4887).
-  if (
-    standing !== null &&
-    standing === context &&
-    tracked &&
-    (node._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD
-  )
+  if (standing !== null && standing === context && tracked && node._config & CONFIG_HELD)
     (link(node, context as any), staleReader(context as any, txOf(node)), (v = node._value));
   else v = tracked ? read(node) : peek(node, t, 1);
-  if (serving !== null && serving === context && node._config & CONFIG_GUESS) v = guessed!(node);
+
   return v;
 }
 /** `Reflect.ownKeys` of a plain raw, several times faster on a fast-mode
@@ -1061,7 +1071,7 @@ const protoNow = (t: Target): any => (t.o ? peek(t.o, t) : protoOf(t.v));
  * checks cost twice the trap. */
 function ownKeysOf(t: Target): (string | symbol)[] {
   if (t.c !== null) return CHAIN.ownKeys!({ [$S]: t } as any) as any;
-  if (verdict !== null && affectsHooks !== null && getObserver() === null)
+  if (probe === 2 && affectsHooks !== null && getObserver() === null)
     affectsHooks._witness(t as any, undefined);
   if (t._fam !== null) pullFamily(t);
   track(t);
@@ -1073,7 +1083,7 @@ const BASE: ProxyHandler<any> = {
     const t: Target = _[$S];
     if (__DEV__ && getObserver() === null) checkForeignRead();
     // A marked view is witnessed where it is read, not at its source.
-    if (verdict !== null && affectsHooks !== null && getObserver() === null)
+    if (probe === 2 && affectsHooks !== null && getObserver() === null)
       affectsHooks._witness(t as any, typeof key === "symbol" ? undefined : key);
     if (t.c !== null) return CHAIN.get!(_, key, receiver);
     // Brands are symbols: a string key skips their checks.
@@ -1147,8 +1157,7 @@ const BASE: ProxyHandler<any> = {
           : seed(t, key)
       );
     }
-    if ((node._config & (CONFIG_HELD | CONFIG_GUESS)) === CONFIG_HELD && t._fam !== null)
-      pairLate(t, node);
+    if (node._config & CONFIG_HELD && t._fam !== null) pairLate(t, node);
     const v = frameRead(t, node, tracked);
     if (v === null || typeof v !== "object")
       // A removed own key reads what the prototype says (#4674 ruling).
@@ -1169,7 +1178,7 @@ const BASE: ProxyHandler<any> = {
   has(_, key) {
     const t: Target = _[$S];
     if (t.c !== null) return CHAIN.has!(_, key);
-    if (verdict !== null && affectsHooks !== null && getObserver() === null)
+    if (probe === 2 && affectsHooks !== null && getObserver() === null)
       affectsHooks._witness(t as any, key);
     if (key === $THIN || key === $PROXY || key === $TRACK) return true;
     if (t._fam !== null) pullFamily(t);
@@ -1184,10 +1193,7 @@ const BASE: ProxyHandler<any> = {
         const node = t.n?.[key];
         // A staged value: presence mirrors it, committed and staged in the
         // same flush or hold, so a pass reads one frame for both (#4887).
-        const staged =
-          node !== undefined &&
-          !(node._config & CONFIG_OVERRIDE) &&
-          node._pendingValue !== NOT_PENDING;
+        const staged = node !== undefined && true && node._pendingValue !== NOT_PENDING;
         const here = staged
           ? node._value !== ABSENT
           : node !== undefined
@@ -1213,7 +1219,7 @@ const BASE: ProxyHandler<any> = {
   getOwnPropertyDescriptor(_, key) {
     const t: Target = _[$S];
     if (t.c !== null) return CHAIN.getOwnPropertyDescriptor!(_, key);
-    if (verdict !== null && affectsHooks !== null && getObserver() === null)
+    if (probe === 2 && affectsHooks !== null && getObserver() === null)
       affectsHooks._witness(t as any, key);
     if (t.r && key === "length")
       return {
@@ -1270,7 +1276,7 @@ const BASE: ProxyHandler<any> = {
         : held(t, value);
     // A derive's new child over a child carrying guesses: the truth lands
     // into it, so the guesses re-base over it (D-34, #4336).
-    if (t._fam?.opt && !userWrite && guessed !== null && isWrappable(v)) {
+    if (t._fam?.opt && !userWrite && guess !== null && isWrappable(v)) {
       const pv = valueOf(t, key);
       let pt = isWrappable(pv) ? (t._fam.map.get(pv) as unknown as Target | undefined) : undefined;
       const kf = t._fam.key;
@@ -1281,8 +1287,7 @@ const BASE: ProxyHandler<any> = {
         !famGuessing(t._fam) ||
         (t.l && k !== undefined && keyAt(kf!, pt) !== k)
       ) {
-        // A keyed row: paired by key with the guessed row it answers
-        // (#4329, store/optimistic.ts `pairRows`).
+        // A keyed row: paired by key with the guessed row it answers (#4329).
         pt = undefined;
         if (k !== undefined)
           for (const c of t._fam.live as unknown as Set<Target>)
@@ -1297,10 +1302,9 @@ const BASE: ProxyHandler<any> = {
         return true;
       }
       // A row another store's guess lent as it is (a chain to that store's
-      // proxy, not a copy) keeps it when the landing returns its key (Q-D):
-      // the lent row takes the server object as its truth, so a guess of
-      // that store's still out on the row shows until its action ends
-      // (F-11, #4902).
+      // proxy, not a copy) keeps it when the landing returns its key: the
+      // lent row takes the server object as its truth, so a guess of that
+      // store's still out on the row shows until its action ends (F-11, #4902).
       if (k !== undefined && t.l && carries(t.k))
         for (const g of L!.screen(t)!) {
           const c = isWrappable(g) ? (t._fam.map.get(g) as any)?.c : null;
@@ -1372,9 +1376,6 @@ function chainGet(t: Target, key: PropertyKey, receiver: any): any {
     return t.c[key];
   if (node === undefined && tr) node = nodeOf(t, key);
   const v = node === undefined ? DELEGATE : tr ? read(node) : peek(node, t);
-  // A guess over the chain: its reader also hears the chain, so a guess
-  // that ends silently (equal through the chain, A17) leaves it listening.
-  if (tr && v !== DELEGATE && node!._config & CONFIG_GUESS) inner(t, () => t.c[key]);
   if (v === DELEGATE) {
     const iv = inner(t, () => t.c[key]);
     return t._fam !== null && isThin(iv) && iv[$THIN]._fam !== t._fam ? subChain(t, key, iv) : iv;
@@ -1459,9 +1460,8 @@ function chainTo(t: Target, next: any): void {
 /** Own values give way to the chain's (a guess or a pending write too). */
 function giveWay(t: Target, keys: boolean): void {
   if (t.n !== null) for (const key of Reflect.ownKeys(t.n)) put(t, t.n[key as any], () => DELEGATE);
-  if (t.l ? t.k !== null : keys && t.k !== null)
-    put(t, t.k!, t.l ? () => CHAINED : (x: number) => x + 1);
-  if (t.cv !== null) put(t, t.cv, (x: number) => x + 1);
+  if (t.l ? t.k !== null : keys && t.k !== null) put(t, t.k!, t.l ? () => CHAINED : ++version);
+  if (t.cv !== null) put(t, t.cv, ++version);
 }
 /** A user's writes on a derived store's view of another store, by target:
  * the chain a list left to take them (`privatize`), else null. */
@@ -1533,7 +1533,7 @@ function unchain(
   if (t.l) L!.unchain(t, keysOf(it), own);
   t.c = null;
   t.w = t.gone = true; // its nodes hold the chain's values, not the raw's
-  if (t.cv !== null) put(t, t.cv, (x: number) => x + 1);
+  if (t.cv !== null) put(t, t.cv, ++version);
 }
 
 function replace(t: Target, next: any): void {
@@ -1882,7 +1882,8 @@ function reconcileTarget(
       bd = bumped;
     if (t._fam === null) ((bumpFor = t), (bumped = false));
     let byKey: Map<any, any> | null = null;
-    let made: Set<any> | null = null;
+    // Rows a guess put in this list, with the hold each shows ahead of.
+    let made: Map<any, any> | null = null;
     // The old rows' keys from the first mismatch on (`keyOf` once per row).
     let oldKeys: any[] | null = null;
     let oldVals: any[] | null = null;
@@ -1917,14 +1918,16 @@ function reconcileTarget(
             oldKeys[j] = k;
             if (k !== undefined && !byKey.has(k)) byKey.set(k, p);
           }
-          // The truth answering a guessed row (a push the user made) takes
-          // that row's identity: the row keeps its proxy and readers (D-34,
-          // store/optimistic.ts `pairRows`).
-          if (t.l) made = L!.made(t, byKey, g => keyOf(map, keyFn!, g));
+          // The truth answering a row a guess made takes that row's identity:
+          // the row keeps its proxy and its readers (D-34).
+          if (t.l) {
+            const g = L!.made(t, byKey, g => keyOf(map, keyFn!, g));
+            if (g !== null) for (const r of g) (made ??= new Map()).set(r, L!.hold(t));
+          }
           // A returned answer pairs a row the list no longer holds with the
           // guessed target of its key, as a draft's write does (#4907, the
           // set trap's keyed pairing): the row keeps its guess.
-          if (guessed !== null && t._fam?.opt && famGuessing(t._fam))
+          if (guess !== null && t._fam?.opt && famGuessing(t._fam))
             for (const c of t._fam.live as unknown as Set<Target>)
               if (c !== t && hasGuess(c)) {
                 const k = keyOf(map, keyFn!, c.v);
@@ -1933,10 +1936,10 @@ function reconcileTarget(
         }
         pv = byKey.get(nk);
       }
-      // The truth of a row the guess made is the guess's hold's until it
+      // The truth of a row a guess made is that guess's hold's until it
       // commits: the screen keeps the row as guessed (D-34).
       const hi = holdIn;
-      if (made?.has(pv)) holdIn = L!.hold(t);
+      if (made !== null && made.has(pv)) holdIn = made.get(pv);
       const m = merge(t, next, map, keyFn, pv, nv, nk !== undefined);
       holdIn = hi;
       if (t._fam !== null) write(t, i, m);
@@ -1947,7 +1950,7 @@ function reconcileTarget(
     if (bumpFor === t) {
       const hit = bumped;
       ((bumpFor = bf), (bumped = bd));
-      if (hit && t.k !== null) put(t, t.k, (x: number) => x + 1);
+      if (hit && t.k !== null) put(t, t.k, ++version);
     }
     write(t, "length", next.length);
     return;
@@ -2176,10 +2179,14 @@ export {
   replace as thinReplace,
   stageRow,
   subChain,
+  beneath as thinUnder,
   echo as thinEcho,
   guess as thinGuess,
-  guessed as thinGuessed,
-  under as thinUnder,
+  asGuessed as thinGuessed,
+  isGuess as thinIsGuess,
+  hasGuess as thinHasGuess,
+  guessHold as thinGuessHold,
+  noteRead as thinNoteRead,
   userWrite as thinUserWrite,
   writing as thinWriting
 };

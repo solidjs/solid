@@ -19,7 +19,6 @@
 import { attrHooks } from "../core/attribution-hooks.js";
 import {
   CONFIG_AUTO_DISPOSE,
-  CONFIG_VERDICT,
   STATUS_ERROR,
   STATUS_PENDING,
   STATUS_UNINITIALIZED
@@ -36,24 +35,10 @@ import {
 } from "../core/async.js";
 import { enqueueSub } from "../core/heap.js";
 import { getOwner, isDisposed } from "../core/owner.js";
-import {
-  GlobalQueue,
-  insertSubs,
-  observeFlightHook,
-  passLane,
-  laneServedHook,
-  setPassLane,
-  question,
-  schedule,
-  setQuestion
-} from "../core/scheduler.js";
+import { GlobalQueue, insertSubs, question, schedule, setQuestion } from "../core/scheduler.js";
 import type { Computed, Signal } from "../core/types.js";
 import type { Refreshable } from "../core/index.js";
-/** The optimistic engine's re-ask judgement (thinOptimistic.ts installs it). */
-let thinAsk: ((fam: any) => ((n: any) => any) | void) | null = null;
-export function installThinAsk(fn: typeof thinAsk): void {
-  thinAsk = fn;
-}
+
 const protoOf = Object.getPrototypeOf;
 import {
   $THIN,
@@ -166,6 +151,11 @@ function cloneState<T extends object>(v: T, shallow: boolean): T {
  * pending derivatively on the derive (its readers hold; it re-runs at the
  * landing). The leaves do not subscribe to the derive, so the family does
  * the walk. */
+/** The derive asked a new question: the optimistic engine's say (thinOptimistic.ts `ask`). */
+let thinAsk: ((fam: any) => void) | null = null;
+export function installThinAsk(fn: NonNullable<typeof thinAsk>): void {
+  thinAsk = fn;
+}
 function wakeFamily(fam: StoreFamily): void {
   const fw = fam.node!;
   // Pending on the derive itself, whatever source took it there (an upstream
@@ -175,10 +165,9 @@ function wakeFamily(fam: StoreFamily): void {
   // reader the landing leaves unchanged does not re-run to clear it (#4305).
   const error = new NotReadyError(fw);
   fam._woke = true;
-  // A leaf the optimistic engine keeps off the wake (`ask`).
-  const skip = thinAsk?.(fam);
+  thinAsk?.(fam);
   forEachFamilyNode(fam, n => {
-    if (n._subs === null || skip?.(n)) return;
+    if (n._subs === null) return;
     // The leaf carries the derive's pending as a propagated copy, as a memo
     // between them would: a dependent recovering one branch stays pending
     // through a leaf it still reads (core `retryReaches`), and the landing's
@@ -279,24 +268,7 @@ export function runProjectionComputed<T extends object>(
   const target: StoreTarget = (wrappedStore as any)[$THIN];
   const fam = target._fam!;
   const run = (fam.run = (fam.run || 0) + 1);
-  // A verdict reader's pass that is the hold's work reads plainly, as a
-  // pending node's is (core `recompute`, #3884, D-25), so the landing it
-  // computes is the one a reader held on it shows, not the screen a frame
-  // reader is served (#4491; D-30, F-2): its pending is on its leaves'
-  // readers (`wakeFamily`) with no landing to settle them yet — the settle
-  // walk clears the derive's own pending before the landing re-runs it — or
-  // a reader of the leaves reads a flight it was served the committed value
-  // of (`fam.w`, store.ts `pullFamily`; this pass consumes the mark). For
-  // this pass only: its reads set the posture again at its end, and a window
-  // in it re-stamps it (`markVerdictReader`). Only the verdict engine makes
-  // a verdict reader (`observeFlightHook`).
-  // (Out of the hold's verdict lane too, where its seat put the pass — never
-  // out of a guess's lane: a derivation of a guess is that lane's, F-6.)
-  if (observeFlightHook && (fam._woke || fam.w)) {
-    fam.w = 0;
-    owner._config &= ~CONFIG_VERDICT;
-    if (passLane?._parent!._verdict === passLane) setPassLane(null);
-  }
+
   let result: void | T | Promise<void | T> | AsyncIterable<void | T>;
   // Open loading window (seedLoadingValue): the observable store IS commit #0
   // for the whole first flight — the derive works a detached shadow of the
@@ -360,15 +332,7 @@ export function runProjectionComputed<T extends object>(
           // up: the derive keeps its pending (core `recompute`), and so do
           // the readers waiting on it — a boundary keeps its fallback (F-4,
           // #4862, #4927).
-          if (
-            (!first || !(owner._statusFlags & STATUS_UNINITIALIZED)) &&
-            !(
-              laneServedHook &&
-              owner._statusFlags & STATUS_PENDING &&
-              laneServedHook(owner, null, true)
-            )
-          )
-            settleFamily(fam);
+          if (!first || !(owner._statusFlags & STATUS_UNINITIALIZED)) settleFamily(fam);
           // A commit is the derive's change for the readers that observed its
           // flight (linked by `pullFamily`; a settled pull does not link), as
           // a memo's landing is for its readers: one that caught the NotReady

@@ -137,7 +137,8 @@ describe("a second write supersedes the frame's question (S-51)", () => {
             "all answered": false
           });
           // The requests: each write's question once, and (`always`) the
-          // screen's beside it.
+          // screen's beside it — once while it is the same question: the second
+          // write changes what `latest` shows, not that a write is pending (F-9).
           const q = (v: string) =>
             `${v}|${kind === "none" ? "" : kind === "isPending" ? "false" : v}`;
           const screens = `/|${kind === "isPending" ? "true" : ""}`;
@@ -146,7 +147,7 @@ describe("a second write supersedes the frame's question (S-51)", () => {
               ? [q("/slow1"), q("/slow2")]
               : kind === "latest"
                 ? [q("/slow1"), "/|/slow1", q("/slow2"), "/|/slow2"]
-                : [q("/slow1"), screens, q("/slow2"), screens];
+                : [q("/slow1"), screens, q("/slow2")];
           expect(asks).toEqual(want);
         });
 });

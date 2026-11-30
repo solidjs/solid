@@ -25,10 +25,10 @@ export type {
   ArrayFilterFn
 } from "./storePath.js";
 
+import { createThinOptimisticStore } from "./thinOptimistic.js";
 import { $THIN } from "./types.js";
 import { isThin, createThinStore, thinDeep, thinReconcile, thinSnapshot } from "./thin.js";
 import { createThinProjection, createThinStoreDerived } from "./thinProjection.js";
-import { createThinOptimisticStore } from "./thinOptimistic.js";
 import type { Refreshable } from "../core/index.js";
 import type {
   NoArray,

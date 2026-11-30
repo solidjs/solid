@@ -13,6 +13,8 @@ import {
 } from "./core/index.js";
 import { accessor, type Accessor } from "./signals.js";
 import { attrHooks } from "./core/attribution-hooks.js";
+import { dropHook, lent, mapHook } from "./core/lane-hook.js";
+import { CONFIG_COVERED } from "./core/constants.js";
 import { $TRACK } from "./store/types.js";
 
 export type Maybe<T> = T | void | null | undefined | false;
@@ -140,6 +142,10 @@ const pureOptions = { ownedWrite: true };
  * dispose leftover sources (dif < 0). Unmatched destinations (replacements,
  * insertions) bail with nothing staged. Kept OUT of updateKeyedMap:
  * inlining deoptimized the general path (JIT function-size budget). */
+/** A table lets a row go: disposed, unless another world's table still has it (rows.ts). */
+function drop(row: Root): void {
+  dropHook ? dropHook(row) : row.dispose();
+}
 /** Dev-only engagement counter (tests prove the fast path actually ran). */
 let smallMoveHits = 0;
 /** @internal */
@@ -290,7 +296,7 @@ function commitSmallMove<Item, MappedItem>(
   data._items = newItems;
   // Dispose unmatched sources LAST (general-path ordering).
   for (i = 0; i < srcPos.length; i++) {
-    if (consumed === undefined || !consumed[i]) oldNodes[srcPos[i]].dispose();
+    if (consumed === undefined || !consumed[i]) drop(oldNodes[srcPos[i]]);
   }
   return true;
 }
@@ -392,7 +398,25 @@ function commitWindow<Item>(
 
 // Checks the row itself, not `_items`: an aborted pass can leave a row written or staged.
 const writeRow = <Item>(row: Signal<Item>, v: Item) =>
-  (row._value === v && row._pendingValue === NOT_PENDING) || setSignal(row, v);
+  // (A row carrying a lane's value that has not shown: the write decides.)
+  (row._value === v &&
+    row._pendingValue === NOT_PENDING &&
+    !(mapHook && row._config & CONFIG_COVERED)) ||
+  setSignal(row, v);
+
+/** A row another world's table lent keeps its signals: this world's item
+ * and position are written to them (rows.ts). */
+function lend<Item>(
+  rows: Signal<Item>[] | undefined,
+  indexes: Signal<number>[] | undefined,
+  slot: number,
+  item: Item,
+  j: number
+): void {
+  if (lent.r) writeRow((rows![slot] = lent.r), item);
+  if (lent.i) setSignal((indexes![slot] = lent.i), j);
+  lent.r = lent.i = null;
+}
 
 function updateKeyedMap<Item, MappedItem>(this: MapData<Item, MappedItem>): any[] {
   // Untracked reads inside the internal owner resolve via _parentComputed:
@@ -406,9 +430,11 @@ function updateKeyedMap<Item, MappedItem>(this: MapData<Item, MappedItem>): any[
   (newItems as any)[$TRACK]; // top level tracking (a store array's container node)
   const newLen = newItems.length;
 
-  runWithOwner(this._owner, (updateKeyedRows<Item, MappedItem>).bind(this, newItems, newLen));
+  // Each world's pass diffs its own table while a guess is out (F-11, rows.ts).
+  const table: MapData<Item, MappedItem> = mapHook ? mapHook(this) : this;
+  runWithOwner(this._owner, (updateKeyedRows<Item, MappedItem>).bind(table, newItems, newLen));
 
-  return this._mappings;
+  return table._mappings;
 }
 
 // Not a per-call closure: V8 drops a dead closure's optimized code at each major GC.
@@ -433,21 +459,29 @@ function updateKeyedRows<Item, MappedItem>(
       ? this._byIndex
         ? () => {
             rows![slot] = signal(newItems[j], pureOptions);
-            return this._map(accessor(rows![slot]), j);
+            mapHook && ((lent.item = newItems[j]), (lent.j = j));
+            const mapped = this._map(accessor(rows![slot]), j);
+            mapHook && lend(rows, undefined, slot, newItems[j], j);
+            return mapped;
           }
         : () => {
             rows![slot] = signal(newItems[j], pureOptions);
             indexes && (indexes[slot] = signal(j, pureOptions));
-            return this._map(
+            mapHook && ((lent.item = newItems[j]), (lent.j = j));
+            const mapped = this._map(
               accessor(rows![slot]),
               indexes ? accessor(indexes[slot]) : (undefined as any)
             );
+            mapHook && lend(rows, indexes, slot, newItems[j], j);
+            return mapped;
           }
       : this._indexes
         ? () => {
             const item = newItems[j];
             indexes![slot] = signal(j, pureOptions);
-            return this._map(item, accessor<number>(indexes![slot]));
+            const mapped = this._map(item, accessor<number>(indexes![slot]));
+            mapHook && lend(undefined, indexes, slot, item, j);
+            return mapped;
           }
         : () => {
             const item = newItems[j];
@@ -457,7 +491,9 @@ function updateKeyedRows<Item, MappedItem>(
   // fast path for empty arrays
   if (newLen === 0) {
     if (this._len !== 0) {
-      this._owner.dispose(false);
+      // Another world's table may still have these rows.
+      if (dropHook) for (i = 0; i < this._len; i++) drop(this._nodes[i]);
+      else this._owner.dispose(false);
       this._nodes = [];
       this._items = [];
       this._mappings = [];
@@ -468,7 +504,7 @@ function updateKeyedRows<Item, MappedItem>(
     if (this._fallback && !this._mappings.length) {
       // an aborted fallback attempt leaves an owner without a mapping;
       // dispose it before re-creating
-      this._nodes[0]?.dispose();
+      this._nodes[0] && drop(this._nodes[0]);
       this._mappings[0] = runWithOwner<MappedItem>(
         (this._nodes[0] = createOwner()),
         this._fallback
@@ -488,12 +524,12 @@ function updateKeyedRows<Item, MappedItem>(
         mappings[j] = runWithOwner<MappedItem>((nodes[j] = createOwner()), mapper)!;
       }
     } catch (err) {
-      for (i = 0; i <= j!; i++) nodes[i]?.dispose();
+      for (i = 0; i <= j!; i++) nodes[i] && drop(nodes[i]);
       throw err;
     }
 
     // commit
-    if (this._nodes[0]) this._nodes[0].dispose(); // previous fallback
+    if (this._nodes[0]) drop(this._nodes[0]); // previous fallback
     this._mappings = mappings;
     this._nodes = nodes;
     rows && (this._rows = rows);
@@ -668,7 +704,7 @@ function updateKeyedRows<Item, MappedItem>(
           temp[j] = runWithOwner<MappedItem>(tempNodes[j - start], mapper)!;
         }
       } catch (err) {
-        if (created) for (i = 0; i < created.length; i++) created[i].dispose();
+        if (created) for (i = 0; i < created.length; i++) drop(created[i]);
         throw err;
       }
     }
@@ -683,7 +719,7 @@ function updateKeyedRows<Item, MappedItem>(
     this._mappings = temp;
     this._len = newLen;
     this._items = newItems;
-    if (removed) for (i = 0; i < removed.length; i++) removed[i].dispose();
+    if (removed) for (i = 0; i < removed.length; i++) drop(removed[i]);
     if (
       __OBSERVE__ &&
       attrHooks !== null &&
@@ -763,8 +799,10 @@ function updateRepeat<MappedItem>(this: RepeatData<MappedItem>): any[] {
   (this._owner as Root)._parentComputed = getOwner() as Root["_parentComputed"];
   const newLen = this._count();
   const from = this._from?.() || 0;
-  runWithOwner(this._owner, (updateRepeatRows<MappedItem>).bind(this, newLen, from));
-  return this._mappings;
+  // Each world's pass has its own table while a guess is out (F-11, rows.ts).
+  const table: RepeatData<MappedItem> = mapHook ? mapHook(this) : this;
+  runWithOwner(this._owner, (updateRepeatRows<MappedItem>).bind(table, newLen, from));
+  return table._mappings;
 }
 
 // Not a per-call closure: V8 drops a dead closure's optimized code at each major GC.
@@ -775,7 +813,9 @@ function updateRepeatRows<MappedItem>(
 ): void {
   if (!newLen) {
     if (this._len !== 0) {
-      this._owner.dispose(false);
+      // Another world's table may still have these rows.
+      if (dropHook) for (let i = 0; i < this._len; i++) drop(this._nodes[i]);
+      else this._owner.dispose(false);
       this._nodes = [];
       this._mappings = [];
       this._len = 0;
@@ -785,7 +825,7 @@ function updateRepeatRows<MappedItem>(
     if (this._fallback && !this._mappings.length) {
       // an aborted fallback attempt leaves an owner without a mapping;
       // dispose it before re-creating
-      this._nodes[0]?.dispose();
+      this._nodes[0] && drop(this._nodes[0]);
       this._mappings[0] = runWithOwner<MappedItem>(
         (this._nodes[0] = createOwner()),
         this._fallback
@@ -815,15 +855,15 @@ function updateRepeatRows<MappedItem>(
     }
   } catch (err) {
     for (let i = from; i < to; i++)
-      if ((i < keepStart || i >= keepEnd) && nodes[i - from]) nodes[i - from].dispose();
+      if ((i < keepStart || i >= keepEnd) && nodes[i - from]) drop(nodes[i - from]);
     throw err;
   }
 
   // commit: dispose the previous fallback or the rows leaving the window
-  if (this._len === 0) this._nodes[0]?.dispose();
+  if (this._len === 0) this._nodes[0] && drop(this._nodes[0]);
   else
     for (let i = this._offset; i < prevTo; i++)
-      if (i < from || i >= to) this._nodes[i - this._offset].dispose();
+      if (i < from || i >= to) drop(this._nodes[i - this._offset]);
   this._mappings = mappings;
   this._nodes = nodes;
   this._offset = from;

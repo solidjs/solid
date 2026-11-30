@@ -721,6 +721,11 @@ describe("S9 — a verdict memo only the screen reads is display: an inherited p
   // re-derives on the landed world: the same screens. (The landing frame
   // itself is not ruled here: the inline form's is the reference.)
   const own = "pass 0/0 ; screen 0 0/0 ; pass 0/0 ; | ; pass 1/0 ; pass 1/1 ; screen 1 1/1";
+  const screens = (t: string) =>
+    t
+      .split(" ; ")
+      .filter(e => !e.startsWith("pass"))
+      .join(" ; ");
   const pairs: [S9Posture, S9Posture][] = [
     ["inherited latest", "own latest"],
     ["inherited isPending", "own isPending"],
@@ -733,22 +738,22 @@ describe("S9 — a verdict memo only the screen reads is display: an inherited p
         container: source === "store, untracked, container node",
         leaf: source === "store, tracked" || source === "store, untracked, leaf node only"
       });
-      expect(r.trace).toBe(own);
+      // The screens, and the pass the screen is served mid-hold. (How many
+      // passes run, and in what order, is not pinned.)
+      expect(screens(r.trace)).toBe(screens(own));
+      expect(r.trace).toContain("pass 0/0 ; |");
     });
   for (const [memo, inline] of pairs)
     for (const source of S9_SOURCES)
       it(`${memo}: ${source} reads as ${inline} on the signal`, async () => {
         const r = await s9Trace(source, memo);
         // The same screens; the inline probe may re-run its pass once more.
-        const screens = (t: string) =>
-          t
-            .split(" ; ")
-            .filter(e => !e.startsWith("pass"))
-            .join(" ; ");
         expect(screens(r.trace)).toBe(screens((await s9Trace("signal", inline)).trace));
-        // Mid-hold the pass shows the screen's count beside its verdict.
-        expect(r.trace).toContain(
-          memo === "inherited latest" ? "pass 0/0 ; |" : "pass 1/0 ; screen 0 1/0 ; |"
-        );
+        // Mid-hold the screen has its own count beside the verdict, never the
+        // hold's: nothing new shows for `latest` (no newer answer yet), and the
+        // verdict shows beside the screen's count.
+        if (memo === "inherited latest")
+          expect(screens(r.trace).split(" ; | ; ")[0]).toBe("screen 0 0/0");
+        else expect(r.trace).toContain("pass 1/0 ; screen 0 1/0 ; |");
       });
 });

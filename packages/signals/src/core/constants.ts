@@ -43,40 +43,6 @@ export const REACTIVE_REASK = 1 << 13;
  * held. If the flush parks, the pass is the frame's with it (the same sync
  * frame as the async): a verdict read cannot break it out. Per pass. */
 export const REACTIVE_STAGED_READ = 1 << 14;
-/** The pass entered a verdict window (`isPending`/`latest`). Per pass: a
- * pass that did not keeps CONFIG_VERDICT no longer — the frame-reader
- * posture lasts exactly as long as the probing does. */
-export const REACTIVE_PROBED = 1 << 15;
-/** Lanes — the node (a lane's member) was dirtied by the lane's own
- * re-staging (a re-guess, lane work re-derived): its next pass is the
- * lane's from the start (`recompute`), not a stale reader's re-run by an
- * unrelated write (#3460). Consumed by the pass. */
-export const REACTIVE_LANE_DIRTY = 1 << 16;
-/** Lanes — the pass read a lane's value as lane work (`enterLane`): a
- * tracked derivation's read of displayed optimism, a verdict read routed
- * into the holder's verdict lane. A pass in a lane's seat that read none of
- * its world has left the lane (`recompute`'s tail). Per pass. */
-export const REACTIVE_LANE_READ = 1 << 17;
-/** Lanes — a render effect in the frame's seat was served the screen
- * for a lane's node (`laneRead`: a stale reader of a lane that has not
- * shown). Its pass computing exactly what it last applied has nothing to
- * run — an effect has no comparator, and the guess's notification is not a
- * change it can see. Per pass. */
-export const REACTIVE_SCREEN_READ = 1 << 18;
-/** A verdict reader whose probe was answered before the flush had a
- * transaction (verdict.ts `watchVerdict`): the seam re-runs it even if a
- * later read of the same pass routed it into a verdict lane — that was not
- * the probe's answer (lanes.ts). Per pass. */
-export const REACTIVE_PROBE_UNANSWERED = 1 << 19;
-/** The pass opened a verdict window of its own (`isPending`/`latest`) — not
- * only read a verdict memo (F-6, core.ts `read`). An async memo whose pass
- * did not is D-25's hold work while its flight is up (verdict.ts
- * `holdWork`). Per pass. */
-export const REACTIVE_WINDOW = 1 << 21;
-/** #4544: a render effect born into a hold read a settled verdict reader's
- * value this pass (core.ts `read`). Per pass: `recompute`'s tail keeps it as
- * CONFIG_AHEAD. */
-export const REACTIVE_AHEAD = 1 << 20;
 /** An observation-lifecycle node found unobserved by a settle (#2934) while
  * a pass of it was already queued — a source's landing re-enqueued the
  * `_blocked` reader it walks (`settlePendingSource`). The release waits for
@@ -88,11 +54,6 @@ export const REACTIVE_RELEASE_AFTER = 1 << 22;
  * owner sits below it (heights put owners first), so a wake of it wakes the
  * owner too — the owner's pass re-creates it and is what its readers see. */
 export const REACTIVE_OWNER_READS = 1 << 23;
-/** The windows the pass opened, by kind, from this bit up (`window <<
- * WINDOW_KINDS`): 1 `isPending`, 2 `latest`. Per pass (bits 24 and 25;
- * nothing sits above them). #4966: a first plain read that only the pass's
- * own `isPending` window gates is not a mount (core.ts `stagedScreen`). */
-export const WINDOW_KINDS = 24;
 
 // Static configuration bits packed into Owner/Computed/Signal _config.
 export const CONFIG_OWNED_WRITE = 1 << 0;
@@ -118,7 +79,13 @@ export const CONFIG_STAGED = 1 << 7;
  * effects are the frame, not derivations (rule 3): reading it outside a
  * parking flush they see the committed value and hold nothing, and are
  * re-derived at the landing. Set at the park seam on every staged node. */
-export const CONFIG_HELD = 1 << 8;
+export const CONFIG_HELD_OWN = 1 << 8;
+/** Held only for what its hold commits beneath a value a lane shows of it
+ * (guesses.ts): on that hold's list and read as any held node, but not the
+ * hold's work — nothing joins the hold through it (F-6, D-33). */
+export const CONFIG_KEPT = 1 << 9;
+/** Held, either way. (Bits 8 and 9: the mask the core tests everywhere stays three digits.) */
+export const CONFIG_HELD = CONFIG_HELD_OWN | CONFIG_KEPT;
 /** A member of the uncommitted frame a held pass built (ruling A): set at
  * the park seam on every computed under a staged node (`holdFrame`). Never
  * shown, it has no screen: its reads are its transaction's, whichever flush
@@ -132,17 +99,20 @@ export const CONFIG_HELD_FRAME = 1 << 20;
  * earned it for as long as the node stays pending, and no longer: the
  * commit that lands a value clears it. */
 export const CONFIG_INPUTS_PUBLISHED = 1 << 10;
-/** Lanes — the node has a lane's value (`_x._lane`): a written guess
- * (CONFIG_GUESS) or a lane pass's derivation of one. Its lane is
- * `_x._transaction`. The gate to the lane arm of `read`; `_value` stays the
- * committed truth and `_pendingValue` a transaction's staging throughout —
- * a value's world is where it lives, never a bit. */
-export const CONFIG_OVERRIDE = 1 << 11;
 /** A store slot node (`slotSignal`): a leaf, presence, container or deep
  * witness of a store target. One literal, no `_x` at birth; the last-one-out
  * sweep dispatches it to the store's shared release hook (graph.ts) instead
  * of a per-node `_unobserved` closure. */
 export const CONFIG_SLOT_NODE = 1 << 12;
+/** Shows a lane's value (F-11): `_value` is what the screen shows; a guess
+ * keeps what its hold commits in `_pendingValue`. */
+export const CONFIG_AHEAD = 1 << 13;
+/** Has run over the screen (core.ts `screenPass`): its links are both
+ * passes', so nothing trims them (F-11). */
+export const CONFIG_FOLLOWS = 1 << 29;
+/** Has a value its lane has not revealed (guesses.ts `covers`): the lane's
+ * own async is still out (F-6). */
+export const CONFIG_COVERED = 1 << 30;
 /** A store slot node whose staging is a USER setter's proposal, not its
  * derive's derivation (D-8's discriminator for derived stores — the
  * leaf twin of REACTIVE_MANUAL_WRITE). Set by the user setter, cleared by
@@ -151,10 +121,6 @@ export const CONFIG_MANUAL_WRITE = 1 << 18;
 /** D-41: the staged value in `_pendingValue` is an error — an
  * answer of the held frame, published at its landing like a value. */
 export const CONFIG_STAGED_ERROR = 1 << 21;
-/** Lanes — the node carries a written guess (`optimisticWrite`): its own
- * source recomputing it, or a plain write landing on it, is the truth
- * (`supersede`). A lane's derived staging is not. */
-export const CONFIG_GUESS = 1 << 13;
 /** The node's pass read a verdict (`isPending`/`latest`): a dependency going
  * pending is a question for its next pass — the verdict changed — so the
  * propagation re-derives it instead of marking it pending (as a kept-tail
@@ -187,7 +153,7 @@ export const CONFIG_AUTHORITATIVE = 1 << 17;
 // pay one monomorphic masked read and only touch the optional field when its
 // installer flagged it. Bits are STICKY ("may be set") — the guarded field
 // read remains authoritative.
-export const CONFIG_HAS_SNAPSHOT = 1 << 9;
+export const CONFIG_HAS_SNAPSHOT = 1 << 11;
 /** Fresh-pull reader (awaitable `refresh()`'s waiter effect): a read of a
  * dirty source recomputes it inline even when the height gate defers to the
  * flush. Closes the same-flush ordering race where a waiter created
@@ -241,25 +207,6 @@ export const CONFIG_KEY_BAG = 1 << 28;
  * joins nothing, so two mounts under one boundary made in separate flushes
  * keep their holds apart (D-4, S-5 rows 1′–3′, #4283). */
 export const CONFIG_FRAME = 1 << 23;
-/** A render effect created by a pass that probed (`isPending`/`latest`) —
- * the mount a display-ahead `Show` opens (S-46, D-25). Stamped at its first
- * pass; its first read of a hold's staging or flight is born held, not a
- * D-3 leaf of the screen, and the verdict lane that opened it reveals with
- * the landing (lanes.ts `mountPending`). */
-export const CONFIG_MOUNT_AHEAD = 1 << 24;
-/** The node's last answering pass registered a flight: an async memo. Kept
- * by the verdict engine alone (verdict.ts `holdWork`), which reads it. */
-export const CONFIG_ASYNC = 1 << 29;
-/** #4544: the node's last pass opened a verdict window of its own
- * (`isPending`/`latest`) — REACTIVE_WINDOW, kept by `recompute`'s tail
- * beside CONFIG_VERDICT and renewed by every pass. One whose posture is only
- * inherited (it read a verdict memo) is the hold's work where it reads the
- * hold's own write (verdict.ts `holdStaging`). */
-export const CONFIG_OWN_PROBE = REACTIVE_WINDOW << 9;
-/** #4544 (F-6): the effect's last pass read a display-ahead value
- * (REACTIVE_AHEAD): what it went pending on does not hold its hold
- * (scheduler.ts `blockedBy`). The sign bit: tested by `&` only. */
-export const CONFIG_AHEAD = REACTIVE_AHEAD << 11;
 
 export const STATUS_NONE = 0;
 export const STATUS_PENDING = 1 << 0;

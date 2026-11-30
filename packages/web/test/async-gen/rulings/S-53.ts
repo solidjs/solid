@@ -66,21 +66,20 @@ export default {
         { after: 1, screen: "[E]", note: "`m = 2` throws: the boundary shows its fallback" },
         {
           after: 3,
-          screen: "—",
-          note: "the `Show` opens ahead as in case 1, but its content's first pass reads the held `s` plainly: born held (S-46), the mount attaches at the landing and the `Show`'s switch waits with it — the boundary keeps its fallback meanwhile; a `<Loading>` inside the `Show` would show ahead (S-31). Built 2026-11-08 with S-58"
+          screen: "<span>vs0:1 </span>",
+          note: "the `Show` opens ahead as in case 1 and its branch shows with it; the content's plain read of `s` is the screen's 1 (re-ruled 2026-11-26: no difference between `latest` and a guess — the branch a gate opens reads the screen)"
         },
-        { after: 5, screen: "<span>vs0:0 </span>", note: "the action lands: the branch attaches" }
+        {
+          after: 5,
+          screen: "<span>vs0:0 </span>",
+          note: "the action lands: the content reads the landed `s`"
+        }
       ],
       forbid: [
         {
           after: 3,
           screen: "<span></span>",
           why: "the branch attached with its hole empty (F-2: never an empty slot) — S-46's plain row, #4417's mechanism; before S-53 the shown error masked it here, and until S-58 the action's open hold let the lane reveal it"
-        },
-        {
-          after: 3,
-          screen: "<span>vs0:1 </span>",
-          why: "the branch attached with the committed `s` beside a `Show` opened by the hold's recovery (S-46 ✗: a mount under a display-ahead reader is born held, not a D-3 leaf)"
         }
       ]
     }

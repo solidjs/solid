@@ -16,10 +16,9 @@
  *   mixed with a plain read on either side (D-22: a window extracted into a
  *   memo reads as inline; D-25: either read order).
  *
- * The requests are pinned too. The frame's question is asked once: by the
- * pass that opens the hold (its flight is the one the landing adopts), or at
- * the landing when another hold was already up. The screen's question is
- * asked once beside it.
+ * The requests are pinned too. The frame's question is asked once, by the
+ * hold's own pass at the write (its flight is the one the landing adopts),
+ * whoever opened the hold. The screen's question is asked once beside it.
  */
 import { describe, expect, test } from "vitest";
 import {
@@ -171,20 +170,19 @@ for (const shape of shapes)
                 ...(shows ? [`0|${screens}`] : []),
                 `1|${frame}`
               ]);
-              // The requests.
-              let asks: string[];
-              if (only) asks = kind === "latest" ? [frame] : self ? [] : [screens, frame];
-              else if (hold === "holderLast" || self) {
-                // `m`'s pass opened the hold (or ran before the holder's):
-                // the frame's question first, adopted at the landing.
-                asks = [frame, screens];
-                // Today's cost (not ruled): a plain read mixed with the
-                // extracted read ahead, run after another pass's pending
-                // opened the hold, asks the screen's question a second time
-                // — and never the frame's until the landing.
-                if (!self && (shape === "plainPlusMemo" || shape === "memoPlusPlain"))
-                  asks = [kind === "latest" ? screens : start, screens, frame];
-              } else asks = [screens, frame];
+              // The requests: each question is asked once. The frame's is
+              // asked by the hold's own pass at the write, the screen's
+              // beside it by the pass over the screen; neither is asked
+              // again at the landing (F-9). A memo that only reads ahead has
+              // one question (`latest`), or the screen's alone (`isPending`:
+              // the frame's answer is the one it already has).
+              const asks = only
+                ? kind === "latest"
+                  ? [frame]
+                  : self
+                    ? []
+                    : [screens]
+                : [frame, screens];
               expect(r.asks).toEqual(asks);
             });
     });

@@ -246,13 +246,10 @@ for (const form of forms) {
       await tick();
       expect(isPending(h.read)).toBe(true);
       // The displayed slot's newest value is the guess, until the commit:
-      // `latest` keeps it as the screen and untracked reads do (D-34,
-      // decision 3 of 2026-11-05, #4689; built 2026-11-07 for a signal and
-      // a superseded keyed row). The truth `[]` is its staging, which
-      // derivations re-derive from. A store whose correction folded the
-      // lane (rows removed) still reads the world whole through `latest`
-      // (not built: kept rows beside the truth's length would tear).
-      expect(latest(h.read)).toEqual(form === "signal" ? ["dana", "mine (sending)"] : []);
+      // `latest` keeps it as the screen and untracked reads do (D-22, D-34),
+      // a store's rows as a signal's value. The truth `[]` is its staging,
+      // which derivations re-derive from.
+      expect(latest(h.read)).toEqual(["dana", "mine (sending)"]);
       expect(h.read()).toEqual(["dana", "mine (sending)"]);
 
       h.server.res({});
@@ -295,7 +292,9 @@ for (const form of forms) {
             if (ending === "saved") h.setSelTruth(1);
           })();
           await tick();
-          expect(h.asks.at(-1)!.id).toBe(1);
+          // A signal's lane asks issue 1 ahead of the hold. A store's derive is
+          // its hold's to run: it asks when the input's truth changes.
+          if (form === "signal") expect(h.asks.at(-1)!.id).toBe(1);
           expect(h.screen()).toBe("#3: dana | mine (sending)");
           await land();
           expect(h.screen()).toBe("#3: dana | mine (sending)");

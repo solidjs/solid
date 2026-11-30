@@ -4,14 +4,13 @@
  *
  * A plain write to `id` is held because an async memo over it is on screen.
  * `<Show when={latest(id)}>` opens at once — `latest` is the read that asks
- * ahead — but a plain `id()` inside the branch is an independent read: it
- * means the same thing as the `<p>{id()}</p>` outside, the committed value.
- * The branch's first pass read the staging under a display-ahead reader, so
- * it is born held (D-27): it does not attach until the landing, and the
- * screen keeps the fallback. `latest(id)` inside shows `1` now; a `Loading`
- * inside shows its fallback now (S-31's form). Never `0` outside beside
- * `selected: 1` inside — two plain reads of one signal disagreeing on one
- * screen.
+ * ahead — and its branch shows with it, as under a guess (re-ruled
+ * 2026-11-26: no difference between `latest` and a guess). A plain `id()`
+ * inside the branch is an independent read: it means the same thing as the
+ * `<p>{id()}</p>` outside, the screen's value, until the landing.
+ * `latest(id)` inside shows `1` now; a `Loading` inside shows no fallback,
+ * since nothing in it waits. Never `0` outside beside a plain `selected: 1`
+ * inside — two plain reads of one signal disagreeing on one screen.
  *
  * S-31 (`verdict-mount-first-pass-3851`) pins the action + `Loading` form.
  * This is the plain-write, no-boundary form — "actions aren't special; they
@@ -56,8 +55,9 @@ async function run(content: Content) {
       screenDetail = v;
     });
     // <Show when={latest(id)} fallback="none">…</Show> — the branch is a
-    // mount: a render effect created under the display-ahead reader, as
-    // `Show` + `insert` create one for the child.
+    // mount: a render effect created under the display-ahead reader, writing
+    // its own element (`cell`), as `Show` + `insert` create one for the child.
+    // The screen's pass and the hold's each make their own.
     const when = createMemo(() => latest(id) > 0);
     const children = createMemo(() =>
       when()
@@ -67,13 +67,14 @@ async function run(content: Content) {
                 () => `selected: ${id()}`,
                 () => "fallback"
               );
+            const cell = { text: "" };
             createRenderEffect(
               () => `selected: ${content === "latest" ? latest(id) : id()}`,
               v => {
-                slot = v;
+                cell.text = v;
               }
             );
-            return "opened";
+            return cell;
           })
         : "none"
     );
@@ -83,33 +84,33 @@ async function run(content: Content) {
         return typeof c === "function" ? c() : c;
       },
       v => {
-        // the mounted leaf writes the slot itself; "opened" is the branch
-        // existing with its leaf not yet attached
-        if (v !== "opened") slot = v;
+        slot = v;
       }
     );
   });
+  // What the slot shows: the attached element's text, or the fallback string.
+  const shown = () => (slot !== null && typeof slot === "object" ? (slot as any).text : slot);
   flush();
   gates.shift()!("d0");
   await settle();
-  const screens: unknown[] = [[screenId, slot, screenDetail]];
+  const screens: unknown[] = [[screenId, shown(), screenDetail]];
 
   setId(1);
   flush();
   await settle();
-  screens.push([screenId, slot, screenDetail]);
+  screens.push([screenId, shown(), screenDetail]);
 
   gates.shift()!("d1");
   await settle();
-  screens.push([screenId, slot, screenDetail]);
+  screens.push([screenId, shown(), screenDetail]);
   return screens;
 }
 
 describe("S-46: the content a display-ahead Show opens reads the screen (plain-write hold)", () => {
-  it("plain `id()` inside: the branch is born held, the fallback stays until the landing", async () => {
+  it("plain `id()` inside: the branch shows with the gate, its read the screen's", async () => {
     expect(await run("plain")).toEqual([
       [0, "none", "d0"],
-      [0, "none", "d0"],
+      [0, "selected: 0", "d0"],
       [1, "selected: 1", "d1"]
     ]);
   });
@@ -122,10 +123,10 @@ describe("S-46: the content a display-ahead Show opens reads the screen (plain-w
     ]);
   });
 
-  it("a `Loading` inside: its fallback now, the content at the landing (S-31's form)", async () => {
+  it("a `Loading` inside: nothing in it waits, so no fallback (S-31's form)", async () => {
     expect(await run("loading")).toEqual([
       [0, "none", "d0"],
-      [0, "fallback", "d0"],
+      [0, "selected: 0", "d0"],
       [1, "selected: 1", "d1"]
     ]);
   });

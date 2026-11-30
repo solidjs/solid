@@ -513,7 +513,7 @@ const comments = createMemo(async () => fetch(1 + id()));
 <!-- ruling:S-49 -->
 ### S-49. A mixed `on`: a plain read of a held value makes the re-arm wait — D-17
 
-_Generated from `packages/web/test/async-gen/rulings/S-49.ts` (`RULINGS_WRITE=1 pnpm exec vitest run test/async-gen/rulings` in `packages/web`); do not edit inside the markers. Status: ruled-not-built._
+_Generated from `packages/web/test/async-gen/rulings/S-49.ts` (`RULINGS_WRITE=1 pnpm exec vitest run test/async-gen/rulings` in `packages/web`); do not edit inside the markers. Status: standing._
 
 ```tsx
 const [id, setId] = createSignal(1);
@@ -740,7 +740,7 @@ const both = createMemo(() => 1 + fast() + copy());
 <!-- ruling:S-50 -->
 ### S-50. A memo that probed once, re-run by a sync write, holds the tick — D-25
 
-_Generated from `packages/web/test/async-gen/rulings/S-50.ts` (`RULINGS_WRITE=1 pnpm exec vitest run test/async-gen/rulings` in `packages/web`); do not edit inside the markers. Status: ruled-not-built._
+_Generated from `packages/web/test/async-gen/rulings/S-50.ts` (`RULINGS_WRITE=1 pnpm exec vitest run test/async-gen/rulings` in `packages/web`); do not edit inside the markers. Status: standing._
 
 ```tsx
 const [x, setX] = createSignal(0);
@@ -785,7 +785,7 @@ const bump = action(function* () {
 | ✗   |                                                               | after 2: `Late 1` beside `Details 0`                           |                                                                     |
 
 <!-- ruling:S-31 -->
-### S-31. A verdict reader's mount is mainline: `Show when={latest(x)}` → `Loading` shows its fallback — D-1, D-25 (#3851)
+### S-31. The branch `Show when={latest(x)}` opens shows now, and its plain reads are the screen's — D-1, D-25 (#3851)
 
 _Generated from `packages/web/test/async-gen/rulings/S-31.ts` (`RULINGS_WRITE=1 pnpm exec vitest run test/async-gen/rulings` in `packages/web`); do not edit inside the markers. Status: standing. Pins also: `tests/verdict-mount-first-pass-3851.test.ts`._
 
@@ -799,12 +799,12 @@ const [x, setX] = createSignal(0);
 </Show>
 ```
 
-| # | Action                        | Screen                | Notes                                                                                                                                              |
-| --- | ----------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0 | render                        | `x 0`                 | the `Show` is closed                                                                                                                               |
-| 1 | setX(1) in an action; flush() | `x 0 \| [fallback]`   | the `Show` opens ahead (display-ahead); the boundary is a mainline mount whose content read the write the action holds: born held, so the fallback |
-| 2 | the action lands; tick        | `x 1 \| x 1`          |                                                                                                                                                    |
-| ✗ |                               | after 1: `x 0 \| x 1` | the torn frame #3869 fixed: content 1 beside x = 0                                                                                                 |
+| # | Action                        | Screen                | Notes                                                                                                                                                                                                                               |
+| --- | ----------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0 | render                        | `x 0`                 | the `Show` is closed                                                                                                                                                                                                                |
+| 1 | setX(1) in an action; flush() | `x 0 \| x 0`          | the `Show` opens ahead (display-ahead), as under a guess; the content's plain read of `x` is the screen's, so nothing in the boundary waits and no fallback shows (re-ruled 2026-11-26: no difference between `latest` and a guess) |
+| 2 | the action lands; tick        | `x 1 \| x 1`          |                                                                                                                                                                                                                                     |
+| ✗ |                               | after 1: `x 0 \| x 1` | the torn frame #3869 fixed: content 1 beside x = 0                                                                                                                                                                                  |
 <!-- /ruling -->
 
 <!-- ruling:S-46 -->
@@ -824,14 +824,13 @@ const detail = createMemo(async () => fetch(1 + id()));
 </Show>
 ```
 
-| # | Action                | Screen                              | Notes                                                                                                                                                                                    |
-| --- | --------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0 | detail(1) lands; tick | `id 0 \| detail 1 \| [none]`        | primed                                                                                                                                                                                   |
-| 1 | setId(1); flush()     | —                                   | the `Show` opens ahead (`latest` asked), but the branch is a mount whose first pass read the staging plainly: born held (D-27), it does not attach until the landing; the fallback stays |
-| 2 | detail(2) lands; tick | `id 1 \| detail 2 \| id 1`          |                                                                                                                                                                                          |
-| ✗ |                       | after 1: `id 0 \| detail 1 \| id 1` | two plain reads of one signal disagreeing on one screen                                                                                                                                  |
-| ✗ |                       | after 1: `id 0 \| detail 1 \| id 0` | the branch attached with the committed value; a mount under a display-ahead reader is born held, not a D-3 leaf                                                                          |
-| ✗ |                       | after 1: `id 0 \| detail 1`         | the branch attached with its hole empty (F-2: never an empty slot)                                                                                                                       |
+| # | Action                | Screen                              | Notes                                                                                                                                                                          |
+| --- | --------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 0 | detail(1) lands; tick | `id 0 \| detail 1 \| [none]`        | primed                                                                                                                                                                         |
+| 1 | setId(1); flush()     | `id 0 \| detail 1 \| id 0`          | the `Show` opens ahead (`latest` asked) and the branch shows with it; its plain read of `id` is the screen's (re-ruled 2026-11-26: no difference between `latest` and a guess) |
+| 2 | detail(2) lands; tick | `id 1 \| detail 2 \| id 1`          |                                                                                                                                                                                |
+| ✗ |                       | after 1: `id 0 \| detail 1 \| id 1` | two plain reads of one signal disagreeing on one screen                                                                                                                        |
+| ✗ |                       | after 1: `id 0 \| detail 1`         | the branch attached with its hole empty (F-2: never an empty slot)                                                                                                             |
 
 **Case ′.**
 
@@ -865,13 +864,13 @@ const detail = createMemo(async () => fetch(1 + id()));
 </Show>
 ```
 
-| # | Action                | Screen                           | Notes                                                |
-| --- | --------------------- | -------------------------------- | ---------------------------------------------------- |
-| 0 | detail(1) lands; tick | `id 0 \| detail 1 \| [none]`     |                                                      |
-| 1 | setId(1); flush()     | `id 0 \| detail 1 \| [fallback]` | S-31's form: the boundary catches the born-held read |
-| 2 | detail(2) lands; tick | `id 1 \| detail 2 \| id 1`       |                                                      |
+| # | Action                | Screen                       | Notes                                                                                  |
+| --- | --------------------- | ---------------------------- | -------------------------------------------------------------------------------------- |
+| 0 | detail(1) lands; tick | `id 0 \| detail 1 \| [none]` |                                                                                        |
+| 1 | setId(1); flush()     | `id 0 \| detail 1 \| id 0`   | S-31's form: inside a boundary the same — nothing in the content waits, so no fallback |
+| 2 | detail(2) lands; tick | `id 1 \| detail 2 \| id 1`   |                                                                                        |
 
-Ruled 2026-11-12 (#4806): the shape of the content never changes its seat. An element, a fragment, text beside a hole, a function child, plain text `{id()}` and the compiled ternary `{latest(id) > 0 ? id() : …}` are each the mount this row describes; text read in the gate's own pass holds the verdict lane as a born-held element does.
+Ruled 2026-11-12 (#4806): the shape of the content never changes its seat. An element, a fragment, text beside a hole, a function child, plain text `{id()}` and the compiled ternary `{latest(id) > 0 ? id() : …}` are each the mount this row describes; text read in the gate's own pass is the same read. Re-ruled 2026-11-26: the branch is the lane's, as under a guess — it shows when the gate opens and its plain reads are the screen's; a nullable value read plainly in it is the screen's null.
 <!-- /ruling -->
 
 ### S-39. A later unread value still throws — D-28
@@ -1077,7 +1076,7 @@ _Pinned: `tests/optimistic-lane-release.test.ts`, `tests/body-end-supersession-v
 <!-- ruling:S-44 -->
 ### S-44. An outside input change under a guess is held with the guess's hold — D-34, F-1 (#4336)
 
-_Generated from `packages/web/test/async-gen/rulings/S-44.ts` (`RULINGS_WRITE=1 pnpm exec vitest run test/async-gen/rulings` in `packages/web`); do not edit inside the markers. Status: ruled-not-built. Pins also: `tests/optimistic-question-change-4336.test.ts`, `tests/optimistic-layered-filter-4336.test.ts`._
+_Generated from `packages/web/test/async-gen/rulings/S-44.ts` (`RULINGS_WRITE=1 pnpm exec vitest run test/async-gen/rulings` in `packages/web`); do not edit inside the markers. Status: standing. Pins also: `tests/optimistic-question-change-4336.test.ts`, `tests/optimistic-layered-filter-4336.test.ts`._
 
 ```tsx
 const [sel, setSel] = createSignal(3);
@@ -1087,16 +1086,15 @@ const [comments, setComments] = createOptimistic(async () => fetch(1 + sel()));
 <span>{isPending(comments)}</span>
 ```
 
-| # | Action                                             | Screen                                                                                   | Notes                                                                                      |
-| --- | -------------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| 0 | comments(4) lands; tick                            | `sel 3 \| comments 4 \| latest(comments) 4 \| isPending(comments) false`                 | primed                                                                                     |
-| 1 | action: setComments(9); refresh(comments); flush() | `sel 3 \| comments 9 \| latest(comments) 9 \| isPending(comments) false`                 | the guess shows; verdict-inert                                                             |
-| 2 | setSel(1); flush()                                 | `sel 3 \| comments 9 \| latest(comments) 9 \| isPending(comments) true`                  | a new question, not the guess's source answering: the change is held with the post         |
-| 3 | comments(2) lands; tick                            | —                                                                                        | issue 1's answer lands: still held; `latest(comments)` is the displayed guess (Decision 3) |
-| 4 | the action lands; tick                             | —                                                                                        | the post settles; its refresh re-asks issue 1                                              |
-| 5 | comments(2) lands; tick                            | `sel 1 \| comments 2 \| latest(comments) 2 \| isPending(comments) false`                 | one frame                                                                                  |
-| ✗ |                                                    | after 3: `sel 1 \| comments 2 \| latest(comments) 2 \| isPending(comments) false`        | a `sel 1` frame before the post settles                                                    |
-| ✗ |                                                    | today, after 2: `sel 3 \| comments 9 \| latest(comments) 9 \| isPending(comments) false` | not yet built — the frames test is `it.fails`                                              |
+| # | Action                                             | Screen                                                                            | Notes                                                                                      |
+| --- | -------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| 0 | comments(4) lands; tick                            | `sel 3 \| comments 4 \| latest(comments) 4 \| isPending(comments) false`          | primed                                                                                     |
+| 1 | action: setComments(9); refresh(comments); flush() | `sel 3 \| comments 9 \| latest(comments) 9 \| isPending(comments) false`          | the guess shows; verdict-inert                                                             |
+| 2 | setSel(1); flush()                                 | `sel 3 \| comments 9 \| latest(comments) 9 \| isPending(comments) true`           | a new question, not the guess's source answering: the change is held with the post         |
+| 3 | comments(2) lands; tick                            | —                                                                                 | issue 1's answer lands: still held; `latest(comments)` is the displayed guess (Decision 3) |
+| 4 | the action lands; tick                             | —                                                                                 | the post settles; its refresh re-asks issue 1                                              |
+| 5 | comments(2) lands; tick                            | `sel 1 \| comments 2 \| latest(comments) 2 \| isPending(comments) false`          | one frame                                                                                  |
+| ✗ |                                                    | after 3: `sel 1 \| comments 2 \| latest(comments) 2 \| isPending(comments) false` | a `sel 1` frame before the post settles                                                    |
 
 The prose row's 1″/1⁗ (an optimistic `sel`), 1‴ (a keyed store) and the layered two-action case are not migrated yet.
 <!-- /ruling -->
@@ -1279,7 +1277,7 @@ const badge = createMemo(async () => fetch(1 + id() + isPending(id)));
 | 0 | details(1) lands; badge(1) lands; tick | `id 0 \| details 1 \| isPending(id) false \| badge 1`          | primed                                                                                                                                                                                                                                   |
 | 1 | setId(2); flush()                      | —                                                              | `setId(2)`: `details(2)` holds the write. The badge's pass runs on the screen — `id` 0, `isPending(id)` true — and asks `badge(0, true)`. Nothing shows until that answers: the badge reads the verdict, so the two show together (D-23) |
 | 2 | details(3) lands; tick                 | —                                                              | `details(2)` landed; the hold waits on its display                                                                                                                                                                                       |
-| 3 | badge(2) lands; tick                   | `id 0 \| details 1 \| isPending(id) true \| badge 2`           | `isPending(id)` and `badge(0, true)` in one frame (F-6). The hold lands behind it and asks `badge(2, false)`; the landing's frame waits for that answer (F-1)                                                                            |
+| 3 | badge(2) lands; tick                   | `id 0 \| details 1 \| isPending(id) true \| badge 2`           | `isPending(id)` and `badge(0, true)` in one frame (F-6). The hold asked `badge(2, false)` at the write (2026-11-26: each question once, at the write) and waits for that answer (F-1)                                                    |
 | 4 | badge(3) lands; tick                   | `id 2 \| details 3 \| isPending(id) false \| badge 3`          | the frame                                                                                                                                                                                                                                |
 | ✗ |                                        | after 3: `id 2 \| details 3 \| isPending(id) false \| badge 2` | the landed `id` beside `badge(0, true)`: the landing's frame waits for the answer to its own question (F-1, F-2)                                                                                                                         |
 | ✗ |                                        | after 3: `id 0 \| details 1 \| isPending(id) true \| badge 1`  | the verdict beside the badge that predates it: `badge` reads that verdict (D-23)                                                                                                                                                         |
@@ -1379,14 +1377,13 @@ const m = createMemo(() => 1 + s()); // throws when the input % 4 === 2
 </Errored>
 ```
 
-| # | Action                   | Screen             | Notes                                                                                                                                                                                                                                                                                                                    |
-| --- | ------------------------ | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 0 | render                   | `s 0`              |                                                                                                                                                                                                                                                                                                                          |
-| 1 | setS(1); flush()         | `[error]`          | `m = 2` throws: the boundary shows its fallback                                                                                                                                                                                                                                                                          |
-| 2 | action: setS(0); flush() | —                  | the `Show` opens ahead as in case 1, but its content's first pass reads the held `s` plainly: born held (S-46), the mount attaches at the landing and the `Show`'s switch waits with it — the boundary keeps its fallback meanwhile; a `<Loading>` inside the `Show` would show ahead (S-31). Built 2026-11-08 with S-58 |
-| 3 | the action lands; tick   | `s 0`              | the action lands: the branch attaches                                                                                                                                                                                                                                                                                    |
-| ✗ |                          | after 2: `(empty)` | the branch attached with its hole empty (F-2: never an empty slot) — S-46's plain row, #4417's mechanism; before S-53 the shown error masked it here, and until S-58 the action's open hold let the lane reveal it                                                                                                       |
-| ✗ |                          | after 2: `s 1`     | the branch attached with the committed `s` beside a `Show` opened by the hold's recovery (S-46 ✗: a mount under a display-ahead reader is born held, not a D-3 leaf)                                                                                                                                                     |
+| # | Action                   | Screen             | Notes                                                                                                                                                                                                                            |
+| --- | ------------------------ | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0 | render                   | `s 0`              |                                                                                                                                                                                                                                  |
+| 1 | setS(1); flush()         | `[error]`          | `m = 2` throws: the boundary shows its fallback                                                                                                                                                                                  |
+| 2 | action: setS(0); flush() | `s 1`              | the `Show` opens ahead as in case 1 and its branch shows with it; the content's plain read of `s` is the screen's 1 (re-ruled 2026-11-26: no difference between `latest` and a guess — the branch a gate opens reads the screen) |
+| 3 | the action lands; tick   | `s 0`              | the action lands: the content reads the landed `s`                                                                                                                                                                               |
+| ✗ |                          | after 2: `(empty)` | the branch attached with its hole empty (F-2: never an empty slot) — S-46's plain row, #4417's mechanism; before S-53 the shown error masked it here, and until S-58 the action's open hold let the lane reveal it               |
 <!-- /ruling -->
 
 <!-- ruling:S-54 -->
@@ -1410,7 +1407,7 @@ const total = createMemo(() => 1 + left() + right());
 | 1 | action: setA(1), setB(1); tick      | `left 1 \| total 3 \| isPending(left) true`           | both guessed: `left(1)` and `right(1)` are out under the action's hold                                                                                                                                    |
 | 2 | left(2) lands; tick                 | —                                                     | `left`'s answer (2, not the shown 1) lands beneath the hold: not showable while the frame holds on `right`, so still a question without a committed answer — `pending` stays (ruled and built 2026-11-07) |
 | 3 | right(2) lands; tick                | `left 2 \| total 5 \| isPending(left) false`          | `right` lands: the frame shows                                                                                                                                                                            |
-| 4 | the action lands; tick              | `left 2 \| total 5 \| isPending(left) true`           | the action ends: the guesses revert and both re-fetch                                                                                                                                                     |
+| 4 | the action lands; tick              | `left 1 \| total 3 \| isPending(left) false`          | the action ends: the guesses revert, and what they answered reverts with them to the answers it had before — known, so not asked again (F-9)                                                              |
 | ✗ |                                     | after 2: `left 1 \| total 3 \| isPending(left) false` | `pending` clearing for an answer the frame cannot show yet                                                                                                                                                |
 <!-- /ruling -->
 
@@ -1441,7 +1438,7 @@ Standing (confirmed 2026-11-07). The `refresh` promise's value is not observable
 <!-- /ruling -->
 
 <!-- ruling:S-56 -->
-### S-56. A guess before the first answer is the newest value the node has produced: it shows, and the first answer judges it — F-11, D-22, D-2
+### S-56. A guess before the first answer is refused: there is no answer for it to be an edit of, and the fallback stays — F-11, D-22, D-2
 
 _Generated from `packages/web/test/async-gen/rulings/S-56.ts` (`RULINGS_WRITE=1 pnpm exec vitest run test/async-gen/rulings` in `packages/web`); do not edit inside the markers. Status: standing. Pins also: `tests/createOptimistic.test.ts`, `tests/uninitialized-visibility.test.ts`, `tests/superseded-before-first-commit.test.ts`._
 
@@ -1453,12 +1450,14 @@ const [comments, setComments] = createOptimistic(async () => fetch(1 + sel()));
 </Loading>
 ```
 
-| # | Action                            | Screen                             | Notes                                                                                                                                                                                                             |
-| --- | --------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0 | render                            | `[fallback]`                       | first load                                                                                                                                                                                                        |
-| 1 | setComments(9) (a guess); flush() | `comments 9 \| latest(comments) 9` | the guess is the first value the node produced: `latest` shows it, the plain read shows it in place of the fallback (ruled 2026-11-07); a function-form setter receives `undefined`                               |
-| 2 | comments(4) lands; tick           | `comments 4 \| latest(comments) 4` | the first answer lands and judges the guess (F-11)                                                                                                                                                                |
-| ✗ |                                   | after 1: `[fallback]`              | the guess refused — the dev guard `OPTIMISTIC_WRITE_BEFORE_LOAD` (2026-11-03, #4656), a policy from before the lane model; it stays for derived optimistic stores only, whose engine cannot show such a guess yet |
+| # | Action                            | Screen                                      | Notes                                                                                                                                                                                                                                                                                        |
+| --- | --------------------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0 | render                            | `[fallback]`                                | first load                                                                                                                                                                                                                                                                                   |
+| 1 | setComments(9) (a guess); flush() | —                                           | a guess is an edit of an answer, and `comments` has none yet: the write is refused (dev: `OPTIMISTIC_WRITE_BEFORE_LOAD`; production ignores it), a function-form setter is not run, and the fallback stays (ruled 2026-11-28, reversing 2026-11-07). The same for a derived optimistic store |
+| 2 | comments(4) lands; tick           | `comments 4 \| latest(comments) 4`          | the first answer lands and shows                                                                                                                                                                                                                                                             |
+| ✗ |                                   | after 1: `comments 9 \| latest(comments) 9` | the guess shown in place of the fallback, as the first value the node produced (the 2026-11-07 ruling, shipped in 2.0.0): `comments()` has no value there, and the optimistic store form already refused the same write                                                                      |
+
+_Expected findings: `throw`._
 <!-- /ruling -->
 
 <!-- ruling:S-57 -->
@@ -1508,7 +1507,7 @@ The experiment's A2 row. Ruled 2026-11-07 for case 1: F-2 as written. F-6's lane
 <!-- /ruling -->
 
 <!-- ruling:S-58 -->
-### S-58. A display-ahead gate is the same mainline mount with any number of memos between the probe and the branch — D-25, F-1 (#4708, #4405)
+### S-58. A display-ahead gate opens the same branch with any number of memos between the probe and the branch — D-25, F-1 (#4708, #4405)
 
 _Generated from `packages/web/test/async-gen/rulings/S-58.ts` (`RULINGS_WRITE=1 pnpm exec vitest run test/async-gen/rulings` in `packages/web`); do not edit inside the markers. Status: standing. Pins also: `tests/verdict-mount-first-pass-3851.test.ts`, `web/test/display-ahead-gate-hops.spec.tsx`, `tests/zombie-errored-retry-4405.test.ts`._
 
@@ -1524,31 +1523,32 @@ const detail = createMemo(async () => fetch(1 + id()));
 </Show>
 ```
 
-| # | Action                | Screen                              | Notes                                                                                                                                                                                                                                                                                                                                                                                                   |
-| --- | --------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0 | detail(1) lands; tick | `id 0 \| detail 1 \| [none]`        | primed                                                                                                                                                                                                                                                                                                                                                                                                  |
-| 1 | setId(1); flush()     | —                                   | the gate opens ahead (`latest` asked) and mounts a branch whose first pass reads the staging plainly: born held, it attaches at the landing and the fallback stays — through `<Show>` (two memos between the probe and the branch), a truthiness memo and a branch memo (one), or one memo that probes and mounts (none). Ruled 2026-11-08: D-25's third sentence is about the gate, not about `<Show>` |
-| 2 | detail(2) lands; tick | `id 1 \| detail 2 \| id 1`          |                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ✗ |                       | after 1: `id 0 \| detail 1`         | the branch attached with its hole empty (F-2: never an empty slot) — the one-hop gate before S-58: the probe's own reader was published with its frame when the probe re-derived to the same value at the seam (`keepReaders`), where `<Show>`'s truthiness memo kept the branch one read away                                                                                                          |
-| ✗ |                       | after 1: `id 0 \| detail 1 \| id 0` | the branch attached with the committed value: a mount under a display-ahead reader is born held, not a D-3 leaf (S-46)                                                                                                                                                                                                                                                                                  |
+| # | Action                | Screen                       | Notes                                                                                                                                                                                                                                                                                                                           |
+| --- | --------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0 | detail(1) lands; tick | `id 0 \| detail 1 \| [none]` | primed                                                                                                                                                                                                                                                                                                                          |
+| 1 | setId(1); flush()     | `id 0 \| detail 1 \| id 0`   | the gate opens ahead (`latest` asked) and the branch shows with it, its plain read of `id` the screen's — through `<Show>` (two memos between the probe and the branch), a truthiness memo and a branch memo (one), or one memo that probes and mounts (none) (re-ruled 2026-11-26: no difference between `latest` and a guess) |
+| 2 | detail(2) lands; tick | `id 1 \| detail 2 \| id 1`   |                                                                                                                                                                                                                                                                                                                                 |
+| ✗ |                       | after 1: `id 0 \| detail 1`  | the branch attached with its hole empty (F-2: never an empty slot) — the one-hop gate before S-58: the probe's own reader was published with its frame when the probe re-derived to the same value at the seam (`keepReaders`), where `<Show>`'s truthiness memo kept the branch one read away                                  |
 
 **Case ′.**
 
 ```tsx
 const [id, setId] = createSignal(0);
 const detail = createMemo(async () => fetch(1 + id()));
-const m1 = createMemo(() => 1 + id() + latest(detail)); // throws when the input % 4 === 0
-const m2 = createMemo(() => 1 + latest(detail) + m1()); // throws when the input % 4 === 1
+const m1 = createMemo(() => 1 + id() + latest(detail));
+const m2 = createMemo(() => 1 + latest(detail) + m1());
 <Show when={isPending(detail)} fallback="[none]">
   <span data-a0={latest(m2)} data-a1={detail()}></span> {/* one effect */}
 </Show>
 ```
 
-| # | Action                | Screen                              | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| --- | --------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0 | detail(1) lands; tick | `[none]`                            | primed: `isPending(m0)` is false                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| 1 | setId(1); tick        | —                                   | the write re-asks `m0`; `isPending(m0)` opens the gate, and the mount's one grouped effect reads `latest(m2)` ahead beside `m0()` plainly: the window it opened does not make it a D-3 leaf of the screen — it is the mount a probing pass opened, born held on its plain read of the flight, and the fallback stays until the landing, where `isPending` is false again (ruled 2026-11-08: neither hop count nor grouping changes a mount's seat, even when its own pass reads ahead of the same node) |
-| ✗ |                       | after 1: `latest(m2) 4 \| detail 1` | the branch attached with the committed value beside its own ahead read — through a hand-written gate, grouped, before this case was built; `<Show>` and the split leaf already kept the fallback                                                                                                                                                                                                                                                                                                        |
+| # | Action                | Screen                              | Notes                                                                                                                                                                                                                                                                                                                                                                                                |
+| --- | --------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0 | detail(1) lands; tick | `[none]`                            | primed: `isPending(m0)` is false                                                                                                                                                                                                                                                                                                                                                                     |
+| 1 | setId(1); tick        | `latest(m2) 5 \| detail 1`          | the write re-asks `m0`; `isPending(m0)` opens the gate and the branch shows with it (re-ruled 2026-11-28, as case 1 on 2026-11-26: a branch a probe opened shows with its gate, grouped or split, through every gate shape). Its plain read of `m0` is the screen's, and that read holds the write; `latest(m2)` is `m2`'s newest answer, the hold's — whichever of the two reads comes first (D-22) |
+| 2 | detail(2) lands; tick | `[none]`                            | `m0` answers: `isPending` is false again                                                                                                                                                                                                                                                                                                                                                             |
+| ✗ |                       | after 1: `latest(m2) 4 \| detail 1` | `latest(m2)` older than the answer its hold has: `m2`, asleep until the branch read it, was woken over the screen when the plain read came first (D-22)                                                                                                                                                                                                                                              |
+| ✗ |                       | after 1: `[none]`                   | the fallback stayed through the flight: the mount was born held on its own plain read of it (the ruling of 2026-11-08, replaced)                                                                                                                                                                                                                                                                     |
 
 **Case ″.**
 
@@ -1605,7 +1605,7 @@ const detail = createMemo(async () => fetch(1 + id()));
 | # | Action                | Screen                       | Notes                                                                                                                                                                                                                                        |
 | --- | --------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0 | detail(1) lands; tick | `id 0 \| detail 1 \| [none]` | primed                                                                                                                                                                                                                                       |
-| 1 | setId(1); flush()     | —                            | case 1 with an `<Errored>` around the branch's content: the boundary is part of the mount, so the content's first pass is the mount's and is born held — the fallback stays through every gate shape                                         |
+| 1 | setId(1); flush()     | `id 0 \| detail 1 \| id 0`   | case 1 with an `<Errored>` around the branch's content: the boundary is part of the branch, and the content behind it reads the screen as in case 1, through every gate shape                                                                |
 | 2 | detail(2) lands; tick | `id 1 \| detail 2 \| id 1`   |                                                                                                                                                                                                                                              |
 | ✗ |                       | after 1: `id 0 \| detail 1`  | the branch attached with its hole empty (F-2): the mount stamp (S-46) did not reach a first pass the mount's boundary created, so the content behind it was served as a plain leaf — through a hand-written gate, before this case was built |
 
@@ -1649,9 +1649,9 @@ Keyed `createOptimisticStore` over an async `list`; two actions guess into it an
 _Ruled 2026-11-08 (the point of write); built 2026-11-09 on the guess carrier (store/optimistic.ts, S2). Pin: `packages/web/test/optimistic-store-guess-point-of-write-4724.spec.tsx`, both setters._
 
 <!-- ruling:S-60 -->
-### S-60. A branch born into a hold that asks because of a display-ahead value does not hold the hold — F-6, D-25 (#4544)
+### S-60. A branch a held write opens is that hold's work: a probe in what it reads changes neither what it reads nor when it shows — D-2, D-25 (#4544)
 
-_Generated from `packages/web/test/async-gen/rulings/S-60.ts` (`RULINGS_WRITE=1 pnpm exec vitest run test/async-gen/rulings` in `packages/web`); do not edit inside the markers. Status: standing. Pins also: `tests/verdict-memo-held-branch-4544.test.ts`._
+_Generated from `packages/web/test/async-gen/rulings/S-60.ts` (`RULINGS_WRITE=1 pnpm exec vitest run test/async-gen/rulings` in `packages/web`); do not edit inside the markers. Status: standing. Pins also: `tests/verdict-memo-held-branch-4544.test.ts`, `web/test/verdict-memo-held-branch-4544.spec.tsx`._
 
 ```tsx
 const [session, setSession] = createSignal(0);
@@ -1664,13 +1664,14 @@ const load = createMemo(async () => fetch(1));
 </Show>
 ```
 
-| # | Action                 | Screen                         | Notes                                                                                                                                                                                                                                                    |
-| --- | ---------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0 | gate(1) lands; tick    | `gate 1`                       | primed; the branch is closed                                                                                                                                                                                                                             |
-| 1 | setSession(1); flush() | —                              | `gate` holds the write; the branch opens in the hold's world, born held (D-27), and its one effect reads `params` — a verdict reader that pass (it probed `isPending(session)` beside `session()`, F-6): the screen's `session` — and asks `load` for it |
-| 2 | gate(2) lands; tick    | `gate 2`                       | `gate` answers and the hold lands: the load the branch asked for derives from a display-ahead read, so it does not hold the hold (F-6, #4544). `params` re-derives at the landing (A15), and the branch's effect waits on its own load                   |
-| 3 | load(1) lands; tick    | `gate 2 \| params 2 \| load 1` | the load answers; the branch shows                                                                                                                                                                                                                       |
-| ✗ |                        | after 2: `gate 1`              | the hold waited for the branch's load: a frame born into the hold, pending on what a settled verdict reader's display-ahead value asked for, counted as the hold's own pending observer (`blockedBy` without the `CONFIG_AHEAD` exemption)               |
+| # | Action                 | Screen                                  | Notes                                                                                                                                                                                                                                                                       |
+| --- | ---------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0 | gate(1) lands; tick    | `gate 1`                                | primed; the branch is closed                                                                                                                                                                                                                                                |
+| 1 | setSession(1); flush() | —                                       | `gate` holds the write; the branch opens in the hold's world, born held (D-2). Its effect reads `params` — the hold's `session`, whatever `params` probes beside it — and asks `load`                                                                                       |
+| 2 | gate(2) lands; tick    | —                                       | `gate` answers; the branch the write opened still waits on its `load`, and the write waits with it, as for any branch born in a hold (re-ruled 2026-11-28: the branch reads the new `session` like every reader in it, so there is no load asked for the old one to exempt) |
+| 3 | load(1) lands; tick    | `gate 2 \| params 2 \| load 1`          | the load answers; the write and the branch it opened show together                                                                                                                                                                                                          |
+| ✗ |                        | after 2: `gate 2`                       | the write landed without the branch it opened — only when one effect read both `load` and a memo that probes; split into two effects, or without the probe, the same page waited                                                                                            |
+| ✗ |                        | after 3: `gate 2 \| params 1 \| load 1` | `params` read the screen's `session` inside the branch whose condition read the new one (#4544: two plain reads of `session` on one screen disagree)                                                                                                                        |
 
-Reached by no random generator case in 50,000 × 3 seeds (size pass, 2026-11-10): the grammar emits neither `isPending` memo inputs nor owned branches. The hole must be one effect with both reads (a grouped leaf): split into one effect per hole, the effect that goes pending never read the verdict reader and holds as any born-held effect does.
+The grammar's random cases reach this shape rarely (it emits neither `isPending` memo inputs nor owned branches); the JSX pins are `web/test/verdict-memo-held-branch-4544.spec.tsx`.
 <!-- /ruling -->

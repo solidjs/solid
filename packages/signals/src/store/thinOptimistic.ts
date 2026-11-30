@@ -1,62 +1,34 @@
+import { REACTIVE_REASK, STATUS_PENDING, STATUS_UNINITIALIZED } from "../core/constants.js";
+import { devGuardOptimisticBeforeLoad } from "../core/dev.js";
+import { holdOf, onSeam, optimisticWrite, reguess, standing } from "../core/guesses.js";
 import {
-  guessedValueOf,
-  guessesWaiting,
-  optimisticWrite,
-  pendingGuessOf
-} from "../core/guesses.js";
-import { covered, underOf } from "../core/truth.js";
-import { lanes, readGuesses, setLaneValue } from "../core/lanes.js";
-import {
-  CONFIG_CHILDREN_FORBIDDEN,
-  CONFIG_GUESS,
-  CONFIG_OVERRIDE,
-  EFFECT_RENDER,
-  NOT_PENDING,
-  REACTIVE_REASK,
-  STATUS_PENDING
-} from "../core/constants.js";
-import { link } from "../core/graph.js";
-import { devGuardOptimisticBeforeLoad, devWarnOptimisticWhileLoading } from "../core/dev.js";
-import { context, joinPassAt, read, signal } from "../core/core.js";
-import {
-  actionDepth,
   clock,
-  GlobalQueue,
-  insertSubs,
+  flushTransaction,
   installStoreHooks,
   joinFuture,
-  question,
-  laneDirty,
+  liveTx,
   merge,
-  passLane,
-  resolveTx,
-  staleReader,
+  question,
   storeCommitHook,
-  storeParkHook,
-  transactions,
-  txOf,
-  type Transaction
+  storeParkHook
 } from "../core/scheduler.js";
-import type { Computed, Signal } from "../core/types.js";
+import type { Computed } from "../core/types.js";
 import {
   $THIN,
-  installThinGuesses,
-  installThinList,
-  installThinStands,
   chainedRaw,
-  linkedTo,
-  releaseSettled,
-  thinSetter as storeSetter,
+  installThinGuess,
+  installThinList,
+  thinHasGuess as hasGuess,
+  takeRebases,
+  thinSetter,
+  thinUnder as under,
   unwrapThin
 } from "./thin.js";
 import { onListGuess, thinList } from "./thinList.js";
-import { isWrappable } from "./types.js";
-
 import { createProjectionInternal, installThinAsk } from "./thinProjection.js";
-import type { ProjectionOptions, Store } from "./types.js";
+import { isWrappable, type ProjectionOptions, type Store } from "./types.js";
 
-/** store/optimistic.ts `echoes`: reconcile would write nothing into `a`
- * from `b` (the server's echo of a guessed row, #3898). */
+/** Reconcile would write nothing into `a` from `b` (the server's echo of a guessed row, #3898). */
 function echoes(a: any, b: any): boolean {
   if (a === b) return true;
   if (!isWrappable(a) || !isWrappable(b)) return false;
@@ -77,33 +49,7 @@ const echo = (a: unknown, b: unknown): boolean => {
     return false; // a cycle is not plain data
   }
 };
-GlobalQueue._echoes = echo;
-installThinGuesses(optimisticWrite as any, guessedValueOf, underOf, echo);
-
-/** A setter that read another action's live guess and wrote nothing (the
- * row it would remove is already gone) still depends on that guess landing:
- * its action guesses the family's touch node, so the two entangle as a
- * write beside the read does (D-33, ruled 2026-11-18). */
-function settle(store: any, fn: (draft: any) => any): void {
-  const r = readGuesses.length;
-  const w = guessesWaiting();
-  storeSetter(store, fn);
-  if (actionDepth && readGuesses.length > r && guessesWaiting() === w) {
-    const fam = store[$THIN]._fam;
-    optimisticWrite((fam.tn ??= signal(0)), (x: number) => x + 1);
-  }
-}
-/** The family's guesses still in a lane. */
-function live(fam: any): Signal<any>[] {
-  const out: Signal<any>[] = [];
-  if (fam.g)
-    for (const n of fam.g)
-      n._config & CONFIG_OVERRIDE || pendingGuessOf(n) !== NOT_PENDING
-        ? out.push(n)
-        : fam.g.delete(n);
-  return out;
-}
-/** store/optimistic.ts `reasked`: the open question re-asks the same one (D-34 ¶3). */
+/** The open question re-asks the same one (D-34). */
 function reasked(d: Computed<any>): boolean {
   if (d._flags & REACTIVE_REASK || d._x?._reask) return true;
   const ps = d._x?._pendingSources;
@@ -112,59 +58,8 @@ function reasked(d: Computed<any>): boolean {
     if (s === d || !((s as any)._flags & REACTIVE_REASK || (s as any)._x?._reask)) return false;
   return true;
 }
-const sameAction = (a: Transaction, b: Transaction): boolean =>
-  resolveTx(a._parent!) === resolveTx(b._parent!);
-// store/optimistic.ts `ask`: a new question over guesses that answer the
-// old one (D-34, #4336) — stamped with this flush's clock.
-installThinAsk(fam => {
-  const g = live(fam);
-  if (g.length === 0) return;
-  if (reasked(fam.node!)) return (n: any) => n._subs._sub._x?._transaction?._lane;
-  let a = ~clock;
-  for (const n of g) {
-    if (passLane === null) a = clock + 1;
-    else if (sameAction(txOf(n), passLane)) return;
-  }
-  if ((fam._asked = a) > 0) (asked.add(fam), joinFuture(null));
-});
-// The derive re-asking in a lane of another hold than the one that guessed
-// this target writes it: the two holds merge, and the lane reveals with
-// them (D-33, D-34).
-GlobalQueue._slotMerge = (n: any) => {
-  const d = n._host?._fam?.node?._x?._transaction;
-  const g = txOf(n);
-  if (!d?._lane || sameAction(d, g)) return;
-  const h = resolveTx(g._parent!);
-  merge(resolveTx(d._parent!), h);
-  d.over = resolveTx(h);
-  d._held = true;
-};
-// A truth landing on a keyed list's shown guess folds beneath it (D-34): the
-// guess stays the screen's until its hold commits, where rows pair by key;
-// the graph outside the lane re-derives from the truth now (`foldedRead`).
-// An older question's answer waits beneath (D-34 provenance).
-installThinList(thinList);
-// A keyed list guess is kept as its edit: the rows it added and the keys it
-// removed. The answer to a question it was not written over is not its
-// truth (D-34): the edit is made again over that answer when it lands.
-onListGuess((t: any, view: any[], rows: any[], committed: any[], carried: boolean) => {
-  const d = t._fam!.node;
-  const kf = t._fam.key;
-  if (!kf) return;
-  // Written while the derive asks a new question (an input changed, not a
-  // `refresh()`): it does not answer that question.
-  if (d && d._statusFlags & STATUS_PENDING && !reasked(d)) t.over = true;
-  const kOf = (r: any) => (isWrappable(r) ? kf(r) : undefined);
-  const kept = new Set(rows.map(kOf));
-  const base = new Set(committed);
-  const removed = new Set();
-  [...view, ...committed].forEach((r, i) => {
-    const k = kOf(r);
-    if (k !== undefined && (!kept.has(k) || (i < view.length && base.has(r)))) removed.add(k);
-  });
-  const qs: Set<number> = carried && t.lg ? t.lg.qs : new Set();
-  t.lg = { rows, removed, qs: qs.add(question) };
-});
+/** The rows of a keyed list's guess, made again over `truth` (D-34): the
+ * rows it added stay, the keys it removed stay out, the rest is the truth's. */
 function edited(t: any, truth: any[]): any[] {
   const kf = t._fam.key;
   const kOf = (r: any) => (isWrappable(r) ? kf(r) : undefined);
@@ -184,154 +79,119 @@ function edited(t: any, truth: any[]): any[] {
   }
   return next;
 }
-GlobalQueue._laneRebase = (el: any, truth: unknown, older: boolean) => {
-  const t = el._host;
-  if (t === undefined || !t.l || el !== t.k || !t._fam.key) return undefined;
-  // The answer to a question the guess was not written over is not its
-  // truth: it waits beneath, and its frame is held with the guess's hold.
-  // The truth of an action whose own guess is on this list, entangled with
-  // a later one's: the hold's own staging, beneath the guesses until the
-  // hold commits (D-33).
-  if (older && !t.over && t.lg?.qs.has(question)) return true;
-  if (t.lg && (t.over || older)) {
-    const l = txOf(el);
-    const d = t._fam.node?._x?._transaction;
-    if (t.over && d) l.over = d;
-    const e = edited(t, truth as any[]);
-    if (!el._equals(guessedValueOf(el), e)) (setLaneValue(el, l, e), laneDirty(el, l));
-    return true;
-  }
-  return older || fold(el, truth);
-};
-function fold(el: any, truth: unknown): boolean {
-  const l = txOf(el);
-  if (!l._shown) return false;
-  const guess = guessedValueOf(el);
-  if (!el._equals(guess, truth) && !echo(guess, truth)) l.folded = foldedRead;
-  else GlobalQueue._confirmed?.(l);
-  if (l.folded) insertSubs(el);
-  joinFuture(resolveTx(l._parent ?? l));
-  return true;
-}
-function foldedRead(c: Computed<any> | null, el: any): unknown {
-  if (c !== null) {
-    if (
-      !(el._config & CONFIG_GUESS) ||
-      passLane !== null ||
-      (c as any)._type === EFFECT_RENDER ||
-      c._config & CONFIG_CHILDREN_FORBIDDEN ||
-      el._host?._fam?.node === c
-    )
-      return NOT_PENDING;
-    const l = txOf(el);
-    joinPassAt(c, resolveTx(l._parent ?? l));
-  }
-  if (el._pendingValue !== NOT_PENDING) return el._pendingValue;
-  return covered(el);
-}
-// store/optimistic.ts `park`: a new question from mainline over a guess a
-// frame still reads holds the flush with the guess's action (D-34, #4336).
+/** Families whose derive asked a new question over their guesses in this flush. */
 const asked = new Set<any>();
-const prevPark = storeParkHook;
-const prevCommit = storeCommitHook;
-installStoreHooks(
-  t => {
-    prevPark?.(t);
-    for (const fam of asked) {
-      if (fam._asked !== clock + 1) {
-        asked.delete(fam);
-        continue;
-      }
-      for (const n of live(fam))
-        for (let s = n._subs; s !== null; s = s._nextSub)
-          if (s._gen === (s._sub as any)._depGen) {
-            merge(txOf(n)._parent!, t);
-            break;
-          }
-    }
-  },
-  () => {
-    prevCommit?.();
-    releaseSettled(
-      n =>
-        pendingGuessOf(n) !== NOT_PENDING ||
-        transactions.some(u => u._nodes.includes(n)) ||
-        lanes.some(l => l._nodes.includes(n))
-    );
+/** `c` read `n` in its last pass. */
+const reads = (c: any, n: any): boolean => {
+  for (let s = n?._subs; s; s = s._nextSub) if (s._sub === c && s._gen === c._depGen) return true;
+  return false;
+};
+/** `c` came to `t` through a target that carries no guess: over a new question
+ * only a target carrying a guess stands in, so its reader waits there for the answer (F-2, F-6). */
+function through(c: any, t: any): boolean {
+  for (let p = t.u; p; p = p.u) {
+    if (hasGuess(p)) continue;
+    if (reads(c, p.k)) return true;
+    for (const m of [p.n, p.h])
+      if (m) for (const k of Reflect.ownKeys(m)) if (reads(c, m[k])) return true;
   }
-);
-/** store/optimistic.ts `held`: a derivation a pending render effect reads,
- * through any chain of pending derivations (#4561). */
-function held(c: any, seen = new Set()): true | undefined {
-  for (let s = c._subs; s; s = s._nextSub) {
-    const r: any = s._sub;
-    if (
-      r._statusFlags & STATUS_PENDING &&
-      (r._type === EFFECT_RENDER || (!r._type && !seen.has(r) && (seen.add(r), held(r, seen))))
-    )
-      return true;
-  }
+  return false;
 }
-let heldC: unknown,
-  heldAt = 0;
-installThinStands(t => {
-  const f: any = t._fam;
-  if (live(f).length === 0) return ((t as any).over = false);
-  const a = f._asked;
-  const own = (n: any) => n !== null && n !== undefined && n._config & CONFIG_OVERRIDE;
-  const has = () =>
-    own(t.k) || (t.n !== null && Reflect.ownKeys(t.n).some(k => own(t.n![k as any])));
-  // Over a new question: only a target carrying a guess stands in — whoever
-  // asked. A reader that joined another action's lane (it reads that
-  // action's guess elsewhere) waits for the answer too, so a `Loading on`
-  // region remounted under it shows its fallback (F-2, F-6, #4929).
-  if (
-    (a === clock + 1 &&
-      (passLane === null
-        ? !has()
-        : !live(f).some(n => n._config & CONFIG_OVERRIDE && sameAction(txOf(n), passLane!)))) ||
-    a === ~clock
-  )
-    return false;
-  const c: any = context;
-  const d = f.node;
-  // Linked by this pass's hold (below): its other reads keep the guess.
-  if (c?._deps !== undefined && linkedTo(c, d)) return heldC === c && heldAt === clock ? 2 : false;
-  // A guess over a question in flight it does not answer (D-34): a reader
-  // in the frame's hold keeps observing the flight (F-1, #4561) — linked as
-  // a stale reader of its hold, and served the guess like lane work.
-  if ((t as any).over && c?._statusFlags & STATUS_PENDING) {
-    if (c._type === EFFECT_RENDER) read(d);
-    else if (held(c)) {
-      if (!d._x?._transaction) read(d);
-      else return (link(d, c), staleReader(c, txOf(d)), (heldC = c), (heldAt = clock), 2);
+let installed = false;
+function install(): void {
+  installed = true;
+  // A new question asked over guesses that answer the old one, by another
+  // frame than the guesses' hold (D-34, #4336): stamped with this flush's clock.
+  installThinAsk(fam => {
+    if (!fam.g || reasked(fam.node!)) return;
+    const f = flushTransaction && liveTx(flushTransaction);
+    let out = false;
+    for (const n of fam.g) {
+      const h = holdOf(n);
+      if (h && h === f) return;
+      if (h) out = true;
     }
-  }
-  // #4786 (store/optimistic.ts): guesses standing in (A17) for a
-  // `refresh()` another action holds (D-34 ¶3) leave a derivation reading
-  // them a stale reader of that refetch (A15): linked, re-derived at the
-  // landing (F-11). A render effect reads its memo's frame.
-  else if (
-    c?._depsTail !== undefined &&
-    c._type !== EFFECT_RENDER &&
-    d._x?._reask &&
-    d._x._transaction &&
-    !live(f).some(n => {
-      const l = txOf(n);
-      return resolveTx(l._parent ?? l) === txOf(d);
-    })
-  )
-    (link(d, c), staleReader(c, txOf(d)));
-  return reasked(d) ? 3 : true;
-});
+    if (out) ((fam._asked = clock + 1), asked.add(fam), joinFuture(null));
+  });
+  // The frame that asked is held with the hold of a guess one of its passes
+  // still reads: they show together (D-34).
+  const prevPark = storeParkHook,
+    prevCommit = storeCommitHook;
+  installStoreHooks(
+    t => {
+      prevPark?.(t);
+      for (const fam of asked) {
+        if (fam._asked !== clock + 1) {
+          asked.delete(fam);
+          continue;
+        }
+        for (const n of fam.g) {
+          const h = holdOf(n);
+          if (h)
+            for (let s = n._subs; s !== null; s = s._nextSub)
+              if (s._gen === (s._sub as any)._depGen && !through(s._sub, (n as any)._host)) {
+                merge(h, t);
+                break;
+              }
+        }
+      }
+    },
+    () => prevCommit?.()
+  );
+  installThinGuess(optimisticWrite, standing, holdOf, echo);
+  // A list's rows in order are one node, and a structural guess one guess on it (D-33).
+  installThinList(thinList);
+  // A keyed list guess is kept as its edit: the rows it added and the keys it
+  // removed. The answer to a question it was not written over is not its
+  // truth (D-34): the edit is made again over that answer when it lands.
+  onListGuess((t: any, view: any[], rows: any[], committed: any[], carried: boolean) => {
+    const d = t._fam!.node;
+    const kf = t._fam.key;
+    if (!kf) return;
+    if (!carried) t.over = false;
+    // Written while the derive asks a new question (an input changed, not a
+    // `refresh()`): it does not answer that question.
+    if (d && d._statusFlags & STATUS_PENDING && !reasked(d)) t.over = true;
+    const kOf = (r: any) => (isWrappable(r) ? kf(r) : undefined);
+    const kept = new Set(rows.map(kOf));
+    const base = new Set(committed);
+    const removed = new Set();
+    [...view, ...committed].forEach((r, i) => {
+      const k = kOf(r);
+      if (k !== undefined && (!kept.has(k) || (i < view.length && base.has(r)))) removed.add(k);
+    });
+    const qs: Set<number> = carried && t.lg ? t.lg.qs : new Set();
+    t.lg = { rows, removed, qs: qs.add(question) };
+  });
+  // The answer landed beneath a guess it is not the truth of: the guess is
+  // made again over it, and shows with that answer's frame (D-34, S-57).
+  onSeam(() => {
+    const r = takeRebases();
+    if (r !== null)
+      for (const [t, frame] of r as Map<any, any>) {
+        const k = t.k,
+          h = k && holdOf(k);
+        if (!h || !t.lg) continue;
+        const next = edited(t, under(k));
+        reguess(k, next, h, frame);
+        t.lg.rows = next;
+        t.over = false;
+      }
+  });
+}
 
+/**
+ * An optimistic store: a derived store (or a plain seed) whose setter writes
+ * guesses. A guess is the engine's, one per key written (`optimisticWrite` on
+ * the key's node; a list's rows in order are one key, thinList.ts). The
+ * derive's writes are the truth beneath.
+ */
 export function createThinOptimisticStore<T extends object = {}>(
   first: any,
   second?: any,
   third?: any
 ): [Store<T>, (fn: (draft: T) => T | void) => void] {
-  // Over another store (#3672's shape) the view chains to it (a store seed,
-  // createProjectionInternal): base commits are the truth beneath the guesses.
+  installed || install();
   const derived = typeof first === "function";
   const store = createProjectionInternal(
     (derived ? first : null) as any,
@@ -339,14 +199,16 @@ export function createThinOptimisticStore<T extends object = {}>(
     (derived ? third : second) as ProjectionOptions,
     true
   );
+  ((store as any)[$THIN]._fam as any).ow = true;
   return [
     store,
-    (fn: (draft: T) => T | void) => (
-      __DEV__ &&
-        derived &&
-        (devGuardOptimisticBeforeLoad((store as any)[$THIN]._fam.node),
-        devWarnOptimisticWhileLoading((store as any)[$THIN]._fam.node)),
-      settle(store, fn)
-    )
+    (fn: (draft: T) => T | void): void => {
+      // A guess is an edit of an answer: before the first there is none (S-56).
+      if (derived && (store as any)[$THIN]._fam.node._statusFlags & STATUS_UNINITIALIZED) {
+        if (__DEV__) devGuardOptimisticBeforeLoad();
+        return;
+      }
+      thinSetter(store, fn);
+    }
   ];
 }

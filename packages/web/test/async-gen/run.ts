@@ -524,7 +524,12 @@ export async function runScenario(sc: Scenario, variant: Variant = {}): Promise<
     // A truth write updates `values` (the fresh render's inputs); a guess —
     // a write to an optimistic signal, or to an optimistic memo — never does.
     const truth = (w: Write) => "s" in w && !sc.optimistic?.includes(w.s);
-    const apply = (w: Write) => ("s" in w ? sigs[w.s][1](w.v) : guessOf(w.o)(w.v));
+    // Recorded when the write runs: an action's `after` writes run when its
+    // await lands, which can be after later steps' writes.
+    const apply = (w: Write) => {
+      if (truth(w)) values[(w as { s: number }).s] = w.v;
+      "s" in w ? sigs[w.s][1](w.v) : guessOf(w.o)(w.v);
+    };
     let acts = 0;
     const act = (
       label: string,
@@ -566,8 +571,6 @@ export async function runScenario(sc: Scenario, variant: Variant = {}): Promise<
           break;
         case "action": {
           const a = "s" in st ? { before: [{ s: st.s, v: st.v }], after: [], refresh: [] } : st;
-          for (const w of [...a.before, ...(a.after ?? [])])
-            if (truth(w)) values[(w as { s: number }).s] = w.v;
           const label = "s" in st ? `act:s${st.s}=${st.v}` : `act#${++acts}`;
           guard("throw", () => {
             const p = act(
@@ -609,6 +612,7 @@ export async function runScenario(sc: Scenario, variant: Variant = {}): Promise<
       }
       if (variant.autoFlush) guard("throw", flush);
       const screen = serialize(el);
+      (globalThis as any).DBG?.("== step", String(step), st.t, "screen", screen);
       screens.push(screen);
       settled.push(st.t === "task");
       quiet.push(flights.length === 0);
@@ -640,6 +644,8 @@ export async function runScenario(sc: Scenario, variant: Variant = {}): Promise<
         detail: flights.map(f => f.label).join(",")
       });
     final = serialize(el);
+    (globalThis as any).DBG?.("== final", final);
+    (globalThis as any).DBG?.("== fresh render follows");
 
     // The fresh render of the final inputs, every memo synchronous.
     const freshEl = document.createElement("div");

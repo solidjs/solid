@@ -4,8 +4,7 @@ const s = (i: number) => ({ k: "s" as const, i });
 
 export default {
   id: "S-31",
-  title:
-    "A verdict reader's mount is mainline: `Show when={latest(x)}` → `Loading` shows its fallback",
+  title: "The branch `Show when={latest(x)}` opens shows now, and its plain reads are the screen's",
   rules: ["D-1", "D-25"],
   status: "standing",
   issues: ["#3851"],
@@ -42,8 +41,8 @@ export default {
         { after: "render", screen: "<span>vs0:0 </span>", note: "the `Show` is closed" },
         {
           after: 1,
-          screen: "<span>vs0:0 </span>[L]",
-          note: "the `Show` opens ahead (display-ahead); the boundary is a mainline mount whose content read the write the action holds: born held, so the fallback"
+          screen: "<span>vs0:0 </span><span>vs0:0 </span>",
+          note: "the `Show` opens ahead (display-ahead), as under a guess; the content's plain read of `x` is the screen's, so nothing in the boundary waits and no fallback shows (re-ruled 2026-11-26: no difference between `latest` and a guess)"
         },
         { after: 3, screen: "<span>vs0:1 </span><span>vs0:1 </span>" }
       ],

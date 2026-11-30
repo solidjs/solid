@@ -6,7 +6,7 @@ import { s, m, plain, lat, leaf, loading, settle, flush, task } from "./_h.js";
 export default {
   id: "S-56",
   title:
-    "A guess before the first answer is the newest value the node has produced: it shows, and the first answer judges it",
+    "A guess before the first answer is refused: there is no answer for it to be an edit of, and the fallback stays",
   rules: ["F-11", "D-22", "D-2"],
   status: "standing",
   pins: [
@@ -34,20 +34,21 @@ export default {
         { after: "render", screen: "[L]", note: "first load" },
         {
           after: 1,
-          screen: "<span>vm0:9 lm0:9 </span>",
-          note: "the guess is the first value the node produced: `latest` shows it, the plain read shows it in place of the fallback (ruled 2026-11-07); a function-form setter receives `undefined`"
+          screen: "—",
+          note: "a guess is an edit of an answer, and `comments` has none yet: the write is refused (dev: `OPTIMISTIC_WRITE_BEFORE_LOAD`; production ignores it), a function-form setter is not run, and the fallback stays (ruled 2026-11-28, reversing 2026-11-07). The same for a derived optimistic store"
         },
         {
           after: 3,
           screen: "<span>vm0:4 lm0:4 </span>",
-          note: "the first answer lands and judges the guess (F-11)"
+          note: "the first answer lands and shows"
         }
       ],
+      allow: ["throw"],
       forbid: [
         {
           after: 1,
-          screen: "[L]",
-          why: "the guess refused — the dev guard `OPTIMISTIC_WRITE_BEFORE_LOAD` (2026-11-03, #4656), a policy from before the lane model; it stays for derived optimistic stores only, whose engine cannot show such a guess yet"
+          screen: "<span>vm0:9 lm0:9 </span>",
+          why: "the guess shown in place of the fallback, as the first value the node produced (the 2026-11-07 ruling, shipped in 2.0.0): `comments()` has no value there, and the optimistic store form already refused the same write"
         }
       ]
     }

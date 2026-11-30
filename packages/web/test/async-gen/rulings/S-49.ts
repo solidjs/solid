@@ -6,7 +6,7 @@ export default {
   id: "S-49",
   title: "A mixed `on`: a plain read of a held value makes the re-arm wait",
   rules: ["D-17"],
-  status: "ruled-not-built",
+  status: "standing",
   names: { s0: "id", s1: "filter", m0: "product", m1: "comments" },
   cases: [
     {

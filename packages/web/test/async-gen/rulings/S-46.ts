@@ -55,8 +55,8 @@ export default {
         { after: 1, screen: "<span>vs0:0 </span><span>vm0:1 </span>[F]", note: "primed" },
         {
           after: 3,
-          screen: "—",
-          note: "the `Show` opens ahead (`latest` asked), but the branch is a mount whose first pass read the staging plainly: born held (D-27), it does not attach until the landing; the fallback stays"
+          screen: "<span>vs0:0 </span><span>vm0:1 </span><span>vs0:0 </span>",
+          note: "the `Show` opens ahead (`latest` asked) and the branch shows with it; its plain read of `id` is the screen's (re-ruled 2026-11-26: no difference between `latest` and a guess)"
         },
         { after: 5, screen: "<span>vs0:1 </span><span>vm0:2 </span><span>vs0:1 </span>" }
       ],
@@ -65,11 +65,6 @@ export default {
           after: 3,
           screen: "<span>vs0:0 </span><span>vm0:1 </span><span>vs0:1 </span>",
           why: "two plain reads of one signal disagreeing on one screen"
-        },
-        {
-          after: 3,
-          screen: "<span>vs0:0 </span><span>vm0:1 </span><span>vs0:0 </span>",
-          why: "the branch attached with the committed value; a mount under a display-ahead reader is born held, not a D-3 leaf"
         },
         {
           after: 3,
@@ -132,13 +127,13 @@ export default {
         { after: 1, screen: "<span>vs0:0 </span><span>vm0:1 </span>[F]" },
         {
           after: 3,
-          screen: "<span>vs0:0 </span><span>vm0:1 </span>[L]",
-          note: "S-31's form: the boundary catches the born-held read"
+          screen: "<span>vs0:0 </span><span>vm0:1 </span><span>vs0:0 </span>",
+          note: "S-31's form: inside a boundary the same — nothing in the content waits, so no fallback"
         },
         { after: 5, screen: "<span>vs0:1 </span><span>vm0:2 </span><span>vs0:1 </span>" }
       ]
     }
   ],
   prose:
-    "Ruled 2026-11-12 (#4806): the shape of the content never changes its seat. An element, a fragment, text beside a hole, a function child, plain text `{id()}` and the compiled ternary `{latest(id) > 0 ? id() : …}` are each the mount this row describes; text read in the gate's own pass holds the verdict lane as a born-held element does."
+    "Ruled 2026-11-12 (#4806): the shape of the content never changes its seat. An element, a fragment, text beside a hole, a function child, plain text `{id()}` and the compiled ternary `{latest(id) > 0 ? id() : …}` are each the mount this row describes; text read in the gate's own pass is the same read. Re-ruled 2026-11-26: the branch is the lane's, as under a guess — it shows when the gate opens and its plain reads are the screen's; a nullable value read plainly in it is the screen's null."
 } satisfies Ruling;

@@ -20,8 +20,7 @@ export {
   setSnapshotCapture,
   markSnapshotScope,
   releaseSnapshotScope,
-  clearSnapshots,
-  verdict
+  clearSnapshots
 } from "./core.js";
 export {
   enableExternalSource,

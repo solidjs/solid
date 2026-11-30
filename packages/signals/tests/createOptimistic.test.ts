@@ -429,9 +429,9 @@ describe("createOptimistic", () => {
         createRenderEffect(out, v => void (screen = v));
 
         sendMessage = () => {
-          // A guess before the first answer shows in place of the loading
-          // (S-56, ruled 2026-11-07; before, DEV refused it: #4656).
-          expect(() => setOptimistic(() => "Optimistic")).not.toThrow();
+          // A guess before the first answer is refused: there is no answer
+          // for it to be an edit of (S-56).
+          expect(() => setOptimistic(() => "Optimistic")).toThrow(/OPTIMISTIC_WRITE_BEFORE_LOAD/);
           expect(() => refresh(optimistic)).not.toThrow();
         };
       });
@@ -440,9 +440,9 @@ describe("createOptimistic", () => {
 
       sendMessage();
       flush();
-      expect(screen).toBe("Optimistic");
+      expect(screen).toBe("Loading");
 
-      // The first answer judges the guess.
+      // The first answer shows.
       resolveCount("Settled");
       await Promise.resolve();
       flush();

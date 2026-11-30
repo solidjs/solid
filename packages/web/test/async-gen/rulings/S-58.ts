@@ -9,7 +9,7 @@ const memos = [{ async: true, deps: [{ src: s(0), how: "plain" as const }], pois
 export default {
   id: "S-58",
   title:
-    "A display-ahead gate is the same mainline mount with any number of memos between the probe and the branch",
+    "A display-ahead gate opens the same branch with any number of memos between the probe and the branch",
   rules: ["D-25", "F-1"],
   status: "standing",
   issues: ["#4708", "#4405"],
@@ -44,8 +44,8 @@ export default {
         { after: 1, screen: "<span>vs0:0 </span><span>vm0:1 </span>[F]", note: "primed" },
         {
           after: 3,
-          screen: "—",
-          note: "the gate opens ahead (`latest` asked) and mounts a branch whose first pass reads the staging plainly: born held, it attaches at the landing and the fallback stays — through `<Show>` (two memos between the probe and the branch), a truthiness memo and a branch memo (one), or one memo that probes and mounts (none). Ruled 2026-11-08: D-25's third sentence is about the gate, not about `<Show>`"
+          screen: "<span>vs0:0 </span><span>vm0:1 </span><span>vs0:0 </span>",
+          note: "the gate opens ahead (`latest` asked) and the branch shows with it, its plain read of `id` the screen's — through `<Show>` (two memos between the probe and the branch), a truthiness memo and a branch memo (one), or one memo that probes and mounts (none) (re-ruled 2026-11-26: no difference between `latest` and a guess)"
         },
         { after: 5, screen: "<span>vs0:1 </span><span>vm0:2 </span><span>vs0:1 </span>" }
       ],
@@ -54,11 +54,6 @@ export default {
           after: 3,
           screen: "<span>vs0:0 </span><span>vm0:1 </span><span></span>",
           why: "the branch attached with its hole empty (F-2: never an empty slot) — the one-hop gate before S-58: the probe's own reader was published with its frame when the probe re-derived to the same value at the seam (`keepReaders`), where `<Show>`'s truthiness memo kept the branch one read away"
-        },
-        {
-          after: 3,
-          screen: "<span>vs0:0 </span><span>vm0:1 </span><span>vs0:0 </span>",
-          why: "the branch attached with the committed value: a mount under a display-ahead reader is born held, not a D-3 leaf (S-46)"
         }
       ]
     },
@@ -74,7 +69,7 @@ export default {
               { src: s(0), how: "plain" },
               { src: m(0), how: "latest" }
             ],
-            poison: 0
+            poison: null
           },
           {
             async: false,
@@ -82,7 +77,7 @@ export default {
               { src: m(0), how: "latest" },
               { src: m(1), how: "plain" }
             ],
-            poison: 1
+            poison: null
           }
         ],
         tree: {
@@ -91,22 +86,28 @@ export default {
           child: { t: "leaf", text: [], attrs: [lat(m(2)), plain(m(0))], grouped: true },
           fallback: true
         },
-        steps: [settle(), task, write(0, 1), task]
+        steps: [settle(), task, write(0, 1), task, settle(), task]
       },
       variants: [{ gate: "memo" }, { gate: "cond" }, { split: true }],
       frames: [
         { after: 1, screen: "[F]", note: "primed: `isPending(m0)` is false" },
         {
           after: 3,
-          screen: "—",
-          note: "the write re-asks `m0`; `isPending(m0)` opens the gate, and the mount's one grouped effect reads `latest(m2)` ahead beside `m0()` plainly: the window it opened does not make it a D-3 leaf of the screen — it is the mount a probing pass opened, born held on its plain read of the flight, and the fallback stays until the landing, where `isPending` is false again (ruled 2026-11-08: neither hop count nor grouping changes a mount's seat, even when its own pass reads ahead of the same node)"
-        }
+          screen: "<span data-a0=lm2:5  data-a1=vm0:1 ></span>",
+          note: "the write re-asks `m0`; `isPending(m0)` opens the gate and the branch shows with it (re-ruled 2026-11-28, as case 1 on 2026-11-26: a branch a probe opened shows with its gate, grouped or split, through every gate shape). Its plain read of `m0` is the screen's, and that read holds the write; `latest(m2)` is `m2`'s newest answer, the hold's — whichever of the two reads comes first (D-22)"
+        },
+        { after: 5, screen: "[F]", note: "`m0` answers: `isPending` is false again" }
       ],
       forbid: [
         {
           after: 3,
           screen: "<span data-a0=lm2:4  data-a1=vm0:1 ></span>",
-          why: "the branch attached with the committed value beside its own ahead read — through a hand-written gate, grouped, before this case was built; `<Show>` and the split leaf already kept the fallback"
+          why: "`latest(m2)` older than the answer its hold has: `m2`, asleep until the branch read it, was woken over the screen when the plain read came first (D-22)"
+        },
+        {
+          after: 3,
+          screen: "[F]",
+          why: "the fallback stayed through the flight: the mount was born held on its own plain read of it (the ruling of 2026-11-08, replaced)"
         }
       ]
     },
@@ -245,8 +246,8 @@ export default {
         { after: 1, screen: "<span>vs0:0 </span><span>vm0:1 </span>[F]", note: "primed" },
         {
           after: 3,
-          screen: "—",
-          note: "case 1 with an `<Errored>` around the branch's content: the boundary is part of the mount, so the content's first pass is the mount's and is born held — the fallback stays through every gate shape"
+          screen: "<span>vs0:0 </span><span>vm0:1 </span><span>vs0:0 </span>",
+          note: "case 1 with an `<Errored>` around the branch's content: the boundary is part of the branch, and the content behind it reads the screen as in case 1, through every gate shape"
         },
         { after: 5, screen: "<span>vs0:1 </span><span>vm0:2 </span><span>vs0:1 </span>" }
       ],

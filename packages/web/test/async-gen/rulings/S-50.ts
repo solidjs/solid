@@ -7,7 +7,7 @@ export default {
   id: "S-50",
   title: "A memo that probed once, re-run by a sync write, holds the tick",
   rules: ["D-25"],
-  status: "ruled-not-built",
+  status: "standing",
   names: { s0: "x", s1: "k", s2: "probe", m0: "m" },
   cases: [
     {

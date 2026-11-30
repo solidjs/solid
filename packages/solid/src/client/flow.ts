@@ -6,8 +6,7 @@ import {
   repeat,
   createRevealOrder,
   getOwner,
-  runWithOwner,
-  verdict
+  runWithOwner
 } from "@solidjs/signals";
 import { createErrorBoundary, createLoadingBoundary, sharedConfig } from "./hydration.js";
 import type { Accessor, RevealOrder } from "@solidjs/signals";
@@ -219,21 +218,9 @@ export function Show<T>(props: {
             }
           : { equals: (a, b) => !a === !b, sync: true }
       );
-  // A token for the selection's latest run. An `isPending()` / `latest()`
-  // probe reads `condition()` through the verdict path, which answers with
-  // the committed value of a condition staged this flush — a branch that
-  // mounted this flush would read as stale there (#4648). Inside a verdict
-  // window (`verdict` is set) the accessor the latest run handed out
-  // (`shown === run`) skips the guard; outside one — a plain read, an async
-  // callback — every accessor keeps the tracked guard below, so one read
-  // while its branch's opening is held still throws (never hands out the
-  // committed falsy). The token is a fresh object, not `c`: an older run's
-  // closure may hold an equal `c` (`true` → `false` → `true`).
-  let shown: unknown;
   return createMemo(
     () => {
-      const c = condition(),
-        run = (shown = {});
+      const c = condition();
       if (c) {
         const child = props.children;
         const fn = typeof child === "function" && child.length > 0;
@@ -249,7 +236,7 @@ export function Show<T>(props: {
                     // `latest()`-selected first mount (#3948) — while a read
                     // after unmount sees the committed falsy and throws.
                     // `untrack(condition)` serves neither.
-                    (verdict && shown === run) || condition() || narrowedError("Show");
+                    condition() || narrowedError("Show");
                     return conditionValue();
                   }),
                 IS_DEV && "<Show>"
@@ -327,12 +314,9 @@ export function Switch(props: { fallback?: SolidElement; children: SolidElement 
     },
     IS_OBSERVE ? { name: "conditions", sync: true } : { sync: true }
   );
-  // The selection's latest run, as Show's token (#4648), honoured only
-  // inside a verdict window: `sel` is a fresh tuple on every run.
-  let shown: unknown;
   return createMemo(
     () => {
-      const sel = (shown = switchFunc()());
+      const sel = switchFunc()();
       if (!sel) return props.fallback;
       const [index, value, conditionValue, mp] = sel;
       const child = mp.children;
@@ -343,9 +327,7 @@ export function Switch(props: { fallback?: SolidElement; children: SolidElement 
           : untrack(
               () =>
                 (child as any)(() => {
-                  (verdict && shown === sel) ||
-                    untrack(switchFunc)()?.[0] === index ||
-                    narrowedError("Match");
+                  untrack(switchFunc)()?.[0] === index || narrowedError("Match");
                   return conditionValue();
                 }),
               IS_DEV && "<Match>"

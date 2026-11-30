@@ -1,22 +1,14 @@
 /**
  * #4544. A held update writes `session` and opens a branch that exists only
- * for that write. Inside, `params` reads `session` and `chrome`; `chrome`
- * reads an unrelated signal `plan`, written afterwards.
+ * for that write. Inside, the branch's effect reads `params`, which reads
+ * `session` and `plan` — plainly, through `chrome`, or beside a probe in its
+ * own body (`isPending(plan)`, or `isPending(session)`).
  *
- * `chrome` computes under the probe in its own body (A31 / D-25). `params`
- * is read by the branch, which is the hold's own work: so `params` is the
- * hold's too, and the verdict posture it inherits by reading `chrome`
- * neither pulls it out nor serves it the hold's committed `session` (D-25;
- * 2026-11-02, by its reads; 2026-11-12, #4776, by its readers). The branch
- * reads the hold's session and the hold lands — whether the writes go
- * through one `flush()` or several (F-10).
- *
- * `params` probing in its own body (inline `isPending(plan)`, or
- * `isPending(session)` beside `session()`) is the hold's verdict reader that
- * pass (F-6, D-25): it reads the screen — signed out — and the branch, born
- * into the hold, asks for the signed-out fetch. That fetch derives from a
- * display-ahead read, so it does not hold the hold (F-6): the hold lands,
- * `params` re-derives at the landing (A15) and the branch shows rows.
+ * The branch is the hold's work (D-2): it is not on the screen until the hold
+ * lands, so every read it reaches is the hold's — `session` signed in, `plan`
+ * as written — however `params` or `chrome` read. It never asks for the
+ * signed-out fetch (which never answers), and the hold lands — whether the
+ * writes go through one `flush()` or several (F-10).
  */
 import { expect, it } from "vitest";
 import {
@@ -151,12 +143,9 @@ for (const shape of ["split", "one"] as Shape[]) {
         flush();
         expect(p.screen()).toBe("0 signed out");
         write(p, shape);
-        // `chrome`'s value follows its own probe; `params` reads the hold's
-        // `session` beside it.
-        expect(p.branchSaw.at(-1)).toMatchObject({
-          plan: probe !== "isPending",
-          signedIn: true
-        });
+        // The branch reads the hold's `session` and `plan`, however `chrome` reads.
+        expect(p.branchSaw.at(-1)).toMatchObject({ plan: true, signedIn: true });
+        expect(p.signedOutIssued()).toBe(false);
         expect(p.screen()).toBe("0 signed out");
         p.release();
         await tick();
@@ -168,18 +157,18 @@ for (const shape of ["split", "one"] as Shape[]) {
     });
 
   for (const probe of ["inline isPending", "same-node isPending"] as Probe[])
-    it(`${probe} in params (${shape} flush): params reads the screen, and the hold lands (F-6)`, async () => {
+    it(`${probe} in params (${shape} flush): the branch reads the hold's session and the hold lands`, async () => {
       const p = page(probe);
       try {
         flush();
         write(p, shape);
-        // A verdict reader this pass: the screen's session, signed out.
-        expect(p.branchSaw.at(-1)).toMatchObject({ signedIn: false });
+        // A probe in `params`' own body changes nothing for the branch.
+        expect(p.branchSaw.at(-1)).toMatchObject({ plan: true, signedIn: true });
+        expect(p.signedOutIssued()).toBe(false);
         expect(p.screen()).toBe("0 signed out");
         p.release();
         for (let i = 0; i < 4; i++) await tick();
-        // Its signed-out fetch held nothing: the hold landed, and `params`
-        // re-derived over the landed session.
+        // The hold landed; `params` is what the branch read, on the screen now.
         expect(p.branchSaw.at(-1)).toEqual(
           probe === "inline isPending"
             ? { plan: true, signedIn: true }
@@ -192,12 +181,10 @@ for (const shape of ["split", "one"] as Shape[]) {
     });
 }
 
-// A window's mark is the hold's: a staging asked of under one hold is not
-// asked of under the next. `x` was probed (`latest(x)`) while hold 1 held it;
-// hold 1 lands and the probe goes away. Under hold 2, `params` — a verdict
-// reader only by reading `chrome`, and read only by the screen — is display
-// (D-25, #4776): it reads the screen's `x` mid-hold whether or not `x` was
-// ever probed, and re-derives at the landing.
+// A probe under one hold leaves nothing behind for the next. `x` was probed
+// (`latest(x)`) while hold 1 held it; hold 1 lands and the probe goes away.
+// Under hold 2 the screen keeps `x` as it was, whether or not `x` was ever
+// probed, and shows the new one at the landing (D-25, #4776).
 for (const shape of ["split", "one"] as Shape[])
   for (const probed of [false, true])
     it(`a probe under an earlier hold leaves no mark on the next (${probed ? "probed" : "never probed"}, ${shape} flush)`, async () => {
@@ -241,13 +228,12 @@ for (const shape of ["split", "one"] as Shape[])
         setAsk(false);
         flush();
         expect(screen).toBe("1 1 -1");
-        // Hold 2: `params` reads the screen's `x` either way.
+        // Hold 2: the screen shows the old `x` either way.
         setGate(2);
         setX(2);
         if (shape === "split") flush();
         setPlan(true);
         flush();
-        expect(saw.at(-1)).toBe(1);
         expect(screen).toBe("1 1 -1");
         release();
         await tick();

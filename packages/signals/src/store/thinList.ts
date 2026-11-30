@@ -5,13 +5,13 @@
  * its own field nodes. Installed by thinOptimistic.ts, so a bundle without
  * optimistic stores carries none of this.
  */
-import { CONFIG_GUESS, CONFIG_HELD, NOT_PENDING } from "../core/constants.js";
+import { CONFIG_HELD, NOT_PENDING } from "../core/constants.js";
 import { forEachDependent } from "../core/async.js";
 import { context, read, untrack } from "../core/core.js";
 import { attrHooks } from "../core/attribution-hooks.js";
 import { link } from "../core/graph.js";
 import { signalHook } from "../core/identities.js";
-import { resolveTx, txOf } from "../core/scheduler.js";
+import { txOf } from "../core/scheduler.js";
 import type { Signal } from "../core/types.js";
 import {
   $THIN,
@@ -32,6 +32,9 @@ import {
   thinGuess as guess,
   thinGuessed as guessed,
   thinInner as inner,
+  thinGuessHold as guessHold,
+  thinIsGuess as isGuess,
+  thinNoteRead as noteRead,
   thinKeyOf as keyOf,
   thinNodeOf as nodeOf,
   thinPeek as peek,
@@ -98,11 +101,11 @@ function rowsOf(t: Target): any[] {
  * or a plain value the guess changed is a read of the guess (D-33). */
 function navigated(t: Target, i: number, v: any): void {
   const k = t.k;
-  if (!userWrite || context !== null || k === null || !(k._config & CONFIG_GUESS)) return;
-  const u = rowAt(t, under!(k), i);
+  if (!userWrite || context !== null || k === null || !isGuess(k)) return;
+  const u = rowAt(t, under(k), i);
   if (Object.is(v, u)) return;
   if (i >= 0 && isWrappable(v)) placed.set(v, [k, u]);
-  else read(k);
+  else noteRead(k);
 }
 /** An index a plain value was guessed at, over the row beneath. */
 function cellOf(t: Target, r: any[], i: number): Signal<any> | undefined {
@@ -123,7 +126,7 @@ function value(t: Target, i: number, mode: number): any {
 }
 function get(t: Target, i: number, tracked: boolean): any {
   const k = t.k;
-  if (k !== null && (k._config & (CONFIG_HELD | CONFIG_GUESS)) === CONFIG_HELD) pairLate(t, k);
+  if (k !== null && k._config & CONFIG_HELD && !isGuess(k)) pairLate(t, k);
   if (!tracked) {
     const v = value(t, i, 1);
     return v === ABSENT ? undefined : shown(t, i, v);
@@ -164,7 +167,7 @@ function write(t: Target, i: number, v: any): void {
     if (rowAt(t, cur, -1) === v && !lands) return;
   } else {
     if (echo !== null && userWrite && isWrappable(v)) {
-      const u = rowAt(t, k === null ? cur : k._config & CONFIG_GUESS ? under!(k) : k._value, i);
+      const u = rowAt(t, k === null ? cur : under(k), i);
       if (u !== v && isWrappable(u) && echo(u, v)) v = u;
     }
     const p = rowAt(t, cur, i);
@@ -187,7 +190,7 @@ function write(t: Target, i: number, v: any): void {
     }
     if (Object.is(p, v) && !lands) {
       // A write another action's guess already made is a read of it (D-33).
-      if (userWrite && context === null && cur !== t.da && carries(k)) read(k!);
+      if (userWrite && context === null && cur !== t.da && carries(k)) noteRead(k!);
       return;
     }
   }
@@ -216,11 +219,11 @@ function close(from: number): void {
     const a = keyNode(t);
     const prev = peek(a, t, 1);
     t.da = null;
-    const carried = (a._config & CONFIG_GUESS) !== 0;
-    // The truth lands beneath a guess even when it says the same (D-34).
-    if (same(t, prev, d) && (userWrite || !carried)) continue;
-    const committed =
-      userWrite && listGuess !== null ? allRows(t, carried ? under!(a) : a._value) : null;
+    const carried = isGuess(a);
+    // (A truth that says what is beneath the guess already lands nothing: the
+    // guess is judged at its commit, and its hold is not tied to this frame, D-33.)
+    if (same(t, prev, d)) continue;
+    const committed = userWrite && listGuess !== null ? allRows(t, under(a)) : null;
     put(t, a, () => d);
     if (committed !== null) listGuess!(t, allRows(t, prev), d, committed, carried);
   }
@@ -303,7 +306,8 @@ function made(t: Target, byKey: Map<any, any>, keyOf: (row: any) => any): Set<an
     }
   return out;
 }
-const hold = (t: Target): any => resolveTx(txOf(t.k!)._parent ?? txOf(t.k!));
+/** The hold a list's guess shows ahead of; of a list held without one, its transaction. */
+const hold = (t: Target): any => guessHold!(t.k!) || txOf(t.k!);
 
 export const thinList: ThinList = {
   ix,

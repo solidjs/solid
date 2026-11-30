@@ -1,4 +1,10 @@
+import { devGuardOptimisticBeforeLoad } from "./core/dev.js";
+import {
+  STATUS_NO_VALUE as STATUS_NO_VALUE_,
+  STATUS_UNINITIALIZED as STATUS_UNINITIALIZED_
+} from "./core/constants.js";
 import type { Computed, Disposable, Owner, Refreshable } from "./core/index.js";
+import { optimisticWrite } from "./core/guesses.js";
 import {
   $REFRESH,
   cleanup,
@@ -8,7 +14,6 @@ import {
   CONFIG_AUTO_DISPOSE,
   CONFIG_CHILDREN_FORBIDDEN,
   CONFIG_FRESH_READ,
-  CONFIG_GUESS,
   createRoot,
   dispose,
   effect,
@@ -46,12 +51,9 @@ import {
   REACTIVE_CHECK,
   REACTIVE_DIRTY,
   REACTIVE_JOINED,
-  STATUS_ERROR,
   STATUS_PENDING
 } from "./core/constants.js";
 import { unwrapStatusError } from "./core/error.js";
-import { optimisticWrite } from "./core/guesses.js";
-import { truthConfirmed, truthRead } from "./core/truth.js";
 
 /**
  * Low-level reactive-cleanup primitive. Registers a callback that runs when
@@ -467,7 +469,15 @@ export function createOptimistic<T>(
     node._config &= ~CONFIG_AUTO_DISPOSE;
     return [
       accessor<T | undefined>(node),
-      optimisticWrite.bind(null, node as any) as Setter<T | undefined>
+      ((v: any) => {
+        // A guess is an edit of a value: before the first there is none — a
+        // first answer that was an error left none either (S-56).
+        if (node._statusFlags & (STATUS_UNINITIALIZED_ | STATUS_NO_VALUE_)) {
+          if (__DEV__) devGuardOptimisticBeforeLoad();
+          return undefined;
+        }
+        return optimisticWrite(node as any, v);
+      }) as Setter<T | undefined>
     ];
   }
   const node = signal<T>(first as any, second as SignalOptions<T>);
@@ -806,10 +816,6 @@ function watch<T>(
   inPass?: (v: T) => void,
   own: Transaction | null = flushTransaction
 ): void {
-  if (config & CONFIG_AUTHORITATIVE) {
-    GlobalQueue._truth = truthRead;
-    GlobalQueue._confirmed = truthConfirmed;
-  }
   // `config` is on the node for its first pass too (the pass runs inside
   // `computed()`): `until`'s predicate is authoritative from its first read,
   // or an already-displayed guess would satisfy it in a later slice. (REDERIVE
@@ -994,11 +1000,7 @@ export function refresh<T>(
             // guessed node's own re-ask is not answered by it (#3895): park
             // on that flight, or reject with its error.
             const v = read(node!);
-            if (
-              node!._config & CONFIG_GUESS &&
-              node!._statusFlags & (STATUS_PENDING | STATUS_ERROR)
-            )
-              throw node!._x?._error;
+
             return v;
           },
           value => {

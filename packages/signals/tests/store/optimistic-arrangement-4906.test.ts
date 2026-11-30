@@ -40,7 +40,7 @@ const second = {
   reverse: [(d: any[]) => void d.reverse(), "Xcba", "bacY"]
 } as const;
 
-for (const [name, [edit, shown, ahead]] of Object.entries(second))
+for (const [name, [edit, shown]] of Object.entries(second))
   it(`a second guess (${name}) over a guess a landing already corrected`, async () => {
     let server: any[] = [
       { id: "a", v: 0 },
@@ -91,16 +91,18 @@ for (const [name, [edit, shown, ahead]] of Object.entries(second))
     server = ["b", "a", "c", "Y"].map(id => ({ id, v: 0 }));
     refresh(list as any);
     await tick();
-    expect(frame()).toEqual(["abcX", "abcX/4", "bacY"]);
+    // The list shows a guess: `latest` of it is the guess too, until the hold
+    // commits (D-22, D-34). The truth beneath is the hold's work.
+    expect(frame()).toEqual(["abcX", "abcX/4", "abcX"]);
     const pB = B();
     await tick();
-    expect(frame()).toEqual([shown, `${shown}/${shown.replace("7", "").length}`, ahead]);
+    expect(frame()).toEqual([shown, `${shown}/${shown.replace("7", "").length}`, shown]);
     endA();
     await pA;
     await tick();
     // Entangled with B through the arrangement (or, for the field guess,
     // through the list its setter navigated): nothing commits yet.
-    expect(frame()).toEqual([shown, `${shown}/${shown.replace("7", "").length}`, ahead]);
+    expect(frame()).toEqual([shown, `${shown}/${shown.replace("7", "").length}`, shown]);
     endB();
     await pB;
     await tick();
