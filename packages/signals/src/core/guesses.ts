@@ -315,7 +315,7 @@ GlobalQueue._lead = el => {
   followers.push(el);
 };
 /** `c` read `el`'s newest value, not the screen's: it follows the hold that has it (F-6, D-25). */
-/** `c` was made by a pass its hold has not shown yet: it is not on the screen (D-2). */
+/** `c` was made by a pass its hold has not shown yet: it is not on the screen (D-1). */
 function unshown(c: Computed<any>): unknown {
   for (let k: any = c, p: any = c._parent; p; k = p, p = p._parent)
     if (
@@ -325,7 +325,7 @@ function unshown(c: Computed<any>): unknown {
     )
       return true;
 }
-/** The hold whose pass made `c` and has not shown it yet (D-2). */
+/** The hold whose pass made `c` and has not shown it yet (D-1). */
 function maker(c: Computed<any>): Transaction | null | undefined {
   for (let k: any = c, p: any = c._parent; p; k = p, p = p._parent)
     if (
@@ -354,7 +354,7 @@ function wake(el: Node): void {
 let early = 0;
 export function readAhead(c: Computed<any>, el: Node, lane?: unknown): void {
   // A pass made by one that read a hold's values, or born into a hold, has no
-  // screen to show ahead on: it shows with the frame that made it (D-2, #4341).
+  // screen to show ahead on: it shows with the frame that made it (D-1, #4341).
   // (Nor has a derivation with no answer yet: its first one shows when it lands.)
   if (
     creatorReads(c, 0) ||
@@ -917,7 +917,7 @@ function seam(early?: number): void {
     )
       continue;
     const h = laneOf(el);
-    // A reader a held pass made is not on the screen (D-2): not the lane's to
+    // A reader a held pass made is not on the screen (D-1): not the lane's to
     // pass ahead of the very hold that made it, and the pass its frame owes
     // it is that frame's again. (What a pass over the screen made is the
     // lane's content.)

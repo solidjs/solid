@@ -86,7 +86,7 @@ describe("pay-for-use tree-shaking (#2883)", { timeout: 30_000 }, () => {
         "affects-marks.ts",
         "deferred.ts",
         "core/verdict.ts",
-        "core/lanes.ts",
+        "core/rows.ts",
         "core/guesses.ts",
         "core/action.ts",
         "core/context.ts"
@@ -478,7 +478,7 @@ describe("pay-for-use tree-shaking (#2883)", { timeout: 30_000 }, () => {
     expect(
       retainedFrom(retained, [
         "core/verdict.ts",
-        "core/lanes.ts",
+        "core/rows.ts",
         "core/guesses.ts",
         "affects.ts",
         "boundaries.ts",
@@ -512,11 +512,11 @@ describe("pay-for-use tree-shaking (#2883)", { timeout: 30_000 }, () => {
     const { retained } = await bundleFixture(
       `export { createSignal, createEffect, createRoot, flush, createOptimistic } from "sigsrc";`
     );
-    // The lane engine and its guess layer (guesses.ts: the written guess —
-    // `optimisticWrite`, `applyGuesses`, `supersede`, `laneCorrections`).
-    expect(retainedFrom(retained, ["core/lanes.ts", "core/guesses.ts"])).toEqual([
-      "core/lanes.ts",
-      "core/guesses.ts"
+    // The lane engine is the guess layer (guesses.ts) and the rows of keyed
+    // list maps it installs (rows.ts).
+    expect(retainedFrom(retained, ["core/guesses.ts", "core/rows.ts"])).toEqual([
+      "core/guesses.ts",
+      "core/rows.ts"
     ]);
   });
 
@@ -538,7 +538,7 @@ describe("pay-for-use tree-shaking (#2883)", { timeout: 30_000 }, () => {
         "map.ts",
         "affects.ts",
         "core/verdict.ts",
-        "core/lanes.ts",
+        "core/rows.ts",
         "core/guesses.ts",
         "core/action.ts"
       ])
@@ -557,21 +557,14 @@ describe("pay-for-use tree-shaking (#2883)", { timeout: 30_000 }, () => {
       `export { createSignal, createEffect, createRoot, flush, isPending, latest } from "sigsrc";`
     );
     expect(retainedFrom(retained, ["core/verdict.ts"])).toEqual(["core/verdict.ts"]);
-    // The verdict layer brings the lane engine WITH it, by design (L2, §28:
-    // a verdict read of a held node is the holder's verdict lane's work —
-    // `verdictLane`, `display`, `laneValueOf` are lanes.ts's; a `latest`
-    // reader's pass re-derives at the holder's landing like any lane's
-    // member, which is what lets it escape an incomplete hold's effect
-    // stash (#2887; also #2898/#2912). Asserted POSITIVELY so the cost is
-    // named instead of invisible: an isPending consumer pays verdict +
-    // lanes, and if a future round decouples the verdict lane from the
-    // engine this expectation is the one to flip to an exclusion.
-    expect(retainedFrom(retained, ["core/lanes.ts"])).toEqual(["core/lanes.ts"]);
-    // Not the guess layer: a verdict lane is the core's, and nothing in a
-    // bundle without `createOptimistic` writes a guess (pay-for-use; the
-    // split measured -531 B brotli on `+ isPending/latest`, 2026-11-10).
+    // The verdict layer brings the lane engine with it: a reader that reads
+    // ahead follows the hold it read ahead of as a reader of a guess does,
+    // so `readAhead` and the seam are guesses.ts's. Asserted positively so
+    // the cost is named.
+    expect(retainedFrom(retained, ["core/guesses.ts"])).toEqual(["core/guesses.ts"]);
+    // Nothing else optional comes with it.
     expect(
-      retainedFrom(retained, ["core/guesses.ts", "store/", "boundaries.ts", "map.ts", "affects.ts"])
+      retainedFrom(retained, ["store/", "boundaries.ts", "map.ts", "affects.ts"])
     ).toEqual([]);
   });
 
@@ -624,9 +617,11 @@ describe("pay-for-use tree-shaking (#2883)", { timeout: 30_000 }, () => {
         fixture.replace("SPEC", "sigdist")
       );
       const { retained: srcRetained } = await bundleFixture(fixture.replace("SPEC", "sigsrc"));
-      // The by-design verdict -> lanes coupling, mirrored from the src test.
-      expect(retainedFrom(distRetained, ["core/verdict.js"])).toEqual(["core/verdict.js"]);
-      expect(retainedFrom(distRetained, ["core/lanes.js"])).toEqual(["core/lanes.js"]);
+      // The verdict -> lane engine coupling, mirrored from the src test.
+      expect(retainedFrom(distRetained, ["core/verdict.js", "core/guesses.js"])).toEqual([
+        "core/verdict.js",
+        "core/guesses.js"
+      ]);
       expect(
         retainedFrom(distRetained, ["store/", "boundaries.js", "map.js", "affects.js"])
       ).toEqual([]);
@@ -649,7 +644,7 @@ describe("pay-for-use tree-shaking (#2883)", { timeout: 30_000 }, () => {
           "map.js",
           "affects.js",
           "core/verdict.js",
-          "core/lanes.js",
+          "core/rows.js",
           "core/guesses.js",
           "core/action.js",
           "core/context.js"
