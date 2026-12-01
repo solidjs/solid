@@ -39,6 +39,7 @@ import {
 } from "./constants.js";
 import { clearStatus, isThenable, notifyStatus, stageError } from "./async.js";
 import { StatusError } from "./error.js";
+import { attrHooks } from "./attribution-hooks.js";
 import { installRows } from "./rows.js";
 import {
   creatorReads,
@@ -234,6 +235,8 @@ export const standing = (n: Signal<any>): unknown =>
 export function optimisticWrite<T>(n: Signal<T>, v: T | ((prev: T) => T)): T {
   if (typeof v === "function") v = (v as (prev: T) => T)(standing(n) as T);
   written.set(n, v);
+  // Observe tier: the guess carries the origin it was written under.
+  if (__OBSERVE__ && attrHooks !== null) attrHooks.staged(n);
   schedule();
   return v as T;
 }
@@ -1146,3 +1149,14 @@ function waits(t: Transaction): unknown {
 }
 
 installRows();
+if (__OBSERVE__) {
+  GlobalQueue._guess = n => guessed.has(n);
+  GlobalQueue._laneGuesses = t => {
+    const out: Node[] = [];
+    for (const n of guessed) {
+      const h = holdOf(n);
+      if (h && liveTx(h) === liveTx(t)) out.push(n);
+    }
+    return out;
+  };
+}

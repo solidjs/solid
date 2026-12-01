@@ -759,6 +759,10 @@ export class GlobalQueue implements IQueue {
   declare static _lagging: ((c: Computed<any>) => Computed<any> | undefined) | undefined;
   // `affects()` marks (affects.ts): the probe's coverage test.
   declare static _marked: ((el: Signal<any> | Computed<any>) => boolean) | undefined;
+  /** Observe tier (attribution.ts): the written guesses of hold `t`, and
+   * whether `el` holds a written guess (guesses.ts). */
+  declare static _laneGuesses: ((t: Transaction) => (Signal<any> | Computed<any>)[]) | undefined;
+  declare static _guess: ((el: Signal<any> | Computed<any>) => boolean) | undefined;
 
   flush() {
     if (this._running) return;

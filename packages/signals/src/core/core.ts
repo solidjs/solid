@@ -848,9 +848,11 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       el,
       create,
       devChanged,
-      flushTransaction !== null || passTx !== null || (el._config & CONFIG_HELD) !== 0
-        ? "held"
-        : "plain",
+      ahead
+        ? "optimistic"
+        : flushTransaction !== null || passTx !== null || (el._config & CONFIG_HELD) !== 0
+          ? "held"
+          : "plain",
       el._pendingValue !== NOT_PENDING
     );
   // Queue for this flush's commit: a staged value, a parked frame, or status

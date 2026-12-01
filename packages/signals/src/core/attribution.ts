@@ -8,6 +8,8 @@ import {
   type Transition
 } from "./attribution-hooks.js";
 import {
+  CONFIG_AHEAD,
+  CONFIG_COVERED,
   CONFIG_HELD,
   CONFIG_SLOT_NODE,
   CONFIG_KEY_BAG,
@@ -30,7 +32,7 @@ import {
   ownerPath,
   reportDiagnostic
 } from "./dev.js";
-import { blockersOf } from "./scheduler.js";
+import { blockersOf, GlobalQueue } from "./scheduler.js";
 import type { Computed, Owner, Signal } from "./types.js";
 
 /**
@@ -2834,7 +2836,9 @@ let holdLog: HoldEvent[] = [];
  * written guess — lanes.ts) is a lane pass's result, not a write anyone
  * made: not an acknowledgement. */
 function isCompanion(node: Signal<any> | Computed<any>): boolean {
-  return false;
+  return (
+    (node._config & (CONFIG_AHEAD | CONFIG_COVERED)) !== 0 && !GlobalQueue._guess?.(node)
+  );
 }
 
 const HOLD_CENSUS_CAP = 10_000;
@@ -2862,7 +2866,10 @@ function acknowledge(
  * (lanes.ts `_laneGuesses`) and its `affects()` marks (`_marks`). */
 function censusRegistrations(t: Transition, state: HoldState): void {
   const budget = { left: HOLD_CENSUS_CAP };
-
+  const guesses = GlobalQueue._laneGuesses?.(t as any);
+  if (guesses !== undefined)
+    for (const node of guesses)
+      acknowledge(state, "optimistic", nodeName(node), reachesEffect(node, budget));
   if (t._marks !== null)
     for (const node of t._marks)
       acknowledge(state, "affects", nodeName(node), reachesEffect(node, budget));
@@ -2902,13 +2909,19 @@ function reachesEffect(
 function censusCompanions(roots: Iterable<Signal<any> | Computed<any>>, state: HoldState): void {
   const visited = new Set<Signal<any> | Computed<any>>();
   const stack: (Signal<any> | Computed<any>)[] = [...roots];
+  const budget = { left: HOLD_CENSUS_CAP };
   while (stack.length > 0 && visited.size < HOLD_CENSUS_CAP) {
     const node = stack.pop()!;
     if (visited.has(node)) continue;
     visited.add(node);
     for (let s = node._subs; s !== null; s = s._nextSub) {
       const sub = s._sub;
-
+      const windows = (sub as { _devWindows?: number })._devWindows ?? 0;
+      if (windows) {
+        const reader = (sub as { _type?: number })._type ? sub : reachesEffect(sub, budget);
+        if (windows & 1 && reader !== null) acknowledge(state, "isPending", nodeName(node), reader);
+        if (windows & 2 && reader !== null) acknowledge(state, "latest", nodeName(node), reader);
+      }
       stack.push(sub);
     }
   }
@@ -3920,14 +3933,14 @@ function shownOf(n: Signal<any> | Computed<any>): unknown {
 
 /** The screen shows `n`'s optimistic guess (not a derived override or a companion). */
 function showsGuess(n: Signal<any> | Computed<any>): boolean {
-  return false;
+  return (n._config & CONFIG_AHEAD) !== 0 && !!GlobalQueue._guess?.(n);
 }
 
 /** Its shown value can still change without a new staging: staged, held, or on a lane. */
 function unsettled(n: Signal<any> | Computed<any>): boolean {
   return (
     n._pendingValue !== NOT_PENDING ||
-    (n._config & CONFIG_HELD) !== 0 ||
+    (n._config & (CONFIG_HELD | CONFIG_AHEAD | CONFIG_COVERED)) !== 0 ||
     (n._x != null && n._x._transaction !== null)
   );
 }
@@ -3950,7 +3963,8 @@ function trackStaged(el: Signal<any> | Computed<any>): void {
   // Watched for the flush record's audience, or for the revert finding (a
   // guess enters a lane through `list`). Nothing wants it: no origin walk —
   // this runs on every write while the engine is enabled.
-  if (!records.observed("flush")) return;
+  if (!records.observed("flush") && !(options.optimisticReverts && GlobalQueue._guess?.(el)))
+    return;
   const guess = showsGuess(el);
   watched.set(el, { shown: shownOf(el), guess, covered: el._value, origin: ambientOrigin() });
 }
