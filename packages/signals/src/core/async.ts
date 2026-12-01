@@ -213,6 +213,10 @@ export function settleErroredDependents(el: Computed<any>, error: any): void {
 // Retire `source` from pending along the dependents of `el`. With a distinct
 // `source`, `el` recovered without it, so dependents with another path to it
 // stay pending.
+/** Installed with the error boundaries and the verdict layer (`installStageMark`):
+ * a program with neither has no frame to keep, and pays nothing. */
+let stageMarkHook: typeof stageMark | null = null;
+export const installStageMark = (): void => void (stageMarkHook = stageMark);
 /** A derivation of a staged error carries it with the same frame, marked
  * rather than re-run, so the frame its content owns is kept (D-41, #4562).
  * `EFFECT_TRACKED << 23` spans CONFIG_FRAME and every effect type. */
@@ -284,7 +288,7 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
       return (
         probed && probed.has(node) && el._config & CONFIG_STAGED_ERROR
           ? enqueueSub(node)
-          : stageMark(node, el),
+          : stageMarkHook?.(node, el),
         false
       );
     node._time = clock;
@@ -318,7 +322,7 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
       if (!node._subs && node._config & CONFIG_AUTO_DISPOSE) (released ??= []).push(node);
       // A chain's single arrival marks what a diamond's second does: graph shape
       // is not observable (D-41, #4562).
-      stageMark(node, el);
+      stageMarkHook?.(node, el);
     }
   });
 

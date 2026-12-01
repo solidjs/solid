@@ -56,7 +56,7 @@ import {
 } from "./core/core.js";
 import { emitDiagnostic, forgetThrownRead, reportDiagnostic } from "./core/dev.js";
 import { NotReadyError, unwrapStatusError } from "./core/error.js";
-import { isThenable } from "./core/async.js";
+import { installStageMark, isThenable } from "./core/async.js";
 import { reportClientError } from "./core/error-hooks.js";
 import { link } from "./core/graph.js";
 import { aheadHook, probed } from "./core/lane-hook.js";
@@ -1039,6 +1039,7 @@ export function createErrorBoundary<T, U>(
 
 // Installed at module evaluation — present exactly when something imports a
 // boundary. An app without one pays the three null checks and nothing else.
+installStageMark();
 installBoundaryHooks(
   catchStatus,
   (node, held) =>

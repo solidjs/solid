@@ -34,6 +34,7 @@ import {
   unflushedValue
 } from "./core.js";
 import { NotReadyError } from "./error.js";
+import { installStageMark } from "./async.js";
 import { link } from "./graph.js";
 import { corrected, erredOn, guessOn, readAhead, waiting } from "./guesses.js";
 import { deleteFromHeap } from "./heap.js";
@@ -160,6 +161,7 @@ const state = (el: any, how: number): unknown[] =>
         el._config & CONFIG_STAGED_ERROR
       ]
     : [how, !!unanswered(el)];
+installStageMark();
 installProbe(
   (el, c, screen) => {
     if (c !== scope) return NOT_PENDING;
