@@ -15,11 +15,13 @@ import {
 import type { Computed } from "../core/types.js";
 import {
   $THIN,
+  DELEGATE,
   chainedRaw,
   installThinGuess,
   installThinList,
   thinHasGuess as hasGuess,
   takeRebases,
+  thinSeed,
   thinSetter,
   thinUnder as under,
   unwrapThin
@@ -97,6 +99,17 @@ function through(c: any, t: any): boolean {
   }
   return false;
 }
+/** What the screen shows of `key` read through `t`'s chain: the committed
+ * value, not a hold's staging (X1). */
+function shownThrough(t: any, key: PropertyKey): any {
+  const it = t.c[$THIN],
+    n = it.n?.[key];
+  return n === undefined
+    ? thinSeed(it, key)
+    : n._value === DELEGATE && it.c !== null
+      ? shownThrough(it, key)
+      : n._value;
+}
 let installed = false;
 function install(): void {
   installed = true;
@@ -138,7 +151,7 @@ function install(): void {
     },
     () => prevCommit?.()
   );
-  installThinGuess(optimisticWrite, standing, holdOf, echo);
+  installThinGuess(optimisticWrite, standing, holdOf, echo, shownThrough);
   // A list's rows in order are one node, and a structural guess one guess on it (D-33).
   installThinList(thinList);
   // A keyed list guess is kept as its edit: the rows it added and the keys it

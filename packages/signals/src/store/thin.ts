@@ -379,12 +379,15 @@ let asGuessed: ((node: Signal<any>) => unknown) | null = null;
 let guessHold: ((node: Signal<any>) => any) | null = null;
 /** Reconcile would write nothing into `a` from `b`: the server's echo of a guessed row (#3898). */
 let echo: ((a: any, b: any) => boolean) | null = null;
+/** What the screen shows of a key read through a chain (thinOptimistic.ts). */
+let shown: ((t: Target, key: PropertyKey) => any) | null = null;
 export const installThinGuess = (
   write: NonNullable<typeof guess>,
   read: NonNullable<typeof asGuessed>,
   hold: NonNullable<typeof guessHold>,
-  e: NonNullable<typeof echo>
-): void => void ((guess = write), (asGuessed = read), (guessHold = hold), (echo = e));
+  e: NonNullable<typeof echo>,
+  s: NonNullable<typeof shown>
+): void => void ((guess = write), (asGuessed = read), (guessHold = hold), (echo = e), (shown = s));
 /** The open user setter read what the guess on `node` changed: it depends on that guess (D-33). */
 const noteRead = (node: Signal<any>): void => void (draftRead = guessHold!(node) || draftRead);
 function peek(node: Signal<any>, t: Target, mode = 0): any {
@@ -747,16 +750,6 @@ let bumpFor: Target | null = null;
 let version = 0;
 let bumped = false;
 // `cur`: the caller's draft read of the key (`curOf`), on a plain store.
-/** What the screen shows of `key` read through `t`'s chain: the committed value, not a hold's staging. */
-function shownThrough(t: Target, key: PropertyKey): any {
-  const it: Target = t.c[$THIN],
-    n = it.n?.[key];
-  return n === undefined
-    ? seed(it, key)
-    : n._value === DELEGATE && it.c !== null
-      ? shownThrough(it, key)
-      : n._value;
-}
 function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
   // A user's write on a view of another store: remembered for the
   // derive's next answer; a list becomes the view's own.
@@ -787,7 +780,7 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
   // through may be a hold's staging that does not show yet, X1.)
   if (
     Object.is(prev, v) &&
-    !(through && userWrite && t._fam?.opt && !Object.is(shownThrough(t, key), v))
+    !(through && shown !== null && userWrite && t._fam?.opt && !Object.is(shown(t, key), v))
   ) {
     // Writing what another action's guess already shows depends on that guess (D-33).
     if (
@@ -2180,6 +2173,7 @@ export {
   ABSENT as ABSENT_THIN,
   CHAINED,
   DELEGATE,
+  seed as thinSeed,
   carries,
   child as thinChild,
   frameRead,
