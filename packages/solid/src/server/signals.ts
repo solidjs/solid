@@ -2570,6 +2570,15 @@ function serverEffect<T>(
       comp.disposed = true;
     });
   }
+  function apply(value: T) {
+    const cleanup = effectFn?.(value, undefined);
+    if (typeof cleanup !== "function") return;
+    if (comp.disposed) return cleanup();
+    const node = owner as unknown as SSROwner;
+    const disposal = node._disposal;
+    if (Array.isArray(disposal)) disposal.unshift(cleanup);
+    else node._disposal = disposal ? [cleanup, disposal] : cleanup;
+  }
   try {
     const result = runWithOwner(owner, () =>
       runWithObserver(comp, () => (compute as ComputeFunction<any, T>)(undefined))
@@ -2580,8 +2589,7 @@ function serverEffect<T>(
     // `defer: true` skips the initial side-effect run (client parity — the
     // compute still runs for tracking); on the server a "next change" never
     // comes, so the effect function simply never fires (#2811).
-    if (!options?.defer)
-      effectFn?.((ssrSource ? (comp.value ?? result) : result) as any, undefined);
+    if (effectFn && !options?.defer) apply((ssrSource ? (comp.value ?? result) : result) as T);
   } catch (err) {
     if (err instanceof NotReadyError) {
       // A pending read must never throw through the middle of the render —
@@ -2612,7 +2620,7 @@ function serverEffect<T>(
             const result = runWithOwner(owner, () =>
               runWithObserver(comp, () => (compute as ComputeFunction<any, T>)(undefined))
             );
-            if (!options?.defer) effectFn(result as any, undefined);
+            if (!options?.defer) apply(result as T);
           } catch (retryErr) {
             if (retryErr instanceof NotReadyError) {
               const next = (retryErr as NotReadyError).source as Promise<any>;

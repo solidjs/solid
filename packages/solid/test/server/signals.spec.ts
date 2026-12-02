@@ -247,6 +247,40 @@ describe("Server createRenderEffect", () => {
     expect(effectFn).toHaveBeenCalledWith(42, undefined);
   });
 
+  test("runs returned cleanup after compute cleanup and before parent cleanup", () => {
+    const calls: string[] = [];
+    const dispose = createRoot(dispose => {
+      createRenderEffect(
+        () => {
+          onCleanup(() => calls.push("compute"));
+          return 1;
+        },
+        () => () => calls.push("effect")
+      );
+      onCleanup(() => calls.push("parent"));
+      return dispose;
+    });
+
+    expect(calls).toEqual([]);
+    dispose();
+    dispose();
+    expect(calls).toEqual(["compute", "effect", "parent"]);
+  });
+
+  test("runs returned cleanup when apply disposes the root", () => {
+    const calls: string[] = [];
+    createRoot(dispose => {
+      createRenderEffect(
+        () => 1,
+        () => {
+          dispose();
+          return () => calls.push("effect");
+        }
+      );
+    });
+    expect(calls).toEqual(["effect"]);
+  });
+
   test("ssrSource client skips both compute and effectFn", () => {
     const compute = vi.fn(() => 42);
     const effectFn = vi.fn();
