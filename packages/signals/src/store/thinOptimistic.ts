@@ -19,6 +19,7 @@ import {
   chainedRaw,
   installThinGuess,
   installThinList,
+  thinRelease,
   thinHasGuess as hasGuess,
   takeRebases,
   thinSeed,
@@ -82,6 +83,8 @@ function edited(t: any, truth: any[]): any[] {
   return next;
 }
 /** Families whose derive asked a new question over their guesses in this flush. */
+/** Lane-carried nodes nobody reads, released at a commit once nothing carries them (S7). */
+const carried: any[] = [];
 const asked = new Set<any>();
 /** `c` read `n` in its last pass. */
 const reads = (c: any, n: any): boolean => {
@@ -149,9 +152,22 @@ function install(): void {
         }
       }
     },
-    () => prevCommit?.()
+    () => {
+      prevCommit?.();
+      // The lane-carried nodes nobody reads go once nothing carries them.
+      for (const n of carried.splice(0)) thinRelease(n);
+    }
   );
-  installThinGuess(optimisticWrite, standing, holdOf, echo, shownThrough);
+  // A derive's family keeps one: its re-run can bring a displaced guess
+  // back (#4336).
+  installThinGuess(
+    optimisticWrite,
+    standing,
+    holdOf,
+    echo,
+    shownThrough,
+    n => (holdOf(n) || n._host._fam?.node) && carried.push(n)
+  );
   // A list's rows in order are one node, and a structural guess one guess on it (D-33).
   installThinList(thinList);
   // A keyed list guess is kept as its edit: the rows it added and the keys it

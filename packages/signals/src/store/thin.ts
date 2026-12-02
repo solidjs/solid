@@ -113,15 +113,16 @@ installStoreHooks(
  * says what it says (#3351): nothing is lost, the next read re-creates it
  * from the seed. A target with no node leaves its family's live index. A
  * written node, or one a frame still carries, stays. */
-function release(node: any, settled?: boolean): void {
+function release(node: any): void {
   if (node._subs !== null) return;
   // A staged write or a guess the node still carries: released at its
   // commit.
   if (node._pendingValue !== NOT_PENDING || node._config & CONFIG_HELD)
     return void (staged ??= new Set()).add(node);
   // One a lane carried may come back while anything is still out (a
-  // revert's kept guess, #4336): released once everything settled (S7).
-  if (node._x !== null && !settled) return;
+  // revert's kept guess, #4336): the optimistic module keeps it until
+  // nothing carries it (S7).
+  if (node._x !== null && (carry === null || carry(node))) return;
   const t: Target = node._host;
   const key = node._key;
   (t._fam as any)?.g?.delete(node);
@@ -381,13 +382,22 @@ let guessHold: ((node: Signal<any>) => any) | null = null;
 let echo: ((a: any, b: any) => boolean) | null = null;
 /** What the screen shows of a key read through a chain (thinOptimistic.ts). */
 let shown: ((t: Target, key: PropertyKey) => any) | null = null;
+/** Keeps a lane-carried node an unobserve would release (thinOptimistic.ts). */
+let carry: ((node: any) => unknown) | null = null;
 export const installThinGuess = (
   write: NonNullable<typeof guess>,
   read: NonNullable<typeof asGuessed>,
   hold: NonNullable<typeof guessHold>,
   e: NonNullable<typeof echo>,
-  s: NonNullable<typeof shown>
-): void => void ((guess = write), (asGuessed = read), (guessHold = hold), (echo = e), (shown = s));
+  s: NonNullable<typeof shown>,
+  c: NonNullable<typeof carry>
+): void =>
+  void ((guess = write),
+  (asGuessed = read),
+  (guessHold = hold),
+  (echo = e),
+  (shown = s),
+  (carry = c));
 /** The open user setter read what the guess on `node` changed: it depends on that guess (D-33). */
 const noteRead = (node: Signal<any>): void => void (draftRead = guessHold!(node) || draftRead);
 function peek(node: Signal<any>, t: Target, mode = 0): any {
@@ -2174,6 +2184,7 @@ export {
   CHAINED,
   DELEGATE,
   seed as thinSeed,
+  release as thinRelease,
   carries,
   child as thinChild,
   frameRead,
