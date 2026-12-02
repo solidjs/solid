@@ -449,7 +449,7 @@ function cover(
     v,
     h,
     guess || (c && c[2]),
-    own ? 0 : ((saw as number) & 32) | (((saw as number) | ((c && c[3]) as number)) & 23) | err,
+    own ? 0 : ((saw as number) & 96) | (((saw as number) | ((c && c[3]) as number)) & 23) | err,
     kids,
     own
   ]);
@@ -567,7 +567,8 @@ function reveal(
       if (failed.delete(n)) clearStatus(c);
       // (Unchanged, it owes no run — but its hold's landing still re-derives it, D-9.)
       if (Object.is((n as any)._prevValue, v)) {
-        if (!(n as any)._modified) return landing ? undefined : staleReader(n as Computed<any>, h);
+        if (!(n as any)._modified && !((saw as number) & 64))
+          return landing ? undefined : staleReader(n as Computed<any>, h);
         // Its hold's pass staged a run; the lane still shows what the effect last ran with.
         if (ran.has(n as Computed<any>) && !(probed && probed.has(n))) {
           n._value = v;
@@ -645,7 +646,7 @@ GlobalQueue._show = (el, value, saw, kids) => {
   if (taken.delete(el)) lent.add(el);
   // A node that is an error in its hold's world is left as it shows. A pass
   // that read what its hold does not commit is not the hold's (F-11).
-  if (!h || (el._statusFlags & STATUS_ERROR && !failed.has(el)) || (own && saw)) {
+  if (!h || (el._statusFlags & STATUS_ERROR && !failed.has(el)) || (own && (saw as number) & ~64)) {
     if (!h && !((saw as number) & 8)) back(el);
     // A request of a pass that is not kept is nobody's to wait on.
     if (isThenable(value)) value.then(undefined, () => {});

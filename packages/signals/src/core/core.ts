@@ -329,6 +329,8 @@ function screenRead(el: any, c: Owner | null): unknown {
     const v = GlobalQueue._covered(el);
     // Its hold commits another value here: the pass is not the hold's (F-11).
     if (owning && (el._pendingValue === NOT_PENDING || !isSame(el, el._pendingValue, v))) saw |= 2;
+    // (64: it reads a guess that differs from what the screen committed.)
+    if (!isSame(el, el._value, v)) saw |= 64;
     // A reader the pass created follows the lane like the pass itself.
     if (c && c !== passing) GlobalQueue._nested(c as Computed<any>, el);
     return v;
