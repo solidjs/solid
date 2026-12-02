@@ -17,8 +17,7 @@ import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(here, "..");
-const repoRoot = path.resolve(webRoot, "../..");
-const prettierBin = path.join(repoRoot, "node_modules/.bin/prettier");
+const prettierBin = fileURLToPath(import.meta.resolve("prettier/bin/prettier.cjs"));
 
 const args = process.argv.slice(2);
 
@@ -77,10 +76,11 @@ function unwrapFunctionMaybe(line) {
 function compileSource(source) {
   const tmp = path.join(path.dirname(input), "jsx-h.temp.d.ts");
   fs.writeFileSync(tmp, source);
-  execFileSync(prettierBin, [tmp, "--write", "--no-editorconfig", "--print-width", "100000"], {
-    cwd: webRoot,
-    stdio: "pipe"
-  });
+  execFileSync(
+    process.execPath,
+    [prettierBin, tmp, "--write", "--no-editorconfig", "--print-width", "100000"],
+    { cwd: webRoot, stdio: "pipe" }
+  );
   const lines = fs.readFileSync(tmp, "utf8").split("\n");
   fs.unlinkSync(tmp);
   for (let i = 0; i < lines.length; i++) {
@@ -132,4 +132,7 @@ source = banner + source;
 
 fs.mkdirSync(path.dirname(output), { recursive: true });
 fs.writeFileSync(output, source);
-execFileSync(prettierBin, [output, "--write"], { cwd: webRoot, stdio: "pipe" });
+execFileSync(process.execPath, [prettierBin, output, "--write"], {
+  cwd: webRoot,
+  stdio: "pipe"
+});
