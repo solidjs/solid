@@ -39,9 +39,11 @@ describe("A18 body-end supersession: the correction window", () => {
   // downstream flight — and a correction while blocked voids the never-shown
   // guess. From the body-end supersession on there is no override for any
   // reader to keep: the display, a stale re-run and the verdicts say the
-  // truth (0); a fresh derivation reads the held truth and is held. (Was
-  // pinned to `next`'s override slot, which outlived the supersession.)
-  it("a never-shown guess is void at the body-end correction: display, stale re-run and verdicts say the truth; a fresh derivation is held", async () => {
+  // truth (0), and a fresh derivation shows it now: the screen already has
+  // downstream(0)'s answer, so nothing re-asks and nothing holds (G2,
+  // re-pinned 2026-12-02). (Was pinned to `next`'s override slot, which
+  // outlived the supersession.)
+  it("a never-shown guess is void at the body-end correction: display, stale re-run and verdicts say the truth; a fresh derivation shows the truth", async () => {
     const flights: Array<() => void> = [];
     const [u, setU] = createSignal(0);
     const staleLog: number[] = [];
@@ -82,9 +84,9 @@ describe("A18 body-end supersession: the correction window", () => {
     await settle();
     await settle();
     // Body-end: the never-shown guess (1) is void, superseded by the
-    // committed truth (0); the graph re-derives (a downstream flight for 0
-    // starts) and the transaction waits for it.
-    expect(flights.length).toBe(2);
+    // committed truth (0). The screen already has downstream(0)'s answer, so
+    // nothing asks it again (G2, 2026-12-02): only the guess's flight is up.
+    expect(flights.length).toBe(1);
     expect(x()).toBe(0); // display: the guess never showed
     expect(latest(x)).toBe(0); // truth
     expect(isPending(x)).toBe(false); // nothing differs (A24)
@@ -98,7 +100,8 @@ describe("A18 body-end supersession: the correction window", () => {
     flush();
     expect(staleLog).toEqual([0]);
 
-    // A fresh mainline derivation derives from the truth and is held.
+    // A fresh mainline derivation derives from the truth. With no re-ask
+    // there is nothing left to hold it, so it shows the truth now.
     const fresh: number[] = [];
     createRoot(() => {
       const m = createMemo(() => x());
@@ -107,9 +110,9 @@ describe("A18 body-end supersession: the correction window", () => {
       });
     });
     flush();
-    expect(fresh).toEqual([]);
+    expect(fresh).toEqual([0]);
 
-    // The 0-flight lands: the transaction commits, everything reveals at once.
+    // The guess's own flight lands: nothing changes.
     for (const f of flights.splice(0)) f();
     await settle();
     await settle();

@@ -306,9 +306,8 @@ function unwake(n: Signal<any>): void {
   if (n._pendingValue === NOT_PENDING || !isSame(n, tickBase(n), n._pendingValue)) return;
   for (let s = n._subs; s !== null; s = s._nextSub) {
     const sub = s._sub;
-    // (Not a pass that reads ahead: what it showed was the newer value, or that there was one.)
-    if (!(sub._flags & REACTIVE_IN_HEAP) || sub._flags & REACTIVE_MISSED_WAKE || probed!.has(sub))
-      continue;
+    // A reader that reads ahead nets like any other: a batch that nets is no change (X8, #4485).
+    if (!(sub._flags & REACTIVE_IN_HEAP) || sub._flags & REACTIVE_MISSED_WAKE) continue;
     let same: unknown = true;
     for (let d = sub._deps; d !== null && same; d = d._nextDep) {
       const dep = d._dep as Computed<any>;

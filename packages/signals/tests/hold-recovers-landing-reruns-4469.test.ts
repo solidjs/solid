@@ -2,10 +2,11 @@
 // makes `m0` throw (staged with the hold, D-41), then writes it back to its
 // committed value, and the hold commits later.
 //
-// A plain reader (`value`) shows the committed value for the whole hold and
-// runs once, at the commit. That is the ruled screen: "a recovery to a value
-// equal to the last good one is still a change of answer" (D-41), and the
-// reader settles with the hold it shares (D-9).
+// A plain reader (`value`) shows the committed value for the whole hold. The
+// error was never shown, so the recovery is no change for it and it does not
+// run (D-41 narrowed 2026-12-02: a recovery is a change only against what the
+// screen showed; a shown error recovering to the last good value still is).
+// The engine still runs it once at the commit, pinned it.fails.
 //
 // A verdict reader (`pending`, `both`) runs while the error is staged and
 // again at the recovery, both right, then a third time when the hold
@@ -65,11 +66,15 @@ describe("#4469: a hold that recovers to the committed value", () => {
     return { held, recovered, committed: runs.length, runs };
   };
 
-  it("runs a plain reader once, at the commit (value; D-41, D-9)", async () => {
+  // The error was staged, never shown: the screen showed 30 throughout, so the
+  // recovery to 30 is no change for this reader (X1: a change is judged
+  // against what the screen last showed; D-41 narrowed 2026-12-02). Not
+  // built: the engine re-runs it once at the commit.
+  it.fails("runs no plain reader for a recovery to the value it showed (value; D-41)", async () => {
     const { held, recovered, runs } = await recover("value");
     expect(held).toBe(0);
     expect(recovered).toBe(0);
-    expect(runs).toEqual([[30]]);
+    expect(runs).toEqual([]);
   });
 
   it.fails.each(["pending", "both"] as const)(

@@ -60,13 +60,15 @@ describe("#4485: a verdict reader of a signal whose writes net", () => {
     "pends nothing and is not re-run at the landing (%s)",
     async where => {
       const { held, runs } = await net(where);
-      expect(held).toEqual([[1, false]]);
-      expect(runs).toEqual([[1, false]]);
+      // A batch that nets changes nothing, so the reader does not run at all
+      // (X8, re-pinned 2026-12-02; was one run of the same [1, false]).
+      expect(held).toEqual([]);
+      expect(runs).toEqual([]);
     }
   );
 
   it("pends nothing in a later tick of the hold", async () => {
     const { runs } = await net("later-tick");
-    expect(runs).toEqual([[1, false]]);
+    expect(runs).toEqual([]);
   });
 });
