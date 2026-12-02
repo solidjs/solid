@@ -351,10 +351,7 @@ function screenRead(el: any, c: Owner | null): unknown {
   // own frame's): the pass is not its hold's, and a reader no hold has
   // re-derives at that landing (D-9).
   // A staging that nets to it is no change (D-8, #4485).
-  if (
-    el._pendingValue !== NOT_PENDING &&
-    !(el._pendingValue === el._value && Object.is(el._pendingValue, el._value))
-  ) {
+  if (el._pendingValue !== NOT_PENDING && !nets(el)) {
     const t = el._config & CONFIG_HELD ? txOf(el) : flushTransaction;
     saw |= 2;
     if (t && c && !(c._config & CONFIG_HELD)) staleReader(c as Computed<any>, t);
@@ -599,8 +596,6 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   let missedWake = false;
   // Whether this pass read the future, or for a lane's mount, this flush's staging (#3851, #4166).
   let joined = false;
-  // The pass ran to its end: what it read is its whole read set (A30).
-  let threw = false;
   let prevTracking = tracking;
   let prevStrictRead: string | false = false;
   let prevStrictPending: string | false = false;
@@ -644,8 +639,11 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // flight in the air keeps its pending, so a boundary keeps its fallback
     // (F-4, #4862).
     if (el._statusFlags !== 0 || el._x !== null) clearStatus(el, create);
+    // A pass that ran to its end opening no tracked window is no verdict
+    // reader any more: a status reaching it re-derives it no longer (D-23).
+    // (A pass that threw keeps its reads, A30.)
+    if (probed && !(el._flags & REACTIVE_PROBING)) probed.delete(el);
   } catch (e) {
-    threw = true;
     const notReady = e instanceof NotReadyError;
 
     if (notReady && el._loading) {
@@ -689,9 +687,6 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // Consume the missed-wake latch (#3037). The wipe below must not key off
     // DIRTY/CHECK, which `read`'s pull sets as bookkeeping.
     missedWake = (el._flags & REACTIVE_MISSED_WAKE) !== 0;
-    // A finished pass that opened no tracked window is no verdict reader any
-    // more: a status reaching it re-derives it no longer (D-23).
-    if (probed && !threw && !(el._flags & REACTIVE_PROBING)) probed.delete(el);
     // A mount's staged read joins it, except a nested derivation left pending: no
     // render effect reaches it, so it holds nothing (F-3, #4203, #4340).
     joined = !!(el._flags & REACTIVE_JOINED);
@@ -1721,6 +1716,11 @@ function servesStaged(c: Computed<any>, el: Computed<any>) {
   );
 }
 
+/** Writes that net to the committed value are no proposal (D-8). `Object.is`
+ * too, for signed zeros; `===` keeps an accepted NaN rewrite a proposal. */
+const nets = (el: any): boolean =>
+  el._pendingValue === el._value && Object.is(el._pendingValue, el._value);
+
 export function read<T>(el: Signal<T> | Computed<T>): T;
 // Typed `any` so `el` needs no cast alias: an alias the minifier keeps.
 export function read<T>(el: any): T {
@@ -1768,7 +1768,7 @@ export function read<T>(el: any): T {
     // Writes that netted are no proposal (D-8): not a read of the future, nor a
     // stale verdict read to re-run at the landing (#4485). `Object.is` too, for
     // signed zeros; `===` keeps an accepted NaN rewrite a proposal.
-    const netted = el._pendingValue === el._value && Object.is(el._pendingValue, el._value);
+    const netted = nets(el);
     // Lane work over a folded lane, once the frame has a transaction, reads the
     // screen (D-34).
     if (netted) {
@@ -1806,11 +1806,7 @@ export function read<T>(el: any): T {
     // from the future, a render effect included (D-1, F-7).
     // A staging that nets to the committed value is no proposal (D-8): the
     // reader reads the screen and joins nothing (G2, #4427).
-    if (
-      el._config & CONFIG_HELD &&
-      !(c._config & CONFIG_CHILDREN_FORBIDDEN) &&
-      !(el._pendingValue === el._value && Object.is(el._pendingValue, el._value))
-    ) {
+    if (el._config & CONFIG_HELD && !(c._config & CONFIG_CHILDREN_FORBIDDEN) && !nets(el)) {
       if (el._statusFlags & STATUS_UNINITIALIZED) joinPass(c as Computed<any>, el);
       else committed = frameRead(c as Computed<any>, el);
     }

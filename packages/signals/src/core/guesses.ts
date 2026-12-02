@@ -205,7 +205,7 @@ function moves(n: Node): unknown {
 /** The last `confirmed` shared a write read only through `latest`: not its hold's wait. */
 let shared: unknown;
 function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown, own?: unknown): boolean {
-  let any: unknown = !!lax;
+  let any = !!lax;
   shared = 0;
   for (let d = el._deps; d !== null; d = d._nextDep) {
     const n = d._dep,
@@ -234,10 +234,10 @@ function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown, own?: un
         el._config & CONFIG_VERDICT
       )
         return false;
-      any = shared = 1;
+      any = shared = true;
     }
   }
-  return !!any;
+  return any;
 }
 
 /** `n` as its newest guess has it: what a guess written now composes on. */
