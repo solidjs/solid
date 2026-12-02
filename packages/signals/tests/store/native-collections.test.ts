@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { createEffect, createRoot, createStore, flush } from "../../src/index.js";
+import { createEffect, createProjection, createRoot, createStore, flush } from "../../src/index.js";
 
 // #2952 — native code brand-checks internal slots and throws when invoked
 // with a store proxy as `this`, so platform objects (Map, Set, Date, ...)
@@ -58,6 +58,33 @@ describe("platform objects in stores (#2952)", () => {
       s.date.setFullYear(2030);
     });
     expect(store.date.getFullYear()).toBe(2030);
+  });
+
+  test("deep projection drafts serve platform objects raw and still wrap classes", () => {
+    class Counter {
+      count = 0;
+    }
+    const timestamp = new Date("2024-02-29T00:00:00Z");
+    const labels = new Map([["event", "Leap day"]]);
+    const counter = new Counter();
+    createRoot(dispose => {
+      try {
+        const view = createProjection(
+          draft => {
+            draft.label = `${draft.timestamp.getUTCFullYear()} ${draft.labels.get("event")}`;
+            expect(draft.timestamp).toBe(timestamp);
+            expect(draft.labels).toBe(labels);
+            expect(draft.counter).not.toBe(counter);
+            draft.counter.count++;
+          },
+          { timestamp, labels, counter, label: "" }
+        );
+        expect(view.label).toBe("2024 Leap day");
+        expect(view.counter.count).toBe(1);
+      } finally {
+        dispose();
+      }
+    });
   });
 
   test("the property holding a platform object tracks: reassignment notifies", () => {
