@@ -68,7 +68,7 @@ describe("#5203 Loading with on prop and mount-flush effect write", () => {
             get on() {
               return subject();
             },
-            fallback: { text: "LOADING" },
+            fallback: { text: "LOADING" } as any,
             get children() {
               return Asked({
                 get subject() {
