@@ -41,6 +41,7 @@ import { corrected, erredOn, guessOn, readAhead, waiting } from "./guesses.js";
 import { deleteFromHeap } from "./heap.js";
 import { installProbe, probe, probed, setProbe } from "./lane-hook.js";
 import {
+  actionDepth,
   bumpNotifyEpoch,
   clock,
   dirtyQueue,
@@ -49,6 +50,7 @@ import {
   globalQueue,
   heldRewrites,
   installNetHook,
+  joinFuture,
   liveTx,
   pendingNodes,
   reasks,
@@ -233,6 +235,9 @@ installProbe(
       // Its frame's own pass reads its frame's world, as any read does.
       own = !t || (flushTransaction && liveTx(flushTransaction) === t);
     if (!c) {
+      // An action body that reads a hold's value is tied to it: the two settle
+      // as one (X4, A15).
+      if (probe === 1 && t && !own && actionDepth) joinFuture(t);
       // No pass: a write is visible from the flush that carries it (F-10, S-25).
       if (!t) {
         if (probe === 2 && el._fn && unanswered(el, true)) found = true;
