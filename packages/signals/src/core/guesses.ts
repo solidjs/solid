@@ -822,7 +822,12 @@ function seam(early?: number): void {
     let h = frame || o;
     // A guess over its own request in flight is over that request: it shows
     // until the answer judges it (RUL-4, #2951). Before the first answer (S-56).
-    if (!h && n._subs !== null && (n as any)._statusFlags & STATUS_PENDING) {
+    // (A store's key: over its derive's request.)
+    if (
+      !h &&
+      (n._subs !== null || (n as any)._host) &&
+      ((n as any)._host?._fam?.node || n)._statusFlags & STATUS_PENDING
+    ) {
       joinFuture(null);
       h = frame = flushTransaction!;
       (n as any)._statusFlags & STATUS_UNINITIALIZED && firsts.set(h, n as any);
