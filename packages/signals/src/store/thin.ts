@@ -430,6 +430,8 @@ function peek(node: Signal<any>, t: Target, mode = 0): any {
       }
       return g;
     }
+    // A lane's pass composes on what it wrote (F-11).
+    if (ahead && node._config & CONFIG_COVERED) return GlobalQueue._covered(node);
     if (node._pendingValue === NOT_PENDING) return node._value;
     // A user setter that reads a held write joins its hold at its exit (D-33).
     if (mode === 1 && userWrite && node._config & CONFIG_HELD) draftRead = txOf(node);
