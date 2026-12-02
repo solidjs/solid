@@ -1044,7 +1044,7 @@ export function className(node, value, prev) {
   let i, len;
   for (i = 0, len = prevKeys.length; i < len; i++) {
     const key = prevKeys[i];
-    if (!key || key === "undefined" || value[key]) continue;
+    if (!key || key === "undefined" || hasOwn.call(value, key)) continue;
     node.classList.remove(key);
   }
   for (i = 0, len = classKeys.length; i < len; i++) {
