@@ -69,6 +69,17 @@ describe("Server createSignal", () => {
     setValue(prev => prev + 1);
     expect(value()).toBe(6);
   });
+
+  test("computes a lazy signal once on first read", () => {
+    createRoot(dispose => {
+      let calls = 0;
+      const [value] = createSignal(() => ++calls, { lazy: true });
+      expect(calls).toBe(0);
+      expect(value()).toBe(1);
+      expect(value()).toBe(1);
+      dispose();
+    });
+  });
 });
 
 // === createMemo ===
