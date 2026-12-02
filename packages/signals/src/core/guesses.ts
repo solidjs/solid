@@ -393,12 +393,20 @@ export function readAhead(c: Computed<any>, el: Node, lane?: unknown): void {
 const guessing = (h: Transaction): unknown => {
   for (const n of guessed) if (holdOf(n) === h) return true;
 };
+/** A pass of something reads `n` now: its last pass's links, or the full list of
+ * one that errored (A30: a kept tail is not a read; a pass that threw never got there). */
+const read = (n: Node): boolean => {
+  for (let s = n._subs; s !== null; s = s._nextSub)
+    if (s._gen === s._sub._depGen || (s._sub as Computed<any>)._x?._error != null) return true;
+  return false;
+};
+
 const asking = (h: Transaction): boolean => {
   for (const [el, a] of asks) {
     const l = liveTx(a[1]);
     if (!l) unask(el);
     // A request nothing on screen reads holds nothing (F-2, F-3).
-    else if (l === h && ((el as any)._type || el._subs !== null)) return true;
+    else if (l === h && ((el as any)._type || read(el))) return true;
   }
   return false;
 };
@@ -988,10 +996,20 @@ function seam(early?: number): void {
           cover(el, el._pendingValue, h, 0, 0, null, o);
         continue;
       }
-      // A guess's lane whose hold's pass ran, and the hold lands this flush: the guess
-      // hands over in that commit, so a lane pass of it is never shown (G, G2).
-      // (Not a verdict reader's: what it answers the screen still shows.)
-      if (frame === h && ran.has(el) && guessing(h) && !(el as any)._type && !(probed && probed.has(el)) && !blocked(h))
+      // Its hold's pass ran and the hold lands this flush: a lane pass of it is never
+      // shown when every reader stopped reading it (G2, #3494), or when a guess of the
+      // lane hands over in that commit (G). (Not a verdict reader's under a guess: what
+      // it answers the screen still shows.)
+      if (
+        (k
+          ? el._subs && !read(el)
+          : frame === h &&
+            ran.has(el) &&
+            guessing(h) &&
+            !(el as any)._type &&
+            !(probed && probed.has(el))) &&
+        !blocked(h)
+      )
         continue;
       if (k) known = 16;
       early = 0;
