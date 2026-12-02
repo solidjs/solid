@@ -810,15 +810,12 @@ function seam(early?: number): void {
     // a frame of its own entangles with it (D-33).
     const o = holdOf(n);
     let h = frame || o;
-    // A guess before the first answer is over that load: it shows until the answer judges it (S-56).
-    if (
-      !h &&
-      n._subs !== null &&
-      ((n as any)._statusFlags & (STATUS_UNINITIALIZED | STATUS_PENDING)) ===
-        (STATUS_UNINITIALIZED | STATUS_PENDING)
-    ) {
+    // A guess over its own request in flight is over that request: it shows
+    // until the answer judges it (RUL-4, #2951). Before the first answer (S-56).
+    if (!h && n._subs !== null && (n as any)._statusFlags & STATUS_PENDING) {
       joinFuture(null);
-      firsts.set((h = frame = flushTransaction!), n as any);
+      h = frame = flushTransaction!;
+      (n as any)._statusFlags & STATUS_UNINITIALIZED && firsts.set(h, n as any);
     }
     if (h) {
       if (o && o !== h) (merge(o, h), guessed.has(n) && under.add(n));
