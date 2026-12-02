@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "vitest";
 import { createRoot, createSignal, flush, For } from "solid-js";
-import { insert } from "../src/index.js";
+import { insert, render } from "../src/index.js";
 
 describe("Testing an only child each control flow", () => {
   let div!: HTMLDivElement, disposer: () => void;
@@ -390,6 +390,35 @@ describe("Testing each control flow with fallback", () => {
   });
 
   test("dispose", () => disposer());
+});
+
+test("updates a direct fallback without replacing its text node while empty", () => {
+  const [items, setItems] = createSignal<string[]>([]);
+  const [label, setLabel] = createSignal("initial");
+  const container = document.createElement("div");
+  const dispose = render(
+    () => (
+      <For each={items()} fallback={label()}>
+        {item => item}
+      </For>
+    ),
+    container
+  );
+
+  try {
+    const fallback = container.firstChild;
+    expect(fallback?.textContent).toBe("initial");
+    setLabel("updated");
+    flush();
+    expect(container.textContent).toBe("updated");
+    expect(container.firstChild).toBe(fallback);
+
+    setItems([]);
+    flush();
+    expect(container.firstChild).toBe(fallback);
+  } finally {
+    dispose();
+  }
 });
 
 describe("Testing each that maps to undefined", () => {
