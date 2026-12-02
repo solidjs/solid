@@ -910,9 +910,15 @@ function updateIfNecessary(el: Computed<unknown>): void {
     }
   }
 
+  // A guess stands in for its own flight (F-11, D-33): an unrelated check must
+  // not re-run its truth pass and entangle its hold through a shared reader.
   if (
     el._flags & REACTIVE_DIRTY ||
-    (el._statusFlags & STATUS_PENDING && el._x?._error && el._time < clock && !el._x?._inFlight)
+    (el._statusFlags & STATUS_PENDING &&
+      el._x?._error &&
+      !(guessing && el._config & CONFIG_GUESS) &&
+      el._time < clock &&
+      !el._x?._inFlight)
   ) {
     recompute(el);
   }
