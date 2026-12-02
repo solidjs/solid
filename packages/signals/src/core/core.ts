@@ -346,7 +346,8 @@ function screenRead(el: any, c: Owner | null): unknown {
     !(el._config & CONFIG_STAGED_ERROR) &&
     (!(el._config & CONFIG_HELD) || txOf(el) === seen)
   )
-    return ((saw |= 1), el._pendingValue);
+    // (64: a plain write of this flush, a change the screen shows now.)
+    return ((saw |= el._config & CONFIG_HELD ? 1 : 65), el._pendingValue);
   if (el._x?._shownError) throw el._x._shownError;
   if (el._fn && el._statusFlags & (STATUS_UNINITIALIZED | STATUS_ERROR))
     throw el._x?._error ?? new NotReadyError(el);
