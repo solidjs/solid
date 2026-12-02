@@ -272,8 +272,8 @@ function held(c: any, seen = new Set()): true | undefined {
       return true;
   }
 }
-let heldC: unknown,
-  heldAt = 0;
+/** Packing stride for per-pass `(depGen, standingCode)` tags in `fam.h` (codes 2 and 3). */
+const HELD_STRIDE = 4;
 installThinStands(t => {
   const f: any = t._fam;
   if (live(f).length === 0) return ((t as any).over = false);
@@ -295,23 +295,7 @@ installThinStands(t => {
     return false;
   const c: any = context;
   const d = f.node;
-  // Linked by this pass's hold (below): its other reads keep the guess.
-  if (c?._deps !== undefined && linkedTo(c, d)) return heldC === c && heldAt === clock ? 2 : false;
-  // A guess over a question in flight it does not answer (D-34): a reader
-  // in the frame's hold keeps observing the flight (F-1, #4561) — linked as
-  // a stale reader of its hold, and served the guess like lane work.
-  if ((t as any).over && c?._statusFlags & STATUS_PENDING) {
-    if (c._type === EFFECT_RENDER) read(d);
-    else if (held(c)) {
-      if (!d._x?._transaction) read(d);
-      else return (link(d, c), staleReader(c, txOf(d)), (heldC = c), (heldAt = clock), 2);
-    }
-  }
-  // #4786 (store/optimistic.ts): guesses standing in (A17) for a
-  // `refresh()` another action holds (D-34 ¶3) leave a derivation reading
-  // them a stale reader of that refetch (A15): linked, re-derived at the
-  // landing (F-11). A render effect reads its memo's frame.
-  else if (
+  const foreignReask = () =>
     c?._depsTail !== undefined &&
     c._type !== EFFECT_RENDER &&
     d._x?._reask &&
@@ -319,9 +303,40 @@ installThinStands(t => {
     !live(f).some(n => {
       const l = txOf(n);
       return resolveTx(l._parent ?? l) === txOf(d);
-    })
-  )
-    (link(d, c), staleReader(c, txOf(d)));
+    });
+  const keep = (st: 2 | 3) => (
+    link(d, c),
+    staleReader(c, txOf(d)),
+    (f.h ??= new WeakMap()).set(c, c._depGen * HELD_STRIDE + st),
+    st
+  );
+  // Linked by this pass's hold or a foreign refresh's stale-reader link
+  // (below): its other reads keep the guess (D-34, F-11).
+  if (c?._deps !== undefined && linkedTo(c, d)) {
+    const h: number | undefined = f.h?.get(c);
+    if (h !== undefined) {
+      const st = h - c._depGen * HELD_STRIDE;
+      if (st === 2 || st === 3) return st;
+      if (h % HELD_STRIDE === 3 && foreignReask()) return keep(3);
+      f.h.delete(c);
+    }
+    return false;
+  }
+  // A guess over a question in flight it does not answer (D-34): a reader
+  // in the frame's hold keeps observing the flight (F-1, #4561) — linked as
+  // a stale reader of its hold, and served the guess like lane work.
+  if ((t as any).over && c?._statusFlags & STATUS_PENDING) {
+    if (c._type === EFFECT_RENDER) read(d);
+    else if (held(c)) {
+      if (!d._x?._transaction) read(d);
+      else return keep(2);
+    }
+  }
+  // #4786 (store/optimistic.ts): guesses standing in (A17) for a
+  // `refresh()` another action holds (D-34 ¶3) leave a derivation reading
+  // them a stale reader of that refetch (A15): linked, re-derived at the
+  // landing (F-11). A render effect reads its memo's frame.
+  else if (foreignReask()) return keep(3);
   return reasked(d) ? 3 : true;
 });
 
