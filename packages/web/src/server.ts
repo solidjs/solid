@@ -1217,8 +1217,7 @@ function emitHeadResource(registry, context, tracking, emitResource, nonce, desc
       return;
     }
   }
-  const url = props.href || props.src;
-  if (url != null && tracking.emittedAssets.has(url)) return;
+  if (desc.tag === "link" && tracking.emittedAssets.has(props.href)) return;
   const markup = renderHeadTagMarkup(desc.tag, props, null, nonce);
   if (emitResource) emitResource(markup);
   else registry.eagerHtml += markup;

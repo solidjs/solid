@@ -2410,6 +2410,31 @@ describe("Entry CSS Auto-Discovery", () => {
     expect(html).toContain('<link rel="modulepreload" href="/assets/authored.js">');
   });
 
+  test.each([
+    { name: "renderToString", render: renderToString },
+    { name: "renderToStream", render: renderComplete }
+  ])("$name emits a modulepreload and its module script once each", async ({ render }) => {
+    function Module() {
+      useHead({ tag: "link", props: { rel: "modulepreload", href: "/assets/widget.js" } });
+      useHead({ tag: "script", props: { type: "module", src: "/assets/widget.js" } });
+      return null;
+    }
+
+    const html = await render(() => (
+      <html>
+        <head></head>
+        <body>
+          <Module />
+          <Module />
+        </body>
+      </html>
+    ));
+    expect(
+      html.match(/<link rel="modulepreload" href="\/assets\/widget\.js">/g) ?? []
+    ).toHaveLength(1);
+    expect(html.match(/<script type="module" src="\/assets\/widget\.js">/g) ?? []).toHaveLength(1);
+  });
+
   test("lowPriorityPreloads: false keeps lazy chunk hints at default priority", async () => {
     const manifest = { "./Page.tsx": { file: "assets/page.js" } };
     const LazyPage = lazy(
