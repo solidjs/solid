@@ -40,7 +40,8 @@ import {
   slotSignal,
   tracking,
   untrackDepth,
-  untrack
+  untrack,
+  ahead
 } from "../core/core.js";
 import {
   asyncTailFlights,
@@ -698,9 +699,11 @@ function put(t: Target, node: Signal<any>, v: any): void {
   }
   // The truth a hold commits for a node its lane already shows as that:
   // nothing new to anyone (F-9).
-  // (Not a store that takes guesses: a guess's truth is judged at its commit.)
+  // (Not a store that takes guesses: a guess's truth is judged at its commit.
+  // Not a lane's pass: what it writes is the lane's, not the truth, #4631.)
   if (
     aheadHook &&
+    !ahead &&
     !userWrite &&
     !t._fam?.opt &&
     node._config & CONFIG_HELD &&

@@ -300,7 +300,7 @@ function quietReask(el: Computed<any>): boolean {
 }
 
 /** The running pass reads the screen (F-11): set by `screenPass` only. */
-let ahead = false;
+export let ahead = false;
 /** The frame whose stagings the running screen pass sees before they show
  * (S-57): undefined none, null this flush's own, else that hold's too. */
 let seen: Transaction | null | undefined;
