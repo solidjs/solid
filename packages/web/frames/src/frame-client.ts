@@ -1393,9 +1393,31 @@ class FrameImpl {
     if (this.#disposed) return;
     const version = this.#version;
 
+    // Asset records (`seg:<k>:assets`, the root's `seg::assets`): module
+    // and typed preloads, inline styles — through the ASSETS TIER
+    // (`@solidjs/web/frames/assets`, plan step C5), once per record identity
+    // per mount (the applied map — root asset records reuse one key, so the
+    // record is the unit; a fresh mount seeding from a warm store replays
+    // them). Before the root and segments, so inline styles precede their
+    // content and preloads race the stylesheet wait. Stylesheets belong to
+    // the reveal gates, never applied here. A record met while the tier is
+    // absent starts its load (`tierReady`) and stays pending — the install's
+    // flush applies it; the walk stops there (the rest wait on the same load).
+    for (const key of this.#content) {
+      const record = this.#store[key];
+      if (!key.endsWith(":assets") || !record || this.#appliedHoles.get(key) === record) continue;
+      const tier = tierReady("assets");
+      if (!tier) break;
+      this.#appliedHoles.set(key, record);
+      tier.apply(record);
+    }
+
     const root = this.#store[""];
     const applied = this.#appliedRoot;
-    if (root && root.kind === "html" && root !== this.#appliedRoot) {
+    const error = this.#store[":error"];
+    if (root && root.kind === "html" && root !== this.#appliedRoot && !error) {
+      const assets = this.#store["seg::assets"];
+      if (assets?.styles?.length && !tierReady("assets")?.gate(assets.styles, this)) return;
       // A root over content morphs through the wire tier (wire-tier.ts,
       // `morph`): while it loads the whole flush waits — nothing of the new
       // version applies over the old root — and the install's flush runs it.
@@ -1414,30 +1436,9 @@ class FrameImpl {
     // must release on a failed stream — surfacing the error state beats
     // holding a fallback forever. Once per error record: later flushes
     // (data, complete) find it applied, and a new version's reset clears it.
-    const error = this.#store[":error"];
     if (error && error !== this.#appliedError) {
       this.#appliedError = error;
       this.#applied(version, "error");
-    }
-
-    // Asset records (`seg:<k>:assets`, the root's `seg::assets`): module
-    // and typed preloads, inline styles — through the ASSETS TIER
-    // (`@solidjs/web/frames/assets`, plan step C5), once per record identity
-    // per mount (the applied map — root asset records reuse one key, so the
-    // record is the unit; a fresh mount seeding from a warm store replays
-    // them). Before the segments, so a segment's inline styles precede its
-    // content in the head as the document face orders them. Stylesheets
-    // are the reveal gate's (#segmentReady), never applied here. A record
-    // met while the tier is absent starts its load (`tierReady`) and stays
-    // pending — the install's flush applies it; the walk stops there (the
-    // rest wait on the same load).
-    for (const key of this.#content) {
-      const record = this.#store[key];
-      if (!key.endsWith(":assets") || !record || this.#appliedHoles.get(key) === record) continue;
-      const tier = tierReady("assets");
-      if (!tier) break;
-      this.#appliedHoles.set(key, record);
-      tier.apply(record);
     }
 
     // Segments: every content record the store holds whose placeholder is
