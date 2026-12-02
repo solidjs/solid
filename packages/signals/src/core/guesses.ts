@@ -459,6 +459,8 @@ GlobalQueue._covered = n => {
   if (c && (c[3] as number) & 32) early = 32;
   // Its lane pass threw: its readers meet the error (F-12).
   if (c ? (c[3] as number) & 8 : failed.has(n)) throw c ? c[0] : errs.get(n);
+  // A derivation the lane did not write meets the error its frame has (D-41, #4106).
+  if (!guessed.has(n) && (n as Computed<any>)._statusFlags & STATUS_ERROR) throw n._x!._error;
   return c ? c[0] : n._value;
 };
 /** Passes over the screen that wrote a signal: what they wrote is not what their hold commits there. */
