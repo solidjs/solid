@@ -173,11 +173,6 @@ function replaced(el: Computed<any>): unknown {
     }
   }
 }
-/** `el` shows a lane's value, or reads one that is shown. */
-function showing(el: Computed<any>): unknown {
-  if (el._config & CONFIG_AHEAD) return true;
-  for (let d = el._deps; d !== null; d = d._nextDep) if (d._dep._config & CONFIG_AHEAD) return true;
-}
 /** An effect the screen shows in the error its lane pass threw, with no lane
  * left to show its recovery, re-derives on the screen (F-12). */
 const back = (el: Computed<any>): unknown =>
@@ -756,8 +751,9 @@ GlobalQueue._lane = el => {
     }
   } else {
     // A lane that cannot show yet shows nothing of a write made beside it: the
-    // write shows now, its reader over the screen, and the lane's value follows (#3460).
-    if (stuck.has(h) && !(el._config & CONFIG_KEPT) && !asks.has(el) && !showing(el))
+    // write shows now, its reader over the screen, and the lane's value follows
+    // (#3460) — a reader showing an earlier guess of that lane too (#4775).
+    if (stuck.has(h) && !(el._config & CONFIG_KEPT) && !asks.has(el))
       return (structure(el) ? deferred.add(el) : (loose.add(el), queue.add(el)), false);
     if (pass) return false;
     if (el._config & CONFIG_HELD) {
