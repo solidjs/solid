@@ -349,7 +349,11 @@ function screenRead(el: any, c: Owner | null): unknown {
   // A staged value the screen does not show yet (a hold's, or this flush's
   // own frame's): the pass is not its hold's, and a reader no hold has
   // re-derives at that landing (D-9).
-  if (el._pendingValue !== NOT_PENDING) {
+  // A staging that nets to it is no change (D-8, #4485).
+  if (
+    el._pendingValue !== NOT_PENDING &&
+    !(el._pendingValue === el._value && Object.is(el._pendingValue, el._value))
+  ) {
     const t = el._config & CONFIG_HELD ? txOf(el) : flushTransaction;
     saw |= 2;
     if (t && c && !(c._config & CONFIG_HELD)) staleReader(c as Computed<any>, t);
@@ -1793,7 +1797,13 @@ export function read<T>(el: any): T {
 
     // A node born into the future has no committed value: every reader derives
     // from the future, a render effect included (D-1, F-7).
-    if (el._config & CONFIG_HELD && !(c._config & CONFIG_CHILDREN_FORBIDDEN)) {
+    // A staging that nets to the committed value is no proposal (D-8): the
+    // reader reads the screen and joins nothing (G2, #4427).
+    if (
+      el._config & CONFIG_HELD &&
+      !(c._config & CONFIG_CHILDREN_FORBIDDEN) &&
+      !(el._pendingValue === el._value && Object.is(el._pendingValue, el._value))
+    ) {
       if (el._statusFlags & STATUS_UNINITIALIZED) joinPass(c as Computed<any>, el);
       else committed = frameRead(c as Computed<any>, el);
     }

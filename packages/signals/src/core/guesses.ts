@@ -25,6 +25,7 @@ import {
   CONFIG_REDERIVE,
   CONFIG_STAGED,
   CONFIG_STAGED_ERROR,
+  CONFIG_VERDICT,
   EFFECT_RENDER,
   NOT_PENDING,
   REACTIVE_CHECK,
@@ -206,8 +207,11 @@ function moves(n: Node): unknown {
 }
 /** Every lane value `el` reads is what its hold commits there, and its hold
  * changed nothing else it reads: the hold's pass of `el` is the lane's (F-11). */
-function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown): boolean {
-  let any = !!lax;
+/** The last `confirmed` shared a write read only through `latest`: not its hold's wait. */
+let shared: unknown;
+function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown, own?: unknown): boolean {
+  let any: unknown = !!lax;
+  shared = 0;
   for (let d = el._deps; d !== null; d = d._nextDep) {
     const n = d._dep,
       c = covers.get(n);
@@ -224,9 +228,21 @@ function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown): boolean
       )
         return false;
       any = true;
-    } else if (n._pendingValue !== NOT_PENDING) return false;
+    } else if (n._pendingValue !== NOT_PENDING) {
+      // (`own`: in its frame's own flush, a write it read only through
+      // `latest` is the lane's value too: one question, G2.)
+      if (
+        !own ||
+        (n as Computed<any>)._fn ||
+        n._config & CONFIG_HELD ||
+        el._flags & REACTIVE_STAGED_READ ||
+        el._config & CONFIG_VERDICT
+      )
+        return false;
+      any = shared = 1;
+    }
   }
-  return any;
+  return !!any;
 }
 
 /** `n` as its newest guess has it: what a guess written now composes on. */
@@ -958,22 +974,23 @@ function seam(early?: number): void {
         !(el._config & CONFIG_STAGED_ERROR) &&
         el._firstChild === null &&
         !(el._x && el._x._pendingFirstChild) &&
-        confirmed(el)
+        confirmed(el, false, 0, 1)
       ) {
-        const f = el._x && el._x._inFlight,
-          a: [PromiseLike<unknown>, Transaction, unknown, any] = [f as any, h, 1, null],
+        const o = !shared,
+          f = el._x && el._x._inFlight,
+          a: [PromiseLike<unknown>, Transaction, unknown, any] = [f as any, h, o, null],
           done = () => {
             if (asks.get(el) !== a) return;
             asks.delete(el);
             const live = liveTx(h);
             if (live && el._pendingValue !== NOT_PENDING && !(el._config & CONFIG_STAGED_ERROR))
-              cover(el, el._pendingValue, live, 0, 4, null, 1);
+              cover(el, el._pendingValue, live, 0, 4, null, o);
             schedule();
           };
         unask(el);
         if (isThenable(f)) (asks.set(el, a), f.then(done, done));
         else if (el._pendingValue !== NOT_PENDING && !(el._config & CONFIG_STAGED_ERROR))
-          cover(el, el._pendingValue, h, 0, 0, null, 1);
+          cover(el, el._pendingValue, h, 0, 0, null, o);
         continue;
       }
       if (k) known = 16;
