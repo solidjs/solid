@@ -3492,7 +3492,7 @@ export function renderToStream(code, options = {}) {
       const marker = `<!--rh${id}-->`;
       const res = resolveSSRNode(fn);
       if (!res.h.length) {
-        html = html.replace(marker, res.t[0]);
+        html = html.replace(marker, () => res.t[0]);
       } else {
         let out = res.t[0];
         for (let j = 0; j < res.h.length; j++) {
@@ -3500,7 +3500,7 @@ export function renderToStream(code, options = {}) {
           pending.push({ id: newId, fn: res.h[j] });
           out += `<!--rh${newId}-->` + res.t[j + 1];
         }
-        html = html.replace(marker, out);
+        html = html.replace(marker, () => out);
         for (const p of res.p) blockingPromises.add(p);
       }
     }
