@@ -271,6 +271,16 @@ export function joinFuture(t: Transaction | null): void {
   } else if (l) merge(l, f);
   if (!globalQueue._running) schedule();
 }
+/** #4777: the pass whose plain read made this flush adopt a hold: a probe
+ * that pass then opens gives the hold back. (A hold merged into it since
+ * stays merged.) */
+export let adopter: Computed<any> | null = null;
+export function adopt(c: Computed<any>): void {
+  flushTransaction || (adopter = c);
+}
+export function dropFlushTx(): void {
+  adopter = flushTransaction = null;
+}
 export function merge(t: Transaction, f: Transaction): void {
   // Both ends resolved: a stale pointer to a transaction already merged
   // into the other would close a cycle `resolveTx` never leaves.
@@ -823,7 +833,7 @@ export class GlobalQueue implements IQueue {
       this._queues = own;
     }
     const joined = flushTransaction;
-    flushTransaction = null;
+    flushTransaction = adopter = null;
 
     // A lane's own flush (its flight landing, its reveal) parks nothing: the
     // lane's work reached it per pass; the frame's plain writes commit.

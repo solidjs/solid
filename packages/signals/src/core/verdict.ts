@@ -19,6 +19,7 @@ import {
   REACTIVE_CHECK,
   REACTIVE_DIRTY,
   REACTIVE_IN_HEAP,
+  REACTIVE_JOINED,
   REACTIVE_MANUAL_WRITE,
   REACTIVE_MISSED_WAKE,
   REACTIVE_PROBING,
@@ -42,9 +43,11 @@ import { deleteFromHeap } from "./heap.js";
 import { installProbe, probe, probed, setProbe } from "./lane-hook.js";
 import {
   actionDepth,
+  adopter,
   bumpNotifyEpoch,
   clock,
   dirtyQueue,
+  dropFlushTx,
   flushTransaction,
   GlobalQueue,
   globalQueue,
@@ -171,7 +174,27 @@ installStageMark();
 installProbe(
   (el, c, screen) => {
     if (c !== scope) return NOT_PENDING;
-    if (c && tracking) c._flags |= REACTIVE_PROBING;
+    if (c && tracking) {
+      // A first probing pass that already adopted a hold by a plain read
+      // starts over as the reader ahead it is: its plain reads are the
+      // screen's in either order (D-25, #4777). (Not an asker: S-51.)
+      if (
+        !screen &&
+        c === adopter &&
+        c._flags & REACTIVE_JOINED &&
+        !probed!.has(c) &&
+        !(c._statusFlags & STATUS_UNINITIALIZED) &&
+        !(c._x && c._x._inFlight)
+      ) {
+        dropFlushTx();
+        probed!.add(c);
+        readAhead(c, el);
+        c._flags = (c._flags & ~REACTIVE_JOINED) | REACTIVE_MISSED_WAKE;
+        c._loading = true;
+        throw new NotReadyError(null);
+      }
+      c._flags |= REACTIVE_PROBING;
+    }
     // Observe tier: the windows entered (1 `isPending`, 2 `latest`; attribution.ts).
     if (__OBSERVE__ && c && tracking) (c as any)._devWindows |= probe === 2 ? 1 : 2;
     framed = !screen && !!c;

@@ -121,6 +121,7 @@ import {
   globalQueue,
   GlobalQueue,
   heldTrim,
+  adopt,
   holdNode,
   insertSubs,
   joinFuture,
@@ -1050,6 +1051,7 @@ export function ext(el: { _x: NodeExtension | null }): NodeExtension {
   });
 }
 export function joinPass(c: Computed<any>, el: Signal<any> | Computed<any>): void {
+  if (probeHook) adopt(c);
   c._flags |= REACTIVE_JOINED;
 
   // A new memo's first pass is the hold's work but not the tick's: the render
