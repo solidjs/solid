@@ -3274,13 +3274,27 @@ function insertExpression(parent, value, current, marker) {
   // in the same order — a removal or a reorder still reconciles.
   if (hydrationRt !== null && sharedConfig.hydrating && value && value.length !== 0) {
     const tracked = [].concat(current ?? []);
-    if (
-      []
-        .concat(value)
-        .every(n => (n === tracked[0] && tracked.shift(), n?.parentNode === parent)) &&
-      !tracked.length
-    )
-      return value;
+    const items = [].concat(value);
+    if (items.every(n => (n === tracked[0] && tracked.shift(), n?.parentNode === parent))) {
+      if (!tracked.length) return value;
+      // Skipped registry elements belong to a sibling boundary that has not
+      // resumed; dropping them blanks it until it does
+      // (loading-lazy-sibling-boundaries.spec.tsx). Text-only output is not covered.
+      const registry = sharedConfig.registry;
+      let i = 0,
+        pending = false;
+      if (
+        registry &&
+        [].concat(current).every(n => {
+          if (n === items[i]) return ++i;
+          if (n.nodeType !== 1) return true;
+          return registry.get(n.getAttribute("_hk")) === n && (pending = true);
+        }) &&
+        pending &&
+        i === items.length
+      )
+        return current;
+    }
   }
   const t = typeof value;
 
