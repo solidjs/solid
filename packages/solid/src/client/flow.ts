@@ -28,9 +28,15 @@ type KeyedConditionalRenderChildren<
 > = SolidElement | NonZeroParams<F>;
 type ForOptions<T> = {
   keyed?: boolean | ((item: T) => any);
-  fallback?: Accessor<SolidElement>;
+  fallback?: Accessor<Accessor<SolidElement>>;
   name?: string;
 };
+
+function createListFallback(props: { fallback?: SolidElement }) {
+  const fallback = createMemo(() => props.fallback, { transparent: true, sync: true });
+  fallback();
+  return fallback;
+}
 
 const narrowedError = (name: string): never => {
   throw IS_DEV
@@ -86,7 +92,7 @@ export function For<T extends readonly any[], U extends SolidElement>(props: {
 }): SolidElement {
   const options: ForOptions<T[number]> =
     "fallback" in props
-      ? { keyed: props.keyed, fallback: () => props.fallback }
+      ? { keyed: props.keyed, fallback: () => createListFallback(props) }
       : { keyed: props.keyed };
   if (IS_OBSERVE) options.name = "<For>";
   return mapArray(
@@ -118,10 +124,10 @@ export function Repeat<T extends SolidElement>(props: {
   children: ((index: number) => T) | T;
 }) {
   const options: {
-    fallback?: Accessor<SolidElement>;
+    fallback?: Accessor<Accessor<SolidElement>>;
     from?: Accessor<number | undefined>;
     name?: string;
-  } = "fallback" in props ? { fallback: () => props.fallback } : {};
+  } = "fallback" in props ? { fallback: () => createListFallback(props) } : {};
   options.from = () => props.from;
   if (IS_OBSERVE) options.name = "<Repeat>";
   return repeat(
