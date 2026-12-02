@@ -747,6 +747,16 @@ let bumpFor: Target | null = null;
 let version = 0;
 let bumped = false;
 // `cur`: the caller's draft read of the key (`curOf`), on a plain store.
+/** What the screen shows of `key` read through `t`'s chain: the committed value, not a hold's staging. */
+function shownThrough(t: Target, key: PropertyKey): any {
+  const it: Target = t.c[$THIN],
+    n = it.n?.[key];
+  return n === undefined
+    ? seed(it, key)
+    : n._value === DELEGATE && it.c !== null
+      ? shownThrough(it, key)
+      : n._value;
+}
 function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
   // A user's write on a view of another store: remembered for the
   // derive's next answer; a list becomes the view's own.
@@ -761,8 +771,9 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
   if ((!t.w || n0 === undefined) && Object.is(seed(t, key), v)) return;
   if (v === ABSENT) t.gone = true;
   const node = n0 ?? nodeOf(t, key);
-  let prev = cur !== write ? cur : peek(node, t);
-  if (prev === DELEGATE) prev = innerValue(t, key);
+  let prev = cur !== write ? cur : peek(node, t),
+    through = prev === DELEGATE;
+  if (through) prev = innerValue(t, key);
   // A guess of an object the truth beneath echoes is that object (#3672):
   // its end compares against the truth's live value, not a copy's identity.
   if (echo !== null && userWrite && t._fam?.opt && isWrappable(v)) {
@@ -772,7 +783,12 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
   // A derive's landing on a guess is its truth even when the truth beneath
   // was already this (A18): the guess is judged with the rest of the
   // landing, not left over a key set the landing moved.
-  if (Object.is(prev, v)) {
+  // (A guess over a chain is judged against the screen: the newest value read
+  // through may be a hold's staging that does not show yet, X1.)
+  if (
+    Object.is(prev, v) &&
+    !(through && userWrite && t._fam?.opt && !Object.is(shownThrough(t, key), v))
+  ) {
     // Writing what another action's guess already shows depends on that guess (D-33).
     if (
       guessHold !== null &&
