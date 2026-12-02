@@ -988,6 +988,11 @@ function seam(early?: number): void {
           cover(el, el._pendingValue, h, 0, 0, null, o);
         continue;
       }
+      // A guess's lane whose hold's pass ran, and the hold lands this flush: the guess
+      // hands over in that commit, so a lane pass of it is never shown (G, G2).
+      // (Not a verdict reader's: what it answers the screen still shows.)
+      if (frame === h && ran.has(el) && guessing(h) && !(el as any)._type && !(probed && probed.has(el)) && !blocked(h))
+        continue;
       if (k) known = 16;
       early = 0;
       // A store's derive run by the lane writes lane values: what the store is
