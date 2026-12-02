@@ -123,6 +123,21 @@ describe("SSR spread with function source (#2815)", () => {
   });
 });
 
+test("spread defaultMuted controls the muted attribute on media elements", () => {
+  const Audio = dynamic(() => "audio");
+  const html = renderToString(() => (
+    <>
+      <video {...{ defaultMuted: true }} />
+      <Audio {...{ defaultMuted: true, muted: false }} />
+      <video {...{ muted: true, defaultMuted: false }} />
+    </>
+  ));
+
+  expect(html.replace(/ _hk=[^\s>]+/g, "")).toBe(
+    "<video muted></video><audio muted></audio><video></video>"
+  );
+});
+
 describe("SSR form defaults supplied by spreads", () => {
   test("input defaults are present in the initial HTML", () => {
     const html = renderToString(() => (
