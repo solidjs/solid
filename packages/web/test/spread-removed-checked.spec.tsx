@@ -109,3 +109,70 @@ test("applies a reintroduced undefined checked binding during a held spread", as
     dispose();
   }
 });
+
+test("preserves typed text after a spread removes value", () => {
+  const form = document.createElement("form");
+  const [props, setProps] = createSignal<{ value?: string; title: string }>({
+    value: "bound",
+    title: "initial"
+  });
+  const dispose = render(() => <input name="text" {...props()} />, form);
+  const input = form.querySelector("input")!;
+
+  try {
+    expect(input.value).toBe("bound");
+
+    setProps({ title: "removed" });
+    flush();
+    expect(input.value).toBe("");
+
+    input.value = "typed";
+    setProps({ title: "unrelated" });
+    flush();
+    expect(input.title).toBe("unrelated");
+    expect(input.value).toBe("typed");
+
+    setProps({ value: "again", title: "reintroduced" });
+    flush();
+    expect(input.value).toBe("again");
+  } finally {
+    dispose();
+  }
+});
+
+test("preserves a chosen option after a spread removes selected", () => {
+  const form = document.createElement("form");
+  const [props, setProps] = createSignal<{ selected?: boolean; title: string }>({
+    selected: true,
+    title: "initial"
+  });
+  const dispose = render(
+    () => (
+      <select name="pick">
+        <option value="first">first</option>
+        <option value="second" {...props()}>
+          second
+        </option>
+      </select>
+    ),
+    form
+  );
+  const [first, second] = form.querySelectorAll("option");
+
+  try {
+    expect(second.selected).toBe(true);
+
+    setProps({ title: "removed" });
+    flush();
+    expect(second.selected).toBe(false);
+
+    second.selected = true;
+    setProps({ title: "unrelated" });
+    flush();
+    expect(second.title).toBe("unrelated");
+    expect(second.selected).toBe(true);
+    expect(first.selected).toBe(false);
+  } finally {
+    dispose();
+  }
+});

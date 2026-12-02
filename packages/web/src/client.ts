@@ -247,7 +247,6 @@ const $$EVENT_OWNER = "_$SOLID_EVENT_OWNER";
 const $$EVENT_TUPLE = Symbol();
 const hasOwn = Object.prototype.hasOwnProperty;
 const INNER_OWNED = {};
-const RELEASED_CHECKED = {};
 const delegatedEvents = new Set();
 const delegatedContainers = new Map();
 
@@ -1845,17 +1844,11 @@ export function assign(node, props, skipChildren, prevProps = {}, skipRef = fals
   props || (props = {});
   for (const prop in prevProps) {
     if (!(prop in props)) {
-      if (prop === "children") continue;
-      const prev = prevProps[prop];
-      if (prev === RELEASED_CHECKED) continue;
-      prevProps[prop] = assignProp(node, prop, null, prev, skipRef, nodeName);
-      if (
-        prop === "checked" &&
-        nodeName === "INPUT" &&
-        (!spreadHeld || prev !== null) &&
-        !isHydrating(node)
-      )
-        prevProps[prop] = RELEASED_CHECKED;
+      // A removed key is released once: its null stays in prevProps, so a
+      // later run of the spread doesn't write it again (#5268). A stateful
+      // prop would otherwise clear the user's input on every spread change.
+      if (prop === "children" || prevProps[prop] === null) continue;
+      prevProps[prop] = assignProp(node, prop, null, prevProps[prop], skipRef, nodeName);
     }
   }
   for (const prop in props) {
@@ -1863,15 +1856,7 @@ export function assign(node, props, skipChildren, prevProps = {}, skipRef = fals
       if (!skipChildren) insertExpression(node, normalize(props.children, undefined, false));
       continue;
     }
-    const prev = prevProps[prop];
-    prevProps[prop] = assignProp(
-      node,
-      prop,
-      props[prop],
-      prev === RELEASED_CHECKED ? null : prev,
-      skipRef,
-      nodeName
-    );
+    prevProps[prop] = assignProp(node, prop, props[prop], prevProps[prop], skipRef, nodeName);
   }
 }
 
