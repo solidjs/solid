@@ -54,6 +54,7 @@ import {
   REACTIVE_MANUAL_WRITE,
   REACTIVE_MISSED_WAKE,
   REACTIVE_REASK,
+  REACTIVE_PROBING,
   REACTIVE_STAGED_READ,
   REACTIVE_NONE,
   REACTIVE_JOINED,
@@ -598,6 +599,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   let missedWake = false;
   // Whether this pass read the future, or for a lane's mount, this flush's staging (#3851, #4166).
   let joined = false;
+  // The pass ran to its end: what it read is its whole read set (A30).
+  let threw = false;
   let prevTracking = tracking;
   let prevStrictRead: string | false = false;
   let prevStrictPending: string | false = false;
@@ -642,6 +645,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // (F-4, #4862).
     if (el._statusFlags !== 0 || el._x !== null) clearStatus(el, create);
   } catch (e) {
+    threw = true;
     const notReady = e instanceof NotReadyError;
 
     if (notReady && el._loading) {
@@ -685,6 +689,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // Consume the missed-wake latch (#3037). The wipe below must not key off
     // DIRTY/CHECK, which `read`'s pull sets as bookkeeping.
     missedWake = (el._flags & REACTIVE_MISSED_WAKE) !== 0;
+    // A finished pass that opened no tracked window is no verdict reader any
+    // more: a status reaching it re-derives it no longer (D-23).
+    if (probed && !threw && !(el._flags & REACTIVE_PROBING)) probed.delete(el);
     // A mount's staged read joins it, except a nested derivation left pending: no
     // render effect reaches it, so it holds nothing (F-3, #4203, #4340).
     joined = !!(el._flags & REACTIVE_JOINED);

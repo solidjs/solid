@@ -21,6 +21,7 @@ import {
   REACTIVE_IN_HEAP,
   REACTIVE_MANUAL_WRITE,
   REACTIVE_MISSED_WAKE,
+  REACTIVE_PROBING,
   STATUS_PENDING,
   STATUS_UNINITIALIZED
 } from "./constants.js";
@@ -168,6 +169,7 @@ installStageMark();
 installProbe(
   (el, c, screen) => {
     if (c !== scope) return NOT_PENDING;
+    if (c && tracking) c._flags |= REACTIVE_PROBING;
     // Observe tier: the windows entered (1 `isPending`, 2 `latest`; attribution.ts).
     if (__OBSERVE__ && c && tracking) (c as any)._devWindows |= probe === 2 ? 1 : 2;
     framed = !screen && !!c;
