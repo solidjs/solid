@@ -439,6 +439,13 @@ function peek(node: Signal<any>, t: Target, mode = 0): any {
       draftRead = txOf(node);
     return node._pendingValue;
   }
+  // A pass standing in for a refresh's re-ask (D-34) sees the committed value
+  // of a held node in its untracked reads too (e.g. mapArray's row lookup),
+  // matching `frameRead` so length and slots never tear (F-1).
+  if (standing !== null && (node._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD) {
+    const r: any = (context as any)?._root ? (context as any)._parentComputed : context;
+    if (standing === r && standingGen === r._depGen) return node._value;
+  }
   // Dev: a read after an await is reported by the trap, once per store
   // (core's per-node report is skipped under untrack).
   return tracking || (__DEV__ && asyncTailFlights !== 0) ? untrack(() => read(node)) : read(node);
@@ -807,6 +814,7 @@ let stands: (t: Target) => boolean | 2 | 3 = () => false;
  * (#4561): its reads of guessed leaves this pass are the guess. */
 let serving: unknown = null;
 let standing: unknown = null;
+let standingGen = 0;
 export function installThinStands(fn: typeof stands): void {
   stands = fn;
 }
@@ -824,7 +832,15 @@ function pullFamily(t: Target): void {
     // is served the leaves and does not suspend on the derive.
     if (verdict === null && fw._statusFlags & STATUS_PENDING) {
       const st = stands(t);
-      if (st) return void (st === 2 ? (serving = context) : st === 3 && (standing = context));
+      if (st) {
+        if (st === 2) serving = context;
+        else if (st === 3) {
+          const r: any = c?._root ? c._parentComputed : c;
+          standing = r;
+          standingGen = r?._depGen ?? 0;
+        }
+        return;
+      }
     }
     if (
       c !== null &&
@@ -1035,6 +1051,7 @@ function frameRead(t: Target, node: Signal<any>, tracked: boolean): any {
   if (
     standing !== null &&
     standing === context &&
+    standingGen === (context as any)._depGen &&
     tracked &&
     (node._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD
   )
