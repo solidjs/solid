@@ -131,7 +131,10 @@ const unanswered = (el: any, own?: unknown): unknown =>
     (el._config & CONFIG_STAGED_ERROR || !isSame(el, el._value, el._pendingValue))) ||
   (!framed && !(el._statusFlags & STATUS_UNINITIALIZED) && waiting(el)) ||
   (el._fn &&
-    (el._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) === STATUS_PENDING &&
+    // (A first answer this flush staged, out of any hold, and re-asked in it
+    // is an answer: the re-ask is a new question, D-22, #4495.)
+    el._statusFlags & STATUS_PENDING &&
+    (!(el._statusFlags & STATUS_UNINITIALIZED) || (staged(el) && !(el._config & CONFIG_HELD))) &&
     (!(el._x && reasks(el)) || asked(el, own)));
 /** A request for `el` is out: its own for a new question, or a lane's. */
 const flying = (el: any): unknown =>
