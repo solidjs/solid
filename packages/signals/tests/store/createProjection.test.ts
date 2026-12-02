@@ -7,11 +7,39 @@ import {
   createSignal,
   createStore,
   flush,
+  markRaw,
   reconcile,
   snapshot
 } from "../../src/index.js";
 
 describe("Projection basics", () => {
+  it("enumerates array indexes and ordinary length keys in a projection draft", () => {
+    createRoot(dispose => {
+      const view = createProjection(
+        draft => {
+          draft.rowKeys = Object.keys(draft.rows).join(",");
+          draft.recordKeys = Object.keys(draft.record).join(",");
+          draft.rowCount = Object.getOwnPropertyDescriptor(draft.rows, "length")?.value;
+          draft.frozenKeys = Object.keys(draft.frozen).join(",");
+        },
+        {
+          rows: ["a", "b"],
+          frozen: markRaw(Object.freeze(["c", "d"])),
+          record: { length: 2 },
+          rowKeys: "",
+          recordKeys: "",
+          rowCount: 0,
+          frozenKeys: ""
+        }
+      );
+      expect(view.rowKeys).toBe("0,1");
+      expect(view.recordKeys).toBe("length");
+      expect(view.rowCount).toBe(2);
+      expect(view.frozenKeys).toBe("0,1");
+      dispose();
+    });
+  });
+
   it("should observe key changes", () => {
     let effect0, effect1, effect2, $effect0, $effect1, $effect2, setSource;
     const dispose = createRoot(dispose => {

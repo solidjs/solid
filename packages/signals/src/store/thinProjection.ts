@@ -142,9 +142,12 @@ function wrapDraft(
       }),
     ownKeys: () => read(() => Reflect.ownKeys(inner)),
     getPrototypeOf: () => protoOf(inner),
-    getOwnPropertyDescriptor(_, prop) {
+    getOwnPropertyDescriptor(target, prop) {
       const d = read(() => Reflect.getOwnPropertyDescriptor(inner, prop));
-      if (d) d.configurable = true;
+      if (d) {
+        d.configurable = prop !== "length" || !Array.isArray(target);
+        if (!d.configurable) d.writable = true;
+      }
       return d;
     },
     defineProperty: (_, prop, desc) =>
