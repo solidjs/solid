@@ -6525,8 +6525,9 @@ module.exports = [
     // 2026-11-27 (re-record on main @ f7b6b9c, CI size job 140452073488 on #5241 (94568d1), whose tree is main @ f7b6b9c plus a test-only change; growth from #5221, #5225, #5228, #5235 and #5236 (all merged 2026-11-27)): 41.75 KB -> 41.78 KB, recorded minified 126,354 -> 126,488 B, measured at 41,762 B brotli. Accepted by the maintainer (merges approved 2026-11-27). Cap at measured + 10 B rounded up to 0.01 KB; recorded minified = measured.
     // Nested Errored release (#5269, 2026-12-02, over main @ a88836f, measured locally with the CI gate): 41.78 KB -> 41.80 KB, recorded minified 126,488 -> 126,535 B (+57 B minified over base, the parent walk in `keeps()`), measured at 41,783 B brotli. Accepted by the maintainer (2026-12-02, "Fine raise cap"; three trims measured, none smaller). Cap at measured + 10 B rounded up to 0.01 KB, never lowered; recorded minified = measured.
     // 2026-12-02 (#5177: a GET server function throws a clear error when its codec arguments encode to multipart (a file among them), and its long-argument POST fallback sends the encoding it already made instead of encoding the arguments again; +106 B minified on every server-function page; re-recorded over main @ 9f7d51d, measured locally with the CI gate): 41.80 KB -> 41.84 KB, recorded minified 126,535 -> 126,641 B, measured at 41,821 B brotli. Accepted by the maintainer (2026-12-02, "as is and we can revisit"). Cap at measured + 10 B rounded up to 0.01 KB, never lowered; recorded minified = measured.
-    limit: "41.84 KB",
-    capMinified: 126641,
+    // 2026-12-02 (fix-for-repeat-reactive-fallback: a For or Repeat fallback tracks `props.fallback` through a memo created when the fallback mounts, so a changed fallback shows; +78 B minified over base, measured locally with the native compiler over main @ a50909b): 41.84 KB -> 41.86 KB, recorded minified 126,641 -> 126,666 B, measured at 41,850 B brotli. Correctness. Cap at measured + 10 B rounded up to 0.01 KB; recorded minified = measured.
+    limit: "41.86 KB",
+    capMinified: 126666,
     alias: pageAlias,
     conditions: solidConditions,
     compile: { hydratable: true }
