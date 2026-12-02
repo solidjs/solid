@@ -1844,7 +1844,10 @@ export function assign(node, props, skipChildren, prevProps = {}, skipRef = fals
   props || (props = {});
   for (const prop in prevProps) {
     if (!(prop in props)) {
-      if (prop === "children") continue;
+      // A removed key is released once: its null stays in prevProps, so a
+      // later run of the spread doesn't write it again (#5268). A stateful
+      // prop would otherwise clear the user's input on every spread change.
+      if (prop === "children" || prevProps[prop] === null) continue;
       prevProps[prop] = assignProp(node, prop, null, prevProps[prop], skipRef, nodeName);
     }
   }
