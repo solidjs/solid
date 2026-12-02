@@ -559,6 +559,12 @@ A `Loading` or `Errored` boundary was created without a parent owner.
 
 The owner passed to `runWithOwner` has already been disposed. Any reactive primitives created inside will leak.
 
+#### `RUN_WITH_ANCESTOR_OWNER`
+
+**Message:** "runWithOwner created a computation on an ancestor of the code that is running. It is not disposed with that code, and its place among the ancestor's children depends on when it ran, which shifts hydration ids. Make the owner up front (const scope = createRoot(() => getOwner())) and run the lazy work under it."
+
+A running computation may not create nodes on its own ancestors. `runWithOwner(ancestor, () => createMemo(...))` from inside a memo, effect or render pass attaches the memo to the ancestor: disposing or re-running the code that made it leaves it in place, and it takes the ancestor's next child slot at the moment of the read. While hydrating, that slot is a hydration id the server spent on a sibling, so every later sibling misses its claim (#5280). Make a scope up front (`const scope = createRoot(() => getOwner())` in the component body) and create the lazy work under it, as `mapArray` does with its rows. Reported once per call, for the first node created directly under the ancestor. Not reported: a re-entry from outside any run (an event handler, a timer, an async continuation), one into the running owner itself, one that only reads context, and a node created with an `id` option or `transparent: true`, which is placed by its creator and takes no slot (the runtime's own re-entries, such as a boundary's fallback or a frame's fill, create those).
+
 #### `FLUSH_IN_EFFECT_CALLBACK`
 
 **Message:** "flush() called from inside an effect callback is a no-op: the flush that runs effects is already in progress. Writes made here are processed in the same flush's continuation; to force a drain afterwards, defer it: queueMicrotask(() => flush())."
@@ -1117,6 +1123,7 @@ The runtime derives a request's trace itself in every tier — the W3C `tracepar
 | `NO_OWNER_CLEANUP`                 | warn       | lifecycle      | `onCleanup` called without owner                                                                                                                                                                 |
 | `NO_OWNER_BOUNDARY`                | warn       | lifecycle      | Boundary created without owner                                                                                                                                                                   |
 | `RUN_WITH_DISPOSED_OWNER`          | warn       | owner          | `runWithOwner` with disposed owner                                                                                                                                                               |
+| `RUN_WITH_ANCESTOR_OWNER`          | warn       | owner          | `runWithOwner` into an ancestor of the running code creates a computation                                                                                                                        |
 | `FLUSH_IN_EFFECT_CALLBACK`         | warn       | lifecycle      | `flush()` from an effect callback (no-op; the drain is already running)                                                                                                                          |
 | `HUGE_FAN_OUT`                     | warn       | graph          | One change reached 2000 live subscribers (always on), or 250 — `fanOut` — on a stamped root write (attribution enabled)                                                                          |
 | `HUGE_FAN_IN`                      | warn       | graph          | One recompute tracked 2000 sources (always on)                                                                                                                                                   |

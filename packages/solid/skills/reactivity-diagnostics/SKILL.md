@@ -309,6 +309,15 @@ inside leaks. This usually means a stale owner captured across an await or
 stored past its lifetime — re-capture the owner at call time or guard with
 `isDisposed()`.
 
+### RUN_WITH_ANCESTOR_OWNER
+
+`runWithOwner` created a computation on an ancestor of the code that was
+running, so it is not disposed with that code and its place among the
+ancestor's children depends on when it ran (hydration ids shift). Make the
+owner up front, `const scope = createRoot(() => getOwner())` in the component
+body, and run the lazy work under `scope`, which is what `mapArray` does. A
+re-entry from an event handler, timer or async continuation is fine.
+
 ## API misuse
 
 ### MISSING_EFFECT_FN
