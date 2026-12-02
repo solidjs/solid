@@ -61,7 +61,9 @@ describe("#3766 memo over isPending read beside a second async memo", () => {
     flush();
     await wait(100);
     flush();
-    expect(seen).toEqual(["a false | 100", "b false | 200"]);
+    // The order of two first runs in one mount is not guaranteed (Ryan 2026-12-02): a run
+    // the landing releases can follow this flush's own.
+    expect([...seen].sort()).toEqual(["a false | 100", "b false | 200"]);
   });
 
   it("initial mount: a plain write while the reader waits on gate", async () => {
