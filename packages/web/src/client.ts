@@ -2532,6 +2532,9 @@ function loadModuleAssets(mapping) {
   }
   return pending.length ? Promise.all(pending).then(() => {}) : undefined;
 }
+// Above zero, a hydrate() call is nested in another root's render pass.
+let syncPassDepth = 0;
+
 /**
  * Resumes a server-rendered tree on the client, attaching event listeners
  * and reactive bindings without reconstructing the DOM. Returns a `dispose`
@@ -2608,6 +2611,11 @@ export function hydrate(code, element, options = {}) {
     }
   }
   options.renderId ||= "";
+  // The rest of an enclosing root still claims its own server nodes, so a
+  // nested call hands its registry and gather back (nested-hydrate-scope.spec.tsx).
+  const enclosing = syncPassDepth
+    ? { registry: sharedConfig.registry, gather: sharedConfig.gather }
+    : undefined;
   if (!globalThis._$HY.modules) globalThis._$HY.modules = {};
   if (!globalThis._$HY.loading) globalThis._$HY.loading = {};
   sharedConfig.completed = globalThis._$HY.completed;
@@ -2692,9 +2700,11 @@ export function hydrate(code, element, options = {}) {
           sharedConfig.registry = registry;
           sharedConfig.gather = gather;
           sharedConfig.hydrating = true;
+          syncPassDepth++;
           try {
             disposer = render(code, element, [...element.childNodes], options);
           } finally {
+            syncPassDepth--;
             sharedConfig.hydrating = false;
           }
         },
@@ -2727,14 +2737,24 @@ export function hydrate(code, element, options = {}) {
           disposer = render(code, element, [...element.childNodes], options);
         }
       );
+      // Returning before its render: hand the enclosing pass its scope now.
+      if (enclosing) {
+        sharedConfig.registry = enclosing.registry;
+        sharedConfig.gather = enclosing.gather;
+      }
       return () => disposer && disposer();
     }
   }
   try {
+    syncPassDepth++;
     gatherHydratable(element, options.renderId);
     return render(code, element, [...element.childNodes], options);
   } finally {
-    sharedConfig.hydrating = false;
+    syncPassDepth--;
+    if (enclosing) {
+      sharedConfig.registry = enclosing.registry;
+      sharedConfig.gather = enclosing.gather;
+    } else sharedConfig.hydrating = false;
   }
 } /** Hydration-walk primitive; not for hand-written code. @internal */
 export function getNextElement(template?: () => Element): Element;
