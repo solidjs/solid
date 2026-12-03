@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "vitest";
 import { createRoot, createSignal, Repeat, flush } from "solid-js";
-import { insert, Repeat as WebRepeat } from "../src/index.js";
+import { insert, render, Repeat as WebRepeat } from "../src/index.js";
 
 test("solid-js/web re-exports Repeat", () => {
   expect(WebRepeat).toBe(Repeat);
@@ -402,6 +402,35 @@ describe("Testing each control flow with fallback", () => {
   });
 
   test("dispose", () => disposer());
+});
+
+test("updates a direct fallback without replacing its text node while empty", () => {
+  const [from, setFrom] = createSignal(0);
+  const [label, setLabel] = createSignal("initial");
+  const container = document.createElement("div");
+  const dispose = render(
+    () => (
+      <Repeat count={0} from={from()} fallback={label()}>
+        {index => index}
+      </Repeat>
+    ),
+    container
+  );
+
+  try {
+    const fallback = container.firstChild;
+    expect(fallback?.textContent).toBe("initial");
+    setLabel("updated");
+    flush();
+    expect(container.textContent).toBe("updated");
+    expect(container.firstChild).toBe(fallback);
+
+    setFrom(1);
+    flush();
+    expect(container.firstChild).toBe(fallback);
+  } finally {
+    dispose();
+  }
 });
 
 describe("Testing each that maps to undefined", () => {
