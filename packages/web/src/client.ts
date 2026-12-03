@@ -2686,6 +2686,9 @@ export function hydrate(code, element, options = {}) {
       // resume gets from captureBoundaryScope).
       const registry = sharedConfig.registry;
       const gather = sharedConfig.gather;
+      // This root has claimed nothing yet; another root finishing must not
+      // end hydration for the page (preload-hold.spec.tsx).
+      const release = sharedConfig.holdHydration?.();
       let disposer;
       p.then(
         () => {
@@ -2696,6 +2699,7 @@ export function hydrate(code, element, options = {}) {
             disposer = render(code, element, [...element.childNodes], options);
           } finally {
             sharedConfig.hydrating = false;
+            release?.();
           }
         },
         err => {
@@ -2712,6 +2716,7 @@ export function hydrate(code, element, options = {}) {
           // the same way an uncaught reactive error is reported.
           sharedConfig.hydrating = false;
           sharedConfig.registry = undefined;
+          release?.();
           if (element.nodeType === 9) {
             // The preload failure itself is what monitoring needs (which chunk,
             // why); the framing is dev-only so prod ships no wrapper Error.

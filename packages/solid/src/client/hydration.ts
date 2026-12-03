@@ -232,6 +232,14 @@ type SharedConfig = {
    */
   holdBoundary?: (id: string) => () => void;
   /**
+   * Hold hydration open with no boundary or owner: one pending registration
+   * until the returned (idempotent) release runs. `hydrate()` takes one while
+   * a root waits on its module preload. Assigned by `enableHydration()`.
+   *
+   * @internal
+   */
+  holdHydration?: () => () => void;
+  /**
    * Run `fn` as a CLAIM of server-rendered DOM under `id`'s keys — the
    * re-entry a streamed `<Loading>` resume takes, for an integration that
    * owns server markup wholesale (the frames client's adopted occurrences):
@@ -413,9 +421,9 @@ export function isHydratable(): boolean {
  *   preload fails, hydration is abandoned with the server markup left in
  *   place and not interactive, and the callback still runs. A non-document
  *   root whose preload fails runs it before falling back to a client render.
- * - **It is not page-wide completion with several hydration roots.** A root
- *   whose render waits on its module preload is not counted, so another
- *   root finishing can end the phase before that root has claimed anything.
+ * - **It waits for every hydration root started so far.** A root whose
+ *   render waits on its module preload holds the phase open until it has
+ *   rendered, or until its preload fails.
  *
  * @example
  * ```ts
@@ -445,7 +453,12 @@ function drainHydrationCallbacks() {
   const cbs = _hydrationEndCallbacks;
   _hydrationEndCallbacks = null;
   if (cbs) for (const cb of cbs) cb();
-  setTimeout(() => {
+  // A callback that started a root reopened the phase; a nested drain may
+  // have queued a cleanup already. One pending cleanup at most (preload-hold.spec.tsx).
+  if (!_hydrationDone) return;
+  if (_doneCleanup !== undefined) clearTimeout(_doneCleanup);
+  _doneCleanup = setTimeout(() => {
+    _doneCleanup = undefined;
     if (IS_DEV && sharedConfig.verifyHydration) sharedConfig.verifyHydration();
     if ((globalThis as any)._$HY) (globalThis as any)._$HY.done = true;
     sharedConfig.registry?.clear();
@@ -461,6 +474,9 @@ function checkHydrationComplete() {
 // Backing values for property interceptors (installed by enableHydration)
 let _hydratingValue = false;
 let _doneValue = false;
+// A root that starts before this runs cancels it: the registry is then its own
+// (preload-hold.spec.tsx).
+let _doneCleanup: ReturnType<typeof setTimeout> | undefined;
 
 // === Override slots for hydration-aware primitives (tree-shakeable) ===
 // Only assigned inside enableHydration(). If enableHydration is never called
@@ -1585,6 +1601,16 @@ export function enableHydration() {
   _createEffect = hydratedCreateEffect;
   _createLoadingBoundary = hydratedCreateLoadingBoundary;
   _lazyHydrationLookup = lazyHydrationLookup;
+  sharedConfig.holdHydration = () => {
+    _pendingBoundaries++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      _pendingBoundaries--;
+      checkHydrationComplete();
+    };
+  };
   sharedConfig.getNextContextId = hydrationGetNextContextId;
   if (IS_DEV) sharedConfig.devPeekNextContextId = hydrationDevPeekNextContextId;
   // Installed here rather than in the sharedConfig literal so CSR bundles
@@ -1630,6 +1656,10 @@ export function enableHydration() {
       if (!was && v) {
         _hydrationDone = false;
         _doneValue = false;
+        if (_doneCleanup !== undefined) {
+          clearTimeout(_doneCleanup);
+          _doneCleanup = undefined;
+        }
         // Deliberately NOT zeroing _pendingBoundaries: a second hydration
         // root can start while an earlier root still has pending boundaries
         // (#2917). The counter spans roots — hydration is globally done only

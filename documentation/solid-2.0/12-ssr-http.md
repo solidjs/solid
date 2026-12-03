@@ -58,7 +58,7 @@ What the callback does and does not tell you:
 
 - **Register it after calling `hydrate()`.** Registered before hydration starts, the callback runs in the next microtask and does not wait for hydration work started afterward. The same holds when `hydrate()` parks because the entry ran while the parser was still inside the server shell (an `async` entry, #3971): hydration starts at the shell-end marker, after `hydrate()` has returned.
 - **It reports that the phase ended, not that hydration succeeded.** When a document root's module preload fails, `hydrate()` abandons hydration and keeps the server markup, which is not interactive; the callback still runs. A non-document root whose preload fails runs it before falling back to a client render. Check the expected behavior (and the reported error) separately.
-- **It is not page-wide completion with several hydration roots.** A root whose render waits on its module preload is not counted, so another root finishing ends the phase before that root has claimed anything (GH5 in `documentation/server-components/frames-consistency-contract.md`).
+- **It waits for every hydration root started so far.** A root whose render waits on its module preload holds the phase open until it has rendered, or until its preload fails (GH5 in `documentation/server-components/frames-consistency-contract.md`).
 
 ### Consuming the stream: `pipe`, `pipeTo`, `readable`
 
