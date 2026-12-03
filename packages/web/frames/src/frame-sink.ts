@@ -2067,8 +2067,10 @@ function frameElementOpen(id, args?) {
 // hydration-key owner. Sharing one scope makes the second claim walk the
 // first site's nodes (the registry is first-key-wins) and the second button
 // never becomes live. The first site keeps the bare function id, so a page
-// with one mount is byte-identical. Keyed by owner: a re-render of the same
-// mount reuses the scope it already minted.
+// with one mount is byte-identical. Keyed by hydration position (owner, scope
+// slot, child count): a re-render or retry of the same mount reuses the scope
+// it already minted, and siblings that share an owner (production components
+// make none, #5281) still get their own.
 const DOCUMENT_SITES = Symbol();
 function contextSites(ctx) {
   if (ctx[DOCUMENT_SITES]) return ctx[DOCUMENT_SITES];
@@ -2094,10 +2096,11 @@ function documentSiteId(fnId) {
   if (!owner) return mintSiteId(sites, fnId);
   let byFn = sites.byOwner.get(owner);
   if (!byFn) sites.byOwner.set(owner, (byFn = new Map()));
-  const prev = byFn.get(fnId);
+  const key = fnId + "\0" + owner.id + "\0" + owner._scopeSlot + "\0" + owner._childCount;
+  const prev = byFn.get(key);
   if (prev) return prev;
   const siteId = mintSiteId(sites, fnId);
-  byFn.set(fnId, siteId);
+  byFn.set(key, siteId);
   return siteId;
 }
 const FRAME_ELEMENT_CLOSE = `</${FRAME_TAG}>`;
