@@ -10,11 +10,11 @@
  * hold on the page's hydration — the root has claimed nothing yet — so
  * `hydrate()` takes `sharedConfig.holdHydration()` for it, one pending
  * registration `checkHydrationComplete` counts until the deferred render
- * (or the preload failure) releases it (GH5). GH6 is still open.
+ * (or the preload failure, or a dispose) releases it (GH5, GH6).
  * Plain Solid 2, hand-built `_$HY` fixtures
  * (as hydration/loading-lazy-resume-3749.spec.tsx builds its preload).
  */
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { createSignal, flush } from "solid-js";
 import { hydrate } from "@solidjs/web";
 import {
@@ -390,13 +390,10 @@ describe("GH5 — hydration-done counts a root's module preload (C3)", () => {
   });
 });
 
-describe("GH6 — disposing a root during its module preload does not cancel the deferred render (C14)", () => {
-  // Observed: `hydrate()` returns `() => disposer && disposer()` with
-  // `disposer` unset until the preload lands; a dispose before that is a
-  // no-op, the render still runs when the module lands, and the root stays
-  // live (reacting to writes) with no handle left to dispose it. Expected:
-  // nothing renders after dispose; `hydrating` and completion settle.
-  test.fails("dispose before the module lands: the root must not render afterwards", async () => {
+describe("GH6 — disposing a root during its module preload cancels the deferred render (C14)", () => {
+  // A dispose before the module lands marks the root disposed: the deferred
+  // render never runs, and the root's wait stops holding hydration open.
+  test("dispose before the module lands: the root must not render afterwards", async () => {
     const hy = bootHy({ r: { _assets: { "0": "/assets/A.js" } }, modules: {}, loading: {} });
     const land = pendingPreload(hy, "0");
     const A = document.createElement("div");
@@ -419,8 +416,69 @@ describe("GH6 — disposing a root during its module preload does not cancel the
       expect(renders).toBe(0);
       expect(A.innerHTML).toBe(`<div _hk="0">x</div>`);
     } finally {
-      // the leaked root: a second call reaches the late disposer
+      // A second call does nothing.
       dispose();
+    }
+  });
+
+  test("dispose before the module lands: hydration completes without it", async () => {
+    const hy = bootHy({ r: { _assets: { "0": "/assets/A.js" } }, modules: {}, loading: {} });
+    pendingPreload(hy, "0");
+    const A = document.createElement("div");
+    document.body.append(A);
+    A.innerHTML = `<div _hk=0>x</div>`;
+    const ends: string[] = [];
+    const dispose = hydrate(() => <div>x</div>, A);
+    onHydrationEnd(() => ends.push("end"));
+    expect(hydrationInProgress()).toBe(true);
+    // The module never lands: only the dispose can end the wait. Its server
+    // nodes must not be reported as unclaimed when hydration ends.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    dispose();
+    await macrotask();
+    await macrotask();
+    expect(hydrationInProgress()).toBe(false);
+    expect(ends).toEqual(["end"]);
+    expect(warn.mock.calls.map(c => String(c[0])).filter(m => m.includes("unclaimed"))).toEqual([]);
+    warn.mockRestore();
+  });
+
+  test("disposing a waiting root inside another root's render leaves that render claiming", async () => {
+    const hy = bootHy({ r: { a_assets: { a0: "/assets/A.js" } }, modules: {}, loading: {} });
+    pendingPreload(hy, "a0");
+    const A = document.createElement("div");
+    const B = document.createElement("div");
+    document.body.append(A, B);
+    A.innerHTML = `<div _hk=a0>a</div>`;
+    B.innerHTML = `<span _hk=b0>b1</span><span _hk=b1>b2</span>`;
+    const serverB = [...B.children];
+    const spies = spyConsole();
+    const disposeA = hydrate(() => <div>a</div>, A, { renderId: "a" });
+    const seen: Element[] = [];
+    const Dispose = () => {
+      disposeA();
+      return null;
+    };
+    disposers.push(
+      hydrate(
+        () => (
+          <>
+            <span ref={el => seen.push(el)}>b1</span>
+            <Dispose />
+            <span ref={el => seen.push(el)}>b2</span>
+          </>
+        ),
+        B,
+        { renderId: "b" }
+      )
+    );
+    try {
+      expect(seen).toEqual(serverB);
+      await macrotask();
+      await macrotask();
+      expect(spies.warnings.filter(w => w.includes("unclaimed"))).toEqual([]);
+    } finally {
+      spies.restore();
     }
   });
 
