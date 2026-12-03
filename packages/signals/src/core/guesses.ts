@@ -652,6 +652,15 @@ GlobalQueue._show = (el, value, saw, kids) => {
     if (isThenable(value)) value.then(undefined, () => {});
     return dropKids(kids);
   }
+  // A derivation that read two holds' guesses the screen does not show yet,
+  // one of which cannot show yet (its hold waits on a flight), shows with
+  // both: the two holds entangle. A guess already shown is the screen's
+  // value and ties nothing; nor does an effect (the grouping of bindings
+  // never ties holds, #3407).
+  if (!(el as any)._type)
+    for (let d = el._deps, o, u: Transaction | undefined; d !== null; d = d._nextDep)
+      if (!(d._dep._config & CONFIG_AHEAD) && (o = holdOf(d._dep)))
+        u ? o !== u && (blocked(o) || blocked(u)) && merge(o, u) : (u = o);
   // It read another frame's values before they show: the two show together (S-57).
   if ((saw as number) & 1) {
     if (!loose.delete(el))
