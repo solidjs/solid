@@ -1163,6 +1163,11 @@ function frameStream(makeCode, options) {
     if (upstream && upstream.aborted) return finish();
     if (upstream) upstream.addEventListener("abort", onSignal, { once: true });
     const code = makeCode(sink, frame);
+    // A render failure that escaped every boundary (an async rejection with
+    // no server `<Errored>`, #5283). `end()` below is how the render's
+    // wind-down completes this stream, success or not: this tells them apart.
+    let failed;
+    sink.failed = err => (failed = [err]);
     try {
       // Frames default to the keyed JSON codec for data records (eval-free
       // nodes; decode with createJSONDataTable). `options.serializer` can
@@ -1182,8 +1187,14 @@ function frameStream(makeCode, options) {
         write() {},
         end() {
           if (ended) return;
+          // The same `:error` a synchronous throw answers (catch below).
+          if (failed) {
+            const wire = ssrSanitizeError(failed[0], null);
+            sink.error("", wire instanceof Error ? wire.message : String(wire));
+          }
           sink.end();
-          observation && observation.settle("complete");
+          observation &&
+            (failed ? observation.settle("error", failed[0]) : observation.settle("complete"));
           finish();
         }
       });
