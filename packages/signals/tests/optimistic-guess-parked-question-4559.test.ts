@@ -23,7 +23,7 @@ const tick = async () => {
 // (F-1, D-34 ¶3).
 for (const order of ["question first", "list first"] as const)
   for (const mode of ["inline", "memo", "split"] as const)
-    test(`a guess re-based while the question's transaction is parked keeps the frame whole (${order}, ${mode})`, async () => {
+    test(`a guess over a question whose transaction is parked keeps the frame whole (${order}, ${mode})`, async () => {
       type Issue = { id: number };
       const asks: { key: string; resolve: (value: any) => void }[] = [];
       const ask = (key: string) => new Promise<any>(resolve => asks.push({ key, resolve }));
@@ -118,7 +118,8 @@ for (const order of ["question first", "list first"] as const)
         // answer have not landed, so the old frame (guess or not) stands.
         expect(["open: [#3][#4]", "open: [#1][#3][#4]"]).toContain(last());
         await settle("other:closed", {});
-        expect(last()).toBe("closed: [#2]");
+        // The new question's answer waits for the guess's action (D-34).
+        expect(last()).toBe("open: [#3][#4]");
         await settle("close:1", {});
         await settle("issues:closed", [{ id: 2 }]);
         expect(last()).toBe("closed: [#2]");

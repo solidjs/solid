@@ -150,12 +150,6 @@ function has(t: Target, i: number, tracked: boolean): boolean {
   return i < 0 || rowAt(t, tracked ? read(keyNode(t)) : rowsOf(t), i) !== ABSENT;
 }
 
-/** A user's guess on a list (thinOptimistic.ts keeps its edit, D-34). */
-let listGuess:
-  | ((t: Target, view: any[], rows: any[], committed: any[], carried: boolean) => void)
-  | null = null;
-export const onListGuess = (fn: typeof listGuess): void => void (listGuess = fn);
-
 /** The open setters' list copies, written when each closes. */
 const drafts: Target[] = [];
 function write(t: Target, i: number, v: any): void {
@@ -219,13 +213,10 @@ function close(from: number): void {
     const a = keyNode(t);
     const prev = peek(a, t, 1);
     t.da = null;
-    const carried = isGuess(a);
     // (A truth that says what is beneath the guess already lands nothing: the
     // guess is judged at its commit, and its hold is not tied to this frame, D-33.)
     if (same(t, prev, d)) continue;
-    const committed = userWrite && listGuess !== null ? allRows(t, under(a)) : null;
     put(t, a, () => d);
-    if (committed !== null) listGuess!(t, allRows(t, prev), d, committed, carried);
   }
 }
 

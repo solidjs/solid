@@ -366,11 +366,11 @@ for (const form of forms) {
 }
 
 describe("#4336 keyed store: a new question that writes another key", () => {
-  // A store's derive is one node asking one question for every key; what
-  // holds is a frame still reading a guess at the seam. Key 1 carries none,
-  // so `sel` waits for issue 1's answer (F-2), not for the post; back on key
-  // 3 the guess shows once issue 3's answer is in.
-  it("does not wait for the post; switching back shows the guess", async () => {
+  // A store's derive is one node asking one question for every key. A guess
+  // is an edit of the answers to the question it was written over, so the
+  // frame that asks a new one is held with the guess's hold until it commits
+  // (D-34), whichever key the new answer writes.
+  it("waits for the post, then shows the new question's answer", async () => {
     const asks: Ask[] = [];
     const frames: string[] = [];
     let server!: ReturnType<typeof defer<unknown>>;
@@ -412,26 +412,19 @@ describe("#4336 keyed store: a new question that writes another key", () => {
     expect(asks.at(-1)!.id).toBe(1);
     asks.at(-1)!.d.res([]);
     await tick();
-    // `sel` may wait for issue 1's answer, but not for the post.
-    expect(frames.at(-1)).toBe("#1: ");
-
-    setSel(3);
-    await tick();
-    if (asks.at(-1)!.id === 3) {
-      asks.at(-1)!.d.res(["dana"]);
-      await tick();
-    }
+    // The new question waits for the post (D-34).
     expect(frames.at(-1)).toBe("#3: dana | mine (sending)");
-
     server.res({});
     await tick();
-    expect(asks.at(-1)!.id).toBe(3);
-    asks.at(-1)!.d.res(["dana", "mine"]);
+    for (const a of asks.splice(0)) a.d.res(a.id === 3 ? ["dana", "mine"] : []);
+    await tick();
+    expect(frames.at(-1)).toBe("#1: ");
+    setSel(3);
+    await tick();
+    for (const a of asks.splice(0)) a.d.res(a.id === 3 ? ["dana", "mine"] : []);
     await tick();
     expect(frames.at(-1)).toBe("#3: dana | mine");
     expect(torn(frames)).toEqual([]);
-    expect(frames.filter(f => f.startsWith("#3:") && f.includes("sending"))).not.toContain(
-      "#3: dana"
-    );
+    expect(frames).not.toContain("#1: dana | mine (sending)");
   });
 });

@@ -151,11 +151,9 @@ function cloneState<T extends object>(v: T, shallow: boolean): T {
  * pending derivatively on the derive (its readers hold; it re-runs at the
  * landing). The leaves do not subscribe to the derive, so the family does
  * the walk. */
-/** The derive asked a new question: the optimistic engine's say (thinOptimistic.ts `ask`). */
+/** The derive asked a new question: the optimistic engine's say (thinOptimistic.ts). */
 let thinAsk: ((fam: any) => void) | null = null;
-export function installThinAsk(fn: NonNullable<typeof thinAsk>): void {
-  thinAsk = fn;
-}
+export const installThinAsk = (fn: NonNullable<typeof thinAsk>): void => void (thinAsk = fn);
 function wakeFamily(fam: StoreFamily): void {
   const fw = fam.node!;
   // Pending on the derive itself, whatever source took it there (an upstream

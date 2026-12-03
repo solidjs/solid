@@ -13,9 +13,9 @@
  * committed `closed` beside the open answer's rows (F-1). A guess written
  * over a question in flight does not answer it (D-34 ¶3): the derivation,
  * part of the frame's hold, keeps observing the flight, so the screen keeps
- * the old input (with the guess) until the answer lands, then shows
- * `closed: [#2]` (the #4525 re-base); under `on` the boundary keeps its
- * fallback (D-14).
+ * the old input (with the guess) until the guess's action commits, then
+ * shows `closed: [#2]` (ruled 2026-12-03: the store keeps no edit to re-make
+ * over the new answer); under `on` the boundary keeps its fallback (D-14).
  */
 import { expect, it } from "vitest";
 import {
@@ -129,7 +129,8 @@ for (const shape of ["memo", "mapArray", "for"] as const)
       if (on) expect(screen()).toBe("loading");
       else expect(screen()).toBe("open: [#3][#4]");
       await settle("issues:closed", [{ id: 1 }, { id: 2 }]);
-      expect(screen()).toBe("closed: [#2]");
+      // The new question's answer waits for the guess's action (D-34).
+      expect(screen()).toBe(on ? "loading" : "open: [#3][#4]");
       await settle("close:1", {});
       await settle("issues:closed", [{ id: 2 }]);
       expect(screen()).toBe("closed: [#2]");
@@ -213,7 +214,8 @@ for (const chain of ["memo-memo", "memo-memo-memo", "mapArray-memo"] as const)
     // The old input with the guess (D-34 ¶3), never `closed: [#3][#4]` (F-1).
     expect(screen()).toBe("open: [#3][#4]");
     await settle("issues:closed", [{ id: 1 }, { id: 2 }]);
-    expect(screen()).toBe("closed: [#2]");
+    // The new question's answer waits for the guess's action (D-34).
+    expect(screen()).toBe("open: [#3][#4]");
     await settle("close:1", {});
     await settle("issues:closed", [{ id: 2 }]);
     expect(screen()).toBe("closed: [#2]");

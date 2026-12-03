@@ -680,25 +680,6 @@ function put(t: Target, node: Signal<any>, v: any): void {
     heldHit = t._fam.node;
   // The answer to a question a list's guess was not written over lands
   // beneath it, and the guess is made again over it at the flush (D-34).
-  if (
-    !userWrite &&
-    guessHold !== null &&
-    t.l &&
-    node === t.k &&
-    t.over &&
-    t.lg &&
-    guessHold(node)
-  ) {
-    // (With the transaction of the question that landed: the two show together.)
-    const d = t._fam!.node!;
-    (rebases ??= new Map()).set(t, d._config & CONFIG_HELD ? txOf(d) : flushTransaction);
-    // (A guess the screen shows keeps its slot; one it has not shown yet is
-    // over a truth its frame stages as any write.)
-    if (node._config & CONFIG_AHEAD) {
-      node._pendingValue = typeof v === "function" ? v(node._pendingValue) : v;
-      return schedule();
-    }
-  }
   // The truth a hold commits for a node its lane already shows as that:
   // nothing new to anyone (F-9).
   // (Not a store that takes guesses: a guess's truth is judged at its commit.
@@ -749,12 +730,6 @@ function put(t: Target, node: Signal<any>, v: any): void {
 let holdIn: any = null;
 /** Lists whose answer landed beneath a guess that is re-based over it, with
  * the frame of that answer (thinOptimistic.ts re-bases at the seam, D-34). */
-let rebases: Map<Target, any> | null = null;
-export function takeRebases(): Map<Target, any> | null {
-  const r = rebases;
-  rebases = null;
-  return r;
-}
 const beneath = (n: Signal<any>): any =>
   n._pendingValue !== NOT_PENDING ? n._pendingValue : n._value;
 // A plain store list's reconcile pass bumps its structure node once, at the

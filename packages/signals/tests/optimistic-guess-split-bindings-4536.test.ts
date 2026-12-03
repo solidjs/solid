@@ -10,9 +10,9 @@
  * up: the frame committed `closed` beside the open answer minus the guess
  * (F-1), with one binding reading both or a separate list binding. A guess
  * written over a question in flight does not answer it (D-34, #4336): the
- * screen keeps the old input with the guess until the answer lands, then
- * shows `closed: [#2]` (the #4525 re-base, D-35); under `on` the boundary
- * keeps its fallback (D-14).
+ * screen keeps the old input with the guess until the guess's action
+ * commits, then shows `closed: [#2]` (ruled 2026-12-03: no re-make over the
+ * new answer); under `on` the boundary keeps its fallback (D-14).
  */
 import { expect, it } from "vitest";
 import {
@@ -92,7 +92,8 @@ for (const split of [false, true])
       await tick();
       expect(screen()).toBe(on ? "loading" : "open: [#3][#4]");
       await settle("issues:closed", [{ id: 1 }, { id: 2 }]);
-      expect(screen()).toBe("closed: [#2]");
+      // The new question's answer waits for the guess's action (D-34).
+      expect(screen()).toBe(on ? "loading" : "open: [#3][#4]");
       await settle("close:1", {});
       await settle("issues:closed", [{ id: 2 }]);
       expect(screen()).toBe("closed: [#2]");

@@ -1,18 +1,19 @@
-import { REACTIVE_REASK, STATUS_PENDING, STATUS_UNINITIALIZED } from "../core/constants.js";
-import { devGuardOptimisticBeforeLoad } from "../core/dev.js";
-import { holdOf, onSeam, optimisticWrite, reguess, standing } from "../core/guesses.js";
 import {
-  clock,
-  flushTransaction,
+  REACTIVE_DISPOSED,
+  REACTIVE_REASK,
+  STATUS_PENDING,
+  STATUS_UNINITIALIZED
+} from "../core/constants.js";
+import { devGuardOptimisticBeforeLoad } from "../core/dev.js";
+import { holdOf, optimisticWrite, standing } from "../core/guesses.js";
+import {
   installStoreHooks,
   joinFuture,
   liveTx,
   merge,
-  question,
   storeCommitHook,
   storeParkHook
 } from "../core/scheduler.js";
-import type { Computed } from "../core/types.js";
 import {
   $THIN,
   DELEGATE,
@@ -21,13 +22,12 @@ import {
   installThinList,
   thinRelease,
   thinHasGuess as hasGuess,
-  takeRebases,
   thinSeed,
   thinSetter,
-  thinUnder as under,
   unwrapThin
 } from "./thin.js";
-import { onListGuess, thinList } from "./thinList.js";
+import { thinList } from "./thinList.js";
+import type { Computed } from "../core/types.js";
 import { createProjectionInternal, installThinAsk } from "./thinProjection.js";
 import { isWrappable, type ProjectionOptions, type Store } from "./types.js";
 
@@ -52,56 +52,10 @@ const echo = (a: unknown, b: unknown): boolean => {
     return false; // a cycle is not plain data
   }
 };
-/** The open question re-asks the same one (D-34). */
-function reasked(d: Computed<any>): boolean {
-  if (d._flags & REACTIVE_REASK || d._x?._reask) return true;
-  const ps = d._x?._pendingSources;
-  if (!ps?.size) return false;
-  for (const s of ps)
-    if (s === d || !((s as any)._flags & REACTIVE_REASK || (s as any)._x?._reask)) return false;
-  return true;
-}
-/** The rows of a keyed list's guess, made again over `truth` (D-34): the
- * rows it added stay, the keys it removed stay out, the rest is the truth's. */
-function edited(t: any, truth: any[]): any[] {
-  const kf = t._fam.key;
-  const kOf = (r: any) => (isWrappable(r) ? kf(r) : undefined);
-  const { rows, removed } = t.lg;
-  const byKey = new Map(truth.map(r => [kOf(r), r]));
-  const used = new Set();
-  const next: any[] = [];
-  for (const g of rows) {
-    const k = kOf(g);
-    if (k !== undefined && byKey.has(k))
-      (next.push(t._fam.map.has(g) ? g : byKey.get(k)), used.add(k));
-    else if (k === undefined || !removed.has(k)) next.push(g);
-  }
-  for (const r of truth) {
-    const k = kOf(r);
-    if (!used.has(k) && !removed.has(k)) next.push(r);
-  }
-  return next;
-}
-/** Families whose derive asked a new question over their guesses in this flush. */
+/** Families whose derive has a question out. */
+const asked = new Set<any>();
 /** Lane-carried nodes nobody reads, released at a commit once nothing carries them (S7). */
 const carried: any[] = [];
-const asked = new Set<any>();
-/** `c` read `n` in its last pass. */
-const reads = (c: any, n: any): boolean => {
-  for (let s = n?._subs; s; s = s._nextSub) if (s._sub === c && s._gen === c._depGen) return true;
-  return false;
-};
-/** `c` came to `t` through a target that carries no guess: over a new question
- * only a target carrying a guess stands in, so its reader waits there for the answer (F-2, F-6). */
-function through(c: any, t: any): boolean {
-  for (let p = t.u; p; p = p.u) {
-    if (hasGuess(p)) continue;
-    if (reads(c, p.k)) return true;
-    for (const m of [p.n, p.h])
-      if (m) for (const k of Reflect.ownKeys(m)) if (reads(c, m[k])) return true;
-  }
-  return false;
-}
 /** What the screen shows of `key` read through `t`'s chain: the committed
  * value, not a hold's staging (X1). */
 function shownThrough(t: any, key: PropertyKey): any {
@@ -113,48 +67,54 @@ function shownThrough(t: any, key: PropertyKey): any {
       ? shownThrough(it, key)
       : n._value;
 }
+/** The open question re-asks the same one (D-34). */
+function reasked(d: Computed<any>): boolean {
+  if (d._flags & REACTIVE_REASK || d._x?._reask) return true;
+  const ps = d._x?._pendingSources;
+  if (!ps?.size) return false;
+  for (const s of ps)
+    if (s === d || !((s as any)._flags & REACTIVE_REASK || (s as any)._x?._reask)) return false;
+  return true;
+}
 let installed = false;
 function install(): void {
   installed = true;
-  // A new question asked over guesses that answer the old one, by another
-  // frame than the guesses' hold (D-34, #4336): stamped with this flush's clock.
+  // A new question asked under a family's guesses, or a guess written
+  // while it is open, waits for the guesses' actions: the frame
+  // that asked is held with their holds (base rule, D-34).
+  // (A `refresh()` re-asks the same question: it holds nothing new.)
   installThinAsk(fam => {
-    if (!fam.g || reasked(fam.node!)) return;
-    const f = flushTransaction && liveTx(flushTransaction);
-    let out = false;
-    for (const n of fam.g) {
-      const h = holdOf(n);
-      if (h && h === f) return;
-      if (h) out = true;
-    }
-    if (out) ((fam._asked = clock + 1), asked.add(fam), joinFuture(null));
+    if (reasked(fam.node)) return;
+    asked.add(fam);
+    // (Asked outside any frame: the question gets one to be held in.)
+    if (fam.g) for (const n of fam.g) if (holdOf(n)) return joinFuture(null);
   });
-  // The frame that asked is held with the hold of a guess one of its passes
-  // still reads: they show together (D-34).
   const prevPark = storeParkHook,
     prevCommit = storeCommitHook;
   installStoreHooks(
     t => {
       prevPark?.(t);
       for (const fam of asked) {
-        if (fam._asked !== clock + 1) {
+        const d = fam.node,
+          q = d._x?._transaction && liveTx(d._x._transaction);
+        if (
+          !(d._statusFlags & STATUS_PENDING) ||
+          d._flags & REACTIVE_DISPOSED ||
+          reasked(d) ||
+          !q
+        ) {
           asked.delete(fam);
           continue;
         }
-        for (const n of fam.g) {
-          const h = holdOf(n);
-          if (h)
-            for (let s = n._subs; s !== null; s = s._nextSub)
-              if (s._gen === (s._sub as any)._depGen && !through(s._sub, (n as any)._host)) {
-                merge(h, t);
-                break;
-              }
-        }
+        if (fam.g)
+          for (const n of fam.g) {
+            const h = holdOf(n);
+            if (h && h !== q) merge(h, q);
+          }
       }
     },
     () => {
       prevCommit?.();
-      // The lane-carried nodes nobody reads go once nothing carries them.
       for (const n of carried.splice(0)) thinRelease(n);
     }
   );
@@ -170,43 +130,6 @@ function install(): void {
   );
   // A list's rows in order are one node, and a structural guess one guess on it (D-33).
   installThinList(thinList);
-  // A keyed list guess is kept as its edit: the rows it added and the keys it
-  // removed. The answer to a question it was not written over is not its
-  // truth (D-34): the edit is made again over that answer when it lands.
-  onListGuess((t: any, view: any[], rows: any[], committed: any[], carried: boolean) => {
-    const d = t._fam!.node;
-    const kf = t._fam.key;
-    if (!kf) return;
-    if (!carried) t.over = false;
-    // Written while the derive asks a new question (an input changed, not a
-    // `refresh()`): it does not answer that question.
-    if (d && d._statusFlags & STATUS_PENDING && !reasked(d)) t.over = true;
-    const kOf = (r: any) => (isWrappable(r) ? kf(r) : undefined);
-    const kept = new Set(rows.map(kOf));
-    const base = new Set(committed);
-    const removed = new Set();
-    [...view, ...committed].forEach((r, i) => {
-      const k = kOf(r);
-      if (k !== undefined && (!kept.has(k) || (i < view.length && base.has(r)))) removed.add(k);
-    });
-    const qs: Set<number> = carried && t.lg ? t.lg.qs : new Set();
-    t.lg = { rows, removed, qs: qs.add(question) };
-  });
-  // The answer landed beneath a guess it is not the truth of: the guess is
-  // made again over it, and shows with that answer's frame (D-34, S-57).
-  onSeam(() => {
-    const r = takeRebases();
-    if (r !== null)
-      for (const [t, frame] of r as Map<any, any>) {
-        const k = t.k,
-          h = k && holdOf(k);
-        if (!h || !t.lg) continue;
-        const next = edited(t, under(k));
-        reguess(k, next, h, frame);
-        t.lg.rows = next;
-        t.over = false;
-      }
-  });
 }
 
 /**

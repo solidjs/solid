@@ -252,16 +252,6 @@ export function optimisticWrite<T>(n: Signal<T>, v: T | ((prev: T) => T)): T {
   return v as T;
 }
 
-/** A guess `h` shows of `n` is now `v` (a keyed list re-based over a new answer, D-34). */
-export function reguess(n: Node, v: unknown, h: Transaction, frame?: Transaction | null): void {
-  cover(n, v, h, 1);
-  // (Made over this truth, it is not corrected by it: only by another.)
-  covers.get(n)![2] = [n._pendingValue];
-  // It shows with the frame whose answer it was re-based over (S-57).
-  const f = frame && liveTx(frame);
-  if (f && f !== h) tied.set(f, h);
-  schedule();
-}
 /** `el` reads a derivation with a request out. */
 function awaits(el: Computed<any>): unknown {
   for (let d = el._deps; d !== null; d = d._nextDep)
@@ -807,8 +797,6 @@ installAheadHook((phase, t) =>
           : seam(phase)
 );
 /** Before a seam: a store re-bases its lists' guesses over what landed. */
-let before: (() => void) | null = null;
-export const onSeam = (fn: () => void): void => void (before = fn);
 function seam(early?: number): void {
   // What a hold showed ahead ends with it: a pass of this flush reads what it committed (F-11).
   for (const [n, h] of shown)
@@ -822,7 +810,6 @@ function seam(early?: number): void {
       (n._config &= ~CONFIG_AHEAD),
       // Nothing was ever produced: the guess leaves no value behind.
       (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED && (n._value = undefined));
-  before && before();
   frame = flushTransaction && liveTx(flushTransaction);
   // Placed before its hold's passes, so they find a confirmed guess (F-11).
   for (const [n, v] of written) {

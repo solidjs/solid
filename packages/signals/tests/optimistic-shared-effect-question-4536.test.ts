@@ -77,7 +77,8 @@ for (const order of ["question first", "list first"] as const)
         // The guess can show over the old answer or wait with the pending read.
         expect(["open: [#3][#4]", "open: [#1][#3][#4]"]).toContain(frames.at(-1));
         await settle("issues:closed", [{ id: 1 }, { id: 2 }]);
-        expect(frames.at(-1)).toBe("closed: [#2]");
+        // The new question's answer waits for the guess's action (D-34).
+        expect(frames.at(-1)).toBe("open: [#3][#4]");
         await settle("close:1", {});
         await settle("issues:closed", [{ id: 2 }]);
         expect(frames.at(-1)).toBe("closed: [#2]");

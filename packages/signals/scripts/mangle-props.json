@@ -1,7 +1,6 @@
 {
   "prod": {
     "_armed": "h",
-    "_asked": "rt",
     "_blocked": "fe",
     "_born": "ro",
     "_boundRunEffect": "W",
@@ -141,7 +140,6 @@
   },
   "observe": {
     "_armed": "h",
-    "_asked": "bt",
     "_blocked": "fe",
     "_born": "ro",
     "_boundRunEffect": "W",
