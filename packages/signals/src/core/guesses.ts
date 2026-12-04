@@ -141,8 +141,6 @@ const under = new WeakSet<Node>();
 const parked = new Map<Computed<any>, Transaction>();
 /** The runs of what a lane pass made in the heap mounted: first in the round's effect phase. */
 const mounted: [any[], any[]] = [[], []];
-/** Holds opened by a guess made before its node's first answer, with that node (S-56). */
-const firsts = new Map<Transaction, Computed<any>>();
 /** The nodes whose own pass ran in this flush, at its seam. */
 const ran = new Set<Computed<any>>();
 /** The frame this flush joined, at the seam. */
@@ -157,8 +155,6 @@ function owe(n: Computed<any>, h: Transaction): void {
 }
 /** A hold about to land first asks what `n` is without the guess (F-2). */
 function askFirst(n: Computed<any>, h: Transaction | null): void {
-  // An effect re-derives at the landing instead (D-9).
-  if ((n as any)._type) return;
   owed.delete(n);
   // (A store's derive that reads a request still out is that request's
   // frame's to run: its truth is not in, and its readers keep waiting, F-4.)
@@ -520,7 +516,6 @@ GlobalQueue._unmoved = el => {
   failed.delete(el);
   // What a pass that reads ahead showed ends with the hold, whatever the hold commits.
   if (+asker.delete(el) | +!!(probed && probed.has(el))) return false;
-  if (owed.delete(el)) return false;
   for (let d = el._deps; d !== null; d = d._nextDep) {
     const n = d._dep;
     if (
@@ -558,8 +553,6 @@ GlobalQueue._outside = (el, c, tracked) => {
     // A truth staged beneath a guess the screen has not shown reads as any staged value does:
     // to its own frame's passes it is the answer (D-34: a different one voids the guess).
     if (el._pendingValue !== NOT_PENDING) return false;
-    // A node the screen has no value for — no answer yet, or an error — reads as any other.
-    if ((el as any)._statusFlags & (STATUS_UNINITIALIZED | STATUS_ERROR)) return false;
   }
   return true;
 };
@@ -896,7 +889,6 @@ function seam(early?: number): void {
     ) {
       joinFuture(null);
       h = frame = flushTransaction!;
-      (n as any)._statusFlags & STATUS_UNINITIALIZED && firsts.set(h, n as any);
     }
     if (h) {
       if (o && o !== h && !keySet(n)) (merge(o, h), guessed.has(n) && under.add(n));
@@ -1033,7 +1025,6 @@ function seam(early?: number): void {
     // lane's content.)
     if (h && !born.has(el) && !covers.has(el) && !(el._config & CONFIG_AHEAD) && maker(el) === h) {
       el._config &= ~CONFIG_FOLLOWS;
-      if (+owed.delete(el) | +taken.delete(el)) enqueueSub(el);
       continue;
     }
     if (h && structure(el) && asking(h)) {
@@ -1257,16 +1248,6 @@ function waits(t: Transaction): unknown {
     )
       return true;
   }
-  // A hold a guess opened over a first load ends with that load (S-56).
-  for (const [x, n] of firsts)
-    if (
-      !liveTx(x) ||
-      !(n._statusFlags & STATUS_PENDING) ||
-      n._flags & REACTIVE_DISPOSED ||
-      n._subs === null
-    )
-      firsts.delete(x);
-    else if (liveTx(x) === t) return true;
 }
 
 installRows();
