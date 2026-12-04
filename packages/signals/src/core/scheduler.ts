@@ -773,7 +773,7 @@ export class GlobalQueue implements IQueue {
   /** Nothing the lane effect `el` read changes at this landing. */
   declare static _unmoved: (el: Computed<any>) => boolean;
   /** `el` shows ahead of this flush's frame, whatever it reads (guesses.ts; a boundary's re-arm). */
-  declare static _lead: (el: Computed<any>) => void;
+  declare static _lead: (el: Computed<any>, on: Computed<any>) => void;
   declare static _dispose: (el: Computed<unknown>, self: boolean, zombie?: boolean) => void;
   declare static _runEffect: (el: Computed<unknown>) => void;
   /** A slot node's truth is in flight (its family's derive — store/store.ts). */

@@ -33,6 +33,7 @@ import {
   REACTIVE_DISPOSED,
   REACTIVE_FRAME_READ,
   REACTIVE_STAGED_READ,
+  REACTIVE_JOINED,
   REACTIVE_ZOMBIE,
   STATUS_ERROR,
   STATUS_PENDING,
@@ -320,7 +321,30 @@ const ledIn = (el: Computed<any>): Transaction | null | undefined => {
       : frame
     : null;
 };
-GlobalQueue._lead = el => {
+/** A pass over the screen that read a held value plainly — not a guess the
+ * screen shows, nor a verdict reader's answer (D-25) — is that hold's work: the
+ * re-arm waits with it (S-49). */
+function plainHeld(c: Computed<any>): boolean {
+  for (let d = c._deps; d !== null; d = d._nextDep) {
+    const n = d._dep as Computed<any>;
+    if (
+      (n._config & CONFIG_HELD || n._pendingValue !== NOT_PENDING) &&
+      !(n._config & CONFIG_AHEAD) &&
+      !probed?.has(n)
+    )
+      return true;
+  }
+  return false;
+}
+GlobalQueue._lead = (el, on) => {
+  // An `on` that read only ahead shows the swap now, beside the held frame
+  // (D-17, S-21). One that plainly read what a hold has waits with it (S-49).
+  if (
+    screening()
+      ? plainHeld(on)
+      : !(probed && probed.has(on) && !(on._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED)))
+  )
+    return;
   led.set(el, [flushTransaction, -1]);
   el._config |= CONFIG_FOLLOWS;
   // (Listed with the passes of this flush: the seam names its frame and queues it.

@@ -762,16 +762,7 @@ function createBoundary<T>(
           // An `on` that read only ahead shows the swap now, beside the held
           // frame: the output passes over the screen too (D-17, S-21). One
           // that plainly read what a hold has waits with it (S-49).
-          const self = getOwner() as Computed<any>;
-          if (
-            (screening()
-              ? !plainHeld(self)
-              : probed &&
-                probed.has(self) &&
-                !(self._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED))) &&
-            b._output !== null
-          )
-            GlobalQueue._lead(b._output);
+          aheadHook && b._output && GlobalQueue._lead(b._output, getOwner() as Computed<any>);
         } else mounted = true;
       })
     )._config |= CONFIG_REDERIVE;
@@ -956,22 +947,6 @@ function createBoundary<T>(
   tree._config |= CONFIG_FRAME;
   b._output = output;
   return accessor<T>(output);
-}
-
-/** A pass over the screen that read a held value plainly — not a guess the
- * screen shows, nor a verdict reader's answer (D-25) — is that hold's work: the
- * re-arm waits with it (S-49). */
-function plainHeld(c: Computed<any>): boolean {
-  for (let d = c._deps; d !== null; d = d._nextDep) {
-    const n = d._dep as Computed<any>;
-    if (
-      (n._config & CONFIG_HELD || n._pendingValue !== NOT_PENDING) &&
-      !(n._config & CONFIG_AHEAD) &&
-      !probed?.has(n)
-    )
-      return true;
-  }
-  return false;
 }
 
 function fallback<T>(b: Boundary): T {
