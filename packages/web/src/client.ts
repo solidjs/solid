@@ -2934,8 +2934,10 @@ export function runHydrationEvents() {
         flush();
       }
       if (sharedConfig.done) {
-        sharedConfig.events = _$HY.events = null;
-        sharedConfig.completed = _$HY.completed = null;
+        sharedConfig.events = null;
+        sharedConfig.completed = null;
+        const hy = globalThis._$HY;
+        if (hy) hy.events = hy.completed = null;
       }
     });
     sharedConfig.events.queued = true;
