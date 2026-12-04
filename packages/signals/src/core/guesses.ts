@@ -302,11 +302,16 @@ function laneOf(el: Computed<any>): Transaction | null | undefined {
   for (let d = el._deps; d !== null && !h; d = d._nextDep) h = holdOf(d._dep);
   // (A lane's request it asks about, by a pass that reads ahead: D-23.)
   if (!h && probed && probed.has(el))
-    for (let d = el._deps; d !== null && !h; d = d._nextDep) {
-      const a = asks.get(d._dep as Computed<any>);
-      h = a && liveTx(a[1]);
-    }
+    for (let d = el._deps; d !== null && !h; d = d._nextDep) h = askOf(d._dep);
   return h || (el._config & CONFIG_AHEAD ? holdOf(el) : null) || bornIn(el) || ledIn(el);
+}
+/** The live lane asking for `n`, or for a request it derives from (D-23). */
+function askOf(n: any): Transaction | null | undefined {
+  const a = asks.get(n);
+  let h = a && liveTx(a[1]);
+  if (!h && n._fn && !(n._config & (CONFIG_COVERED | CONFIG_AHEAD)))
+    for (let d = n._deps; d !== null && !h; d = d._nextDep) h = askOf(d._dep);
+  return h;
 }
 const bornIn = (el: Computed<any>): Transaction | null | undefined => {
   const b = born.get(el);
@@ -353,18 +358,23 @@ function maker(c: Computed<any>): Transaction | null | undefined {
       return p._config & CONFIG_HELD ? liveTx(txOf(p)) : frame;
 }
 /** A lane's request for `el` is out, or its lane cannot show its answer yet (D-23, S-54). */
-export const waiting = (el: Node): unknown => {
+export const waiting = (el: Node, seen?: Set<Node>): unknown => {
   const a = asks.get(el as Computed<any>);
   // (A request whose lane has ended is nobody's.)
   if (a && liveTx(a[1])) return true;
   const c = el._config & CONFIG_COVERED && covers.get(el),
     h = c && !c[2] && liveTx(c[1]);
-  return h && asking(h);
+  if (h && asking(h, 1)) return true;
+  // (A derivation of one waits with it: its question is new too, D-23.)
+  if (!c && (el as any)._fn && (seen ||= new Set()).size < seen.add(el).size)
+    for (let d = (el as Computed<any>)._deps; d !== null; d = d._nextDep)
+      if (waiting(d._dep, seen)) return true;
 };
 /** Probing readers of `el` run again over the screen: what they asked about changed. */
-function wake(el: Node): void {
-  if (probed)
-    for (let s = el._subs; s !== null; s = s._nextSub) probed.has(s._sub) && follow(s._sub);
+function wake(el: Node, seen: Set<Node> = new Set()): void {
+  if (probed && seen.size < seen.add(el).size)
+    for (let s = el._subs; s !== null; s = s._nextSub)
+      probed.has(s._sub) ? follow(s._sub) : (s._sub as any)._type || wake(s._sub, seen);
 }
 /** The running pass over the screen asked about a request of the lane it is in,
  * or read a value that did: what it shows does not wait for that lane (D-23). */
@@ -398,10 +408,11 @@ const guessing = (h: Transaction): unknown => {
 };
 /** A pass of something reads `n` now: its last pass's links, or the full list of
  * one that errored (A30: a kept tail is not a read; a pass that threw never got there). */
-const read = (n: Node, shown?: 1): boolean => {
+const read = (n: Node, shown?: 1, guess?: 1): boolean => {
   for (let s = n._subs; s !== null; s = s._nextSub)
     if (
       (s._gen === s._sub._depGen || (s._sub as Computed<any>)._x?._error != null) &&
+      !(guess && guessed.has(s._sub as any)) &&
       // (`shown`: a reader behind a fallback, or one a boundary re-armed this flush catches, is not on screen, F-3, B3.)
       !(
         shown &&
@@ -413,12 +424,13 @@ const read = (n: Node, shown?: 1): boolean => {
   return false;
 };
 
-const asking = (h: Transaction): boolean => {
+const asking = (h: Transaction, guess?: 1): boolean => {
   for (const [el, a] of asks) {
     const l = liveTx(a[1]);
     if (!l) unask(el);
-    // A request nothing on screen reads holds nothing (F-2, F-3).
-    else if (l === h && ((el as any)._type || read(el, 1))) return true;
+    // A request nothing on screen reads holds nothing (F-2, F-3). (`guess`: a
+    // verdict's, which a request only guesses read is not: they stand in for it, A17.)
+    else if (l === h && ((el as any)._type || read(el, 1, guess))) return true;
   }
   return false;
 };
