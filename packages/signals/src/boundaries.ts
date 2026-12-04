@@ -340,10 +340,11 @@ function hiddenBy(r: Computed<any>, seen?: Set<Computed<any>>): Boundary | undef
   // then. Each node is walked once (`seen`), so a memo lattice costs its size.
   // So is a memo outside every boundary that only such readers read — a stale
   // reader of the flight, or a store's derive through its leaves' readers (B3).
-  let h: any,
-    s = r._subs;
-  const fam = (r as any)._fam,
-    under = (x: any): any => seen!.size == seen!.add(x).size || hiddenBy(x, seen);
+  let h: any;
+  const subs = (n: any): void => {
+    for (let x = n._subs; h && x; x = x._nextSub)
+      h = seen!.size == seen!.add(x._sub).size || hiddenBy(x._sub, seen);
+  };
   if (
     seen ||
     r._config & CONFIG_REDERIVE ||
@@ -351,10 +352,8 @@ function hiddenBy(r: Computed<any>, seen?: Set<Computed<any>>): Boundary | undef
   ) {
     seen ||= new Set();
     h = (r as any)._type != EFFECT_RENDER;
-    fam?.each?.((n: any) => {
-      for (let x = n._subs; h && x; x = x._nextSub) h = under(x._sub);
-    });
-    for (; s && h && (h = under(s._sub)); ) s = s._nextSub;
+    (r as any)._fam?.each?.(subs);
+    subs(r);
   }
   return h;
 }
