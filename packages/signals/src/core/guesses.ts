@@ -959,9 +959,12 @@ function seam(early?: number): void {
       // derive (its pass writes the store) are not the lane's to run.
       (el._subs === null &&
         (el._config & CONFIG_REDERIVE ||
-          // (A store's derive under a guess of its own store waits: `parked`. One still asking, or waiting, is its frame's.)
+          // (A store's derive under a guess of its own store waits: `parked`. One still asking, or
+          // waiting on the screen, is its frame's; one a hold keeps waiting runs over the screen.)
           ((el as any)._fam &&
-            (parked.has(el) || el._x?._inFlight || el._statusFlags & STATUS_PENDING)))) ||
+            (parked.has(el) ||
+              el._x?._inFlight ||
+              (el._statusFlags & STATUS_PENDING && !(el._config & CONFIG_HELD)))))) ||
       replaced(el)
     )
       continue;
