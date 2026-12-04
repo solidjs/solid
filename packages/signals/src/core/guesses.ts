@@ -537,6 +537,10 @@ GlobalQueue._outside = (el, c, tracked) => {
   return true;
 };
 
+/** A record's key-set node: it only says the keys changed. Each key is its own
+ * slot, so two holds that add different keys settle apart (D-33). */
+const keySet = (n: any): boolean => n._host && n._host.k === n && !n._host.l;
+
 /** The lane's value becomes what the screen shows of `n` (F-11). `landing`:
  * its hold lands at this seam, and the commit is the reveal. */
 function reveal(
@@ -597,7 +601,8 @@ function reveal(
     over.has(n) || n._pendingValue === NOT_PENDING || over.set(n, n._pendingValue);
     if (!(n._config & CONFIG_HELD)) holdNode(n, h);
     // Another hold has the slot: the two entangle (D-33).
-    else merge(txOf(n), h);
+    // (Not a record's key set: each key is its own slot, D-33.)
+    else if (!keySet(n)) merge(txOf(n), h);
   } else if (own) {
     // Its hold commits this pass.
     if (landing) return;
@@ -843,7 +848,7 @@ function seam(early?: number): void {
       (n as any)._statusFlags & STATUS_UNINITIALIZED && firsts.set(h, n as any);
     }
     if (h) {
-      if (o && o !== h) (merge(o, h), guessed.has(n) && under.add(n));
+      if (o && o !== h && !keySet(n)) (merge(o, h), guessed.has(n) && under.add(n));
       cover(n, v, h, 1);
       written.delete(n);
     }
