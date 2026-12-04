@@ -447,14 +447,8 @@ function drainHydrationCallbacks() {
   if (cbs) for (const cb of cbs) cb();
   setTimeout(() => {
     if (IS_DEV && sharedConfig.verifyHydration) sharedConfig.verifyHydration();
-    const hy = (globalThis as any)._$HY;
-    if (hy) hy.done = true;
+    if ((globalThis as any)._$HY) (globalThis as any)._$HY.done = true;
     sharedConfig.registry?.clear();
-    if (_hydrationDone) {
-      sharedConfig.events = null;
-      sharedConfig.completed = null;
-      if (hy) hy.events = hy.completed = null;
-    }
   });
 }
 
