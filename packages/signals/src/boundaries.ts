@@ -168,18 +168,28 @@ const isCollecting = (b: Boundary): boolean =>
 const freshAbove = (b: Boundary | null): boolean =>
   !!b && (b._type & STATUS_PENDING ? isCollecting(b) : freshAbove(b._parent));
 
-/** The statuses that keep reader `r` of `b`: `b`'s own and pending — and,
- * for a loading boundary behind an error fallback, the error of a reader
- * directly under it (an error boundary between them shows that error
+/** The nearest error boundary at or above `b`, if any. */
+const erroredOf = (b: Boundary | null | undefined): Boundary | null | undefined =>
+  b && b._type !== STATUS_ERROR ? erroredOf(b._parent) : b;
+
+/** The statuses that keep reader `r` of `b`: pending, `b`'s own — for an error
+ * boundary, only when no inner error boundary handles `r`'s errors (D-38, F-12)
+ * — and, for a loading boundary behind an error fallback, the error of a
+ * reader directly under it (an error boundary between them shows that error
  * itself; a held signal it waits on has no context): there is nothing to
  * reveal, the error shows above. Revealing re-derived the content, whose
  * re-read retried the error's source: pending again, caught again, without
  * end (#4870). The error's recovery answers the reader, which reveals it
  * with the recovered content. */
 const keeps = (b: Boundary, r: Computed<any>): number =>
-  b._type |
   STATUS_PENDING |
-  (behindError(b._parent) && r._context?.[BOUNDARY] === b ? STATUS_ERROR : 0);
+  ((
+    b._type === STATUS_ERROR
+      ? erroredOf(r._context?.[BOUNDARY] as Boundary | undefined) === b
+      : r._context?.[BOUNDARY] === b && behindError(b._parent)
+  )
+    ? STATUS_ERROR
+    : 0);
 
 /** A reader `b` waits on: recorded for its `on`, and `b` visited at the seam. */
 function record(b: Boundary, node: Computed<any>, source = node): void {

@@ -26,6 +26,7 @@ import {
   DEV,
   emitDiagnostic,
   forgetThrownRead,
+  reportDiagnostic,
   registerRoot,
   unregisterRoot
 } from "./dev.js";
@@ -205,6 +206,21 @@ export function runEffectCleanup(fn: () => void): void {
   exitDisposal(was);
 }
 
+/**
+ * Dev: the owner a `runWithOwner` re-entered while one of its descendants
+ * was running (core.ts). A node created directly under it, taking its id
+ * from that owner's counter, is created on an ancestor of the code that made
+ * it (`RUN_WITH_ANCESTOR_OWNER`, #5280). A node with an explicit `id` or a
+ * transparent one is placed by its creator and takes no slot: the runtime's
+ * own re-entries (a boundary's fallback, a frame's fill) create those.
+ */
+let ancestorEntry: Owner | null = null;
+export function setAncestorEntry(owner: Owner | null): Owner | null {
+  const prev = ancestorEntry;
+  ancestorEntry = owner;
+  return prev;
+}
+
 export function linkChild(parent: Owner, node: Owner): void {
   const head = parent._firstChild;
   node._prevSibling = null;
@@ -268,6 +284,29 @@ export function inheritId(
   transparent: boolean,
   parent: Owner | null | undefined
 ): string | undefined {
+  if (
+    __DEV__ &&
+    ancestorEntry !== null &&
+    parent === ancestorEntry &&
+    !transparent &&
+    !(options && "id" in options)
+  ) {
+    ancestorEntry = null;
+    reportDiagnostic(
+      emitDiagnostic(
+        {
+          code: "RUN_WITH_ANCESTOR_OWNER",
+          kind: "owner",
+          severity: "warn",
+          message:
+            "[RUN_WITH_ANCESTOR_OWNER] runWithOwner created a computation on an ancestor of the code that is running. It is not disposed with that code, and its place among the ancestor's children depends on when it ran, which shifts hydration ids. Make the owner up front (const scope = createRoot(() => getOwner())) and run the lazy work under it.",
+          ownerId: parent!.id,
+          ownerName: (parent as any)._name
+        },
+        parent
+      )
+    );
+  }
   return (
     options?.id ??
     (transparent ? parent?.id : parent?.id != null ? getNextChildId(parent) : undefined)

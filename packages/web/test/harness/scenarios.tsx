@@ -41,7 +41,10 @@ import {
   NoHydration,
   createContext,
   children,
-  latest
+  latest,
+  createRoot,
+  getOwner,
+  runWithOwner
 } from "solid-js";
 import {
   Portal,
@@ -2543,6 +2546,30 @@ function PropConditionForwarded() {
   );
 }
 
+// #5280: a memo created lazily, on first read, from inside the first <Show>'s
+// branch. Created on the component's own owner it took that owner's next slot
+// mid-render and shifted the sibling <Show>'s ids (dev: RUN_WITH_ANCESTOR_OWNER).
+// Under a scope made up front, as mapArray does, both sides agree, lowered or not.
+let setLazyOwnerClicked!: (v: boolean) => void;
+function LazyOwnerMemoShows() {
+  const [clicked, set] = createSignal(false);
+  setLazyOwnerClicked = set;
+  const owner = createRoot(() => getOwner());
+  let memo: (() => string) | undefined;
+  const css = () => (memo ??= runWithOwner(owner, () => createMemo(() => "active"))!)();
+  return (
+    <main>
+      <Show when={!clicked()}>
+        <div class={css()} />
+      </Show>
+      <Show when={!clicked()}>
+        <button onClick={() => set(true)}>Click</button>
+      </Show>
+      <output>{clicked() ? "clicked" : "waiting"}</output>
+    </main>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Text separators (#3383). The server decides `<!--!$-->` on what each array
 // item RESOLVES to; the client claims a flattened value positionally. These
@@ -4186,6 +4213,14 @@ export const scenarios: Scenario[] = [
     update: () => setTeamId(undefined),
     expectedTextAfterUpdate: "Some Team",
     stableSelector: "main, div, h1"
+  },
+  {
+    name: "lazy-owner-memo-shows-5280",
+    App: LazyOwnerMemoShows,
+    expectedText: "Clickwaiting",
+    update: () => setLazyOwnerClicked(true),
+    expectedTextAfterUpdate: "clicked",
+    stableSelector: "main, output"
   },
   {
     name: "separator-memo-element-list",

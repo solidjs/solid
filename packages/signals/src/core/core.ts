@@ -109,7 +109,14 @@ import {
 } from "./dev.js";
 import { attrHooks } from "./attribution-hooks.js";
 import { devTrackHeldPending } from "./invariants.js";
-import { cleanup, disposeChildren, inheritId, linkChild, markDisposal } from "./owner.js";
+import {
+  cleanup,
+  disposeChildren,
+  inheritId,
+  linkChild,
+  markDisposal,
+  setAncestorEntry
+} from "./owner.js";
 // Reader-seat shadow: `__TEST__` only (documentation/archive/plans/reader-seat-rebuild.md §3).
 import {
   notifyEpoch,
@@ -909,7 +916,10 @@ function updateIfNecessary(el: Computed<unknown>): void {
     }
   }
 
-  if (el._flags & REACTIVE_DIRTY || (el._x?._error && el._time < clock && !el._x?._inFlight)) {
+  if (
+    el._flags & REACTIVE_DIRTY ||
+    (el._statusFlags & STATUS_PENDING && el._x?._error && el._time < clock && !el._x?._inFlight)
+  ) {
     recompute(el);
   }
 
@@ -2222,6 +2232,15 @@ export function runWithOwner(owner: Owner | null, fn: (arg?: unknown) => unknown
       )
     );
   }
+  // Dev: a re-entry into a strict ancestor of the running owner reports the
+  // first node it creates directly under that ancestor (RUN_WITH_ANCESTOR_OWNER,
+  // owner.ts `inheritId`).
+  let prevEntry: Owner | null | undefined;
+  if (__DEV__ && owner && context) {
+    let o = context._parent;
+    while (o && o !== owner) o = o._parent;
+    if (o) prevEntry = setAncestorEntry(owner);
+  }
   const oldContext = context;
   const prevTracking = tracking;
   context = owner;
@@ -2231,6 +2250,7 @@ export function runWithOwner(owner: Owner | null, fn: (arg?: unknown) => unknown
   } finally {
     context = oldContext;
     tracking = prevTracking;
+    if (__DEV__ && prevEntry !== undefined) setAncestorEntry(prevEntry);
   }
 }
 

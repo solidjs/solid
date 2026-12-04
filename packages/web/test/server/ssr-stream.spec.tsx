@@ -194,6 +194,46 @@ describe("SSR Streaming — No Loading Boundary", () => {
     expect(shell).toContain("Alpha");
     expect(shell).toContain("Beta");
   });
+
+  test("root hole content with $ replacement patterns is inserted as written (#5275)", async () => {
+    const text = "Total: `$` 5 ($& and $' and $$ too)";
+    function App() {
+      const data = createMemo(async () => asyncValue(text, 10));
+      return <p>{data()}</p>;
+    }
+
+    const html = await renderComplete(() => <App />);
+    expect(/<p[^>]*>([\s\S]*?)<\/p>/.exec(html)?.[1]).toBe(
+      "Total: `$` 5 ($&amp; and $' and $$ too)"
+    );
+  });
+
+  test("root hole content with $ patterns is kept when it leaves a nested hole (#5275)", async () => {
+    function Inner() {
+      const b = createMemo(async () => asyncValue("inner $'", 20));
+      return <i>{b()}</i>;
+    }
+    function App() {
+      const a = createMemo(async () => asyncValue("outer $` $$", 10));
+      return (
+        <p>
+          <Show when={a()}>
+            {v => (
+              <>
+                <b>{v()}</b>
+                <Inner />
+              </>
+            )}
+          </Show>
+        </p>
+      );
+    }
+
+    const html = await renderComplete(() => <App />);
+    expect(/<b[^>]*>([\s\S]*?)<\/b>/.exec(html)?.[1]).toBe("outer $` $$");
+    expect(/<i[^>]*>([\s\S]*?)<\/i>/.exec(html)?.[1]).toBe("inner $'");
+    expect(html.match(/<p[\s>]/g)).toHaveLength(1);
+  });
 });
 
 describe("SSR Streaming — Basic Rendering", () => {

@@ -41,6 +41,7 @@ import {
   haltReactivityAt,
   notifyEpoch,
   txOf,
+  reportOutsideLoadingBoundary,
   resetUnhandledAsync,
   schedule,
   setTrackedQueueCallback,
@@ -165,21 +166,7 @@ function notifyEffectStatus(this: Effect<any>): void {
       // showed the error fallback in dev only (#2822). Reported once per
       // mount (resetUnhandledAsync gates), located at the first pending
       // effect's owner path.
-      const message =
-        "[ASYNC_OUTSIDE_LOADING_BOUNDARY] An async value was read outside a Loading boundary. The root mount will be deferred until all pending async settles.";
-      reportDiagnostic(
-        emitDiagnostic(
-          {
-            code: "ASYNC_OUTSIDE_LOADING_BOUNDARY",
-            kind: "async",
-            severity: "warn",
-            message,
-            ownerId: this.id,
-            ownerName: this._name
-          },
-          this
-        )
-      );
+      reportOutsideLoadingBoundary(this);
     }
   }
 }

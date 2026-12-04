@@ -995,7 +995,7 @@ type ServerMemoOptions<T> = MemoOptions<T> & {
    */
   serialize?: false;
 };
-type ServerSignalOptions<T> = SignalOptions<T>;
+type ServerSignalOptions<T> = SignalOptions<T> & Pick<MemoOptions<T>, "lazy">;
 type NoArray<T> = Extract<T, readonly unknown[]> extends never ? unknown : never;
 
 /**
@@ -1376,13 +1376,14 @@ export function createSignal<T>(
 ): Signal<T>;
 export function createSignal<T>(
   first?: T | ComputeFunction<any, any>,
-  second?: SignalOptions<any>
+  second?: ServerSignalOptions<any>
 ): Signal<T | undefined> {
   if (typeof first === "function") {
     const hasLoadingValue = second != null && "loadingValue" in (second as any);
     const opts =
-      second?.deferStream || second?.ssrSource || hasLoadingValue
+      second?.lazy || second?.deferStream || second?.ssrSource || hasLoadingValue
         ? {
+            lazy: second?.lazy,
             deferStream: second?.deferStream,
             ssrSource: second?.ssrSource,
             ...(hasLoadingValue ? { loadingValue: (second as any).loadingValue } : {})
@@ -3478,6 +3479,8 @@ function proxySource(read: Accessor<any>) {
       return Object.keys(read() || {});
     },
     getOwnPropertyDescriptor(_, property) {
+      const source = Object(read() || {});
+      if (!Object.hasOwn(source, property) && !(property in source)) return undefined;
       return {
         configurable: true,
         enumerable: true,

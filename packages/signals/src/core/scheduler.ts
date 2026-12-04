@@ -521,6 +521,10 @@ export let _hitUnhandledAsync = false;
 // fact about the MOUNT ("the root mount will be deferred"), not about each
 // pending render effect — N async siblings at mount used to produce N copies.
 let _reportedUnhandledAsync = false;
+// Dev: render effects that hit root while a flush is mid-heap (`globalQueue._running`);
+// a higher-height `on` in the same flush may still arm its boundary and catch
+// them before the pass settles (#5203). Checked after `settle()`.
+let _unhandledAsync: Computed<any>[] | null = null;
 
 /**
  * Consume the unhandled-async hit. Returns whether this is the first report
@@ -532,6 +536,25 @@ export function resetUnhandledAsync(): boolean {
   _reportedUnhandledAsync = true;
   return true;
 }
+
+export function reportOutsideLoadingBoundary(node: Computed<any>): void {
+  const message =
+    "[ASYNC_OUTSIDE_LOADING_BOUNDARY] An async value was read outside a Loading boundary. The root mount will be deferred until all pending async settles.";
+  reportDiagnostic(
+    emitDiagnostic(
+      {
+        code: "ASYNC_OUTSIDE_LOADING_BOUNDARY",
+        kind: "async",
+        severity: "warn",
+        message,
+        ownerId: node.id,
+        ownerName: node._name
+      },
+      node
+    )
+  );
+}
+
 /**
  * Toggles the dev-mode "must be inside a `<Loading>` boundary" enforcement
  * window. Only `render()` calls this — wrapping the initial mount so that a
@@ -543,6 +566,10 @@ export function resetUnhandledAsync(): boolean {
 export function enforceLoadingBoundary(enabled: boolean): void {
   _enforceLoadingBoundary = enabled;
   if (enabled) _reportedUnhandledAsync = false;
+  if (__DEV__) {
+    _hitUnhandledAsync = false;
+    if (_unhandledAsync !== null) _unhandledAsync.length = 0;
+  }
 }
 
 export function setTrackedQueueCallback(value: boolean) {
@@ -798,6 +825,21 @@ export class GlobalQueue implements IQueue {
       late = null;
       cleanups.forEach(__DEV__ ? runEffectCleanup : runCleanup);
       clock++;
+      if (__DEV__ && _unhandledAsync !== null) {
+        for (let i = 0; i < _unhandledAsync.length; i++) {
+          const n = _unhandledAsync[i];
+          if (
+            n._statusFlags & STATUS_PENDING &&
+            !(n._flags & REACTIVE_DISPOSED) &&
+            !hiddenHook?.(n) &&
+            resetUnhandledAsync()
+          ) {
+            reportOutsideLoadingBoundary(n);
+            break;
+          }
+        }
+        _unhandledAsync.length = 0;
+      }
       // A write the commit sweep staged with no subscriber to dirty is work
       // too — the next round commits it.
       scheduled = dirtyQueue._max >= dirtyQueue._min || pendingNodes.length !== 0;
@@ -1031,7 +1073,10 @@ export class GlobalQueue implements IQueue {
     if (catchHook?.(node, flags & mask, error)) return true;
     if (mask & STATUS_PENDING) {
       if (flags & STATUS_PENDING) {
-        if (__DEV__ && _enforceLoadingBoundary) _hitUnhandledAsync = true;
+        if (__DEV__ && _enforceLoadingBoundary && !_reportedUnhandledAsync) {
+          if (this._running) (_unhandledAsync ??= []).push(node);
+          else _hitUnhandledAsync = true;
+        }
         // A pass that went pending holds its frame: the async's own
         // synchronous frame is not ready (A15 reveal corollary: a reveal
         // that discovers a flight whose inputs are visible holds and joins
