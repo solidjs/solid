@@ -127,7 +127,7 @@ function wrapDraft(
   const traps: ProxyHandler<any> = {
     get(_, prop) {
       const value = read(() => inner[prop]);
-      return !shallow && typeof value === "object" && value !== null && prop !== $THIN
+      return !shallow && prop !== $THIN && isWrappable(value)
         ? wrapDraft(value, isActive, aroundWrite, false, afterWrite, asking)
         : value;
     },

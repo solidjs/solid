@@ -394,6 +394,35 @@ describe("Server createStore", () => {
   });
 });
 
+describe("Server createProjection", () => {
+  test("deep projection drafts serve platform objects raw and still wrap classes", () => {
+    class Counter {
+      count = 0;
+    }
+    const timestamp = new Date("2024-02-29T00:00:00Z");
+    const labels = new Map([["event", "Leap day"]]);
+    const counter = new Counter();
+    createRoot(dispose => {
+      try {
+        const view = createProjection(
+          draft => {
+            draft.label = `${draft.timestamp.getUTCFullYear()} ${draft.labels.get("event")}`;
+            expect(draft.timestamp).toBe(timestamp);
+            expect(draft.labels).toBe(labels);
+            expect(draft.counter).not.toBe(counter);
+            draft.counter.count++;
+          },
+          { timestamp, labels, counter, label: "" }
+        );
+        expect(view.label).toBe("2024 Leap day");
+        expect(view.counter.count).toBe(1);
+      } finally {
+        dispose();
+      }
+    });
+  });
+});
+
 // === Optimistic writes are no-ops on the server ===
 // Client optimistic writes are masks that revert when their transition
 // settles; server output is settled state, so the writes must not land —

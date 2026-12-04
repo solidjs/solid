@@ -1838,7 +1838,7 @@ export function createDeepProxy<T extends object>(
       }
 
       const value = Reflect.get(obj, key, receiver);
-      if (!shallow && value !== null && typeof value === "object" && typeof key !== "symbol") {
+      if (!shallow && typeof key !== "symbol" && isWrappable(value)) {
         if (!childProxies.has(key)) {
           childProxies.set(key, createDeepProxy(value, patches, [...basePath, key]));
         }
