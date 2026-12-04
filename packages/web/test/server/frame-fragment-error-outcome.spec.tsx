@@ -273,7 +273,7 @@ describe("C12 (c) server half — a rejected server <Loading> inside a server co
       expect(html).toContain(`_$HY.r["1"]=`);
     });
 
-    it("outside a server component, deeper in the <Errored>'s content: the blank the client twin renders fresh over", async () => {
+    it("outside a server component, deeper in the <Errored>'s content: the fallback stays for the client twin to render over (#5223)", async () => {
       const App = () => {
         const value = lateReject("plain");
         return (
@@ -288,9 +288,10 @@ describe("C12 (c) server half — a rejected server <Loading> inside a server co
       };
       const html = await collectDocument(() => <App />);
       const tpls = templates(html);
-      const key = Object.keys(tpls).find(k => !k.startsWith("pl-"))!;
-      // Empty: a rejected template carries the outcome alone (#4287).
-      expect(tpls[key]).toBe("");
+      // No outcome drawn, nothing to swap in: no content template, and the
+      // Loading fallback stays in the document.
+      expect(Object.keys(tpls).filter(k => !k.startsWith("pl-"))).toEqual([]);
+      expect(html).toMatch(/<i[^>]*>loading<\/i><!--pl-/);
       expect(html).not.toContain("app-fallback");
     });
   });
