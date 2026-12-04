@@ -536,13 +536,15 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // write (#3460). An answered deferred node's re-pass lags and joins nothing
       // (D-40). A verdict reader born into the hold is its own work (D-25, D-12,
       // #4467). `EFFECT_RENDER << 23` is CONFIG_FRAME.
-      if (el._config & CONFIG_LAGS) {
-      } else if (!(el._config & (EFFECT_RENDER << 23)))
-        joinPassTx(tx, freshHook?.(el, el._statusFlags & STATUS_UNINITIALIZED));
-      else if (
+      // A held pass whose staging nets is no proposal (D-8): it publishes
+      // mainline like a frame.
+      const pub =
         tx !== flushTransaction &&
-        !(el._statusFlags & STATUS_UNINITIALIZED || el._config & CONFIG_HELD_FRAME)
-      ) {
+        !(el._statusFlags & STATUS_UNINITIALIZED || el._config & CONFIG_HELD_FRAME);
+      if (el._config & CONFIG_LAGS) {
+      } else if (!(el._config & (EFFECT_RENDER << 23)) && !(pub && nets(el)))
+        joinPassTx(tx, freshHook?.(el, el._statusFlags & STATUS_UNINITIALIZED));
+      else if (pub) {
         // Published mainline, the frame is replaced on the spot and the landing
         // re-derives a held one (#3404). Readers of the superseded staging re-derive
         // even if the value is unchanged (#4378).
