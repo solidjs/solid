@@ -1,5 +1,6 @@
 import { probed } from "./lane-hook.js";
 import {
+  CONFIG_AHEAD,
   CONFIG_AUTO_DISPOSE,
   CONFIG_REDERIVE,
   CONFIG_HELD,
@@ -804,6 +805,20 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
   propagateStatus(el, status, error);
 }
 
+/** The re-ask is `sub`'s hold's work (D-9) unless all `sub` reads of that hold
+ * is a guess the screen shows: that is the lane's value, not a question the
+ * hold asks (X4), and the hold does not take the new question (X3). */
+function readsHold(sub: Computed<any>): unknown {
+  const t = txOf(sub);
+  let guess;
+  for (let d = sub._deps; d !== null; d = d._nextDep)
+    if (d._dep._config & CONFIG_HELD && txOf(d._dep) === t) {
+      if (!(d._dep._config & CONFIG_AHEAD)) return true;
+      guess = 1;
+    }
+  return !guess;
+}
+
 /** The dependents' half of `notifyStatus`. Also used alone for a store
  * family's leaves, which are not the derive's dependents. */
 export function propagateStatus(el: Computed<any>, status: number, error: any): void {
@@ -836,7 +851,8 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
       if (
         sub._config & CONFIG_HELD &&
         globalQueue._running &&
-        !freshHook?.(sub, pendingSource._time === clock)
+        !freshHook?.(sub, pendingSource._time === clock) &&
+        readsHold(sub)
       )
         joinFuture(txOf(sub));
       return;
