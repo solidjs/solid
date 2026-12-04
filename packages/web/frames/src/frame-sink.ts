@@ -1072,6 +1072,11 @@ const DISCONNECTED = Symbol("solid.frames.disconnected");
 // into the response head, which it builds right after the pass. Module-
 // private — the `pipe` writable's public shape is `write`/`end`.
 const ANNOUNCE = Symbol("solid.frames.announce");
+// A pipe writable's hook for the shell: the root's html has gone into the
+// stream (or, on a resume the client already shows, its differing holes).
+// `serverComponentResponse` sends its head here, as `createSSRResponse` does
+// for a document (#5283). Module-private, like `ANNOUNCE`.
+const SHELL = Symbol("solid.frames.shell");
 
 function frameStream(makeCode, options) {
   const { id = "", version = 1 } = options.frame || {};
@@ -1163,6 +1168,16 @@ function frameStream(makeCode, options) {
     if (upstream && upstream.aborted) return finish();
     if (upstream) upstream.addEventListener("abort", onSignal, { once: true });
     const code = makeCode(sink, frame);
+    // A render failure that escaped every boundary (an async rejection with
+    // no server `<Errored>`, #5283). `end()` below is how the render's
+    // wind-down completes this stream, success or not: this tells them apart.
+    let failed;
+    sink.failed = err => (failed = [err]);
+    const shell = sink.shell;
+    sink.shell = (source, meta) => {
+      shell(source, meta);
+      if (w[SHELL]) w[SHELL]();
+    };
     try {
       // Frames default to the keyed JSON codec for data records (eval-free
       // nodes; decode with createJSONDataTable). `options.serializer` can
@@ -1182,8 +1197,14 @@ function frameStream(makeCode, options) {
         write() {},
         end() {
           if (ended) return;
+          // The same `:error` a synchronous throw answers (catch below).
+          if (failed) {
+            const wire = ssrSanitizeError(failed[0], null);
+            sink.error("", wire instanceof Error ? wire.message : String(wire));
+          }
           sink.end();
-          observation && observation.settle("complete");
+          observation &&
+            (failed ? observation.settle("error", failed[0]) : observation.settle("complete"));
           finish();
         }
       });
@@ -2978,7 +2999,7 @@ export function serverComponentResponse(
   component: (props: Record<string, any>) => unknown,
   options?: FrameStreamOptions,
   init?: { headers?: HeadersInit; status?: number }
-): Response;
+): Promise<Response>;
 
 export function serverComponentResponse(component, options = {}, init = {}) {
   const { id = "", version = 1 } = options.frame || {};
@@ -3022,12 +3043,27 @@ export function serverComponentResponse(component, options = {}, init = {}) {
   // every road the body ends by.
   let stopLive = null;
   // The frame itself failed as one value (an unkeyed `error` record; a keyed
-  // one is a fragment's diagnostic). Seen during the sync pass, it decides
-  // the head below.
+  // one is a fragment's diagnostic). Seen before the shell, it decides the
+  // head below.
   let failed = false;
-  const body = new ReadableStream({
+  // The head leaves at the shell, as a document's does (`createSSRResponse`,
+  // #5283): a failure before it (a sync throw, or async read at the root
+  // with no `<Loading>` rejecting) is known when the head is built. After
+  // the shell everything streams, and a failure is a boundary's or rides
+  // in-band. The stream's end (a failure, a teardown) sends it too.
+  let body;
+  let shelled = false;
+  let sendHead;
+  const head = new Promise<Response>(resolve => (sendHead = resolve));
+  const shellReached = () => {
+    if (shelled) return;
+    shelled = true;
+    if (body) respondNow();
+  };
+  body = new ReadableStream({
     start(controller) {
       const end = () => {
+        shellReached();
         if (closed) return;
         closed = true;
         disarm();
@@ -3062,14 +3098,13 @@ export function serverComponentResponse(component, options = {}, init = {}) {
         },
         end,
         // The tiers the sync render pass minted, into the response head
-        // (`X-Frame-Tiers`; frames savings pass §2). `start` runs
-        // synchronously inside the `ReadableStream` constructor, so this
-        // fires before the `Response` below is built — the head carries
-        // what the render knew at its first flush; anything later rides
-        // in-band on a chunk. Omitted when the pass minted nothing.
+        // (`X-Frame-Tiers`; frames savings pass §2). The pass ends before
+        // the shell, so this lands before the head is built; anything later
+        // rides in-band on a chunk. Omitted when the pass minted nothing.
         [ANNOUNCE](tiers) {
           if (tiers.length) headers.set(FRAME_TIERS_HEADER, tiers.join(","));
-        }
+        },
+        [SHELL]: shellReached
       });
     },
     cancel() {
@@ -3082,20 +3117,25 @@ export function serverComponentResponse(component, options = {}, init = {}) {
     }
   });
   // The author's cache headers arrived with the head (`respond()`) and
-  // describe a success. A sync render failure is a 200 whose body is the
-  // `:error` record, seen above before this head exists: declare it
+  // describe a success. A failure before the shell is a 200 whose body is
+  // the `:error` record, seen above before this head exists: declare it
   // uncacheable, for every cache. A CDN-targeted field (`CDN-Cache-Control`,
   // `<CDN>-CDN-Cache-Control`, RFC 9213) or `Surrogate-Control` overrides
   // `Cache-Control` at the CDN, so those go too. Status stays 200: the client
   // reads the frame stream, and a 4xx/5xx without the body-format header is
   // a transport failure instead of the component's error. A failure after
-  // this, once a suspended shell has to leave, can no longer change the head.
-  if (failed) {
-    headers.set("Cache-Control", "no-store");
-    for (const name of [...headers.keys()])
-      if (name === "surrogate-control" || name.endsWith("cdn-cache-control")) headers.delete(name);
+  // the shell can no longer change the head.
+  function respondNow() {
+    if (failed) {
+      headers.set("Cache-Control", "no-store");
+      for (const name of [...headers.keys()])
+        if (name === "surrogate-control" || name.endsWith("cdn-cache-control"))
+          headers.delete(name);
+    }
+    sendHead(new Response(body, { status: init.status || 200, headers }));
   }
-  return new Response(body, { status: init.status || 200, headers });
+  if (shelled) respondNow();
+  return head;
 }
 
 /**

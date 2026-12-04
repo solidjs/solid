@@ -2302,6 +2302,9 @@ export function renderToStream(code, options = {}) {
     // this a no-op (once per error). With no hook anywhere the failure is
     // never silent.
     reportFailure(err, "failed");
+    // A frame stream answers the failure in-band (its `:error` record,
+    // #5283); the document has no such record and ends through `abandon`.
+    if (options.sink && options.sink.failed) options.sink.failed(err);
     abandon();
   };
   // The same containment reached from the renderer's OWN retry passes (root

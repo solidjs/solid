@@ -325,7 +325,7 @@ describe("the plain-response streaming bound", () => {
     it('aborting after the first flush ends a plain response as the time bound does: `:bound: "time"`, then the body closes', async () => {
       const ch = channel<string>();
       const controller = new AbortController();
-      const response = serverComponentResponse(
+      const response = await serverComponentResponse(
         holeComponent(() => ch.iterable),
         {
           frame: { id: "sig" },
@@ -361,14 +361,15 @@ describe("the plain-response streaming bound", () => {
         const text = createMemo(() => ch.iterable);
         return <p>{text()}</p>;
       };
-      const response = serverComponentResponse(Comp, {
+      // The head waits for the shell (#5283): before it, the abort is what
+      // sends it, with the body already ended.
+      const pending = serverComponentResponse(Comp, {
         frame: { id: "sig0" },
         signal: controller.signal
       });
-      const reading = readBody(response);
       await tick();
       controller.abort();
-      const chunks = await reading;
+      const chunks = await readBody(await pending);
       expect(chunks.map(c => c.type)).toEqual(["start"]);
       expect(ch.state.closed).toBe(true);
     });
@@ -376,7 +377,7 @@ describe("the plain-response streaming bound", () => {
     it("aborting a `live` response ends the body without `complete`", async () => {
       const ch = channel<string>();
       const controller = new AbortController();
-      const response = serverComponentResponse(
+      const response = await serverComponentResponse(
         holeComponent(() => ch.iterable),
         {
           frame: { id: "sigl" },
@@ -401,7 +402,7 @@ describe("the plain-response streaming bound", () => {
 
     it("the body's own cancel (the reader left) is a death, never a bound", async () => {
       const ch = channel<string>();
-      const response = serverComponentResponse(
+      const response = await serverComponentResponse(
         holeComponent(() => ch.iterable),
         {
           frame: { id: "cancel" }

@@ -88,7 +88,7 @@ afterEach(() => {
 describe("frame teardown on disconnect (Stage 8 B1)", () => {
   it("cancelling the response body returns the standing source and records the abandonment", async () => {
     const { source, state } = standing();
-    const response = serverComponentResponse(componentOver(source), { frame: { id: "f0" } });
+    const response = await serverComponentResponse(componentOver(source), { frame: { id: "f0" } });
     const { reader } = await readUntil(response.body!, "first");
     expect(state.returned).toBe(false);
 
@@ -103,7 +103,7 @@ describe("frame teardown on disconnect (Stage 8 B1)", () => {
   it("the request's abort tears the render down and ends the body", async () => {
     const { source, state } = standing();
     const controller = new AbortController();
-    const response = serverComponentResponse(componentOver(source), {
+    const response = await serverComponentResponse(componentOver(source), {
       frame: { id: "f0" },
       signal: controller.signal
     });
@@ -126,7 +126,7 @@ describe("frame teardown on disconnect (Stage 8 B1)", () => {
     const { source, state } = standing();
     const controller = new AbortController();
     controller.abort();
-    const response = serverComponentResponse(componentOver(source), {
+    const response = await serverComponentResponse(componentOver(source), {
       frame: { id: "f0" },
       signal: controller.signal
     });
