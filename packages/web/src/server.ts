@@ -1651,7 +1651,7 @@ const VOID_ELEMENTS =
 // on every render of a spread element: its opening and closing markup, and
 // whether it is void, a textarea (its value is content), or raw text
 // (`script`/`style`, whose content is not escaped), plus the default/attribute
-// names for input and option. One lookup per element in
+// names for input, option, audio and video. One lookup per element in
 // place of a regex run, four string compares per key, and — the part that
 // shows — building `<tag` and `</tag>` from the name on every call: three
 // string allocations per element, a third of the walk's cost over a writer
@@ -1682,7 +1682,7 @@ function tagInfo(tag: string): TagInfo {
     if (!TAG_START.test(tag) || NOT_NAME.test(tag))
       throw new Error(`"${tag}" is not a valid tag name`);
     let formDefaults, formAttributes;
-    if (tag === "input" || tag === "option") {
+    if (tag === "input" || tag === "option" || tag === "audio" || tag === "video") {
       formDefaults = Object.create(null);
       formAttributes = Object.create(null);
       const state = DOMWithState[tag.toUpperCase()];
