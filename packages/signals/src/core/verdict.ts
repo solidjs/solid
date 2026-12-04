@@ -33,7 +33,8 @@ import {
   snapshotCaptureActive,
   tickBase,
   tracking,
-  unflushedValue
+  unflushedValue,
+  markLateLinker
 } from "./core.js";
 import { NotReadyError } from "./error.js";
 import { installStageMark } from "./async.js";
@@ -285,16 +286,12 @@ installProbe(
     }
     // A signal's newest value in its own frame's pass, read as what it is: a
     // read ahead, not a plain read of the frame's staging (S-49 tells them apart).
-    // (Inside a flush only: before it, a write is not visible and the plain read
-    // marks the reader for the flush that carries it, F-10.)
-    if (
-      !el._fn &&
-      globalQueue._running &&
-      !snapshotCaptureActive &&
-      el._x?._snapshotValue === undefined
-    ) {
+    // (Before a flush, a rewrite is not visible: the reader is served the flushed
+    // staging and woken by the flush that carries the rewrite, F-10, X5.)
+    if (!el._fn && !snapshotCaptureActive && el._x?._snapshotValue === undefined) {
       if (tracking) link(el, c);
-      return staged(el) ? el._pendingValue : el._value;
+      const u = unflushedValue(el);
+      return u !== NOT_PENDING ? (markLateLinker(c), u) : staged(el) ? el._pendingValue : el._value;
     }
     const was = setProbe(0);
     try {
