@@ -3622,9 +3622,7 @@ export function mapArray<T, U>(
               rowOwner._childCount = 0;
               s.push(
                 options.keyed === false
-                  ? indexes
-                    ? (mapFn as (v: Accessor<T>, i: number) => U)(() => items[i], i)
-                    : (mapFn as (v: Accessor<T>) => U)(() => items[i])
+                  ? (mapFn as (v: Accessor<T>, i: number) => U)(() => items[i], i)
                   : typeof options.keyed === "function"
                     ? indexes
                       ? (mapFn as (v: Accessor<T>, i: Accessor<number>) => U)(
