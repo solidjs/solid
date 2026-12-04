@@ -2686,6 +2686,9 @@ export function hydrate(code, element, options = {}) {
       // resume gets from captureBoundaryScope).
       const registry = sharedConfig.registry;
       const gather = sharedConfig.gather;
+      // This root has claimed nothing yet; another root finishing must not
+      // end hydration for the page (preload-hold.spec.tsx).
+      const release = sharedConfig.holdHydration?.();
       let disposer;
       p.then(
         () => {
@@ -2696,6 +2699,7 @@ export function hydrate(code, element, options = {}) {
             disposer = render(code, element, [...element.childNodes], options);
           } finally {
             sharedConfig.hydrating = false;
+            release?.();
           }
         },
         err => {
@@ -2712,6 +2716,7 @@ export function hydrate(code, element, options = {}) {
           // the same way an uncaught reactive error is reported.
           sharedConfig.hydrating = false;
           sharedConfig.registry = undefined;
+          release?.();
           if (element.nodeType === 9) {
             // The preload failure itself is what monitoring needs (which chunk,
             // why); the framing is dev-only so prod ships no wrapper Error.
@@ -3275,13 +3280,27 @@ function insertExpression(parent, value, current, marker) {
   // in the same order — a removal or a reorder still reconciles.
   if (hydrationRt !== null && sharedConfig.hydrating && value && value.length !== 0) {
     const tracked = [].concat(current ?? []);
-    if (
-      []
-        .concat(value)
-        .every(n => (n === tracked[0] && tracked.shift(), n?.parentNode === parent)) &&
-      !tracked.length
-    )
-      return value;
+    const items = [].concat(value);
+    if (items.every(n => (n === tracked[0] && tracked.shift(), n?.parentNode === parent))) {
+      if (!tracked.length) return value;
+      // A dropped element still unclaimed in the registry belongs to a sibling
+      // boundary that has not resumed: keep the region until it does
+      // (loading-lazy-sibling-boundaries.spec.tsx). Text-only output is not covered.
+      let i = 0,
+        held;
+      if (
+        []
+          .concat(current)
+          .every(n =>
+            n === items[i]
+              ? ++i
+              : n.nodeType !== 1 || (held = sharedConfig.registry?.get(n.getAttribute("_hk")) === n)
+          ) &&
+        held &&
+        i === items.length
+      )
+        return current;
+    }
   }
   const t = typeof value;
 

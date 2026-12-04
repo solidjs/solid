@@ -232,6 +232,14 @@ type SharedConfig = {
    */
   holdBoundary?: (id: string) => () => void;
   /**
+   * Hold hydration open with no boundary or owner: one pending registration
+   * until the returned release runs (call it once). `hydrate()` takes one while
+   * a root waits on its module preload. Assigned by `enableHydration()`.
+   *
+   * @internal
+   */
+  holdHydration?: () => () => void;
+  /**
    * Run `fn` as a CLAIM of server-rendered DOM under `id`'s keys — the
    * re-entry a streamed `<Loading>` resume takes, for an integration that
    * owns server markup wholesale (the frames client's adopted occurrences):
@@ -413,9 +421,9 @@ export function isHydratable(): boolean {
  *   preload fails, hydration is abandoned with the server markup left in
  *   place and not interactive, and the callback still runs. A non-document
  *   root whose preload fails runs it before falling back to a client render.
- * - **It is not page-wide completion with several hydration roots.** A root
- *   whose render waits on its module preload is not counted, so another
- *   root finishing can end the phase before that root has claimed anything.
+ * - **It waits for every hydration root started so far.** A root whose
+ *   render waits on its module preload holds the phase open until it has
+ *   rendered, or until its preload fails.
  *
  * @example
  * ```ts
@@ -446,6 +454,9 @@ function drainHydrationCallbacks() {
   _hydrationEndCallbacks = null;
   if (cbs) for (const cb of cbs) cb();
   setTimeout(() => {
+    // A root that started since (in this tick, or from a callback above)
+    // reopened the phase; its own end cleans up (preload-hold.spec.tsx).
+    if (!_hydrationDone) return;
     if (IS_DEV && sharedConfig.verifyHydration) sharedConfig.verifyHydration();
     if ((globalThis as any)._$HY) (globalThis as any)._$HY.done = true;
     sharedConfig.registry?.clear();
@@ -1585,6 +1596,13 @@ export function enableHydration() {
   _createEffect = hydratedCreateEffect;
   _createLoadingBoundary = hydratedCreateLoadingBoundary;
   _lazyHydrationLookup = lazyHydrationLookup;
+  sharedConfig.holdHydration = () => {
+    _pendingBoundaries++;
+    return () => {
+      _pendingBoundaries--;
+      checkHydrationComplete();
+    };
+  };
   sharedConfig.getNextContextId = hydrationGetNextContextId;
   if (IS_DEV) sharedConfig.devPeekNextContextId = hydrationDevPeekNextContextId;
   // Installed here rather than in the sharedConfig literal so CSR bundles
