@@ -65,7 +65,7 @@
     "rimraf": "^5.0.1",
     "rollup": "^4.53.4",
     "rollup-plugin-prettier": "^4.1.2",
-    "terser": "^5.49.0",
+    "terser": "^5.51.3",
     "tslib": "^2.8.1",
     "typescript": "^6.0.3",
     "vite": "^7.3.7",
