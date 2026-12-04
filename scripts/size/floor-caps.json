@@ -8,16 +8,16 @@
     "minified": 26754
   },
   "app: hydrating (no stores) with Show/For/Loading/Errored/lazy": {
-    "cap": "19.22 KB",
-    "minified": 54093
+    "cap": "19.25 KB",
+    "minified": 54269
   },
   "page: base server components (hydrating + dynamic + frames + sf reference)": {
-    "cap": "34.31 KB",
-    "minified": 102604
+    "cap": "34.40 KB",
+    "minified": 102780
   },
   "page: live server components (base + live/GET + action + isPending/latest)": {
-    "cap": "41.79 KB",
-    "minified": 125464
+    "cap": "41.84 KB",
+    "minified": 125640
   },
   "server: floor (getRequestEvent + isServer)": {
     "cap": "1.33 KB",
