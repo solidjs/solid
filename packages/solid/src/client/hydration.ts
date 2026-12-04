@@ -3080,9 +3080,10 @@ function hydratedCreateLoadingBoundary<T, U>(
 
       if (s === 1 || s === 2) {
         if (s === 2) {
-          // Rejected stream fragments swap to an empty template (or, under a
-          // hydrated `<Errored>`, the fallback it claims — above); any outer
-          // error fallback here is created as fresh client DOM.
+          // Rejected stream fragments with no server outcome swap nothing
+          // in: the fallback stays (#5223) (under a hydrated `<Errored>`,
+          // the fallback it claims — above); any outer error fallback here
+          // is created as fresh client DOM.
           // Observe: the fresh render is a "recovery" record; prod folds the
           // branch and `recover` with it.
           waitAndResume(

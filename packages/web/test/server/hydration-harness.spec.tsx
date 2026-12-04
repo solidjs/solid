@@ -115,9 +115,10 @@ describe("hydration parity harness — Errored outside a failing streamed Loadin
       const { shell, rest } = await storage.run(makeEvent(), () => recordStream(() => <App />));
       writeArtifact(name, { name, shell, rest });
       // Shell: the Loading's fallback; the fragment: the Errored's fallback,
-      // marked as a rejected fragment.
+      // marked as a rejected fragment. With no outcome drawn (`text`), no
+      // swap: the fallback stays for the client to render over (#5223).
       expect(shell).toContain("[LOAD]");
-      if (shape === "text") expect(rest).toMatch(/<template id="[^"]+" e><\/template>/);
+      if (shape === "text") expect(rest).not.toMatch(/<template id="[^"]+" e>/);
       else expect(rest).toMatch(/<template id="[^"]+" e>(<p[^>]*>)?\[ERR\]/);
     });
   }
@@ -176,8 +177,9 @@ describe("hydration parity harness — fragment failure parked in a pending frag
       recorded.set(name, visible(shell + rest));
       if (o.late) {
         // Settled first, the enclosing fragment's markup is out: the inner
-        // fragment rejects on its own, for the client to render.
-        expect(rest).toMatch(/<template id="[^"]+" e><\/template>/);
+        // fragment rejects on its own, for the client to render over its
+        // fallback (no swap, #5223).
+        expect(rest).not.toMatch(/<template id="[^"]+" e>/);
         return;
       }
       // Never the blank region a parked failure used to settle as.
@@ -186,7 +188,7 @@ describe("hydration parity harness — fragment failure parked in a pending frag
         expect(rest).toContain(`caught: <!--$-->${o.B ? "no hint" : "no user 7"}<!--/--></h2>`);
       else if (o.caught)
         expect(rest).toContain(`outermost: <!--$-->${o.B ? "no hint" : "no user 7"}<!--/--></h3>`);
-      else expect(rest).toMatch(/<template id="[^"]+" e><\/template>/);
+      else expect(rest).not.toMatch(/<template id="[^"]+" e>/);
     });
   }
   test("a parked failure sends what its twin sends", () => {
