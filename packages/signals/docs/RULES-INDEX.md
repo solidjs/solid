@@ -29,7 +29,7 @@ Status legend: **live** stated and standing · **ruled** carries an explicit rul
 | D | 40 | 24 | 36 | 3 |
 | A | 34 | 14 | 34 | 0 |
 | V | 5 | 1 | 5 | 0 |
-| B | 5 | 0 | 5 | 0 |
+| B | 5 | 1 | 5 | 0 |
 | C | 4 | 0 | 3 | 1 |
 | INV | 11 | 3 | 7 | 4 |
 | RUL | 13 | 2 | 6 | 7 |
@@ -159,7 +159,7 @@ Status legend: **live** stated and standing · **ruled** carries an explicit rul
 |---|---|---|---|---|---|
 | B1 | live | `docs/SPEC-ASYNC-SEMANTICS.md:237` | — | createRevealOrder.test.ts×16 derived-write-then-derivation-3733.test.ts×1 onCleanup.test.ts×2 spec-async-semantics.test.ts×2 | PROMOTED → A13 (A13's section carries the ruling). |
 | B2 | live | `docs/SPEC-ASYNC-SEMANTICS.md:245` | — | createRevealOrder.test.ts×16 derived-write-then-derivation-3733.test.ts×1 onCleanup.test.ts×2 spec-async-semantics.test.ts×2 | PROMOTED → A14 (A14's section carries the ruling). |
-| B3 | live | `docs/SPEC-ASYNC-SEMANTICS.md:281` | — | spec-async-semantics.test.ts×2 | PROMOTED → A15 (A15's section carries the ruling). |
+| B3 | live | `docs/SPEC-ASYNC-SEMANTICS.md:281` | boundaries.ts×1 thinProjection.ts×1 | spec-async-semantics.test.ts×2 | PROMOTED → A15 (A15's section carries the ruling). |
 | B4 | live | `docs/SPEC-ASYNC-SEMANTICS.md:111` | — | derived-write-then-derivation-3733.test.ts×1 spec-async-semantics.test.ts×2 | PROMOTED → A18 (A18's section carries the ruling). |
 | B5 | live | `docs/SPEC-ASYNC-SEMANTICS.md:253` | — | derived-write-then-derivation-3733.test.ts×1 errored-over-rearmed-loading-4384.test.ts×1 fuzz-findings-l2.test.ts×3 spec-async-semantics.test.ts×2 | PROMOTED → A16 (A16's section carries the ruling). |
 ## C — tier C

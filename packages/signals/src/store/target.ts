@@ -45,6 +45,8 @@ export interface StoreFamily {
   live: Set<StoreTarget>;
   /** A source's status reaching the derive by propagation (`familyStatus`). */
   st?: (status: number, error?: unknown) => void;
+  /** Each node of the family's leaves (`forEachFamilyNode`). */
+  each?: (fn: (n: any) => void) => void;
   _shallow?: boolean;
   /** Derive run counter (proj R37): the run whose draft is live. */
   run?: number;

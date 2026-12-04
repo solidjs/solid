@@ -337,14 +337,24 @@ function hiddenBy(r: Computed<any>, seen?: Set<Computed<any>>): Boundary | undef
   // through the render effects it reaches (F-3). Reaching none, or only
   // effects behind fallbacks, it holds nothing (F-4, D-12, #4638); `h` is `1`
   // then. Each node is walked once (`seen`), so a memo lattice costs its size.
+  // So is a memo outside every boundary that only such readers read — a stale
+  // reader of the flight, or a store's derive through its leaves' readers (B3).
   let h: any,
     s = r._subs;
-  if (seen || r._config & CONFIG_REDERIVE)
-    for (
-      seen ||= new Set(), h = (r as any)._type != EFFECT_RENDER;
-      s && (h = seen.size == seen.add(s._sub).size || hiddenBy(s._sub, seen));
-    )
-      s = s._nextSub;
+  const fam = (r as any)._fam,
+    under = (x: any): any => seen!.size == seen!.add(x).size || hiddenBy(x, seen);
+  if (
+    seen ||
+    r._config & CONFIG_REDERIVE ||
+    (!(r as any)._type && r._flags & REACTIVE_FRAME_READ)
+  ) {
+    seen ||= new Set();
+    h = (r as any)._type != EFFECT_RENDER;
+    fam?.each?.((n: any) => {
+      for (let x = n._subs; h && x; x = x._nextSub) h = under(x._sub);
+    });
+    for (; s && h && (h = under(s._sub)); ) s = s._nextSub;
+  }
   return h;
 }
 
