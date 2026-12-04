@@ -26,7 +26,7 @@ type ComponentTransformResult = TransformResult & {
   exprs: Array<t.Expression | t.Statement>;
 };
 
-type ComponentChildrenResult = [t.Expression, boolean, t.Comment[]?] | undefined;
+type ComponentChildrenResult = [t.Expression, boolean, t.Comment[]?];
 
 function isSimpleOptionalMemberExpression(
   expression: t.Expression | t.JSXEmptyExpression
@@ -86,8 +86,11 @@ export default function transformComponent(
     tagId = convertComponentIdentifier(path.node.openingElement.name),
     props: t.Expression[] = [],
     runningObject: Array<t.ObjectProperty | t.ObjectMethod> = [],
-    dynamicSpread = false,
-    hasChildren = path.node.children.length > 0;
+    dynamicSpread = false;
+  const children = filterChildren(path.get("children"));
+  const hasChildren = children.some(
+    ({ node }) => !t.isJSXText(node) || componentChildText(node).length > 0
+  );
   // Each props literal this call emits is a candidate for the SSR hoisted
   // shape (ssr/props.ts), decided at Program exit once every body is final.
   const propsLiteral = (properties: Array<t.ObjectProperty | t.ObjectMethod>) => {
@@ -334,7 +337,7 @@ export default function transformComponent(
       }
     });
 
-  const childResult = transformComponentChildren(path.get("children"), config);
+  const childResult = hasChildren ? transformComponentChildren(children, config) : undefined;
   // Pragmas written immediately before this component (a parent's
   // `filterChildren` hand-off) lead this getter, not the parent's (#2138).
   // When there is no children getter to put them on, leave them on the path
@@ -417,12 +420,14 @@ export default function transformComponent(
   return { exprs, template: "", component: true, declarations: [], dynamics: [] };
 }
 
+function componentChildText(node: t.JSXText) {
+  return decode(trimWhitespace((node.extra?.raw as string | undefined) ?? ""));
+}
+
 function transformComponentChildren(
-  children: BabelPath<JSXNode>[],
+  filteredChildren: BabelPath<JSXNode>[],
   config: PluginConfig
 ): ComponentChildrenResult {
-  const filteredChildren = filterChildren(children);
-  if (!filteredChildren.length) return;
   let dynamic = false;
   let pathNodes: t.Node[] = [];
   let coverageIgnoreComments: t.Comment[] | undefined;
@@ -434,7 +439,7 @@ function transformComponentChildren(
         coverageIgnoreComments = [...(coverageIgnoreComments ?? []), ...taken];
       }
       if (t.isJSXText(path.node)) {
-        const v = decode(trimWhitespace((path.node.extra?.raw as string | undefined) ?? ""));
+        const v = componentChildText(path.node);
         if (v.length) {
           pathNodes.push(path.node);
           memo.push(t.stringLiteral(v));
