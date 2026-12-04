@@ -760,6 +760,8 @@ export class GlobalQueue implements IQueue {
   declare static _covered: (el: Signal<any>) => unknown;
   /** A lane's reader dirtied by another frame runs over the screen instead (guesses.ts; true: taken). */
   declare static _lane: (el: Computed<any>) => boolean;
+  /** `n` is held by the hold of the lane `pass` runs in (guesses.ts). */
+  declare static _mine: (n: Signal<any>, pass: Computed<any>) => boolean;
   /** A pass over the screen (`pass`) created `el` (guesses.ts). */
   declare static _born: (el: Computed<any>, pass: Computed<any>) => void;
   /** A pass over the screen (`pass`) wrote signal `el`: the value written, or NOT_PENDING when it is not the lane's (guesses.ts). */
