@@ -43,7 +43,8 @@ import {
   STATUS_UNINITIALIZED,
   CONFIG_AHEAD,
   CONFIG_COVERED,
-  CONFIG_FOLLOWS
+  CONFIG_FOLLOWS,
+  NOT_PENDING
 } from "./core/constants.js";
 import {
   computed,
@@ -748,10 +749,11 @@ function createBoundary<T>(
           // that plainly read what a hold has waits with it (S-49).
           const self = getOwner() as Computed<any>;
           if (
-            (screening() ||
-              (probed &&
+            (screening()
+              ? !plainHeld(self)
+              : probed &&
                 probed.has(self) &&
-                !(self._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED)))) &&
+                !(self._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED))) &&
             b._output !== null
           )
             GlobalQueue._lead(b._output);
@@ -939,6 +941,22 @@ function createBoundary<T>(
   tree._config |= CONFIG_FRAME;
   b._output = output;
   return accessor<T>(output);
+}
+
+/** A pass over the screen that read a held value plainly — not a guess the
+ * screen shows, nor a verdict reader's answer (D-25) — is that hold's work: the
+ * re-arm waits with it (S-49). */
+function plainHeld(c: Computed<any>): boolean {
+  for (let d = c._deps; d !== null; d = d._nextDep) {
+    const n = d._dep as Computed<any>;
+    if (
+      (n._config & CONFIG_HELD || n._pendingValue !== NOT_PENDING) &&
+      !(n._config & CONFIG_AHEAD) &&
+      !probed?.has(n)
+    )
+      return true;
+  }
+  return false;
 }
 
 function fallback<T>(b: Boundary): T {
