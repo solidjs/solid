@@ -319,6 +319,9 @@ export const followers: Computed<any>[] = [];
 let owning = false;
 /** The node whose screen pass is running. */
 let passing: Computed<any> | null = null;
+/** A pass over the screen reads `n`'s staging: it is that pass's own hold's,
+ * which the lane never sees (F-11). */
+export const aheadOwn = (n: Signal<any>): boolean => ahead && GlobalQueue._mine(n, passing!);
 /** A read in a pass over the screen: what the screen shows — or is about to. */
 function screenRead(el: any, c: Owner | null): unknown {
   // A node that has not run yet, or sleeps, runs on its first read — here,

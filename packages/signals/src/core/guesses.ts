@@ -723,6 +723,11 @@ GlobalQueue._show = (el, value, saw, kids) => {
 // A lane's reader dirtied in its own hold's flush, every guess it reads
 // confirmed, runs once for both (F-11). Dirtied by another frame's write it is
 // not that frame's work: it runs over the screen with that frame's values (S-57).
+GlobalQueue._mine = (n, pass) => {
+  const h = laneOf(pass),
+    t = n._config & CONFIG_HELD ? txOf(n) : flushTransaction;
+  return !!h && !!t && liveTx(t) === h;
+};
 GlobalQueue._lane = el => {
   const h = laneOf(el);
   // (A store's derive the lane cannot run stays its frame's: see the queue.)
