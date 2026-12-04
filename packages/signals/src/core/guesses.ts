@@ -333,25 +333,18 @@ GlobalQueue._lead = el => {
   screening() ? queue.add(el) : followers.push(el);
 };
 /** `c` read `el`'s newest value, not the screen's: it follows the hold that has it (F-6, D-25). */
+/** A pass of `p` is staged: its frame is parked. */
+const parkedOn = (p: any): unknown =>
+  p._config & CONFIG_STAGED || (p._x && (p._x._pendingFirstChild || p._x._pendingDisposal));
 /** `c` was made by a pass its hold has not shown yet: it is not on the screen (D-1). */
-function unshown(c: Computed<any>): unknown {
+function unshown(c: Computed<any>): any {
   for (let k: any = c, p: any = c._parent; p; k = p, p = p._parent)
-    if (
-      !(k._flags & REACTIVE_ZOMBIE) &&
-      (p._config & CONFIG_STAGED ||
-        (p._x && (p._x._pendingFirstChild !== null || p._x._pendingDisposal !== null)))
-    )
-      return true;
+    if (!(k._flags & REACTIVE_ZOMBIE) && parkedOn(p)) return p;
 }
 /** The hold whose pass made `c` and has not shown it yet (D-1). */
 function maker(c: Computed<any>): Transaction | null | undefined {
-  for (let k: any = c, p: any = c._parent; p; k = p, p = p._parent)
-    if (
-      !(k._flags & REACTIVE_ZOMBIE) &&
-      (p._config & CONFIG_STAGED ||
-        (p._x && (p._x._pendingFirstChild !== null || p._x._pendingDisposal !== null)))
-    )
-      return p._config & CONFIG_HELD ? liveTx(txOf(p)) : frame;
+  const p = unshown(c);
+  return p && (p._config & CONFIG_HELD ? liveTx(txOf(p)) : frame);
 }
 /** A lane's request for `el` is out, or its lane cannot show its answer yet (D-23, S-54). */
 export const waiting = (el: Node, seen?: Set<Node>): unknown => {
@@ -574,44 +567,43 @@ function reveal(
   const type = (n as any)._type,
     c = n as Computed<any>;
   // What the node shows are this pass's children. A held pass of its own keeps its lists.
-  const parked =
-      c._config & CONFIG_STAGED ||
-      (c._x && (c._x._pendingFirstChild !== null || c._x._pendingDisposal !== null)),
+  const parked = parkedOn(c),
     had = !guess && (kids || c._firstChild != null || c._disposal != null);
   if (had) showKids(c, kids, own);
   const err = (saw as number) & 8;
   if (type) {
-    if (err) {
-      // No boundary takes it: an error its hold has not committed halts
-      // nothing. The effect keeps what it shows; the landing re-derives it (D-9).
-      // (A user effect's own error arm takes its error: never a halt.)
-      if (type === EFFECT_RENDER && !globalQueue.notify(c, STATUS_ERROR, STATUS_ERROR, v))
-        return landing ? undefined : staleReader(c, h);
-      // Its pass threw: the effect is in error on the screen, as after any pass (F-12).
-      (failed.add(n), errs.set(n, v));
-      notifyStatus(c, STATUS_ERROR, v);
-    } else {
-      if (failed.delete(n)) clearStatus(c);
-      // (Unchanged, it owes no run — but its hold's landing still re-derives it, D-9.)
-      if (Object.is((n as any)._prevValue, v)) {
-        if (!(n as any)._modified && !((saw as number) & 64))
-          return landing ? undefined : staleReader(n as Computed<any>, h);
-        // Its hold's pass staged a run; the lane still shows what the effect last ran with.
-        if (ran.has(n as Computed<any>) && !(probed && probed.has(n))) {
-          n._value = v;
-          (n as any)._modified = false;
-          return landing ? undefined : staleReader(n as Computed<any>, h);
+    run: {
+      if (err) {
+        // No boundary takes it: an error its hold has not committed halts
+        // nothing. The effect keeps what it shows; the landing re-derives it (D-9).
+        // (A user effect's own error arm takes its error: never a halt.)
+        if (type === EFFECT_RENDER && !globalQueue.notify(c, STATUS_ERROR, STATUS_ERROR, v))
+          break run;
+        // Its pass threw: the effect is in error on the screen, as after any pass (F-12).
+        (failed.add(n), errs.set(n, v));
+        notifyStatus(c, STATUS_ERROR, v);
+      } else {
+        if (failed.delete(n)) clearStatus(c);
+        // (Unchanged, it owes no run — but its hold's landing still re-derives it, D-9.)
+        if (Object.is((n as any)._prevValue, v)) {
+          if (!(n as any)._modified && !((saw as number) & 64)) break run;
+          // Its hold's pass staged a run; the lane still shows what the effect last ran with.
+          if (ran.has(n as Computed<any>) && !(probed && probed.has(n))) {
+            n._value = v;
+            (n as any)._modified = false;
+            break run;
+          }
         }
+        n._value = v;
       }
-      n._value = v;
+      (n as any)._modified = true;
+      globalQueue.enqueue(
+        type,
+        ((n as any)._boundRunEffect ??= GlobalQueue._runEffect.bind(null, n as any))
+      );
     }
-    (n as any)._modified = true;
-    globalQueue.enqueue(
-      type,
-      ((n as any)._boundRunEffect ??= GlobalQueue._runEffect.bind(null, n as any))
-    );
     // The landing re-derives it (D-9).
-    return landing ? undefined : staleReader(n as Computed<any>, h);
+    return void (landing || staleReader(c, h));
   }
   if (guess) {
     // What the hold commits: the value the guess reverts to, until a truth is
