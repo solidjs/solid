@@ -1893,7 +1893,9 @@ function assetEntryKey(descriptor) {
 }
 
 // Attribute-compared lookup (instead of an attribute selector) so href/id
-// values never need selector escaping.
+// values never need selector escaping. The head is searched first so a hit
+// never walks the body (hydration looks up every head resource); a miss
+// falls back to the whole document, which also finds streamed body links.
 // `qualifiers` narrows a match to the same request: two preloads sharing an
 // href still differ if their destination, CORS mode or source set differ, so
 // adopting across them would drop a link the server meant to emit. Both sides
@@ -1901,20 +1903,21 @@ function assetEntryKey(descriptor) {
 // a server-emitted `crossorigin=""` and an authored `crossorigin="anonymous"`
 // are one request, so adoption must see them as one.
 function findAssetElement(selector, attr, value, qualifiers) {
-  const nodes = document.querySelectorAll(selector);
-  outer: for (let i = 0; i < nodes.length; i++) {
-    if (nodes[i].getAttribute(attr) !== value) continue;
-    if (!qualifiers) return nodes[i];
-    for (let q = 0; q < RESOURCE_QUALIFIERS.length; q++) {
-      const name = RESOURCE_QUALIFIERS[q];
+  for (const root of [document.head || document, document]) {
+    const nodes = root.querySelectorAll(selector);
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
       if (
-        qualifierValue(name, qualifiers[name]) !== qualifierValue(name, nodes[i].getAttribute(name))
+        el.getAttribute(attr) === value &&
+        (!qualifiers ||
+          RESOURCE_QUALIFIERS.every(
+            name =>
+              qualifierValue(name, qualifiers[name]) === qualifierValue(name, el.getAttribute(name))
+          ))
       )
-        continue outer;
+        return el;
     }
-    return nodes[i];
   }
-  return null;
 }
 
 function setAssetAttrs(el, attrs) {
