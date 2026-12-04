@@ -3278,20 +3278,20 @@ function insertExpression(parent, value, current, marker) {
     const items = [].concat(value);
     if (items.every(n => (n === tracked[0] && tracked.shift(), n?.parentNode === parent))) {
       if (!tracked.length) return value;
-      // Skipped registry elements belong to a sibling boundary that has not
-      // resumed; dropping them blanks it until it does
+      // A dropped element still unclaimed in the registry belongs to a sibling
+      // boundary that has not resumed: keep the region until it does
       // (loading-lazy-sibling-boundaries.spec.tsx). Text-only output is not covered.
-      const registry = sharedConfig.registry;
       let i = 0,
-        pending = false;
+        held;
       if (
-        registry &&
-        [].concat(current).every(n => {
-          if (n === items[i]) return ++i;
-          if (n.nodeType !== 1) return true;
-          return registry.get(n.getAttribute("_hk")) === n && (pending = true);
-        }) &&
-        pending &&
+        []
+          .concat(current)
+          .every(n =>
+            n === items[i]
+              ? ++i
+              : n.nodeType !== 1 || (held = sharedConfig.registry?.get(n.getAttribute("_hk")) === n)
+          ) &&
+        held &&
         i === items.length
       )
         return current;
