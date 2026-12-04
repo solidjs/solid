@@ -199,13 +199,13 @@ function laneErr(n: Node): unknown {
   const c = covers.get(n);
   return c ? ((c[3] as number) & 8 ? c[0] : undefined) : failed.get(n);
 }
-/** What `n`'s hold commits is not what its lane shows. */
-function moves(n: Node): unknown {
+/** What `n`'s hold commits is not what its lane shows (`v`, else its value). */
+function moves(n: Node, v: unknown = n._value): unknown {
   const e = laneErr(n);
   return e !== undefined
     ? !(n._config & CONFIG_STAGED_ERROR && n._pendingValue === e)
     : n._pendingValue !== NOT_PENDING &&
-        (n._config & CONFIG_STAGED_ERROR || !isSame(n, n._value, n._pendingValue));
+        (n._config & CONFIG_STAGED_ERROR || !isSame(n, v, n._pendingValue));
 }
 /** Every lane value `el` reads is what its hold commits there, and its hold
  * changed nothing else it reads: the hold's pass of `el` is the lane's (F-11). */
@@ -218,15 +218,11 @@ function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown, own?: un
     const n = d._dep,
       c = covers.get(n);
     if (c || n._config & CONFIG_AHEAD) {
-      const e = laneErr(n);
       // (`guesses`: a guess is not what its hold commits, and stands all the same.)
-      if (guesses && guessed.has(n)) {
-      } else if (
-        e !== undefined
-          ? !(n._config & CONFIG_STAGED_ERROR && n._pendingValue === e)
-          : n._pendingValue === NOT_PENDING ||
-            n._config & CONFIG_STAGED_ERROR ||
-            !isSame(n, n._pendingValue, c ? c[0] : n._value)
+      if (
+        !(guesses && guessed.has(n)) &&
+        ((n._pendingValue === NOT_PENDING && laneErr(n) === undefined) ||
+          moves(n, c ? c[0] : n._value))
       )
         return false;
       any = true;
