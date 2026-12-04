@@ -984,10 +984,13 @@ function seam(early?: number): void {
         unshown(el)) ||
       // A derived store's derive (its pass writes the store) is not the lane's to run.
       // (A boundary's `on` is: a guess it reads arms the boundary in the lane, B2.)
-      // (A store's derive under a guess of its own store waits: `parked`. One still asking, or waiting, is its frame's.)
+      // (A store's derive under a guess of its own store waits: `parked`. One still asking, or
+      // waiting on the screen, is its frame's; one a hold keeps waiting runs over the screen.)
       (el._subs === null &&
         (el as any)._fam &&
-        (parked.has(el) || el._x?._inFlight || el._statusFlags & STATUS_PENDING)) ||
+        (parked.has(el) ||
+          el._x?._inFlight ||
+          (el._statusFlags & STATUS_PENDING && !(el._config & CONFIG_HELD)))) ||
       replaced(el)
     )
       continue;
