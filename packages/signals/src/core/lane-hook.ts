@@ -44,6 +44,8 @@ export function setProbe(p: number): number {
 /** Passes that have read inside either: a status reaching one re-derives it,
  * for what its reads wait on is not its own wait (D-23). */
 export let probed: WeakSet<object> | null = null;
+/** Passes that read ahead a newer value, with the pass (`_depGen`) that did. */
+export let newer: WeakMap<object, number> | null = null;
 /** A pass that reads ahead would be served what its last pass over the screen was (verdict.ts). */
 export let stillHook: ((c: any) => unknown) | null = null;
 export function installProbe(
@@ -53,6 +55,7 @@ export function installProbe(
   probeHook = hook;
   stillHook = still;
   probed = new WeakSet();
+  newer = new WeakMap();
 }
 
 /** A node stopped showing a lane's value: its hold landed, or its guess went
