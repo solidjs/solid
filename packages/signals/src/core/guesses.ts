@@ -821,18 +821,21 @@ GlobalQueue._lane = el => {
 
 installAheadHook((phase, t) =>
   // (5: `t`'s lane has it in the error its pass threw, shown or about to be.
-  // 6: `t`, a held reader, reads its hold only through a guess the screen shows.)
-  phase === 6
-    ? throughGuess(t as any)
-    : phase === 5
-      ? erring(t as any)
-      : phase === 4
-        ? frameWake(t as any)
-        : phase === 3
-          ? waits(t!)
-          : phase === 2
-            ? show()
-            : seam(phase)
+  // 6: `t`, a held reader, reads its hold only through a guess the screen shows.
+  // 7: `t` lost its last reader.)
+  phase === 7
+    ? asks.has(t as any) && schedule()
+    : phase === 6
+      ? throughGuess(t as any)
+      : phase === 5
+        ? erring(t as any)
+        : phase === 4
+          ? frameWake(t as any)
+          : phase === 3
+            ? waits(t!)
+            : phase === 2
+              ? show()
+              : seam(phase)
 );
 /** A re-ask reaching `sub` is its hold's work (D-9) unless all it reads of that
  * hold is a guess the screen shows: that is the lane's value, not a question
