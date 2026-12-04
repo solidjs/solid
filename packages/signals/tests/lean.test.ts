@@ -552,34 +552,53 @@ describe("transitions", () => {
     await settle();
   });
 
-  it.fails(
-    "T3 two mainline writes to a guessed node's sync source are held alike (D-34, S-44)",
-    async () => {
-      const ra: number[] = [];
-      const [a, setA] = createSignal(0);
-      const setO = root(() => {
-        const [o, setO] = createOptimistic(() => a()) as any;
-        createRenderEffect(
-          () => a(),
-          v => void ra.push(v)
-        );
-        createRenderEffect(() => o(), noop);
-        return setO as (v: number) => void;
-      });
-      flush();
-      const h = hold(() => setO(1));
-      cleanup.unshift(h.release);
-      const state = () => ({ shown: ra.at(-1), latest: latest(a), pending: isPending(a) });
-      setA(3);
-      flush();
-      const first = state();
-      setA(4);
-      flush();
-      const second = state();
-      expect([first, second]).toEqual([
-        { shown: 0, latest: 3, pending: true }, // { shown: 3, latest: 3, pending: false }: escapes the hold
-        { shown: 0, latest: 4, pending: true } // { shown: 3, latest: 4, pending: true }: joins it
-      ]);
-    }
-  );
+  it("T3 two mainline writes to a guessed node's sync source are held alike (D-34, S-44)", async () => {
+    const ra: number[] = [];
+    const [a, setA] = createSignal(0);
+    const setO = root(() => {
+      const [o, setO] = createOptimistic(() => a()) as any;
+      createRenderEffect(
+        () => a(),
+        v => void ra.push(v)
+      );
+      createRenderEffect(() => o(), noop);
+      return setO as (v: number) => void;
+    });
+    flush();
+    const h = hold(() => setO(1));
+    cleanup.unshift(h.release);
+    const state = () => ({ shown: ra.at(-1), latest: latest(a), pending: isPending(a) });
+    setA(3);
+    flush();
+    const first = state();
+    setA(4);
+    flush();
+    const second = state();
+    expect([first, second]).toEqual([
+      { shown: 0, latest: 3, pending: true }, // { shown: 3, latest: 3, pending: false }: escapes the hold
+      { shown: 0, latest: 4, pending: true } // { shown: 3, latest: 4, pending: true }: joins it
+    ]);
+  });
+
+  it("T3 a refresh() of a guessed sync memo holds nothing new (D-34)", () => {
+    const rb: number[] = [];
+    const [a] = createSignal(0);
+    const [b, setB] = createSignal(0);
+    const o = root(() => {
+      const [o, setO] = createOptimistic(() => a()) as any;
+      createRenderEffect(
+        () => b(),
+        v => void rb.push(v)
+      );
+      createRenderEffect(() => o(), noop);
+      return { o, setO };
+    });
+    flush();
+    const h = hold(() => o.setO(1));
+    cleanup.unshift(h.release);
+    refresh(o.o);
+    setB(5);
+    flush();
+    expect(rb.at(-1)).toBe(5);
+  });
 });

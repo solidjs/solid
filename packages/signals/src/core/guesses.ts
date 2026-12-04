@@ -23,6 +23,7 @@ import {
   holdNode,
   insertSubs,
   installGuessHooks,
+  joinFuture,
   laneDirty,
   list,
   merge,
@@ -222,7 +223,14 @@ function guessWrite(el: Signal<any> | Computed<any>, v: unknown): void {
 /** A guess's own pass finished: whatever recomputes the node is its
  * source (D-34). An errored pass stages nothing; a stale answer is held
  * beneath (provenance, D-34). */
-function laneOutcome(el: Computed<any>, value: unknown, errored: boolean): boolean {
+function laneOutcome(
+  el: Computed<any>,
+  value: unknown,
+  errored: boolean,
+  refreshed: number
+): boolean {
+  // An input change under a guess holds with the guess's hold; a refresh does not (D-34).
+  if (!refreshed) joinFuture(txOf(el)._parent);
   if (errored) return true;
   if (stale(el, answered(el))) {
     landBeneath(el, value);
