@@ -65,6 +65,7 @@ import {
   globalQueue,
   holdNode,
   insertSubs,
+  isHidden,
   joinFuture,
   liveTx,
   merge,
@@ -394,9 +395,14 @@ const guessing = (h: Transaction): unknown => {
 };
 /** A pass of something reads `n` now: its last pass's links, or the full list of
  * one that errored (A30: a kept tail is not a read; a pass that threw never got there). */
-const read = (n: Node): boolean => {
+const read = (n: Node, shown?: 1): boolean => {
   for (let s = n._subs; s !== null; s = s._nextSub)
-    if (s._gen === s._sub._depGen || (s._sub as Computed<any>)._x?._error != null) return true;
+    if (
+      (s._gen === s._sub._depGen || (s._sub as Computed<any>)._x?._error != null) &&
+      // (`shown`: a reader behind a fallback is not on screen, F-3.)
+      !(shown && isHidden(s._sub))
+    )
+      return true;
   return false;
 };
 
@@ -405,7 +411,7 @@ const asking = (h: Transaction): boolean => {
     const l = liveTx(a[1]);
     if (!l) unask(el);
     // A request nothing on screen reads holds nothing (F-2, F-3).
-    else if (l === h && ((el as any)._type || read(el))) return true;
+    else if (l === h && ((el as any)._type || read(el, 1))) return true;
   }
   return false;
 };
@@ -1040,7 +1046,9 @@ function seam(early?: number): void {
       if ((el as any)._fam) owed.set(el, h);
       screenPass(el, frame === h ? undefined : frame);
       // An effect whose commit computed what the lane already ran it with owes no run (D-8, F-11).
-      (el as any)._type && Object.is((el as any)._prevValue, el._value) && ((el as any)._modified = false);
+      (el as any)._type &&
+        Object.is((el as any)._prevValue, el._value) &&
+        ((el as any)._modified = false);
       known = 0;
       if (k) settled(el);
     }

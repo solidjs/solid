@@ -34,6 +34,7 @@ import {
   EFFECT_TRACKED,
   EFFECT_USER,
   REACTIVE_DISPOSED,
+  REACTIVE_FRAME_READ,
   REACTIVE_JOINED,
   REACTIVE_STAGED_READ,
   REACTIVE_ZOMBIE,
@@ -431,9 +432,11 @@ export function prune(b: Boundary, pass?: boolean | 0): number {
         if (pass === 0) break;
         continue;
       }
-      // (Not what a lane shows: that is on the screen now, whatever its hold commits later.)
+      // (Not what a lane shows: that is on the screen now, whatever its hold commits later.
+      // A fallback a lane showed over a tree that landed in a hold stays until the
+      // hold commits: the tree is that hold's content, #3540.)
       if (
-        (s !== b._tree || b._armed) &&
+        (s !== b._tree || b._armed || (!b._initialized && b._output!._config & CONFIG_AHEAD)) &&
         s._config & CONFIG_HELD &&
         // (A loading boundary only: an error one keeps the error its hold staged, D-41.)
         !(b._type & STATUS_PENDING && s._config & CONFIG_AHEAD)
@@ -515,10 +518,12 @@ function boundarySeam(): void {
     // the content is ready when that hold commits (D-17, #4379). A loading
     // fallback only: an error boundary's is that hold's staged error (D-41),
     // and folding back re-derived the output into it every round (#4480).
+    // Not a fallback a lane showed ahead of the hold: the screen has it now (D-17).
     if (
       b._type & STATUS_PENDING &&
       !b._initialized &&
       o._config & CONFIG_HELD &&
+      !(o._config & CONFIG_AHEAD) &&
       [...b._readers].every(
         ([, s]) =>
           !(s._statusFlags & STATUS_PENDING) && s._config & CONFIG_HELD && txOf(s) === txOf(o)
@@ -527,7 +532,8 @@ function boundarySeam(): void {
       b._readers.clear();
       b._initialized = true;
     }
-    if (__DEV__ && b._armed && !b._initialized) reportOutsideHold(b);
+    // (A fallback a lane showed is the display-ahead arm: not reported.)
+    if (__DEV__ && b._armed && !b._initialized && !(o._config & CONFIG_AHEAD)) reportOutsideHold(b);
     b._armed = false;
     if (b._readers.size === 0) {
       // (A fallback only its lane shows, the content in error there alone:
@@ -873,7 +879,14 @@ function createBoundary<T>(
       // (#4856).
       if (isCollecting(b)) {
         if (tree._statusFlags & type & STATUS_PENDING) caught(b, tree);
-        if (b._readers.size !== 0) return fallback(b);
+        // A boundary mounted over content that read a held node as the
+        // screen shows its fallback: that landing re-derives the tree, and
+        // this pass with it (A29).
+        if (
+          b._readers.size !== 0 ||
+          (tree._flags & REACTIVE_FRAME_READ && self._statusFlags & STATUS_UNINITIALIZED)
+        )
+          return fallback(b);
       }
       b._initialized = true;
       // Observe: the fallback stops showing (a hide before its commit means
