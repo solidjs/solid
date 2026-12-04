@@ -1034,6 +1034,8 @@ function seam(early?: number): void {
       // out, its pass would settle what its readers wait on, F-4.)
       if ((el as any)._fam) owed.set(el, h);
       screenPass(el, frame === h ? undefined : frame);
+      // An effect whose commit computed what the lane already ran it with owes no run (D-8, F-11).
+      (el as any)._type && Object.is((el as any)._prevValue, el._value) && ((el as any)._modified = false);
       known = 0;
       if (k) settled(el);
     }

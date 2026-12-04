@@ -52,7 +52,8 @@ function copy(r: Rec, base: Table, screen: boolean): Table {
   const t = {
     ...base,
     _items: base._items && base._items.slice(),
-    _mappings: base._mappings.slice(),
+    // (Its pass replaces the array when the rows change: until then it is the same value, F-11.)
+    _mappings: base._mappings,
     _nodes: base._nodes.slice(),
     _indexes: base._indexes && base._indexes.slice(),
     _rows: base._rows && base._rows.slice(),

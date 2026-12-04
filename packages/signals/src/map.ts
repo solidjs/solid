@@ -505,10 +505,9 @@ function updateKeyedRows<Item, MappedItem>(
       // an aborted fallback attempt leaves an owner without a mapping;
       // dispose it before re-creating
       this._nodes[0] && drop(this._nodes[0]);
-      this._mappings[0] = runWithOwner<MappedItem>(
-        (this._nodes[0] = createOwner()),
-        this._fallback
-      );
+      this._mappings = [
+        runWithOwner<MappedItem>((this._nodes[0] = createOwner()), this._fallback)
+      ];
     }
   }
   // fast path for new create
@@ -826,10 +825,9 @@ function updateRepeatRows<MappedItem>(
       // an aborted fallback attempt leaves an owner without a mapping;
       // dispose it before re-creating
       this._nodes[0] && drop(this._nodes[0]);
-      this._mappings[0] = runWithOwner<MappedItem>(
-        (this._nodes[0] = createOwner()),
-        this._fallback
-      );
+      this._mappings = [
+        runWithOwner<MappedItem>((this._nodes[0] = createOwner()), this._fallback)
+      ];
     }
     return;
   }
