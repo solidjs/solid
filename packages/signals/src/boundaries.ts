@@ -748,8 +748,10 @@ function createBoundary<T>(
           // that plainly read what a hold has waits with it (S-49).
           const self = getOwner() as Computed<any>;
           if (
-            ((probed && probed.has(self)) || screening()) &&
-            !(self._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED)) &&
+            (screening() ||
+              (probed &&
+                probed.has(self) &&
+                !(self._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED)))) &&
             b._output !== null
           )
             GlobalQueue._lead(b._output);
