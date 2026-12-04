@@ -35,6 +35,7 @@ import {
   EFFECT_USER,
   REACTIVE_DISPOSED,
   REACTIVE_FRAME_READ,
+  REACTIVE_IN_HEAP,
   REACTIVE_JOINED,
   REACTIVE_STAGED_READ,
   REACTIVE_ZOMBIE,
@@ -435,8 +436,12 @@ export function prune(b: Boundary, pass?: boolean | 0): number {
       // An error staged on its source is not settled: it publishes with the
       // commit (D-41, #4364). Nor a verdict reader queued to re-derive: its pass,
       // not its source's settling, is its answer (F-9, #4568).
+      // A reader the batch still owes a pass is not settled either: no swap
+      // decision runs ahead of a pass the same batch owes (X6).
       if (
-        ((r._statusFlags & k || (s._statusFlags & k && reads(r, s))) &&
+        ((r._statusFlags & k ||
+          (b._type & STATUS_PENDING && r._flags & REACTIVE_IN_HEAP) ||
+          (s._statusFlags & k && reads(r, s))) &&
           !(mask & STATUS_ERROR && caughtBelow(b, r, s))) ||
         (mask & STATUS_ERROR && s._config & CONFIG_STAGED_ERROR)
       ) {
