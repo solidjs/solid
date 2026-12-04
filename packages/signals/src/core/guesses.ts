@@ -347,17 +347,12 @@ function maker(c: Computed<any>): Transaction | null | undefined {
   return p && (p._config & CONFIG_HELD ? liveTx(txOf(p)) : frame);
 }
 /** A lane's request for `el` is out, or its lane cannot show its answer yet (D-23, S-54). */
-export const waiting = (el: Node, seen?: Set<Node>): unknown => {
-  const a = asks.get(el as Computed<any>);
-  // (A request whose lane has ended is nobody's.)
-  if (a && liveTx(a[1])) return true;
+export const waiting = (el: Node): unknown => {
+  // (A request whose lane has ended is nobody's. A derivation of one waits with it, D-23.)
+  if (askOf(el)) return true;
   const c = el._config & CONFIG_COVERED && covers.get(el),
     h = c && !c[2] && liveTx(c[1]);
-  if (h && asking(h, 1)) return true;
-  // (A derivation of one waits with it: its question is new too, D-23.)
-  if (!c && (el as any)._fn && (seen ||= new Set()).size < seen.add(el).size)
-    for (let d = (el as Computed<any>)._deps; d !== null; d = d._nextDep)
-      if (waiting(d._dep, seen)) return true;
+  return h && asking(h, 1);
 };
 /** Probing readers of `el` run again over the screen: what they asked about changed. */
 function wake(el: Node, seen: Set<Node> = new Set()): void {
