@@ -1164,7 +1164,8 @@ export function reruns(u: Transaction): unknown {
       // that flight until it re-runs — cleared here, the transaction landed
       // at this seam with the flight up and voided the reveal's run (#4397).
       r._flags &= ~REACTIVE_FRAME_READ;
-      (r as any)._modified = r._config & CONFIG_FOLLOWS && !(r._statusFlags & STATUS_ERROR) ? 0 : false;
+      (r as any)._modified =
+        aheadHook && r._config & CONFIG_FOLLOWS && !(r._statusFlags & STATUS_ERROR) ? 0 : false;
       // Its frame is replaced by the re-derivation: a run one of its
       // children queued this flush (re-run by the same landing) is for the
       // frame being replaced — void too (#3404).

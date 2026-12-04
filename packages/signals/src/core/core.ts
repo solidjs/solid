@@ -777,7 +777,11 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       unstaged &&
       // Nor a landing's re-derive of a lane effect that computes what it last
       // ran with (D-8, F-11).
-      !((el as any)._modified === 0 && (((el as any)._modified = false), Object.is((el as any)._prevValue, value)))
+      !(
+        aheadHook &&
+        (el as any)._modified === 0 &&
+        (((el as any)._modified = false), Object.is((el as any)._prevValue, value))
+      )
     ) {
       (el as any)._modified = !el._x?._error;
       // One bound runner per effect. Lane work's run is the lane's; a first pass's
