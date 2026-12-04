@@ -123,8 +123,7 @@ const loose = new Set<Computed<any>>();
 /** Nodes a lane pass created, with that lane's hold and whether the pass was its hold's too. */
 const born = new WeakMap<Computed<any>, [Transaction, unknown]>();
 /** Nodes showing an error a lane pass threw (F-12), and that error for a derivation. */
-const failed = new WeakSet<Node>();
-const errs = new WeakMap<Node, unknown>();
+const failed = new WeakMap<Node, unknown>();
 /** Boundary outputs waiting for their lane to be able to show: a boundary keeps
  * one fallback-or-content decision, so it takes the lane's pass only then (F-3, F-12). */
 const deferred = new Set<Computed<any>>();
@@ -198,7 +197,7 @@ const erring = (n: Computed<any>): boolean =>
 /** The error `n`'s lane pass threw, covered or shown. */
 function laneErr(n: Node): unknown {
   const c = covers.get(n);
-  return c ? ((c[3] as number) & 8 ? c[0] : undefined) : failed.has(n) ? errs.get(n) : undefined;
+  return c ? ((c[3] as number) & 8 ? c[0] : undefined) : failed.get(n);
 }
 /** What `n`'s hold commits is not what its lane shows. */
 function moves(n: Node): unknown {
@@ -474,7 +473,7 @@ GlobalQueue._covered = n => {
   const c = covers.get(n);
   if (c && (c[3] as number) & 32) early = 32;
   // Its lane pass threw: its readers meet the error (F-12).
-  if (c ? (c[3] as number) & 8 : failed.has(n)) throw c ? c[0] : errs.get(n);
+  if (c ? (c[3] as number) & 8 : failed.has(n)) throw c ? c[0] : failed.get(n);
   // A derivation the lane did not write meets the error its frame has (D-41, #4106).
   if (!guessed.has(n) && (n as Computed<any>)._statusFlags & STATUS_ERROR) throw n._x!._error;
   return c ? c[0] : n._value;
@@ -534,7 +533,7 @@ GlobalQueue._outside = (el, c, tracked) => {
     // The landing re-derives it (D-9).
     if (tracked) staleReader(c, h);
     // The error its lane pass threw is what the screen has of it (F-12).
-    if (failed.has(el)) throw errs.get(el);
+    if (failed.has(el)) throw failed.get(el);
   } else {
     // Before the lane shows, its pass over the screen follows.
     if (tracked) follow(c);
@@ -575,7 +574,7 @@ function reveal(
         if (type === EFFECT_RENDER && !globalQueue.notify(c, STATUS_ERROR, STATUS_ERROR, v))
           break run;
         // Its pass threw: the effect is in error on the screen, as after any pass (F-12).
-        (failed.add(n), errs.set(n, v));
+        failed.set(n, v);
         notifyStatus(c, STATUS_ERROR, v);
       } else {
         if (failed.delete(n)) clearStatus(c);
@@ -645,7 +644,7 @@ function reveal(
   n._config |= CONFIG_AHEAD;
   shown.set(n, h);
   // An error its lane pass threw is what the screen has of it until its hold commits (F-12).
-  if (err) (failed.add(n), errs.set(n, v));
+  if (err) failed.set(n, v);
   else (failed.delete(n), (n._value = v));
 }
 
