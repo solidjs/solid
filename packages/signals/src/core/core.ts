@@ -1,4 +1,4 @@
-import { aheadHook, newer, probe, probed, probeHook } from "./lane-hook.js";
+import { aheadHook, probe, probed, probeHook } from "./lane-hook.js";
 import { checkForeignRead, enterCopy, exitCopy } from "./copies.js";
 import {
   clearInFlight,
@@ -55,6 +55,7 @@ import {
   REACTIVE_MISSED_WAKE,
   REACTIVE_REASK,
   REACTIVE_PROBING,
+  REACTIVE_READ_NEWER,
   REACTIVE_STAGED_READ,
   REACTIVE_NONE,
   REACTIVE_JOINED,
@@ -1897,10 +1898,9 @@ export function read<T>(el: any): T {
         // at the landing (G2). One that read ahead only of flights holds (#4661).
         if (
           probed &&
+          (c as Computed<any>)._flags & REACTIVE_READ_NEWER &&
           tracking &&
           !(c as any)._type &&
-          probed.has(c) &&
-          newer!.get(c) === (c as Computed<any>)._depGen &&
           !(el._statusFlags & STATUS_UNINITIALIZED) &&
           !(el._config & CONFIG_HELD)
         ) {

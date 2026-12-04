@@ -23,6 +23,7 @@ import {
   REACTIVE_MANUAL_WRITE,
   REACTIVE_MISSED_WAKE,
   REACTIVE_PROBING,
+  REACTIVE_READ_NEWER,
   STATUS_PENDING,
   STATUS_UNINITIALIZED
 } from "./constants.js";
@@ -41,7 +42,7 @@ import { installStageMark } from "./async.js";
 import { link } from "./graph.js";
 import { corrected, erredOn, guessOn, readAhead, waiting } from "./guesses.js";
 import { deleteFromHeap } from "./heap.js";
-import { installProbe, newer, probe, probed, setProbe } from "./lane-hook.js";
+import { installProbe, probe, probed, setProbe } from "./lane-hook.js";
 import {
   actionDepth,
   adopter,
@@ -277,7 +278,7 @@ installProbe(
     if (probe === 2 && unanswered(el, own)) found = true;
     // Something of it may show ahead of its hold: a pass over the screen follows.
     if (tracking && (staged(el) || el._statusFlags & STATUS_PENDING))
-      (readAhead(c, el), staged(el) && newer!.set(c, c._depGen));
+      (readAhead(c, el), staged(el) && (c._flags |= REACTIVE_READ_NEWER));
     // (A node with no answer at all is read as any read: it waits, D-22.)
     if (!own && (staged(el) || !(el._statusFlags & STATUS_UNINITIALIZED))) {
       // Another hold's: read, not joined (D-25). Its landing re-derives the reader (D-9).
