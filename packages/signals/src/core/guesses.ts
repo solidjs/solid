@@ -513,7 +513,9 @@ GlobalQueue._outside = (el, c, tracked) => {
   // Its hold's pass: the truth beneath, and a pass over the screen follows.
   if (
     (flushTransaction && liveTx(flushTransaction) === h) ||
-    (c._config & CONFIG_HELD && txOf(c) === h)
+    (c._config & CONFIG_HELD && txOf(c) === h) ||
+    // (A pass that reads ahead reads a request its lane asks as the lane does, X5.)
+    (probed && probed.has(c) && asks.has(el as any))
   ) {
     // (Before a pass of a hold about to land reads it: as at the seam.)
     const ow = owed.get(el as Computed<any>);
