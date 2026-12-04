@@ -97,8 +97,13 @@ export let swapHook: (() => void) | null = null;
 export function setSwapHook(fn: () => void): void {
   swapHook = fn;
 }
-export function isHidden(node: object): boolean {
-  return !!hiddenHook?.(node as Computed<any>);
+export function isHidden(node: object, armed?: 1): boolean {
+  return !!(
+    hiddenHook?.(node as Computed<any>) ||
+    (armed &&
+      !((node as Computed<any>)._statusFlags & STATUS_UNINITIALIZED) &&
+      freshHook!(node as Computed<any>, false))
+  );
 }
 /** Store (store/store.ts): `park` — the flush parked into `t`: the store
  * materializes and holds the container node of every staging that had none

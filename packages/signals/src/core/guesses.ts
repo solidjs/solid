@@ -22,7 +22,6 @@ import {
   CONFIG_HELD_OWN,
   CONFIG_KEPT,
   CONFIG_HELD_FRAME,
-  CONFIG_REDERIVE,
   CONFIG_STAGED,
   CONFIG_STAGED_ERROR,
   CONFIG_VERDICT,
@@ -51,6 +50,7 @@ import {
   recompute,
   frameWake,
   screenPass,
+  screening,
   showKids
 } from "./core.js";
 import { deleteFromHeap, enqueueSub } from "./heap.js";
@@ -325,8 +325,9 @@ const ledIn = (el: Computed<any>): Transaction | null | undefined => {
 GlobalQueue._lead = el => {
   led.set(el, [flushTransaction, -1]);
   el._config |= CONFIG_FOLLOWS;
-  // (Listed with the passes of this flush: the seam names its frame and queues it.)
-  followers.push(el);
+  // (Listed with the passes of this flush: the seam names its frame and queues it.
+  // From a pass over the screen, the seam's queue takes it now, B2.)
+  screening() ? queue.add(el) : followers.push(el);
 };
 /** `c` read `el`'s newest value, not the screen's: it follows the hold that has it (F-6, D-25). */
 /** `c` was made by a pass its hold has not shown yet: it is not on the screen (D-1). */
@@ -399,8 +400,8 @@ const read = (n: Node, shown?: 1): boolean => {
   for (let s = n._subs; s !== null; s = s._nextSub)
     if (
       (s._gen === s._sub._depGen || (s._sub as Computed<any>)._x?._error != null) &&
-      // (`shown`: a reader behind a fallback is not on screen, F-3.)
-      !(shown && isHidden(s._sub))
+      // (`shown`: a reader behind a fallback, or one a boundary re-armed this flush catches, is not on screen, F-3, B3.)
+      !(shown && isHidden(s._sub, 1))
     )
       return true;
   return false;
@@ -954,13 +955,12 @@ function seam(early?: number): void {
         !covers.has(el) &&
         !(el._config & CONFIG_AHEAD) &&
         unshown(el)) ||
-      // A boundary's `on` (nothing reads it; its pass arms the boundary) and a derived store's
-      // derive (its pass writes the store) are not the lane's to run.
+      // A derived store's derive (its pass writes the store) is not the lane's to run.
+      // (A boundary's `on` is: a guess it reads arms the boundary in the lane, B2.)
+      // (A store's derive under a guess of its own store waits: `parked`. One still asking, or waiting, is its frame's.)
       (el._subs === null &&
-        (el._config & CONFIG_REDERIVE ||
-          // (A store's derive under a guess of its own store waits: `parked`. One still asking, or waiting, is its frame's.)
-          ((el as any)._fam &&
-            (parked.has(el) || el._x?._inFlight || el._statusFlags & STATUS_PENDING)))) ||
+        (el as any)._fam &&
+        (parked.has(el) || el._x?._inFlight || el._statusFlags & STATUS_PENDING)) ||
       replaced(el)
     )
       continue;

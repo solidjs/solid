@@ -619,7 +619,8 @@ function arm(b: Boundary): void {
   b._output!._config &= ~CONFIG_FRAME;
   collecting.add(b);
   const n = b._readers.size;
-  heldUnder(b._owner, flushTransaction, r => record(b, r));
+  // (Armed in a lane, over the screen: every hold's content under it waits, B2.)
+  heldUnder(b._owner, screening() ? null : flushTransaction, r => record(b, r));
   for (const [r] of b._readers) {
     if (
       b._readers.size !== n ||
@@ -747,8 +748,7 @@ function createBoundary<T>(
           // that plainly read what a hold has waits with it (S-49).
           const self = getOwner() as Computed<any>;
           if (
-            probed &&
-            probed.has(self) &&
+            ((probed && probed.has(self)) || screening()) &&
             !(self._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED)) &&
             b._output !== null
           )
