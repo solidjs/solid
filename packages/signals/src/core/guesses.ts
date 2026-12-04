@@ -65,7 +65,8 @@ import {
   globalQueue,
   holdNode,
   insertSubs,
-  isHidden,
+  hiddenHook,
+  freshHook,
   joinFuture,
   liveTx,
   merge,
@@ -401,7 +402,11 @@ const read = (n: Node, shown?: 1): boolean => {
     if (
       (s._gen === s._sub._depGen || (s._sub as Computed<any>)._x?._error != null) &&
       // (`shown`: a reader behind a fallback, or one a boundary re-armed this flush catches, is not on screen, F-3, B3.)
-      !(shown && isHidden(s._sub, 1))
+      !(
+        shown &&
+        (hiddenHook!(s._sub) ||
+          (!(s._sub._statusFlags & STATUS_UNINITIALIZED) && freshHook!(s._sub, false)))
+      )
     )
       return true;
   return false;
@@ -810,17 +815,33 @@ GlobalQueue._lane = el => {
 };
 
 installAheadHook((phase, t) =>
-  // (5: `t`'s lane has it in the error its pass threw, shown or about to be.)
-  phase === 5
-    ? erring(t as any)
-    : phase === 4
-      ? frameWake(t as any)
-      : phase === 3
-        ? waits(t!)
-        : phase === 2
-          ? show()
-          : seam(phase)
+  // (5: `t`'s lane has it in the error its pass threw, shown or about to be.
+  // 6: `t`, a held reader, reads its hold only through a guess the screen shows.)
+  phase === 6
+    ? throughGuess(t as any)
+    : phase === 5
+      ? erring(t as any)
+      : phase === 4
+        ? frameWake(t as any)
+        : phase === 3
+          ? waits(t!)
+          : phase === 2
+            ? show()
+            : seam(phase)
 );
+/** A re-ask reaching `sub` is its hold's work (D-9) unless all it reads of that
+ * hold is a guess the screen shows: that is the lane's value, not a question
+ * the hold asks (X4), and the hold does not take the new question (X3). */
+function throughGuess(sub: Computed<any>): unknown {
+  const t = txOf(sub);
+  let guess;
+  for (let d = sub._deps; d !== null; d = d._nextDep)
+    if (d._dep._config & CONFIG_HELD && txOf(d._dep) === t) {
+      if (!(d._dep._config & CONFIG_AHEAD)) return;
+      guess = 1;
+    }
+  return guess;
+}
 /** Before a seam: a store re-bases its lists' guesses over what landed. */
 function seam(early?: number): void {
   // What a hold showed ahead ends with it: a pass of this flush reads what it committed (F-11).
