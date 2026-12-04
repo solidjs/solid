@@ -152,6 +152,15 @@ function owe(n: Computed<any>, h: Transaction): void {
   // Should the hold land without its pass, the landing re-derives it (D-9).
   staleReader(n, h);
 }
+/** A hold about to land first asks what `n` is without the guess (F-2). */
+function askFirst(n: Computed<any>, h: Transaction | null): void {
+  // An effect re-derives at the landing instead (D-9).
+  if ((n as any)._type) return;
+  owed.delete(n);
+  // (A store's derive that reads a request still out is that request's
+  // frame's to run: its truth is not in, and its readers keep waiting, F-4.)
+  if (h && !(n._flags & REACTIVE_DISPOSED) && !((n as any)._fam && awaits(n))) recompute(n);
+}
 /** Its hold has its answer: nothing is owed, and the landing has nothing to re-derive. */
 function settled(n: Computed<any>): void {
   owed.delete(n);
@@ -505,8 +514,12 @@ GlobalQueue._outside = (el, c, tracked) => {
   if (
     (flushTransaction && liveTx(flushTransaction) === h) ||
     (c._config & CONFIG_HELD && txOf(c) === h)
-  )
+  ) {
+    // (Before a pass of a hold about to land reads it: as at the seam.)
+    const ow = owed.get(el as Computed<any>);
+    ow && liveTx(ow) === h && !blocked(h) && askFirst(el as Computed<any>, h);
     return (tracked && followers.push(c), false);
+  }
   if (el._config & CONFIG_AHEAD) {
     // The landing re-derives it (D-9).
     if (tracked) staleReader(c, h);
@@ -1057,13 +1070,7 @@ function seam(early?: number): void {
     const k = followers.length;
     for (const [n, hold] of owed) {
       const h = liveTx(hold);
-      if (h && (h !== frame || blocked(h))) continue;
-      // An effect re-derives at the landing instead (D-9).
-      if ((n as any)._type) continue;
-      owed.delete(n);
-      // (A store's derive that reads a request still out is that request's
-      // frame's to run: its truth is not in, and its readers keep waiting, F-4.)
-      if (h && !(n._flags & REACTIVE_DISPOSED) && !((n as any)._fam && awaits(n))) recompute(n);
+      (h && (h !== frame || blocked(h))) || askFirst(n, h);
     }
     followers.length = k;
   }
