@@ -1,4 +1,4 @@
-import { aheadHook, probe, probed, probeHook } from "./lane-hook.js";
+import { aheadHook, newer, probe, probed, probeHook } from "./lane-hook.js";
 import { checkForeignRead, enterCopy, exitCopy } from "./copies.js";
 import {
   clearInFlight,
@@ -1892,6 +1892,22 @@ export function read<T>(el: any): T {
         el._statusFlags & STATUS_UNINITIALIZED
       ) {
         if (netHook && servesStaged(c as Computed<any>, el)) return el._pendingValue as T;
+        // A question this batch asked is its hold from the write (X6): a pass
+        // that read a newer value ahead reads the screen here and re-derives
+        // at the landing (G2). One that read ahead only of flights holds (#4661).
+        if (
+          probed &&
+          tracking &&
+          !(c as any)._type &&
+          probed.has(c) &&
+          newer!.get(c) === (c as Computed<any>)._depGen &&
+          !(el._statusFlags & STATUS_UNINITIALIZED) &&
+          !(el._config & CONFIG_HELD)
+        ) {
+          joinFuture(null);
+          staleReader(c as Computed<any>, flushTransaction!);
+          return el._value as T;
+        }
         // An untracked read of a pending node still re-runs its reader when it
         // settles, unless nobody reads (`spectating`, #3528) or it reads itself.
         if (!tracking && !spectating && el !== c) link(el, c as Computed<any>);
