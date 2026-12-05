@@ -5,7 +5,7 @@
  * signal the mount wrote (a staging) and never settles, with no reader,
  * holds nothing and reaches no boundary (Reader). Before, it was held, so
  * `<Show when={latest(gate) ?? gate()}><Loading>…` never revealed. A memo
- * that settles is still held like #4166's render effect.
+ * that settles reads the screen like #4166's render effect (11-26).
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -75,7 +75,7 @@ describe("#4203: an unread pending memo does not hold a verdict-mounted boundary
     expect(slot).toBe("CHILD");
   });
 
-  it("a settled memo the content creates is still held (#4166)", async () => {
+  it("a settled memo the content creates reads the screen (#4166, 11-26)", async () => {
     const [x, setX] = createSignal(0);
     let screenX: unknown;
     let inner: unknown;
@@ -113,7 +113,10 @@ describe("#4203: an unread pending memo does not hold a verdict-mounted boundary
       yield new Promise<void>(r => (release = r));
     })();
     await settle();
-    expect([screenX, slot, inner]).toEqual([0, "pending", undefined]);
+    // 11-26 (re-confirmed 2026-12-05): the branch `latest(x)` opens is lane
+    // work; `double` reads the screen's x, so nothing waits and the content
+    // shows the screen value until the landing.
+    expect([screenX, slot, inner]).toEqual([0, "p", 0]);
     release();
     await done;
     await settle();
