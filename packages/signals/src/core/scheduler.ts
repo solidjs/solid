@@ -1229,14 +1229,20 @@ export class GlobalQueue implements IQueue {
       // it (nothing commits this seam that could dispose it).
       // (Verdict readers exist only with the verdict engine installed.)
       const zombies = deferredZombies.splice(0);
+      // A zombie only its own owner reads is not on screen: the owner's pass
+      // replaced it (a lowered `<Show>`'s condition memo, #5327). Re-running
+      // it would wake that owner to make another, without end.
       if (observeFlightHook) {
         zombies.sort((a, b) => a._height - b._height);
-        for (let i = 0; i < zombies.length; i++)
+        for (const z of zombies) {
+          const s = z._subs;
           if (
-            (zombies[i]._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) === REACTIVE_ZOMBIE &&
-            zombies[i]._config & CONFIG_VERDICT
+            (z._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) === REACTIVE_ZOMBIE &&
+            z._config & CONFIG_VERDICT &&
+            !(s && s._sub === z._parent && !s._nextSub)
           )
-            recompute(zombies[i]);
+            recompute(z);
+        }
       }
       // The unchanged passes' tails stay linked (A30, #3469): their inputs
       // are held, and the committed frame still derives from them — no trim.
