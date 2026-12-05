@@ -52,7 +52,8 @@
  * input of a live guess (D-34), brings all its writes and the actions it
  * starts or calls (D-4, D-7); a guess on screen is revealed, so guessing the
  * same memo merges only that guess (L5). L9: in a dev build an
- * action called in a computation throws `ACTION_CALLED_IN_OWNED_SCOPE`, and
+ * action called in a computation throws `ACTION_CALLED_IN_OWNED_SCOPE` and
+ * emits it with its message and the owner it occurred in, and
  * `flush()` in a body throws `FLUSH_IN_ACTION`; in production it returns;
  * either way the body's writes stay held (D-7).
  *
@@ -65,8 +66,8 @@
  * plain-write (fresh values, values equal to ones already written, or
  * updaters) before and after their `yield`, as generators or async
  * generators, yielding promises, thenables, thenables that call back twice
- * or throw, sometimes after a bare `yield`, with nested calls and `flush()`
- * in the body; they end actions in any order, write from outside (also in
+ * or throw, before or after calling back, sometimes after a bare `yield`,
+ * with nested calls and `flush()` in the body; they end actions in any order, write from outside (also in
  * the same microtask turn as an action's resume), guess with or without an
  * action open, and group writes into ticks. The driver records every frame a
  * render effect over the four cells emits, untracked reads before and after
@@ -128,12 +129,12 @@ type Val = "new" | "s0" | "s1" | "x" | "upd";
 type Op = { op: "guess" | "plain" | "read"; slot: number; val: Val };
 // How an action body waits and ends. `ending` decides the outcome at the
 // yield: `reject` fails there, `caught` rejects but the body catches it and
-// goes on. "throws" and "callsThenThrows" gates throw from `then`, so the
+// goes on. "throws", "callsThenThrows" and "throwsThenCalls" gates throw from `then`, so the
 // body finishes inside the `action()` call (#2918). `nest` calls a second
 // action with one plain write, before or after the yield.
 type Shape = {
   form: "generator" | "async";
-  gate: "promise" | "thenable" | "twice" | "throws" | "callsThenThrows";
+  gate: "promise" | "thenable" | "twice" | "throws" | "callsThenThrows" | "throwsThenCalls";
   bare: boolean;
   ending: "resolve" | "reject" | "caught";
   nest: "none" | "before" | "after";
@@ -178,7 +179,8 @@ const startEvent: fc.Arbitrary<StartEvent> = fc.record({
     "thenable" as const,
     "twice" as const,
     "throws" as const,
-    "callsThenThrows" as const
+    "callsThenThrows" as const,
+    "throwsThenCalls" as const
   ),
   bare: fc.boolean(),
   ending: fc.constantFrom("resolve" as const, "reject" as const, "caught" as const),
@@ -286,9 +288,12 @@ function resolve(history: History): Plan {
   });
   let ids = 0;
   const startStep = (e: StartEvent, k: string, inTick: boolean): StartStep => {
-    const early = e.gate === "throws" || e.gate === "callsThenThrows";
+    const early =
+      e.gate === "throws" || e.gate === "callsThenThrows" || e.gate === "throwsThenCalls";
     const form = early ? "generator" : e.form;
-    const fails = early ? e.gate === "throws" && e.ending !== "caught" : e.ending === "reject";
+    const fails = early
+      ? (e.gate === "throws" || e.gate === "throwsThenCalls") && e.ending !== "caught"
+      : e.ending === "reject";
     const escapes = form === "async" && e.ending === "caught" && !early;
     const reaches = !fails && !escapes && !early;
     const nest = e.nest === "after" && !reaches ? "none" : e.nest;
@@ -345,7 +350,8 @@ function resolve(history: History): Plan {
   };
   const singleStep = (e: Single, k: string, inTick: boolean): SingleStep | undefined =>
     e.kind === "start"
-      ? inTick && (e.gate === "throws" || e.gate === "callsThenThrows")
+      ? inTick &&
+        (e.gate === "throws" || e.gate === "callsThenThrows" || e.gate === "throwsThenCalls")
         ? undefined
         : startStep(e, k, inTick)
       : ({
@@ -375,6 +381,11 @@ function resolve(history: History): Plan {
 }
 
 // --- Model -----------------------------------------------------------------
+
+// The documented message of ACTION_CALLED_IN_OWNED_SCOPE (08-dev-diagnostics.md).
+const ACTION_GUARD_MESSAGE =
+  "[ACTION_CALLED_IN_OWNED_SCOPE] Calling an action inside an owned scope (component, computation) is not allowed. " +
+  "Call it from an event handler or another imperative scope.";
 
 type Logged = { slot: number; value: string; seq: number; tick: number };
 type Act = {
@@ -416,6 +427,7 @@ const STATES = [
   "an escaped write is held with its tick",
   "an async body guesses after its yield",
   "a thenable calls back twice",
+  "a thenable throws, then calls back",
   "a body finishes inside its call",
   "an ambient guess",
   "an ambient guess joins a live hold",
@@ -731,6 +743,7 @@ function simulate(plan: Plan, rules: Rules): Sim {
       states.add(step.fails ? "an async body that fails" : "an async body");
     if (step.ending === "caught" && !step.early) states.add("a body catches its rejection");
     if (step.gate === "twice") states.add("a thenable calls back twice");
+    if (step.gate === "throwsThenCalls") states.add("a thenable throws, then calls back");
     if (step.early) {
       // The thenable's throw reaches the body inside the call (#2918): it
       // fails there, or goes on, finishes and returns before any flush.
@@ -944,7 +957,7 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
   let seen = 0;
   const gates = new Map<number, Gate>();
   const outcomes = new Map<number, unknown>();
-  const diagnostics: { code: string; kind: string; severity: string }[] = [];
+  const diagnostics: Record<string, string | undefined>[] = [];
   let dispose = () => {};
   let unsubscribe = () => {};
   try {
@@ -963,7 +976,15 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
     resetErrorHalt();
     unsubscribe =
       OBSERVE?.diagnostics.subscribe(
-        e => void diagnostics.push({ code: e.code, kind: e.kind, severity: e.severity })
+        e =>
+          void diagnostics.push({
+            code: e.code,
+            kind: e.kind,
+            severity: e.severity,
+            message: e.message,
+            ownerName: e.ownerName,
+            ownerId: typeof e.ownerId
+          })
       ) ?? unsubscribe;
     const w = createRoot(d => {
       dispose = d;
@@ -971,12 +992,13 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
       const opt = src.map(([read]) => createOptimistic(() => read()));
       createRenderEffect(
         () => [...src.map(([read]) => read()), ...opt.map(([read]) => read())],
-        v => void frames.push([...v])
+        v => void frames.push(v.map(String))
       );
       return { src, opt };
     });
     flush();
-    const read = () => untrack(() => [...w.src.map(([r]) => r()), ...w.opt.map(([r]) => r())]);
+    const read = () =>
+      untrack(() => [...w.src.map(([r]) => r()), ...w.opt.map(([r]) => r())]).map(String);
     const take = () => frames.slice(seen, (seen = frames.length));
     observe("initial", { frames: take(), untracked: read() });
     const returns: string[] = [];
@@ -1037,13 +1059,21 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
                       throw new Error("thenable threw");
                     }
                   }
-                : {
-                    // A throw after the thenable called back is ignored (A+ 2.3.3.3.4.1).
-                    then: (ok: (v: unknown) => void) => {
-                      ok(undefined);
-                      throw new Error("late throw");
+                : step.gate === "throwsThenCalls"
+                  ? {
+                      // A call after `then` threw is ignored (A+ 2.3.3.3.4, 2.3.3.3.3).
+                      then: (ok: (v: unknown) => void) => {
+                        queue(() => ok(undefined));
+                        throw new Error("thenable threw");
+                      }
                     }
-                  };
+                  : {
+                      // A throw after the thenable called back is ignored (A+ 2.3.3.3.4.1).
+                      then: (ok: (v: unknown) => void) => {
+                        ok(undefined);
+                        throw new Error("late throw");
+                      }
+                    };
       const before = () => {
         for (const o of step.body) write(o);
         if (step.nest === "before") call(step.nested!);
@@ -1110,16 +1140,22 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
           else gate.resolve();
         } else if (step.kind === "guard") {
           let message = "action() returned";
-          const disposeGuard = createRoot(d => {
-            createMemo(() => {
-              try {
-                action(function* () {})();
-              } catch (e) {
-                message = String((e as Error)?.message ?? e);
-              }
-            });
-            return d;
-          });
+          const disposeGuard = createRoot(
+            d => {
+              createMemo(
+                () => {
+                  try {
+                    action(function* () {})();
+                  } catch (e) {
+                    message = String((e as Error)?.message ?? e);
+                  }
+                },
+                { name: "guarded" }
+              );
+              return d;
+            },
+            { id: "g" }
+          );
           flush();
           disposeGuard();
           guards.push(message);
@@ -1363,11 +1399,20 @@ function judge(plan: Plan, trace: ReadonlyArray<Observation>, expected: Expected
     if (screen.length && a.untracked.join(" ") !== screen.join(" "))
       add(L1, `${cp} untracked`, "an untracked read differs from the screen", a.untracked, screen);
     // The diagnostics table owes ACTION_CALLED_IN_OWNED_SCOPE as a "write"
-    // "error"; every other step emits none.
+    // "error" with its message and the owner it occurred in; every other step emits none.
     const emitted = (diagnostics.get(k) ?? []).map(({ step: _s, ...d }) => d);
     const owedDiagnostic =
       step.kind === "guard"
-        ? [{ code: "ACTION_CALLED_IN_OWNED_SCOPE", kind: "write", severity: "error" }]
+        ? [
+            {
+              code: "ACTION_CALLED_IN_OWNED_SCOPE",
+              kind: "write",
+              severity: "error",
+              message: ACTION_GUARD_MESSAGE,
+              ownerName: "guarded",
+              ownerId: "string"
+            }
+          ]
         : [];
     if (JSON.stringify(emitted) !== JSON.stringify(owedDiagnostic))
       add(
@@ -1628,6 +1673,68 @@ const constructed = [
     name: "outside write beside a resume",
     enters: ["an outside write lands beside a resume"],
     events: [start([plain(0)]), start([plain(0)]), end(0, 1), end()]
+  },
+  {
+    name: "a twice thenable in a shared hold",
+    enters: ["a thenable calls back twice", "two actions guess one memo"],
+    events: [start([guess(0)], [], { gate: "twice" }), start([guess(0)]), end(0), end()]
+  },
+  {
+    name: "a twice thenable rejects in a shared hold",
+    enters: ["a thenable calls back twice", "two actions guess one memo"],
+    events: [
+      start([guess(0)], [], { gate: "twice", ending: "reject" }),
+      start([guess(0)]),
+      end(0),
+      end()
+    ]
+  },
+  {
+    name: "a thenable throws, then calls back, in a shared hold",
+    enters: ["a thenable throws, then calls back"],
+    events: [start([guess(0)]), start([guess(0)], [], { gate: "throwsThenCalls" }), end()]
+  },
+  {
+    name: "a guess after another action's read",
+    enters: ["a body reads a live guess"],
+    events: [start([guess(0)]), start([read(0)]), start([guess(1)]), end(2), end(), end()]
+  },
+  {
+    name: "an ambient guess after a body's read",
+    enters: ["a body reads a live guess", "an ambient guess"],
+    events: [start([guess(0)]), start([read(0)]), ambientG(1), end(), end()]
+  },
+  {
+    name: "an ambient guess after a resumed read",
+    enters: ["a body reads a live guess", "an ambient guess"],
+    events: [start([guess(0)]), start([read(0)], [read(0)]), end(1), ambientG(1), end()]
+  },
+  {
+    name: "a tick's guess after its action read a live guess",
+    enters: ["a body reads a live guess", "a guess in an action's tick"],
+    events: [
+      start([guess(0)]),
+      { kind: "tick", events: [start([read(0)]), ambientG(1)] },
+      end(1),
+      end()
+    ]
+  },
+  {
+    name: "a tick's guess after another action's resumed read",
+    enters: ["a body reads a live guess", "a guess in an action's tick"],
+    events: [
+      start([guess(0)]),
+      start([read(0)], [read(0)]),
+      end(1),
+      { kind: "tick", events: [start([read(1)]), ambientG(1)] },
+      end(1),
+      end()
+    ]
+  },
+  {
+    name: "an updater over the committed value",
+    enters: ["a guess is shown"],
+    events: [start([guess(1, "upd")]), end()]
   }
 ].map(c => ({
   name: c.name,
@@ -1875,7 +1982,7 @@ const prependFrame = (v: any, frame: string[]) => ({ ...v, frames: [frame, ...v.
 
 const LIMITS =
   "A drain during the action() call (a bare yield, or a body that finishes in its first slice) is not judged before the flush, and a tick never holds such an action. " +
-  "From a step that reaches a case no rule decides (a guess, or a write under a live hold, after an async body caught its rejection: D-7 against D-33/D-34; an equal guess over an input only a plain write holds; an updater reading another writer's held plain write or unflushed write in its tick) the screen is not judged. " +
+  "From a step that reaches a case no rule decides (a guess, or a write under a live hold, after an async body caught its rejection: D-7 against D-33/D-34; a guess equal to the shown value, on a memo with no guess, over an input only a plain write holds (today it is no guess, so the holds stay apart; counted as a guess it would merge them under D-34; #3347 rules only a node that carries a guess); an updater reading another writer's held plain write or unflushed write in its tick) the screen is not judged. " +
   "How often a reader runs is not judged. After the first broken step later screens are not compared, so a red law hides what the rest of its history would show. " +
   "Sync optimistic memos over plain signals only; no stores, async derives, refresh, latest or isPending. The gap check runs the dev build.";
 
@@ -2307,9 +2414,9 @@ oracleProperty({
   id: "optimistic-action/L9-dev-guards",
   law: {
     statement:
-      "For every action called inside a computation in a dev build, the call throws ACTION_CALLED_IN_OWNED_SCOPE and emits that diagnostic as a write error; for every flush() inside an action body, a dev build throws FLUSH_IN_ACTION and a production build returns; either way the body's writes stay held and no frame runs.",
+      "For every action called inside a computation in a dev build, the call throws ACTION_CALLED_IN_OWNED_SCOPE and emits that diagnostic as a write error with its documented message and the owner it occurred in; for every flush() inside an action body, a dev build throws FLUSH_IN_ACTION and a production build returns; either way the body's writes stay held and no frame runs.",
     authority:
-      'RULES-DERIVED.md D-7 ("flush() inside a body does not reveal the hold. The writes stay held until the body settles. Dev throws FLUSH_IN_ACTION. Production skips the drain"); documentation/solid-2.0/08-dev-diagnostics.md (ACTION_CALLED_IN_OWNED_SCOPE, error, write: "action() invoked from a component body or computation"); tests/action.test.ts "throws synchronously when called inside a computation".',
+      'RULES-DERIVED.md D-7 ("flush() inside a body does not reveal the hold. The writes stay held until the body settles. Dev throws FLUSH_IN_ACTION. Production skips the drain"); documentation/solid-2.0/08-dev-diagnostics.md (ACTION_CALLED_IN_OWNED_SCOPE, error, write: "action() invoked from a component body or computation"; its Message; the payload table: ownerId "ID of the reactive owner where the diagnostic occurred", ownerName "Debug name of the owner"); tests/action.test.ts "throws synchronously when called inside a computation".',
     limits: LIMITS
   },
   owns: [
@@ -2364,6 +2471,30 @@ oracleProperty({
             law: L9,
             history: { constructed: "action inside a computation" },
             corrupt: (t: ReadonlyArray<Observation>) => t.filter(x => x.checkpoint !== "diagnostic")
+          },
+          {
+            name: "the computation guard's diagnostic names no owner",
+            law: L9,
+            history: { constructed: "action inside a computation" },
+            corrupt: (t: ReadonlyArray<Observation>) =>
+              edit(
+                t,
+                "diagnostic",
+                () => true,
+                v => ({ ...v, ownerName: undefined, ownerId: "undefined" })
+              )
+          },
+          {
+            name: "the computation guard's diagnostic has another message",
+            law: L9,
+            history: { constructed: "action inside a computation" },
+            corrupt: (t: ReadonlyArray<Observation>) =>
+              edit(
+                t,
+                "diagnostic",
+                () => true,
+                v => ({ ...v, message: undefined })
+              )
           }
         ]
       : [])
