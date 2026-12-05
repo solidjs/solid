@@ -1226,13 +1226,12 @@ describe("digestion windows (same-question landings are ordinary changes downstr
     resolveMutation();
     await done;
     await tick();
-    // The revert (15 → 10) is itself an input change: the memo refetches once
-    // more and pends honestly until that lands too.
-    expect(isPending(derived)).toBe(true);
-    derivedFetch.resolveAll();
-    await tick();
+    // The revert (15 → 10) goes back to the screen's own question: the
+    // screen's answer stands, nothing is fetched again (Ryan 12-05: an action
+    // that changes server data calls refresh()).
     expect(isPending(derived)).toBe(false);
     expect(derived()).toBe(20);
+    expect(derivedFetch.calls).toBe(2);
     dispose();
   });
 });

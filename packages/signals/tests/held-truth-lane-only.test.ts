@@ -373,7 +373,7 @@ describe("held truth is masked from lane passes only (store fold, #3568 shape he
     h.dispose();
   });
 
-  it("a fresh mainline memo created mid-hold composes one staged world (1,2,3,4 len=4, not 1,2,3,HOLE) and is held", async () => {
+  it("a fresh mainline memo created mid-hold composes one world (the displayed 1,2,3 len=3, never 1,2,3,HOLE), then the landed one", async () => {
     const h = await buildFold();
     const computed: string[] = [];
     const published: string[] = [];
@@ -392,17 +392,19 @@ describe("held truth is masked from lane passes only (store fold, #3568 shape he
     flush();
     // #3589 left this torn: the fresh memo is not the fold's owning pass, so
     // it was served the landed `length` (through the superseded override)
-    // with row 3 still masked to committed.
-    expect(computed).toEqual(["1,2,3,4 len=4"]);
-    expect(latest(m)).toBe("1,2,3,4 len=4");
-    expect(published).toEqual([]);
+    // with row 3 still masked to committed. A mount reads the screen's world
+    // whole: the displayed guess (D-34 displayed-guess clause, as `latest`
+    // above), then the landed world at the release (re-pinned 2026-12-05).
+    expect(computed.every(v => !v.includes("HOLE"))).toBe(true);
+    expect(latest(m)).toBe("1,2,3 len=3");
+    expect(published).toEqual(["1,2,3 len=3"]);
     await h.T.release();
-    expect(published).toEqual(["1,2,3,4 len=4"]);
+    expect(published).toEqual(["1,2,3 len=3", "1,2,3,4 len=4"]);
     d();
     h.dispose();
   });
 
-  it("a user effect reading row-then-length mid-hold gets row3=4 len=4 (one staged world) and is held", async () => {
+  it("a user effect reading row-then-length mid-hold gets one world (row3=HOLE len=3 shown, then row3=4 len=4)", async () => {
     const [tick3, setTick3] = createSignal(0);
     const computed: string[] = [];
     const applied: string[] = [];
@@ -425,17 +427,20 @@ describe("held truth is masked from lane passes only (store fold, #3568 shape he
     setTick3(1);
     flush();
     // #3589: `row3=HOLE len=4` — row 3 read committed (a mainline pass, not
-    // the fold's owner), then `length` read the landed truth.
-    expect(computed).toEqual(["row3=4 len=4 t1"]);
-    expect(applied).toEqual([]);
+    // the fold's owner), then `length` read the landed truth. The pass reads
+    // the displayed world whole (3 rows), then the landed one at the release
+    // (re-pinned 2026-12-05, D-34 displayed-guess clause).
+    expect(computed).not.toContain("row3=HOLE len=4 t1");
+    expect(applied).toEqual(["row3=HOLE len=3 t1"]);
     await h.T.release();
-    expect(applied).toEqual(["row3=4 len=4 t1"]);
+    expect(applied).toEqual(["row3=HOLE len=3 t1", "row3=4 len=4 t1"]);
     h.dispose();
   });
 
-  it("a user effect reading length-then-row mid-hold likewise gets len=4 row3=4", async () => {
+  it("a user effect reading length-then-row mid-hold likewise gets one world", async () => {
     const [tick2, setTick2] = createSignal(0);
     const computed: string[] = [];
+    const applied: string[] = [];
     const h = await buildFold(todos => {
       createEffect(
         () => {
@@ -445,14 +450,19 @@ describe("held truth is masked from lane passes only (store fold, #3568 shape he
           computed.push(v);
           return v;
         },
-        () => {}
+        v => {
+          applied.push(v);
+        }
       );
     });
     computed.length = 0;
+    applied.length = 0;
     setTick2(1);
     flush();
-    expect(computed).toEqual(["len=4 row3=4 t1"]);
+    expect(computed).not.toContain("len=4 row3=HOLE t1");
+    expect(applied).toEqual(["len=3 row3=HOLE t1"]);
     await h.T.release();
+    expect(applied).toEqual(["len=3 row3=HOLE t1", "len=4 row3=4 t1"]);
     h.dispose();
   });
 

@@ -62,15 +62,13 @@ function holder(s: () => number) {
 const expected = {
   // m0's pass is the frame's (R5, #4365): it asks the frame's question
   // (`m0:5`). The flush parks, and m0 re-derives in the verdict lane on
-  // `latest(s)` = 2 beside the screen's `s()` = 1 (`m0:4`), with m1 over it
-  // while `h` holds the write (F-6: async derived from a display-ahead read
-  // is the lane's). The landing adopts the frame's `m0:5` flight instead of
-  // asking it again (F-9) and asks m1 once.
-  "latest held": ["m0:5", "m0:4", "m1:5", "m1:6"],
-  // Unheld too: `m1` never resolved (`m0:3` rejected), so `isPending(m1)` of
-  // the lane node throws NotReady (A19 exc. 1, #4362) and the Loading holds
-  // the write like `h` does.
-  "latest unheld": ["m0:5", "m0:4", "m1:5", "m1:6"],
+  // `latest(s)` = 2 beside the screen's `s()` = 1 (`m0:4`). Both flights
+  // land together, so the lane's `m0:4` is behind the frame's `m0:5` by the
+  // time m1 could ask over it: m1 asks only the newest question (X3, F-9).
+  "latest held": ["m0:5", "m0:4", "m1:6"],
+  // Unheld too: `m1` never resolved (`m0:3` rejected), so nothing shows a
+  // lane answer of it before the write lands.
+  "latest unheld": ["m0:5", "m0:4", "m1:6"],
   "plain held": ["m0:5", "m1:6"],
   "plain unheld": ["m0:5", "m1:6"]
 };
@@ -124,9 +122,11 @@ for (const useLatest of [true, false])
   }
 
 // Settled memos, no boundary hold: m0's frame pass asks `m0:5` (R5), the
-// verdict lane shows `m0:4`/`m1:5`, the write's landing adopts the frame's
+// verdict lane asks `m0:4`/`m1:5`, the write's landing adopts the frame's
 // `m0:5` flight, and `m1` waits on it — pending throughout, its next
-// question asked once.
+// question asked once. `m0:4` and `m0:5` land together, so the lane's
+// `m1:5` is behind the landed write and never shows (X3: the screen goes
+// from the old answer to the new one, no mixed-world value between).
 for (const reader of ["m1()", "[isPending(m1), m1()]"] as const)
   it(`${reader}: a memo over a re-asking verdict memo waits on it, pending`, async () => {
     const [s, setS] = createSignal(1);
@@ -157,7 +157,7 @@ for (const reader of ["m1()", "[isPending(m1), m1()]"] as const)
     await settle();
     await settle();
     expect(sorted(asks.slice(2))).toEqual(sorted(["m0:5", "m0:4", "m1:5", "m1:6"]));
-    if (reader === "m1()") expect(out).toEqual(["4", "5", "6"]);
+    if (reader === "m1()") expect(out).toEqual(["4", "6"]);
     else {
       expect(out[0]).toBe("false,4");
       expect(out[out.length - 1]).toBe("false,6");
@@ -437,7 +437,7 @@ it("held write, refresh mid-hold: every shape shows m1's lane answer", async () 
 // is a verdict reader itself (D-25, #4050), as the inline `latest(s)` makes
 // it. `m1`'s pass at the write is the frame's (R5, #4393): it asks the
 // frame's `m1:220`. The verdict lane asks `m1:120` (`v`'s lane value, the
-// screen's `s()`), revealed ahead of the transaction (F-6: v120 then v220),
+// screen's `s()`), revealed ahead of the transaction only while the frame is still up (F-6),
 // and the landing adopts the frame's `m1:220` — each once, as inline (F-9: a
 // re-ask of the same question is no new question). A later write before the
 // landing is a new question for the frame, asked once, at the write.
@@ -505,16 +505,18 @@ for (const reader of ["value", "pair", "split"] as const)
     for (const inline of [false, true]) {
       const one = await extracted(reader, false, inline);
       expect(one.asks).toEqual(["m1:220", "m1:120"]);
-      expect(one.values).toEqual(["v110", "v120", "v220"]);
+      // Both flights land in one round: the lane's `v120` is behind the
+      // frame's landed `v220`, so it never shows (X3).
+      expect(one.values).toEqual(["v110", "v220"]);
       const two = await extracted(reader, true, inline);
       // The later write reaches the question the hold waits on: it joins
       // the hold (as a write a held memo reads does), and the frame's
       // question is asked again at once — `m1:225`, not at the landing after
-      // a wait on the superseded `m1:220` (F-2, F-9; #3884). The lane's pass
-      // was still unanswered: its question is asked again, of the same
-      // screen (`u` is the hold's now).
-      expect(two.asks).toEqual(["m1:220", "m1:120", "m1:225", "m1:120"]);
-      expect(two.values).toEqual(["v110", "v120", "v225"]);
+      // a wait on the superseded `m1:220` (F-2, F-9; #3884). The lane's
+      // question is unchanged (`u` is the hold's, the screen's `s()` is
+      // still 1) and still in the air: it is not asked again (F-9).
+      expect(two.asks).toEqual(["m1:220", "m1:120", "m1:225"]);
+      expect(two.values).toEqual(["v110", "v225"]);
     }
   });
 

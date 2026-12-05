@@ -363,7 +363,10 @@ describe("tear after the action body ends (A15 reveal corollary, A18 body end)",
     await drain();
     await p;
     await drain(3);
-    expect(outs).toEqual(["loading", [0, 0], "loading", [1, 1]]);
+    // The `on` change is the action's: held with it, the old content stays
+    // up and the new one lands whole, no fallback between (B1-B6, re-pinned
+    // 2026-12-05). Never `[1, 0]`.
+    expect(outs).toEqual(["loading", [0, 0], [1, 1]]);
     dispose();
   });
 });

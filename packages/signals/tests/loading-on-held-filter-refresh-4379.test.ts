@@ -151,7 +151,8 @@ describe("#4379 a held `on` change whose content lands inside the hold", () => {
       await p.setFilter("open");
       expect(p.screen()).toBe("#1(-) #3(ann)");
       await p.land("fetchIssues:closed", []);
-      await p.land("fetchIssues:open", OPEN);
+      // Toggled back while held: the write nets out to the screen's own
+      // question, which is not asked again (X3, Ryan 12-05).
       expect(p.screen()).toBe("#1(-) #3(ann)");
       await p.land("assign:3,ann", undefined);
       expect(p.screen()).toBe("#1(-) #3(ann)");

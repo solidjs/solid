@@ -207,8 +207,11 @@ describe("a second async reader over a memo that reads ahead (S-51, D-22)", () =
             flush();
           }
           dispose();
-          // `b20` may show ahead beside `1 a1` (F-6) when it answers first.
-          expect(shown).toEqual(d2 < d1 ? ["1 a1 b20", "2 a2 b20"] : ["2 a2 b20"]);
+          // `b20` shows ahead beside `1 a1` (F-6) when it answers first: at
+          // equal delays the reader declared first asks first and answers
+          // first (re-pinned 2026-12-05; inline and memo alike, D-22).
+          const aheadFirst = d2 < d1 || (d2 === d1 && first === "r2");
+          expect(shown).toEqual(aheadFirst ? ["1 a1 b20", "2 a2 b20"] : ["2 a2 b20"]);
           expect(new Set(asked)).toEqual(new Set([20]));
           // Every form asks 20 once: a second ask of the same question is
           // wasted (G2, re-pinned 2026-12-02).

@@ -84,8 +84,11 @@ it.each([false, true])(
       await tick();
       expect(screen).toBe("Y11");
       expect(untracked()).toBe(1);
-      // No pass paired the held `latest` with a value the screen never had.
-      expect(views).toEqual(["Y11"]);
+      // No pass paired the held `latest` with a value the screen never had:
+      // every pass reads one world whole (the hold's own pass, `X11`, is
+      // computed in the hold and never shown; re-pinned 2026-12-05).
+      expect(views.every(v => v.endsWith("11"))).toBe(true);
+      expect(views.at(-1)).toBe("Y11");
     } finally {
       release();
       dispose();

@@ -56,9 +56,12 @@ function setup(kind: Kind, mode: Mode, order: Order = "plain-first") {
     }
     const derived =
       kind === "lane"
-        ? createMemo(() =>
-            x() === 1 ? "x1" : new Promise<string>(r => (resolveDerived = () => r("x" + x())))
-          )
+        ? createMemo(() => {
+            // The answer is the pass's question (`x()` read in the pass). A read in
+            // the resolve callback is unowned and would see the screen (`1`).
+            const v = x();
+            return v === 1 ? "x1" : new Promise<string>(r => (resolveDerived = () => r("x" + v)));
+          })
         : () => "-";
     attempt = action(function* () {
       set(5);

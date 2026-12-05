@@ -55,9 +55,12 @@ describe("#4284 through a memo: latest(guess) tears beside a lane held on downst
       // Creation order decides which of `L` and `derived` the heap runs
       // first in the action's flush (same height).
       if (lFirst) makeL();
-      const derived = createMemo(() =>
-        x() === 1 ? "x1" : new Promise<string>(r => (resolveDerived = () => r("x" + x())))
-      );
+      const derived = createMemo(() => {
+        // The answer is the pass's question (`x()` read in the pass). A read in
+        // the resolve callback is unowned and would see the screen (`1`).
+        const v = x();
+        return v === 1 ? "x1" : new Promise<string>(r => (resolveDerived = () => r("x" + v)));
+      });
       if (!lFirst) makeL();
       attempt = action(function* () {
         set(5);
