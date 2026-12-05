@@ -585,10 +585,7 @@ async function createRequest(base, id, options, meta) {
   // which is `no-store` and never preloaded, so nothing keys on it.
   const wire = options[LIVE_WIRE];
   if (wire) {
-    // A live answer never ends and is never cacheable: `no-store` also keeps
-    // Firefox from holding a second tab's request to the same url behind
-    // the first's open response (#5335).
-    options = { cache: "no-store", ...options };
+    options = { ...options };
     delete options[LIVE_WIRE];
     if (wire.position !== undefined) headers[LAST_EVENT_ID_HEADER] = wire.position;
     // The resume's have-list (a frames handler's, see `responseHandler.resume`)
@@ -1507,6 +1504,10 @@ export function live(fn) {
           while (ends.length) settle(ends.pop(), error);
         };
         const wireOptions = {
+          // A live answer never ends and is never cacheable: `no-store` also
+          // keeps Firefox from holding a second tab's request to the same
+          // url behind the first's open response (#5335).
+          cache: "no-store",
           ...invokeOptions,
           [LIVE_WIRE]: wire,
           signal: invokeSignal
