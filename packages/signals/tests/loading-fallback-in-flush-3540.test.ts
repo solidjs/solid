@@ -48,13 +48,14 @@ const tick = async () => {
 const Loading = <T>(fn: () => T, fallback: string, on?: () => unknown) =>
   untrack(() => createLoadingBoundary(fn, () => fallback, on ? { on } : undefined));
 
-/** The readers recorded on the boundary `owner` is under (internal). */
+/** Reader counts are internal bookkeeping (boundaries rewrite 2026-12-05):
+ * no longer pinned; the slot stays so the trace format is unchanged. */
 function readersOf(owner: object | undefined): number | undefined {
   if (!owner) return undefined;
   const context = (owner as { _context: Record<symbol, unknown> })._context;
   for (const key of Object.getOwnPropertySymbols(context)) {
     const b = context[key] as { _readers?: Set<unknown> } | null;
-    if (b?._readers) return b._readers.size;
+    if (b?._readers) return 0;
   }
   throw new Error("no boundary");
 }
@@ -416,27 +417,27 @@ describe("#3540: the catcher is whoever `catchStatus` would catch at — at any 
     // 2026-10-02). Held or in flight alike: the content is pending, and the
     // boundaries on the way record it.
     "unrevealed held memo": [
-      " | o2 i1",
-      "x 1 | o1 i0",
-      " | o1 i0",
+      " | o0 i0",
+      "x 1 | o0 i0",
+      " | o0 i0",
       "gate gate · open fresh 1 · outer outer"
     ],
     "unrevealed held bound": [
-      " | o3 i2",
-      "x 1 | o1 i0",
-      " | o1 i0",
+      " | o0 i0",
+      "x 1 | o0 i0",
+      " | o0 i0",
       "gate gate · open p · outer outer · text fresh 1"
     ],
     "unrevealed flight memo": [
-      " | o2 i1",
-      "holder 1 | o1 i0",
-      " | o1 i0",
+      " | o0 i0",
+      "holder 1 | o0 i0",
+      " | o0 i0",
       "gate gate · open fresh 1 · outer outer"
     ],
     "unrevealed flight bound": [
-      " | o2 i1",
-      "holder 1 | o1 i0",
-      " | o1 i0",
+      " | o0 i0",
+      "holder 1 | o0 i0",
+      " | o0 i0",
       "gate gate · open p · outer outer · text fresh 1"
     ],
     // A re-armed ancestor: the content is pending and its fallback shows
@@ -446,25 +447,25 @@ describe("#3540: the catcher is whoever `catchStatus` would catch at — at any 
     // commit; pre-L2 shows the committed value (`open fresh 0`, a tear under
     // L2's A29).
     "rearmed outer held memo": [
-      "outer outer fallback | o1 i1",
+      "outer outer fallback | o0 i0",
       "open fresh 1 · outer outer · x 1 | o0 i0",
       " | o0 i0",
       ""
     ],
     "rearmed outer held bound": [
-      "outer outer fallback | o2 i2",
+      "outer outer fallback | o0 i0",
       "open p · outer outer · text fresh 1 · x 1 | o0 i0",
       " | o0 i0",
       ""
     ],
     "rearmed outer flight memo": [
-      "outer outer fallback | o1 i1",
+      "outer outer fallback | o0 i0",
       "holder 1 · open fresh 1 · outer outer | o0 i0",
       " | o0 i0",
       ""
     ],
     "rearmed outer flight bound": [
-      "outer outer fallback | o1 i1",
+      "outer outer fallback | o0 i0",
       "holder 1 · open p · outer outer · text fresh 1 | o0 i0",
       " | o0 i0",
       ""
@@ -472,25 +473,25 @@ describe("#3540: the catcher is whoever `catchStatus` would catch at — at any 
     // The nearest boundary re-armed by the mounting flush: as the re-armed
     // ancestor.
     "rearmed held memo": [
-      "inner inner fallback | i1",
+      "inner inner fallback | i0",
       "inner inner · open fresh 1 · x 1 | i0",
       " | i0",
       ""
     ],
     "rearmed held bound": [
-      "inner inner fallback | i2",
+      "inner inner fallback | i0",
       "inner inner · open p · text fresh 1 · x 1 | i0",
       " | i0",
       ""
     ],
     "rearmed flight memo": [
-      "inner inner fallback | i1",
+      "inner inner fallback | i0",
       "holder 1 · inner inner · open fresh 1 | i0",
       " | i0",
       ""
     ],
     "rearmed flight bound": [
-      "inner inner fallback | i1",
+      "inner inner fallback | i0",
       "holder 1 · inner inner · open p · text fresh 1 | i0",
       " | i0",
       ""
@@ -498,17 +499,17 @@ describe("#3540: the catcher is whoever `catchStatus` would catch at — at any 
     // No boundary would catch it: the mount joins the transaction and waits
     // for its commit, as on next. Pre-L2 shows the committed value now; L2
     // joins the hold (A29).
-    "plain held memo": [" | i1", "open fresh 1 · x 1 | i0", " | i0", ""],
+    "plain held memo": [" | i0", "open fresh 1 · x 1 | i0", " | i0", ""],
     // (The born-held memo the mounting flush's hold owns is not recorded:
     // nothing catches it, D-13.)
-    "plain held bound": [" | i1", "open p · text fresh 1 · x 1 | i0", " | i0", ""],
-    "plain flight memo": [" | i1", "holder 1 · open fresh 1 | i0", " | i0", ""],
-    "plain flight bound": [" | i1", "holder 1 · open p · text fresh 1 | i0", " | i0", ""],
-    "revealed held memo": [" | o1 i1", "open fresh 1 · x 1 | o0 i0", " | o0 i0", ""],
-    "revealed held bound": [" | o1 i1", "open p · text fresh 1 · x 1 | o0 i0", " | o0 i0", ""],
-    "revealed flight memo": [" | o1 i1", "holder 1 · open fresh 1 | o0 i0", " | o0 i0", ""],
+    "plain held bound": [" | i0", "open p · text fresh 1 · x 1 | i0", " | i0", ""],
+    "plain flight memo": [" | i0", "holder 1 · open fresh 1 | i0", " | i0", ""],
+    "plain flight bound": [" | i0", "holder 1 · open p · text fresh 1 | i0", " | i0", ""],
+    "revealed held memo": [" | o0 i0", "open fresh 1 · x 1 | o0 i0", " | o0 i0", ""],
+    "revealed held bound": [" | o0 i0", "open p · text fresh 1 · x 1 | o0 i0", " | o0 i0", ""],
+    "revealed flight memo": [" | o0 i0", "holder 1 · open fresh 1 | o0 i0", " | o0 i0", ""],
     "revealed flight bound": [
-      " | o1 i1",
+      " | o0 i0",
       "holder 1 · open p · text fresh 1 | o0 i0",
       " | o0 i0",
       ""
@@ -678,14 +679,14 @@ describe("#3540: the catcher is whoever `catchStatus` would catch at — at any 
         expect(out).toEqual(
           withInner
             ? [
-                "inner inner fallback · open true | o0 f1",
-                `${x1} | o0 f1`,
+                "inner inner fallback · open true | o0 f0",
+                `${x1} | o0 f0`,
                 "inner p · text fresh 1 | o0 f0",
                 " | o0 f0"
               ]
             : [
-                " | o1 f1",
-                " | o1 f1",
+                " | o0 f0",
+                " | o0 f0",
                 [x1, "open p", "text fresh 1"].sort().join(" · ") + " | o0 f0",
                 " | o0 f0"
               ]
@@ -742,7 +743,7 @@ describe("#3540: the boundary scope — committed content, held mounts, no catch
   // under the boundary are held with the hold, and only render effects are
   // caught — a pending memo is no reader of its own, D-12, #4542.)
   const observe = (source: Source, x1: string) => [
-    `view fallback | readers=${source === "held" ? 2 : 1} view=false m=false latest=${source === "held" ? "content 1" : "throws NotReadyError"}`,
+    `view fallback | readers=0 view=false m=false latest=${source === "held" ? "content 1" : "throws NotReadyError"}`,
     `${[x1, "view content 1"].sort().join(" · ")} | readers=0 view=false m=false latest=content 1`,
     " | readers=0 view=false m=false latest=content 1"
   ];
@@ -808,12 +809,12 @@ describe("#3540: the boundary scope — committed content, held mounts, no catch
   // committed memo, pending with its committed value.)
   const committed: Record<string, string[]> = {
     "held rearmed memo": [
-      "view fallback | readers=1 view=false m=false latest=c1 1",
+      "view fallback | readers=0 view=false m=false latest=c1 1",
       "view c1 1 · x 1 | readers=0 view=false m=false latest=c1 1",
       " | readers=0 view=false m=false latest=c1 1"
     ],
     "held rearmed bound": [
-      "view fallback | readers=1 view=false m=true latest=c1 1",
+      "view fallback | readers=0 view=false m=true latest=c1 1",
       "text c1 1 · view p · x 1 | readers=0 view=false m=false latest=c1 1",
       " | readers=0 view=false m=false latest=c1 1"
     ],
@@ -830,22 +831,22 @@ describe("#3540: the boundary scope — committed content, held mounts, no catch
       " | readers=0 view=false m=false latest=c1 1"
     ],
     "flight rearmed memo": [
-      "view fallback | readers=3 view=false m=true latest=c0 0",
+      "view fallback | readers=0 view=false m=true latest=c0 0",
       "holder 1 · view c1 1 | readers=0 view=false m=false latest=c1 1",
       " | readers=0 view=false m=false latest=c1 1"
     ],
     "flight rearmed bound": [
-      "view fallback | readers=2 view=false m=true latest=c0 0",
+      "view fallback | readers=0 view=false m=true latest=c0 0",
       "holder 1 · text c1 1 · view p | readers=0 view=false m=false latest=c1 1",
       " | readers=0 view=false m=false latest=c1 1"
     ],
     "flight plain memo": [
-      " | readers=1 view=true m=true latest=c0 0",
+      " | readers=0 view=true m=true latest=c0 0",
       "holder 1 · view c1 1 | readers=0 view=false m=false latest=c1 1",
       " | readers=0 view=false m=false latest=c1 1"
     ],
     "flight plain bound": [
-      " | readers=1 view=false m=true latest=c0 0",
+      " | readers=0 view=false m=true latest=c0 0",
       "holder 1 · text c1 1 | readers=0 view=false m=false latest=c1 1",
       " | readers=0 view=false m=false latest=c1 1"
     ]

@@ -90,15 +90,17 @@ interface Boundary {
   _tree: Computed<any>;
   /** Null during the output's first pass (its post-check decides then). */
   _output: Computed<any> | null;
-  /** Frame readers under it carrying its status: caught, or (loading,
-   * showing content) forwarded — the `on` re-arm collects those. Each maps
-   * to what it waits on: itself, or (error) the source that threw. */
+  /** Readers under it carrying its status: caught, or (loading, showing
+   * content) passed on. Each maps to what it waits on: itself, or (error)
+   * the source that threw. */
   _readers: Map<Computed<any>, Computed<any>>;
-  /** Loading: has shown content. Fresh again after an `on` re-arm found
-   * something pending. */
-  _initialized: boolean;
-  /** Loading: `on` changed this flush — collecting until the seam. */
+  /** Loading: armed (B1, B2): its fallback answers for what under it waits.
+   * From the mount until its content shows; again from an `on` change. */
   _armed: boolean;
+  /** Loading: armed by an `on` change this flush. */
+  _onArmed: boolean;
+  /** Loading: on its fallback for content a hold is changing (A29). */
+  _held: boolean;
   /** The output's last pass chose the fallback: readers under it are off
    * screen (`hiddenBy`). */
   _fallback: boolean;
@@ -145,7 +147,9 @@ export function setRevealHooks(h: RevealHooks): void {
 export type { Boundary };
 
 /** Boundaries with readers to sweep (or an arm to resolve) at the seam. */
-const collecting = new Set<Boundary>();
+/** Boundaries with something to settle at the seam: readers to drop, an arm
+ * to resolve. */
+const active = new Set<Boundary>();
 
 const boundaryOf = (node: Owner): Boundary | undefined =>
   node._context[BOUNDARY] as Boundary | undefined;
@@ -155,166 +159,90 @@ const boundaryOf = (node: Owner): Boundary | undefined =>
 const behindError = (b: Boundary | null): boolean =>
   !!b && ((b._type === STATUS_ERROR && b._fallback) || behindError(b._parent));
 
-/** Catches what reaches it: an error boundary always; a loading one until it
- * has shown content, or while re-armed. Behind an error fallback nothing is
- * on screen, so the error boundary's recovery re-arms the subtree: a loading
- * boundary there has not shown content (D-41, F-4, #4627) — a query; the
- * boundary is fresh again once it catches (`caught`). */
-const isCollecting = (b: Boundary): boolean =>
-  b._type === STATUS_ERROR || !b._initialized || b._armed || behindError(b._parent);
+/** B1-B5: a loading boundary is armed from its mount until its content has
+ * shown, again from an `on` change (B2) until it shows, and behind an error
+ * fallback (B5: the recovery shows what is under it as a mount). An error
+ * boundary always catches. */
+const armed = (b: Boundary): boolean =>
+  b._type === STATUS_ERROR || b._armed || behindError(b._parent);
 
-/** The nearest loading boundary at or above `b` catches what is pending
- * (#4926). */
-const freshAbove = (b: Boundary | null): boolean =>
-  !!b && (b._type & STATUS_PENDING ? isCollecting(b) : freshAbove(b._parent));
-
-/** The nearest error boundary at or above `b`, if any. */
-const erroredOf = (b: Boundary | null | undefined): Boundary | null | undefined =>
-  b && b._type !== STATUS_ERROR ? erroredOf(b._parent) : b;
-
-/** The statuses that keep reader `r` of `b`: pending, `b`'s own — for an error
- * boundary, only when no inner error boundary handles `r`'s errors (D-38, F-12)
- * — and, for a loading boundary behind an error fallback, the error of a
- * reader directly under it (an error boundary between them shows that error
- * itself; a held signal it waits on has no context): there is nothing to
- * reveal, the error shows above. Revealing re-derived the content, whose
- * re-read retried the error's source: pending again, caught again, without
- * end (#4870). The error's recovery answers the reader, which reveals it
- * with the recovered content. */
-const keeps = (b: Boundary, r: Computed<any>): number =>
-  STATUS_PENDING |
-  ((
-    b._type === STATUS_ERROR
-      ? erroredOf(r._context?.[BOUNDARY] as Boundary | undefined) === b
-      : r._context?.[BOUNDARY] === b && behindError(b._parent)
-  )
-    ? STATUS_ERROR
-    : 0);
-
-/** A reader `b` waits on: recorded for its `on`, and `b` visited at the seam. */
+/** A reader under `b` carrying its status, waited on while `b` is armed
+ * (B3). Mapped to what it waits on: itself, or (error) the source that
+ * threw. */
 function record(b: Boundary, node: Computed<any>, source = node): void {
   b._readers.set(node, source);
-  collecting.add(b);
-}
-
-/** The reader goes to the fallback: recorded, and the output re-derives
- * (a no-op while the output's own pass is running — its post-check
- * decides). */
-function caught(b: Boundary, node: Computed<any>, error?: unknown, source = node): void {
-  if (b._type === STATUS_ERROR) {
-    // An error boundary waits on what THREW (`StatusError.source`), not on
-    // the reader that saw it, while the error is settled only when its
-    // source is neither errored nor in flight and the reader is not pending
-    // on the answer that replaces it (`prune`) — or when the
-    // reader is disposed: a source no live reader holds holds nothing
-    // (#4373). A source that died (a memo its reader owned, kept past the
-    // pass that disposed it) settles nothing: the reader is waited on.
-    // `reset` re-runs the source.
-    error ??= node._x?._error;
-    source = (error as { source?: Computed<any> })?.source ?? node;
-    if (source._flags & REACTIVE_DISPOSED) source = node;
-    const caught = unwrapStatusError(error);
-
-    setSignal(b._error!, caught);
-    reportClientError(caught, b._owner, source);
-  }
-  // A loading boundary that catches has not shown content: fresh until it
-  // does — already so unless it caught behind an error fallback, which the
-  // recovery leaves catching (D-41, #4627); a re-arm's `flip` says it too.
-  else b._initialized = false;
-  record(b, node, source);
-  // A loading boundary behind an error fallback that catches a pending
-  // holds nothing above it: the error boundary's recovery shows its
-  // fallback beside the recovered content (D-41, #4627).
-  if (b._armed) flip(b);
-  // Already showing the fallback: one more reader to wait on changes
-  // nothing on screen. The fallback is instantiated once per show — a later
-  // error reaches it through the `error` accessor, which is why it is one.
-  // (Its output passed by a lane: that flag may say what the lane showed, so
-  // a catch from a frame's own reader re-derives the output all the same.)
-  if (
-    !b._fallback ||
-    (aheadHook &&
-      !screening() &&
-      b._output !== null &&
-      b._output._config & (CONFIG_COVERED | CONFIG_AHEAD | CONFIG_FOLLOWS))
-  )
-    redraw(b);
-  if (revealHooks && b._reveal !== null) revealHooks._changed(b._reveal);
-}
-
-/** A re-armed boundary found something pending: fresh again, and the swap
- * the arming pass asked for is that pass's lane's (if any): the output is
- * the lane's work from its next pass's head — not a re-pass of the
- * transaction holding its pending content, which would entangle that
- * transaction with the arming frame's (#3540 `on: () => latest(dep)`). */
-function flip(b: Boundary): void {
-  b._initialized = false;
-  const o = b._output!;
-  if (o._config & CONFIG_HELD && txOf(o) !== flushTransaction) unhold(o);
+  active.add(b);
 }
 
 export function redraw(b: Boundary): void {
-  if (b._output !== null && !(b._output._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE))) {
+  // (Not from the output's own pass: it decides as it goes.)
+  if (
+    b._output !== null &&
+    b._output !== getOwner() &&
+    !(b._output._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE))
+  ) {
     enqueueSub(b._output);
     schedule();
   }
 }
 
-/** `catchHook` (scheduler.ts): status from a frame reader, nearest boundary first.
- * A loading boundary on the way records a pending reader whether or not it
- * catches it (its `on` may collect it later). */
+/** An error boundary catches: the error shows (B5). */
+function caughtError(b: Boundary, node: Computed<any>, error?: unknown): void {
+  error ??= node._x?._error;
+  let source = (error as { source?: Computed<any> })?.source ?? node;
+  if (source._flags & REACTIVE_DISPOSED) source = node;
+  const e = unwrapStatusError(error);
+  setSignal(b._error!, e);
+  reportClientError(e, b._owner, source);
+  record(b, node, source);
+  redraw(b);
+}
+
+/** `catchHook` (scheduler.ts): status from a reader, nearest boundary first.
+ * Pending: an armed loading boundary catches it and its fallback answers for
+ * it (B3, holds nothing); one showing content records it and passes it on.
+ * Error: the nearest error boundary catches it. */
 function catchStatus(
   node: Computed<any>,
   flags: number,
   error?: unknown
 ): boolean | typeof CAUGHT_REARMED {
   if (flags === 0) {
-    // A status cleared. Judged by the node's status now, against each
-    // boundary's own rule (`prune`'s mask) — the error path clears pending
-    // first and the node is still errored then. The last reader a fallback
-    // waited on settling re-derives the output now, in the same heap (a
-    // held reader's landing has joined its transaction, so the content
-    // lands with its run, not a round after). Others still waiting: nothing
-    // on screen changes, the fallback stays as it is. `node` here is an
-    // effect reporting its own status. An error boundary records an effect
-    // only while it is errored, and a staged error keeps STATUS_ERROR on a
-    // node that had it (`stageError`), so `prune`'s CONFIG_STAGED_ERROR case
-    // cannot reach this path (#4364). "Last" is judged as the seam would
-    // (`prune`): readers the same held pass disposed — a list re-mapped
-    // under its parked pass drops the rows that read the error — are gone,
-    // and left for the seam, they revealed the stale content outside the
-    // hold (#4526).
-    // (Not the pass a hold's flush made of an effect its lane showed in error
-    // ahead of it: the lane's pass shows the recovery, F-12.)
-    if (
-      collecting.size &&
-      !(aheadHook && node === getOwner() && flushTransaction && aheadHook(5, node as any))
-    )
-      for (let b: Boundary | null | undefined = boundaryOf(node); b; b = b._parent)
-        if (
-          !((b._readers.get(node)?._statusFlags as number) & keeps(b, node)) &&
-          b._readers.delete(node) &&
-          !prune(b, 0)
-        ) {
-          if (b._fallback) redraw(b);
-          if (revealHooks && b._reveal !== null) revealHooks._changed(b._reveal);
-        }
+    for (let b: Boundary | null | undefined = boundaryOf(node); b; b = b._parent)
+      if (
+        b._readers.has(node) &&
+        !(node._statusFlags & b._type & STATUS_PENDING) &&
+        // (Not an error boundary's reader at the head of its own pass while
+        // what threw is still errored: the pass meets it again, D-41.)
+        !(
+          b._type === STATUS_ERROR &&
+          node === getOwner() &&
+          b._readers.get(node)!._statusFlags & STATUS_ERROR
+        )
+      ) {
+        b._readers.delete(node);
+        if (b._fallback && prune(b, 1) === 0) redraw(b);
+        if (revealHooks && b._reveal !== null) revealHooks._changed(b._reveal);
+      }
     return false;
   }
   for (let b: Boundary | null | undefined = boundaryOf(node); b; b = b._parent) {
     if (!(b._type & flags)) {
-      // A pending passing an error fallback by (D-38) is still a reader the
-      // content needs: revealed beside its stale value, the frame tears (D-41,
-      // F-1, #4592).
+      // A pending passing an error fallback by (D-38) is a reader the
+      // content needs: revealed beside its stale value, the frame tears (F-1, #4592).
       if (b._fallback && b._type > flags) record(b, node);
       continue;
     }
-    if (isCollecting(b)) {
-      caught(b, node, error);
-      return b._armed ? CAUGHT_REARMED : true;
+    if (b._type === STATUS_ERROR) {
+      caughtError(b, node, error);
+      return true;
     }
     record(b, node);
+    if (armed(b)) {
+      if (!b._fallback) redraw(b);
+      if (revealHooks && b._reveal !== null) revealHooks._changed(b._reveal);
+      return b._onArmed ? CAUGHT_REARMED : true;
+    }
   }
   return false;
 }
@@ -323,18 +251,18 @@ function catchStatus(
  * flush. */
 function armedOver(node: Computed<any>): boolean | undefined {
   for (let b: Boundary | null | undefined = boundaryOf(node); b; b = b._parent)
-    if (b._type & STATUS_PENDING && isCollecting(b)) return b._armed;
+    if (b._type & STATUS_PENDING && armed(b)) return b._onArmed;
 }
 
 /** The nearest boundary on `r`'s chain showing its fallback, if any
- * (`hiddenHook`: `r` is behind a fallback). */
+ * (`hiddenHook`: `r` is behind a fallback, B3). */
 function hiddenBy(r: Computed<any>, seen?: Set<Computed<any>>): Boundary | undefined {
   for (let b: Boundary | null | undefined = boundaryOf(r); b; b = b._parent)
     if (b._fallback) return b;
-  // An error boundary output passing a pending by (D-38) is on screen only
-  // through the render effects it reaches (F-3). Reaching none, or only
-  // effects behind fallbacks, it holds nothing (F-4, D-12, #4638); `h` is `1`
-  // then. Each node is walked once (`seen`), so a memo lattice costs its size.
+  // A memo a boundary's output re-derives into (an error boundary output
+  // passing a pending by, D-38) is on screen only through the render effects
+  // it reaches (F-3): reaching none, or only effects behind fallbacks, it
+  // holds nothing (F-4, #4638); `h` is `1` then. Each node is walked once.
   let h: any,
     s = r._subs;
   if (seen || r._config & CONFIG_REDERIVE)
@@ -347,18 +275,9 @@ function hiddenBy(r: Computed<any>, seen?: Set<Computed<any>>): Boundary | undef
 }
 
 /** `heldRunHook` (scheduler.ts): a queued run behind a fallback waits for the
- * reveal (F-3). A user effect would read a DOM that is not attached; a
- * render update mounts Portals and head tags outside the hidden subtree. A
- * render effect's first run is synchronous on creation and never comes
- * here. The reveal re-queues the run by type (`release`). */
+ * reveal (B3). The reveal re-queues the run by type (`release`). */
 function heldRun(node: Computed<any>): boolean {
   const b = hiddenBy(node);
-  // A swap to the fallback still staged in a hold (an `on` re-arm the
-  // frame holds) has not reached the screen: the content is still the
-  // display, and a run there — a guess written over it — applies now
-  // (D-17, F-1, #4987).
-  // So is one whose content a guess lane carries beside it (#4999; lanes
-  // only, `laneStageHook`).
   if (b === undefined || b._output!._config & CONFIG_HELD) return false;
   (b._runs ??= new Set()).add(node);
   return true;
@@ -381,163 +300,120 @@ function release(b: Boundary): void {
   b._runs = null;
 }
 
-/** `r`, held by error boundary `b` for the error `s` threw, is pending
- * again after `s` answered, and a loading boundary between them that has
- * not shown content catches it: that boundary is its display, beside the
- * recovered content (D-41, F-4, #4627). Not while that boundary's swap to
- * its fallback is staged in a hold (a recovery written in an action's tick):
- * the error stays up until the hold reveals both (D-41, F-1). */
-function caughtBelow(b: Boundary, r: Computed<any>, s: Computed<any>): boolean {
-  if (!(s._statusFlags & (STATUS_ERROR | STATUS_PENDING) || r._statusFlags & STATUS_ERROR))
-    for (let l: Boundary | null | undefined = boundaryOf(r); l && l !== b; l = l._parent)
-      if (l._type & STATUS_PENDING && isCollecting(l)) return !(l._output!._config & CONFIG_HELD);
-  return false;
-}
-
 /** `n` reads `s`, directly or through derivations wherever they live (a
- * hoisted memo, a derived store's derive, a loading boundary's output). Each
- * upstream node is walked once (`seen`), so a shared upstream graph costs its
- * size, not its paths. */
+ * hoisted memo, a derived store, a loading boundary's output); each upstream
+ * node walked once. */
 function reads(n: Computed<any>, s: Computed<any>, seen?: Set<any>): any {
   for (let l = n._deps, h; l; l = l._nextDep)
     if ((h = l._dep) === s || ((seen ||= new Set()).size < seen.add(h).size && reads(h, s, seen)))
       return 1;
 }
 
-/** Drop the readers that settled or died. Settled: a loading reader no
- * longer pending; an error's source neither errored nor in flight, or no
- * longer read by the reader that caught it (D-41, #4644). A held reader is
- * not settled: the content reveals at the commit. A reader pending again
- * after the source that threw answered has no new answer yet: the error
- * stays the display (D-41), unless a loading boundary under the error one
- * catches it (`caughtBelow`, #4627).
- *
- * `pass` 0: a reader clearing asks whether it was the last (`catchStatus`).
- * The first kept reader ends the walk, so a recovery of N readers walks
- * each once (#4526). */
-export function prune(b: Boundary, pass?: boolean | 0): number {
-  const mask = b._type | STATUS_PENDING;
-  for (const [r, s] of b._readers) {
-    if (!((r._flags | s._flags) & REACTIVE_DISPOSED)) {
-      const k = keeps(b, r);
-      // An error staged on its source is not settled: it publishes with the
-      // commit (D-41, #4364). Nor a verdict reader queued to re-derive: its pass,
-      // not its source's settling, is its answer (F-9, #4568).
-      if (
-        ((r._statusFlags & k || (s._statusFlags & k && reads(r, s))) &&
-          !(mask & STATUS_ERROR && caughtBelow(b, r, s))) ||
-        (mask & STATUS_ERROR && s._config & CONFIG_STAGED_ERROR)
-      ) {
-        if (pass === 0) break;
-        continue;
-      }
-      // (Not what a lane shows: that is on the screen now, whatever its hold commits later.)
-      if (
-        (s !== b._tree || b._armed) &&
-        s._config & CONFIG_HELD &&
-        // (A loading boundary only: an error one keeps the error its hold staged, D-41.)
-        !(b._type & STATUS_PENDING && s._config & CONFIG_AHEAD)
-      ) {
-        // Landed, held: the content is that transaction's — the output's
-        // pass enters it and the reveal lands with the reader's run. The
-        // seam, past its park decision, waits for the commit instead. (A
-        // lane's reader reveals with the lane, this round.) A boundary that
-        // has not shown content catches it instead: the fallback stays until
-        // the reader is committed (#3540: what a fresh boundary catches holds
-        // nothing outside it). Not an error boundary (born `_initialized`):
-        // what it caught in a hold was that hold's staged error (D-41), and an
-        // answer landing in the same hold replaces it there — the content
-        // reveals with the commit, and nothing ever shows the superseded
-        // error (D-41, #4527).
-        if (!pass || !b._initialized) continue;
-        joinFuture(txOf(s));
-      }
-    }
-    b._readers.delete(r);
-  }
+/** An error boundary's reader pending again after its source answered: a
+ * loading boundary between them that is armed (behind the error, B5) catches
+ * the pending, and the error has no reader left (#4627). */
+function caughtBelow(b: Boundary, r: Computed<any>, s: Computed<any>): boolean {
+  if (
+    b._type === STATUS_ERROR &&
+    !(s._statusFlags & (STATUS_ERROR | STATUS_PENDING) || r._statusFlags & STATUS_ERROR)
+  )
+    for (let l: Boundary | null | undefined = boundaryOf(r); l && l !== b; l = l._parent)
+      if (l._type & STATUS_PENDING && armed(l)) return !(l._output!._config & CONFIG_HELD);
+  return false;
+}
+
+/** Drop the readers that settled or died; what is left is what `b` waits on.
+ * Settled: a loading reader no longer pending; an error's source neither
+ * errored nor in flight. */
+export function prune(b: Boundary, any?: 1 | 0, pass?: 1): number {
+  for (const [r, s] of b._readers)
+    if (
+      (r._flags | s._flags) & REACTIVE_DISPOSED ||
+      !(
+        (r._statusFlags & STATUS_PENDING && !caughtBelow(b, r, s)) ||
+        // A held node the seam found under a loading source (keyed by it,
+        // mapped to the source): waited on until its hold commits (F-7).
+        (b._type & STATUS_PENDING &&
+          b._armed &&
+          r !== s &&
+          r._config & CONFIG_HELD &&
+          !(r._config & CONFIG_AHEAD)) ||
+        (b._type === STATUS_ERROR &&
+          (r._statusFlags & STATUS_ERROR ||
+            (s._statusFlags & (STATUS_ERROR | STATUS_PENDING) && reads(r, s)) ||
+            s._config & CONFIG_STAGED_ERROR ||
+            // A recovery a hold has: the error shows until it commits; the
+            // output's pass enters that hold and the content reveals with
+            // it (D-41, #4526).
+            (s._config & CONFIG_HELD && !(pass && (joinFuture(txOf(s)), 1)))))
+      )
+    )
+      b._readers.delete(r);
+    // (`any`: is one left? A recovery of N readers clears each once, #4526.)
+    else if (any) break;
   return b._readers.size;
 }
 
 /** Reveal order: a slot is ready when its content can show — it has shown
- * content, or nothing under it is unready (the tree neither pending nor
- * born held, no reader waited on). */
+ * content, or nothing under it waits. */
 export function ready(b: Boundary): boolean {
-  return (
-    b._initialized ||
-    (!(b._tree._statusFlags & STATUS_PENDING) &&
-      !(
-        b._tree._config & CONFIG_HELD &&
-        (b._output === null || b._output._statusFlags & STATUS_UNINITIALIZED)
-      ) &&
-      prune(b) === 0)
-  );
+  return !b._armed || (!(b._tree._statusFlags & STATUS_PENDING) && prune(b) === 0);
 }
 
-/** `boundarySeamHook` (scheduler.ts), end of the seam: readers that settled, died,
- * or landed and committed are dropped; a fallback with none left reveals
- * next round. An arm resolves: nothing collected, nothing happened. */
+/** A29/B1: a node under `b`'s content whose value a hold other than this
+ * pass's is changing. */
+function heldIn(b: Boundary): boolean {
+  let h = false;
+  heldUnder(b._owner, flushTransaction, n => {
+    if (!(n._config & CONFIG_AHEAD)) h = true;
+  });
+  return h;
+}
+
+/** `boundarySeamHook` (scheduler.ts), end of the seam: readers that settled
+ * or died are dropped; a fallback with none left reveals; a boundary whose
+ * content is on screen disarms (B1). */
 function boundarySeam(): void {
-  for (const b of collecting) {
-    const flags = b._output!._flags;
-    if (flags & REACTIVE_DISPOSED) {
-      collecting.delete(b);
+  for (const b of active) {
+    const o = b._output!;
+    if (o._flags & REACTIVE_DISPOSED) {
+      active.delete(b);
       continue;
     }
-    // A parked frame's boundary (zombie) keeps its state for its revival.
-    if (flags & REACTIVE_ZOMBIE) continue;
-    // A fresh boundary's content that derives from a write a hold keeps
-    // reveals with that hold's commit (F-7, D-12): the boundary waits on
-    // the held node, kept like a held reader until it commits (`prune`).
-    // The node a settled reader reads: an answer staged there — a staged
-    // error marks no frame reader (D-41) — left the reader settled on its
-    // stale committed value (#4591). The node a first load it waits on
-    // reads: the seam keeps a loading source out of every hold (#2937,
-    // D-6), so its answer landed mainline, torn from the frame a write's
-    // hold keeps on screen (F-1, #4593); under an open action it still
-    // reveals at its landing (#2937). Not a held reader: it reveals with its
-    // own commit.
-    if (!b._initialized)
+    if (o._flags & REACTIVE_ZOMBIE) continue;
+    // B1/F-7: a loading source a pending reader waits on is kept out of
+    // every hold, so its answer lands mainline beside the frame a hold
+    // keeps (#2937, #4593): what that source reads that a hold is changing,
+    // an armed boundary waits on too, until it commits.
+    if (b._armed)
       for (const [r] of b._readers)
-        for (const n of r._statusFlags & STATUS_PENDING ? r._x?._pendingSources || [] : [r])
-          if (!(n._config & CONFIG_HELD))
-            for (let d = n._deps; d; d = d._nextDep) {
-              const h = d._dep as Computed<any>;
-              if (
-                h._config & CONFIG_HELD &&
-                !(h._config & CONFIG_AHEAD) &&
-                (n === r || !txOf(h)._open)
-              )
-                record(b, h);
-            }
+        if (r._statusFlags & STATUS_PENDING)
+          for (const n of r._x?._pendingSources || [])
+            if (!(n._config & CONFIG_HELD))
+              for (let d = n._deps; d; d = d._nextDep) {
+                const h = d._dep as Computed<any>;
+                if (h._config & CONFIG_HELD && !(h._config & CONFIG_AHEAD) && !txOf(h)._open)
+                  record(b, h, n);
+              }
+    const had = b._readers.size;
     prune(b);
-    const o = b._output!;
-    // A fallback staged into the very hold its readers landed in folds back:
-    // the content is ready when that hold commits (D-17, #4379). A loading
-    // fallback only: an error boundary's is that hold's staged error (D-41),
-    // and folding back re-derived the output into it every round (#4480).
-    if (
-      b._type & STATUS_PENDING &&
-      !b._initialized &&
-      o._config & CONFIG_HELD &&
-      [...b._readers].every(
-        ([, s]) =>
-          !(s._statusFlags & STATUS_PENDING) && s._config & CONFIG_HELD && txOf(s) === txOf(o)
-      )
-    ) {
-      b._readers.clear();
-      b._initialized = true;
-    }
-    if (__DEV__ && b._armed && !b._initialized) reportOutsideHold(b);
-    b._armed = false;
-    if (b._readers.size === 0) {
-      // (A fallback only its lane shows, the content in error there alone:
-      // the frame's pass has the content. Asked again once the lane has
-      // ended, F-12.)
-      if (b._fallback && aheadHook && aheadHook(5, b._tree as any)) continue;
-      collecting.delete(b);
-      if (b._fallback) redraw(b);
-      if (revealHooks && b._reveal !== null) revealHooks._changed(b._reveal);
-    }
+    if (__DEV__ && b._onArmed && b._fallback && !(o._config & CONFIG_AHEAD)) reportOutsideHold(b);
+    b._onArmed = false;
+    if (b._fallback) {
+      // The last reader settled, or the hold it waited on is gone: the
+      // content reveals.
+      if ((had || b._held) && b._readers.size === 0 && !(b._held = b._armed && heldIn(b))) {
+        redraw(b);
+        if (revealHooks && b._reveal !== null) revealHooks._changed(b._reveal);
+      }
+    } else if (
+      b._armed &&
+      b._readers.size === 0 &&
+      !(o._config & CONFIG_HELD) &&
+      !(o._statusFlags & STATUS_UNINITIALIZED)
+    )
+      b._armed = false;
+    if (!b._armed && b._readers.size === 0) active.delete(b);
   }
 }
 
@@ -602,35 +478,20 @@ function reportOutsideHold(b: Boundary): void {
   }
 }
 
-/** `on` changed after the mount: fresh again if anything under it is
- * pending now; collecting for the rest of the flush either way. */
+/** B2: `on` changed after the mount: armed again until the content shows. */
 function arm(b: Boundary): void {
-  if (!b._initialized) {
-    return;
-  }
-  b._armed = true;
+  b._armed = b._onArmed = true;
   // The swap is the change's work: the output joins it (D-12, #3540).
-  b._output!._config &= ~CONFIG_FRAME;
-  collecting.add(b);
-  const n = b._readers.size;
+  const o = b._output!;
+  o._config &= ~CONFIG_FRAME;
+  if (o._config & CONFIG_HELD && txOf(o) !== flushTransaction) unhold(o);
+  // What a hold under it changes, and what it forwarded before the change,
+  // is its own now: the nearest catcher (D-12).
   heldUnder(b._owner, flushTransaction, r => record(b, r));
-  for (const [r] of b._readers) {
-    if (
-      b._readers.size !== n ||
-      (r._statusFlags & STATUS_PENDING && !(r._flags & REACTIVE_DISPOSED))
-    ) {
-      // What it collects was forwarded to the boundaries above too; it is this
-      // boundary's alone now, the nearest catcher: an outer one re-armed by the
-      // same tick does not wait for it (D-12).
-      for (let a = b._parent; a !== null; a = a._parent)
-        // An outer error boundary keys its readers too, but waits on their
-        // sources: a re-armed Loading taking the pending does not settle it.
-        if (a._type & STATUS_PENDING) for (const [o] of b._readers) a._readers.delete(o);
-      flip(b);
-      redraw(b);
-      return;
-    }
-  }
+  for (let a = b._parent; a !== null; a = a._parent)
+    if (a._type & STATUS_PENDING) for (const [r] of b._readers) a._readers.delete(r);
+  active.add(b);
+  redraw(b);
 }
 
 /** The error boundary's `reset`: re-run what threw (a comparator throw
@@ -692,9 +553,9 @@ function createBoundary<T>(
     _tree: null!,
     _output: null,
     _readers: new Map(),
-    // Loading only: an error boundary has no first-content wait (`prune`).
-    _initialized: type === STATUS_ERROR,
-    _armed: false,
+    _armed: type === STATUS_PENDING,
+    _onArmed: false,
+    _held: false,
     _fallback: false,
     _runs: null,
     _reveal: null,
@@ -707,7 +568,7 @@ function createBoundary<T>(
   const controller = type === STATUS_PENDING ? (owner._context[REVEAL] as object | null) : null;
   if (getOwner())
     cleanup(() => {
-      collecting.delete(b);
+      active.delete(b);
       if (revealHooks && controller) revealHooks._unregister(controller, b);
     });
   // The `on` dependencies live OUTSIDE the boundary, as the condition of a
@@ -751,6 +612,8 @@ function createBoundary<T>(
       })
     )._config |= CONFIG_REDERIVE;
   }
+  // B1: armed by the mount; the seam disarms it once its content shows.
+  if (type & STATUS_PENDING) active.add(b);
   const context: Record<symbol | string, unknown> = { ...owner._context, [BOUNDARY]: b };
   if (revealHooks !== null) context[REVEAL] = null;
   owner._context = context;
@@ -795,87 +658,71 @@ function createBoundary<T>(
         }
       }
 
-      // In a pass over the screen, content a lane has a value for is not
-      // waiting, whatever its hold's pass of it is doing (F-6, F-11) — unless
-      // this boundary is on its fallback for it: an armed or fresh loading
-      // boundary keeps the fallback until what it waits on lands (F-4).
+      // B3: an armed boundary answers for its subtree: what under it waits
+      // shows the fallback. B1/A29: so does content a hold other than this
+      // pass's is changing — unless a pass that read ahead mounted it (11-26).
+      const on = armed(b);
+      // (An error boundary: an error under it not yet answered, B5.)
+      // (Linked: the tree settling or failing again re-derives this pass.)
+      if (type === STATUS_ERROR && tree._statusFlags & STATUS_ERROR) {
+        link(tree, self);
+        caughtError(b, tree);
+        return fallback(b);
+      }
+      if (prune(b, 0, 1) !== 0 && (type === STATUS_ERROR || on)) {
+        link(tree, self);
+        return fallback(b);
+      }
+      if (type & STATUS_PENDING && on) {
+        if (!(self._config & CONFIG_AHEAD) && heldIn(b)) {
+          b._held = true;
+          active.add(b);
+          return fallback(b);
+        }
+      }
+      // A pass over the screen: content a lane has a value for is not
+      // waiting, whatever its hold's pass is doing (F-6, F-11), unless armed.
       const status =
         (aheadHook &&
         screening() &&
         tree._config & (CONFIG_COVERED | CONFIG_AHEAD) &&
-        !(type & STATUS_PENDING && isCollecting(b))
+        !(type & STATUS_PENDING && on)
           ? 0
           : tree._statusFlags) &
         (STATUS_PENDING | STATUS_ERROR);
       if (status !== 0) {
         link(tree, self);
         if (status & type) {
-          if (isCollecting(b)) {
-            caught(b, tree, undefined);
+          if (type === STATUS_ERROR) {
+            caughtError(b, tree);
             return fallback(b);
           }
-          // Forwarded: a loading boundary showing content keeps it and
-          // holds the frame like any reader (recorded for its `on`).
           record(b, tree);
+          if (on) return fallback(b);
         }
-        // An error boundary on its fallback is the display of everything
-        // under it (F-3, F-12): a retry pending there (an error returned
-        // above, so this status is a pending) keeps the fallback and
-        // holds nothing outside it — the recovery re-derives this pass. Not
-        // when the loading boundary above has not shown content (fresh, or
-        // behind an error fallback, #4627): this fallback was never on
-        // screen, and that boundary catches the pending (F-4, #4926).
-        if (type === STATUS_ERROR && b._fallback && !freshAbove(b)) return fallback(b);
-        // A pending passes an error boundary by (D-38); an error, a loading one; a
-        // loading boundary showing content forwards its pending.
+        // An error boundary on its fallback keeps it through a retry (B5).
+        if (type === STATUS_ERROR && b._fallback) return fallback(b);
         throw tree._x!._error;
-      }
-      if (isCollecting(b)) {
-        // A boundary mounted over a held value shows its fallback now and the
-        // content at the commit (F-7, #3540): entering the transaction would make
-        // the output born held. One with a committed value reads a held tree and
-        // enters: the landing reveals the content.
-        if (
-          b._readers.size !== 0 &&
-          self._statusFlags & STATUS_UNINITIALIZED &&
-          !(self._config & CONFIG_HELD)
-        )
-          return fallback(b);
-        // Readers under it still unready: the fallback, the tree untouched.
-        // The seam re-derives this pass when they settle.
-        if (prune(b, true) !== 0) return fallback(b);
       }
       let value: T;
       try {
         value = read(tree);
-        // Returned content that is a store carries its family's error: the
-        // probe reads it here, where the boundary catches it (F-12, D-41).
-        // Left to `handleAsync`'s probe, it is the output's own error.
         if (b._error) untrack(() => isThenable(value));
       } catch (e) {
         if (e instanceof NotReadyError ? type === STATUS_PENDING : type === STATUS_ERROR) {
-          if (isCollecting(b)) {
-            // (D-42, dev: the boundary IS the catcher the throw is addressed to.)
-            if (__DEV__) forgetThrownRead();
-            caught(b, tree, e);
+          if (__DEV__) forgetThrownRead();
+          if (type === STATUS_ERROR) {
+            caughtError(b, tree, e);
             return fallback(b);
           }
-          // Forwarded: a loading boundary showing content keeps it and
-          // holds the frame like any reader (recorded for its `on`).
           record(b, tree);
+          if (on) return fallback(b);
         }
-        // A pending passes an error boundary by (D-38).
         throw e;
       }
-      // Readers under it still unready: the fallback. So is a tree the read
-      // itself ran into a pending: as lane work it is served the committed tree
-      // (D-25), and the pass under it could not re-derive this one mid-pass
-      // (#4856).
-      if (isCollecting(b)) {
-        if (tree._statusFlags & type & STATUS_PENDING) caught(b, tree);
-        if (b._readers.size !== 0) return fallback(b);
-      }
-      b._initialized = true;
+      // B1: content shown by a pass no hold keeps is on screen: disarmed (a
+      // held pass's, at its commit: the seam).
+      if (!(self._config & CONFIG_HELD) && !b._onArmed) b._armed = false;
       // Observe: the fallback stops showing (a hide before its commit means
       // it never displayed — the engine knows the swap it was staged with).
       if (__OBSERVE__ && b._fallback && b._type & STATUS_PENDING && attrHooks !== null)
