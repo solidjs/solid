@@ -37,9 +37,9 @@
  * on it, warns `OPTIMISTIC_WRITE_WHILE_LOADING` once (F-11, S-56, D-33,
  * D-34, the dev diagnostics table; RUL-4, #2951, #3146). L13: when two
  * actions in turn change an async optimistic memo's question and guess it,
- * the newer guess shows, `latest` agrees and `isPending` is true until the
- * hold commits, which is when both actions have ended and the newer
- * question has answered; then that answer shows; the older answer never
+ * the newer guess shows and `isPending` is true until the hold commits,
+ * which is when both actions have ended and the newer question has
+ * answered, and `latest` agrees until the newer answer lands; then that answer shows; the older answer never
  * shows; an answer equal to the newer guess confirms it, so `isPending`
  * turns false at once (D-34 provenance, S-34).
  *
@@ -939,7 +939,7 @@ for (const order of permutations<PEvent>(["a1", "a2", "e1", "e2"]))
 
 const answerOf = (h: PHistory, k: 1 | 2) => (h.equal[k - 1] ? `g${k}` : `t${k}`);
 
-// The screen as `value|latest|isPending`, after both starts and after each event.
+// The screen as `value|latest|isPending`, after both starts and after each event; `*` is not judged.
 function pModel(h: PHistory): string[] {
   const ended = new Set<number>();
   let answered = false;
@@ -947,7 +947,9 @@ function pModel(h: PHistory): string[] {
   const at = () => {
     const shown = committed ? answerOf(h, 2) : "g2";
     const pending = !committed && !(answered && h.equal[1]);
-    return `${shown}|${shown}|${pending}`;
+    // A different own answer before the commit: F-11 says latest() answers the truth, D-34 the guess.
+    const ahead = answered && !h.equal[1] && !committed ? "*" : shown;
+    return `${shown}|${ahead}|${pending}`;
   };
   const out = [at()];
   for (const e of h.order) {
@@ -1026,8 +1028,12 @@ function pCheck(_h: PHistory, trace: ReadonlyArray<Observation>, expected: strin
   const err = trace.find(x => x.checkpoint === "error");
   if (err) return violation("error", "a call threw", L13, { actual: o(err), expected: "no throw" });
   const screens = trace.filter(x => x.checkpoint === "screen").map(o);
+  const matches = (actual: string | undefined, want: string) => {
+    const a = actual?.split("|") ?? [];
+    return want.split("|").every((w, j) => w === "*" || w === a[j]);
+  };
   for (const [i, want] of expected.entries())
-    if (screens[i]?.shown !== want)
+    if (!matches(screens[i]?.shown, want))
       return violation(
         "screen",
         `after ${screens[i]?.after ?? "?"}: value|latest|isPending differs`,
@@ -1056,11 +1062,12 @@ oracleProperty({
   id: L13,
   law: {
     statement:
-      "For every order in which two actions, each changing an async optimistic memo's question and then guessing it, end and have their answers land, the newer guess shows with latest agreeing and isPending true until both actions have ended and the newer question has answered; then that answer shows and isPending is false; the older answer never shows; an answer equal to the newer guess confirms it and isPending turns false when it lands.",
+      "For every order in which two actions, each changing an async optimistic memo's question and then guessing it, end and have their answers land, the newer guess shows and isPending is true until both actions have ended and the newer question has answered, with latest agreeing until the newer answer lands; then that answer shows and isPending is false; the older answer never shows; an answer equal to the newer guess confirms it and isPending turns false when it lands.",
     authority:
       'RULES-DERIVED.md D-34 ("Provenance: two rapid holds on one slot — the older\'s answer landing after the newer guess is staged for the commit but does not supersede (`latest` keeps the guess, `isPending` is true); only the guess\'s own hold, a later one, or mainline supersedes"); SCENARIOS.md S-34 (rows 1-4: "action 1\'s answer `news` lands — an older question; staged, moves nothing"; "action 2\'s answer `finance` lands … isPending false … a silent confirm"); tests/store/lane-authority-twins.test.ts.',
     limits:
-      "Both actions start before any event; each changes the question and guesses once in its first slice; answers are a fresh value or equal to that action's guess."
+      "Both actions start before any event; each changes the question and guesses once in its first slice; answers are a fresh value or equal to that action's guess. " +
+      "After the newer action's different answer lands and before the commit, latest() is not judged: F-11 says it answers the truth, D-34 that it keeps the guess."
   },
   owns: [
     "src/core/guesses.ts#optimisticWrite",
