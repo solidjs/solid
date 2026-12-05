@@ -1046,6 +1046,19 @@ rule:
     own path. A frames-owned `refetch()` on the slot context is the larger
     form and needs (a)'s per-address re-invoke first.
 
+**Landed (2026-12-04, #5313, Ryan: "Go"):** a failure that escapes a
+server component before its shell (async read at the root with no server
+`<Loading>`, rejecting) is the frame's `:error`, the same record a
+synchronous throw answers (#5283). `serverComponentResponse` resolves its
+`Response` at the shell, as `createSSRResponse` does for a document, so such
+a failure also declares the response uncacheable (`no-store`, CDN fields
+removed). After the shell nothing changes: everything streams, and a later
+failure is a boundary's or rides in-band. A server component that wraps its
+async in `<Loading>` reaches its shell right after the sync pass, so its
+head leaves then, as before. `serverComponentResponse` now returns
+`Promise<Response>`; `frameTransformResult`'s result was already awaited by
+`handleServerFunctionRequest`.
+
 ### 3.4 The client consumes what the server consumed
 
 **The adopted component takes the same hydration ids the server's render of the

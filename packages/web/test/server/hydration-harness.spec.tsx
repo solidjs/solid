@@ -34,8 +34,12 @@ import {
   lazyErroredName,
   erroredOutsideLoadingShapes,
   erroredOutsideLoading,
-  erroredOutsideLoadingName
+  erroredOutsideLoadingName,
+  preflushNestedShapes,
+  preflushNested,
+  preflushNestedName
 } from "../harness/scenarios.jsx";
+import { hydrationRecordKeys } from "../harness/hydration-records.js";
 import { recordStream, writeArtifact } from "./artifact-recorder.js";
 
 // Render every scenario under a request event so the http-primitives
@@ -111,9 +115,10 @@ describe("hydration parity harness — Errored outside a failing streamed Loadin
       const { shell, rest } = await storage.run(makeEvent(), () => recordStream(() => <App />));
       writeArtifact(name, { name, shell, rest });
       // Shell: the Loading's fallback; the fragment: the Errored's fallback,
-      // marked as a rejected fragment.
+      // marked as a rejected fragment. With no outcome drawn (`text`), no
+      // swap: the fallback stays for the client to render over (#5223).
       expect(shell).toContain("[LOAD]");
-      if (shape === "text") expect(rest).toMatch(/<template id="[^"]+" e><\/template>/);
+      if (shape === "text") expect(rest).not.toMatch(/<template id="[^"]+" e>/);
       else expect(rest).toMatch(/<template id="[^"]+" e>(<p[^>]*>)?\[ERR\]/);
     });
   }
@@ -172,8 +177,9 @@ describe("hydration parity harness — fragment failure parked in a pending frag
       recorded.set(name, visible(shell + rest));
       if (o.late) {
         // Settled first, the enclosing fragment's markup is out: the inner
-        // fragment rejects on its own, for the client to render.
-        expect(rest).toMatch(/<template id="[^"]+" e><\/template>/);
+        // fragment rejects on its own, for the client to render over its
+        // fallback (no swap, #5223).
+        expect(rest).not.toMatch(/<template id="[^"]+" e>/);
         return;
       }
       // Never the blank region a parked failure used to settle as.
@@ -182,7 +188,7 @@ describe("hydration parity harness — fragment failure parked in a pending frag
         expect(rest).toContain(`caught: <!--$-->${o.B ? "no hint" : "no user 7"}<!--/--></h2>`);
       else if (o.caught)
         expect(rest).toContain(`outermost: <!--$-->${o.B ? "no hint" : "no user 7"}<!--/--></h3>`);
-      else expect(rest).toMatch(/<template id="[^"]+" e><\/template>/);
+      else expect(rest).not.toMatch(/<template id="[^"]+" e>/);
     });
   }
   test("a parked failure sends what its twin sends", () => {
@@ -244,4 +250,47 @@ describe("hydration parity harness — Errored fallback hole failure in the shel
       expect(recorded.get(name), name).toEqual(recorded.get(twin));
     }
   });
+});
+
+// #4287 follow-up: a `<Loading>` that is not all of its `<Errored>`'s
+// content fails before the shell is handed to the sink. Recorded for
+// test/hydration/errored-nested-preflush-4287.spec.tsx. Here: the shell
+// carries the Errored fallback in place of the Errored's content — the
+// markup between the two boundaries and every sibling with it — and the
+// error at the Errored id, nothing streams after it for that content, and
+// the page reads as the twin's (the read failing in the Errored's own
+// pull). Never the blank the position used to keep until hydration.
+describe("hydration parity harness — nested Loading failing before the shell (#4287)", () => {
+  const visible = (full: string) =>
+    full
+      .replace(/<script[\s\S]*?<\/script>/g, "")
+      .replace(/<[^>]*>/g, " ")
+      .split(/\s+/)
+      .filter(Boolean)
+      .join(" ");
+  const strip = (html: string) => html.replace(/<script[\s\S]*?<\/script>/g, "");
+  for (const shape of preflushNestedShapes) {
+    const name = preflushNestedName(shape);
+    test(name, async () => {
+      const App = preflushNested(shape);
+      const { shell, rest } = await storage.run(makeEvent(), () => recordStream(() => <App />));
+      writeArtifact(name, { name, shell, rest });
+      expect(strip(shell)).toBe(
+        `<div _hk=4><!--$--><p _hk=60>failed: <!--$-->no user 7<!--/--><!--$--><!--/--></p>` +
+          `<!--/--><b>outer</b><span>tail</span></div>`
+      );
+      // Nothing streams for the replaced content: no fragment, no sibling's.
+      expect(strip(rest)).not.toContain("<template");
+      expect(strip(rest)).not.toContain("sib");
+      // The error record the client adopts the fallback with.
+      expect(hydrationRecordKeys(shell + rest)).toContain("5");
+      // (Not `pending-sibling`: its twin still streams the discarded
+      // sibling's fragment, a template for a position the page no longer
+      // has.)
+      if (shape === "pending-sibling") return;
+      const Twin = preflushNested(shape, true);
+      const t = await storage.run(makeEvent(), () => recordStream(() => <Twin />));
+      expect(visible(shell + rest)).toBe(visible(t.shell + t.rest));
+    });
+  }
 });

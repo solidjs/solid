@@ -78,7 +78,7 @@ const Traced = (props: any) => {
 
 describe("tier announcement — stream face", () => {
   it("announces nothing when nothing is minted: no header, no `tiers` on any chunk", async () => {
-    const response = serverComponentResponse(Plain, { frame: { id: "ta-none" } });
+    const response = await serverComponentResponse(Plain, { frame: { id: "ta-none" } });
     expect(response.headers.has(FRAME_TIERS_HEADER)).toBe(false);
     const chunks = await bodyChunks(response);
     expect(chunks.some(c => "tiers" in c)).toBe(false);
@@ -86,7 +86,7 @@ describe("tier announcement — stream face", () => {
   });
 
   it("`regions`: a nested region is announced, once, and rides the head", async () => {
-    const response = serverComponentResponse(Regioned, { frame: { id: "ta-reg" } });
+    const response = await serverComponentResponse(Regioned, { frame: { id: "ta-reg" } });
     expect(response.headers.get(FRAME_TIERS_HEADER)).toBe("regions");
     const chunks = await bodyChunks(response);
     expect(records(chunks, "slot:")[0][1].args.body).toEqual({
@@ -95,7 +95,7 @@ describe("tier announcement — stream face", () => {
   });
 
   it("`trace`: a traced container in a slot arg announces on its own data chunk", async () => {
-    const response = serverComponentResponse(Traced, { frame: { id: "ta-tr" } });
+    const response = await serverComponentResponse(Traced, { frame: { id: "ta-tr" } });
     const chunks = await bodyChunks(response);
     // The announcement rides the record's data chunk itself: the mint
     // (`argBorderForm` meeting the container) precedes the serializer's
@@ -117,7 +117,7 @@ describe("tier announcement — stream face", () => {
   });
 
   it("`wire`: a `live` response announces the wire tier", async () => {
-    const response = serverComponentResponse(Plain, { frame: { id: "ta-wire" }, live: true });
+    const response = await serverComponentResponse(Plain, { frame: { id: "ta-wire" }, live: true });
     expect(response.headers.get(FRAME_TIERS_HEADER)).toBe("wire");
     expect(response.headers.get("Content-Type")).toBe("text/event-stream");
     // Not read: a live body stays open for its heartbeat; cancel it.
@@ -125,7 +125,10 @@ describe("tier announcement — stream face", () => {
   });
 
   it("several tiers: comma-separated, in mint order", async () => {
-    const response = serverComponentResponse(Regioned, { frame: { id: "ta-both" }, live: true });
+    const response = await serverComponentResponse(Regioned, {
+      frame: { id: "ta-both" },
+      live: true
+    });
     expect(response.headers.get(FRAME_TIERS_HEADER)!.split(",").sort()).toEqual([
       "regions",
       "wire"
@@ -152,7 +155,7 @@ describe("tier announcement — stream face", () => {
         </Loading>
       );
     };
-    const response = serverComponentResponse(Late, { frame: { id: "ta-late" } });
+    const response = await serverComponentResponse(Late, { frame: { id: "ta-late" } });
     // The head knew nothing yet: no header.
     expect(response.headers.has(FRAME_TIERS_HEADER)).toBe(false);
     const chunks = await bodyChunks(response);

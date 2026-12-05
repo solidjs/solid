@@ -755,13 +755,14 @@ async function initializeResponse(base, id, options, args, meta) {
   // The encoder answers `FormData` when the arguments hold files (see
   // uploads.js). No content type is set here: fetch gives a string body
   // `text/plain` and a form its multipart boundary, which is how the handler
-  // tells the two apart.
+  // tells the two apart. A GET call too long for its url brings the encoding
+  // it already made, so a one-shot argument is read once.
   return createRequest(
     base,
     id,
     {
       ...options,
-      body: await serializeArguments(args),
+      body: options.body ?? (await serializeArguments(args)),
       headers: {
         ...options.headers,
         [BODY_FORMAT_HEADER]: BodyFormat.Serialized
@@ -1017,8 +1018,9 @@ async function dispatchServerFunction(base, id, options, args, meta, callArgs = 
   // Streaming result: wrap so stopping consumption stops the CALL. Without
   // this, `return()` (a `break` in for-await) only detaches the local
   // iterator — the fetch keeps downloading and the server keeps producing.
-  // Top-level only, matching the server's value-tier teardown scope.
-  if (controller && result?.[Symbol.asyncIterator]) {
+  // Top-level only, matching the server's value-tier teardown scope. A
+  // decoded `ReadableStream` passes through as one, as it does nested.
+  if (controller && result?.[Symbol.asyncIterator] && !result.getReader) {
     return {
       [Symbol.asyncIterator]() {
         const it = result[Symbol.asyncIterator]();
@@ -1209,6 +1211,9 @@ export function GET(fn) {
     // The handler accepts both encodings: plain JSON and the codec's framed
     // string (distinguished by the `;0x` frame prefix).
     const encoded = isJSONSafe(args) ? JSON.stringify(args) : await serializeArguments(args);
+    if (typeof encoded !== "string") {
+      throw new Error("A GET server function cannot send files: use POST");
+    }
     const url = `${address}?args=${encodeURIComponent(encoded)}`;
     const absolute = new URL(url, globalThis.location?.href || "http://localhost").href;
     // Arguments too long for a url call over POST instead: a cache miss, not
@@ -1219,7 +1224,13 @@ export function GET(fn) {
     // says so, and a POST-shaped read must not ask the server for
     // single-flight collection, which is mutation policy.
     if (absolute.length > MAX_GET_URL_LENGTH) {
-      return fetchServerFunction(address, id, { ...opts, read: true }, args, metadata);
+      return fetchServerFunction(
+        address,
+        id,
+        { ...opts, read: true, body: encoded },
+        args,
+        metadata
+      );
     }
     return fetchServerFunction(url, id, { ...opts, method: "GET" }, [], metadata, args);
   };
@@ -1493,6 +1504,10 @@ export function live(fn) {
           while (ends.length) settle(ends.pop(), error);
         };
         const wireOptions = {
+          // A live answer never ends and is never cacheable: `no-store` also
+          // keeps Firefox from holding a second tab's request to the same
+          // url behind the first's open response (#5335).
+          cache: "no-store",
           ...invokeOptions,
           [LIVE_WIRE]: wire,
           signal: invokeSignal

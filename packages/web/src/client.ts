@@ -1044,7 +1044,7 @@ export function className(node, value, prev) {
   let i, len;
   for (i = 0, len = prevKeys.length; i < len; i++) {
     const key = prevKeys[i];
-    if (!key || key === "undefined" || value[key]) continue;
+    if (!key || key === "undefined" || hasOwn.call(value, key)) continue;
     node.classList.remove(key);
   }
   for (i = 0, len = classKeys.length; i < len; i++) {
@@ -1495,6 +1495,7 @@ export function ref(
 
 export function ref(fn, element) {
   const resolved = untrack(fn);
+  if (resolved === undefined) return;
   // A render effect's callback at creation (#4761): untracked, in the
   // creating pass. Always through `runRefCallback` so a read of a born-held
   // staged memo by a ref born into that hold serves its staged value (#4767)
@@ -1623,8 +1624,9 @@ export function installHydrationRuntime() {
     // hydration, dropping server text-hole separators.
     claimInitial(parent, multi, initial) {
       if (isHydrating(parent)) {
-        if (!multi && initial === undefined && parent) initial = claimChildNodes(parent);
-        else if (Array.isArray(initial)) stripTextSeparators(initial);
+        if (!multi && initial === undefined && parent)
+          initial = collectClaimNodes(parent.childNodes, true);
+        else if (Array.isArray(initial)) collectClaimNodes(initial);
       }
       return initial;
     },
@@ -1661,8 +1663,8 @@ export function installHydrationRuntime() {
           nodes.unshift(node);
           node = node.previousSibling;
         }
-      } else return claimChildNodes(parent);
-      return stripTextSeparators(nodes);
+      } else return collectClaimNodes(parent.childNodes, true);
+      return collectClaimNodes(nodes);
     },
     // eventHandler(): replayed server events are deduped against the live
     // event queue during hydration.
@@ -1677,7 +1679,8 @@ export function installHydrationRuntime() {
 }
 
 // Drop the `<!--!$-->` text-hole separators the server emits so adjacent
-// text nodes stay individually claimable; the array is compacted in place.
+// text nodes stay individually claimable. Compact captured arrays in place;
+// copy live child nodes in one pass.
 // A pending boundary's placeholder scaffolding — `<template id="pl-X">` and
 // its `<!--pl-X-->` end marker — is excluded from the claim array but KEPT in
 // the DOM (the $df swap still needs it). While the boundary is pending its
@@ -1685,48 +1688,30 @@ export function installHydrationRuntime() {
 // shifted every positional text claim, so the fallback's reactive text never
 // adopted the server node and updates appended beside it as permanent debris
 // (solidjs/solid#2936).
-function stripTextSeparators(nodes) {
-  let j = 0;
-  for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i],
-      t = node.nodeType;
-    if (t === 8 && node.nodeValue === "!$") {
+function collectClaimNodes(nodes, live = false) {
+  const out = live ? [] : nodes;
+  let write = 0;
+  for (let read = 0, length = nodes.length; read < length; read++) {
+    const node = nodes[read];
+    const type = node.nodeType;
+    if (type === 8 && node.nodeValue === "!$") {
       node.remove();
-      continue;
+      // The live list shifts, while a captured marker array stays fixed.
+      if (live) {
+        read--;
+        length--;
+      }
+    } else if (!isPlaceholderScaffolding(node, type)) {
+      out[write++] = node;
     }
-    if (isPlaceholderScaffolding(node, t)) continue;
-    nodes[j++] = node;
   }
-  nodes.length = j;
-  return nodes;
-}
-
-// The claim array for a parent's children: one indexed pass over the live
-// childNodes with the separators dropped as it copies. This runs for every
-// insert() during hydration, so it avoids `[...parent.childNodes]` (the
-// iterator protocol over a live NodeList) followed by a second compacting
-// pass. Removing a `<!--!$-->` shifts the live list, so the index holds.
-function claimChildNodes(parent) {
-  const live = parent.childNodes;
-  const out = [];
-  for (let i = 0, n = live.length; i < n; i++) {
-    const node = live[i],
-      t = node.nodeType;
-    if (t === 8 && node.nodeValue === "!$") {
-      node.remove();
-      i--;
-      n--;
-      continue;
-    }
-    if (isPlaceholderScaffolding(node, t)) continue;
-    out.push(node);
-  }
+  out.length = write;
   return out;
 }
 
 // A pending boundary's placeholder scaffolding — `<template id="pl-X">` and
 // its `<!--pl-X-->` end marker — is excluded from claim arrays but kept in
-// the DOM (see stripTextSeparators).
+// the DOM (see collectClaimNodes).
 function isPlaceholderScaffolding(node, t) {
   return t === 8
     ? node.nodeValue.startsWith("pl-")
@@ -1859,7 +1844,10 @@ export function assign(node, props, skipChildren, prevProps = {}, skipRef = fals
   props || (props = {});
   for (const prop in prevProps) {
     if (!(prop in props)) {
-      if (prop === "children") continue;
+      // A removed key is released once: its null stays in prevProps, so a
+      // later run of the spread doesn't write it again (#5268). A stateful
+      // prop would otherwise clear the user's input on every spread change.
+      if (prop === "children" || prevProps[prop] === null) continue;
       prevProps[prop] = assignProp(node, prop, null, prevProps[prop], skipRef, nodeName);
     }
   }
@@ -1905,7 +1893,9 @@ function assetEntryKey(descriptor) {
 }
 
 // Attribute-compared lookup (instead of an attribute selector) so href/id
-// values never need selector escaping.
+// values never need selector escaping. The head is searched first so a hit
+// never walks the body (hydration looks up every head resource); a miss
+// falls back to the whole document, which also finds streamed body links.
 // `qualifiers` narrows a match to the same request: two preloads sharing an
 // href still differ if their destination, CORS mode or source set differ, so
 // adopting across them would drop a link the server meant to emit. Both sides
@@ -1913,20 +1903,21 @@ function assetEntryKey(descriptor) {
 // a server-emitted `crossorigin=""` and an authored `crossorigin="anonymous"`
 // are one request, so adoption must see them as one.
 function findAssetElement(selector, attr, value, qualifiers) {
-  const nodes = document.querySelectorAll(selector);
-  outer: for (let i = 0; i < nodes.length; i++) {
-    if (nodes[i].getAttribute(attr) !== value) continue;
-    if (!qualifiers) return nodes[i];
-    for (let q = 0; q < RESOURCE_QUALIFIERS.length; q++) {
-      const name = RESOURCE_QUALIFIERS[q];
+  for (const root of [document.head || document, document]) {
+    const nodes = root.querySelectorAll(selector);
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
       if (
-        qualifierValue(name, qualifiers[name]) !== qualifierValue(name, nodes[i].getAttribute(name))
+        el.getAttribute(attr) === value &&
+        (!qualifiers ||
+          RESOURCE_QUALIFIERS.every(
+            name =>
+              qualifierValue(name, qualifiers[name]) === qualifierValue(name, el.getAttribute(name))
+          ))
       )
-        continue outer;
+        return el;
     }
-    return nodes[i];
   }
-  return null;
 }
 
 function setAssetAttrs(el, attrs) {
@@ -2698,6 +2689,9 @@ export function hydrate(code, element, options = {}) {
       // resume gets from captureBoundaryScope).
       const registry = sharedConfig.registry;
       const gather = sharedConfig.gather;
+      // This root has claimed nothing yet; another root finishing must not
+      // end hydration for the page (preload-hold.spec.tsx).
+      const release = sharedConfig.holdHydration?.();
       let disposer;
       p.then(
         () => {
@@ -2708,6 +2702,7 @@ export function hydrate(code, element, options = {}) {
             disposer = render(code, element, [...element.childNodes], options);
           } finally {
             sharedConfig.hydrating = false;
+            release?.();
           }
         },
         err => {
@@ -2724,6 +2719,7 @@ export function hydrate(code, element, options = {}) {
           // the same way an uncaught reactive error is reported.
           sharedConfig.hydrating = false;
           sharedConfig.registry = undefined;
+          release?.();
           if (element.nodeType === 9) {
             // The preload failure itself is what monitoring needs (which chunk,
             // why); the framing is dev-only so prod ships no wrapper Error.
@@ -2789,7 +2785,7 @@ export function getNextElement(template) {
     return template(true);
   }
   if ("_SOLID_DEV_" && template && template._html) {
-    const expected = template._html.match(/^<(\w+)/)?.[1];
+    const expected = template._html.match(/^<([^\s/>]+)/)?.[1];
     if (expected && node.localName !== expected) {
       console.warn(
         `Hydration tag mismatch for key "${key}": expected <${expected}> but found`,
@@ -2946,8 +2942,9 @@ export function runHydrationEvents() {
         flush();
       }
       if (sharedConfig.done) {
-        sharedConfig.events = _$HY.events = null;
-        sharedConfig.completed = _$HY.completed = null;
+        const hy = globalThis._$HY;
+        sharedConfig.events = sharedConfig.completed = null;
+        if (hy) hy.events = hy.completed = null;
       }
     });
     sharedConfig.events.queued = true;
@@ -3255,6 +3252,18 @@ function insertExpression(parent, value, current, marker) {
           return current;
         }
       }
+      // A deferred Loading boundary may claim nothing while its siblings
+      // claim in place. Keep the whole region tracked until a mutation pass
+      // can replace the boundary's server nodes if its module preload fails.
+      if (arr && Array.isArray(current) && value.length < current.length) {
+        let next = 0;
+        for (const node of value) {
+          const index = current.indexOf(node, next);
+          if (index === -1) return value;
+          next = index + 1;
+        }
+        return current;
+      }
     }
     return value;
   }
@@ -3274,13 +3283,27 @@ function insertExpression(parent, value, current, marker) {
   // in the same order — a removal or a reorder still reconciles.
   if (hydrationRt !== null && sharedConfig.hydrating && value && value.length !== 0) {
     const tracked = [].concat(current ?? []);
-    if (
-      []
-        .concat(value)
-        .every(n => (n === tracked[0] && tracked.shift(), n?.parentNode === parent)) &&
-      !tracked.length
-    )
-      return value;
+    const items = [].concat(value);
+    if (items.every(n => (n === tracked[0] && tracked.shift(), n?.parentNode === parent))) {
+      if (!tracked.length) return value;
+      // A dropped element still unclaimed in the registry belongs to a sibling
+      // boundary that has not resumed: keep the region until it does
+      // (loading-lazy-sibling-boundaries.spec.tsx). Text-only output is not covered.
+      let i = 0,
+        held;
+      if (
+        []
+          .concat(current)
+          .every(n =>
+            n === items[i]
+              ? ++i
+              : n.nodeType !== 1 || (held = sharedConfig.registry?.get(n.getAttribute("_hk")) === n)
+          ) &&
+        held &&
+        i === items.length
+      )
+        return current;
+    }
   }
   const t = typeof value;
 

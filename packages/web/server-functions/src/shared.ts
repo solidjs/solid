@@ -495,23 +495,27 @@ export function frameAddress(id, args) {
 }
 
 // A structural digest, stable across peers: key order is normalized so two
-// equal argument lists always agree, and anything the codec would have to
-// think about (class instances, cycles) degrades to its shape rather than
-// throwing. Collisions cost a mis-routed region, not correctness — an
-// unaddressed region simply finds no boundary.
+// equal argument lists always agree, and cycles degrade to a marker rather
+// than throwing. The client keys a call's content, binding and version by
+// this address, so two different argument lists must not share one
+// (#5284): the text is unambiguous (strings quoted, primitives
+// typed, a class instance tagged with its own string form) and the hash is
+// FNV-1a, which spreads short inputs (`"Aa"` and `"BB"` folded together
+// under the old `h * 31 + c`).
 function hashArguments(args) {
-  let hash = 0;
+  let hash = 0x811c9dc5;
   const text = stableString(args);
-  for (let i = 0; i < text.length; i++) {
-    hash = (hash << 5) - hash + text.charCodeAt(i);
-    hash |= 0;
-  }
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
   return (hash >>> 0).toString(36);
 }
 
 function stableString(value, seen) {
   if (value === null || typeof value !== "object") {
-    return typeof value === "bigint" ? value + "n" : String(value);
+    return typeof value === "string"
+      ? JSON.stringify(value)
+      : typeof value === "bigint"
+        ? value + "n"
+        : String(value);
   }
   // Realm-stable forms for the codec's rich argument types: `String(value)`
   // for these is implementation-defined (a Date stringifies with the local
@@ -540,10 +544,13 @@ function stableString(value, seen) {
     for (let i = 0; i < value.length; i++) out += (i ? "," : "") + stableString(value[i], seen);
     return out + "]";
   }
+  // A class instance (a `URL`, `URLSearchParams`, typed array) carries its
+  // state where `Object.keys` cannot see it: its own string form names it
+  // (a plain object's is the same constant for all of them).
+  let out = (typeof value.toString == "function" ? "" + value : "") + "{";
   const keys = Object.keys(value).sort();
-  let out = "{";
   for (let i = 0; i < keys.length; i++) {
-    out += (i ? "," : "") + keys[i] + ":" + stableString(value[keys[i]], seen);
+    out += (i ? "," : "") + JSON.stringify(keys[i]) + ":" + stableString(value[keys[i]], seen);
   }
   return out + "}";
 } /**

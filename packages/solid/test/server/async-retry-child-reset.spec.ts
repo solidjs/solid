@@ -175,6 +175,31 @@ describe("#2900: async retry paths reset owner child state (hydration id stabili
     expect(innerIds[1]).toBe(firstRunId);
   });
 
+  test("disposes the cleanup returned by a render effect after retry", async () => {
+    const { context, blocked } = createMockSSRContext();
+    sharedConfig.context = context;
+    const gate = deferred<string>();
+    const calls: string[] = [];
+    const dispose = createRoot(
+      dispose => {
+        const data = createMemo(() => gate.promise);
+        createRenderEffect(data, value => {
+          calls.push(value);
+          return () => calls.push("cleanup");
+        });
+        return dispose;
+      },
+      { id: "t" }
+    );
+
+    expect(calls).toEqual([]);
+    gate.resolve("ready");
+    await Promise.all(blocked);
+    expect(calls).toEqual(["ready"]);
+    dispose();
+    expect(calls).toEqual(["ready", "cleanup"]);
+  });
+
   test("site 2: async createMemo retry resets child ids", async () => {
     const { context } = createMockSSRContext();
     sharedConfig.context = context;

@@ -516,6 +516,27 @@ describe("Tagged JSX Integration Tests", () => {
   });
 
   describe("Custom Components", () => {
+    it("preserves nested children when a component copies its props", () => {
+      const [label, setLabel] = createSignal("first");
+      const Wrapper = (props: { children: unknown }) => {
+        const copied = createMemo(() => ({ ...props }));
+        return html`<section>${() => copied().children}</section>`;
+      };
+      const host = document.createElement("div");
+      const dispose = render(() => html`<${Wrapper}><span>${label}</span><//>`, host);
+
+      const child = host.querySelector("section > span");
+      expect(child?.textContent).toBe("first");
+      setLabel("second");
+      flush();
+      expect(child?.textContent).toBe("second");
+
+      dispose();
+      setLabel("after disposal");
+      flush();
+      expect(child?.textContent).toBe("second");
+    });
+
     it("lets nested children override a function-valued children prop", () =>
       createRoot(dispose => {
         const Comp = (props: { children: unknown }) => props.children;
@@ -680,6 +701,23 @@ describe("Tagged JSX Integration Tests", () => {
 
         expect(pre.textContent).toBe(parsed.content.querySelector("pre")?.textContent);
         expect(textarea.value).toBe(parsed.content.querySelector("textarea")?.value);
+        dispose();
+      }));
+
+    it("preserves literal markup while decoding character references in textarea", () =>
+      createRoot(dispose => {
+        // prettier-ignore
+        const textarea = html`<textarea><p>Hello &amp; goodbye</p><!-- draft --></textarea>` as HTMLTextAreaElement;
+
+        expect(textarea.value).toBe("<p>Hello & goodbye</p><!-- draft -->");
+        dispose();
+      }));
+
+    it("preserves literal markup while decoding character references in title", () =>
+      createRoot(dispose => {
+        const title = html`<title><b>Docs</b> &copy; &#x3c;v2&gt;</title>` as HTMLTitleElement;
+
+        expect(title.textContent).toBe("<b>Docs</b> © <v2>");
         dispose();
       }));
 

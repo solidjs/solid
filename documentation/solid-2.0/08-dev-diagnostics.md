@@ -53,6 +53,18 @@ button.onclick = () => refresh(user);
 const [ref, setRef] = createSignal(null, { ownedWrite: true });
 ```
 
+A cleanup is judged by the scope it belongs to, not by where teardown happens to run it. An `onCleanup` registered in a component body or a computation is part of that computation, so a write from it throws, whether a `<For>` drops the row or a `<Show>` switches the branch. A cleanup returned from an effect callback or from `onSettled` is imperative, like the callback that returned it, and may write.
+
+```js
+function Row() {
+  // Throws in dev when the row is removed
+  onCleanup(() => setOpenCount(n => n - 1));
+
+  // Fix: return the cleanup from onSettled (or from an effect callback)
+  onSettled(() => () => setOpenCount(n => n - 1));
+}
+```
+
 #### `ASYNC_STORE_SETTER`
 
 **Message:** "Store setter callback returned a Promise. A store setter is a synchronous transaction: the draft closes when the callback returns, so writes after an `await` are lost. Move the await into an action() and call the setter from there."
@@ -343,7 +355,7 @@ The flush cycle exceeded 100,000 iterations. This usually means a reactive write
 
 **Message:** "Calling an action inside an owned scope (component, computation) is not allowed. Call it from an event handler or another imperative scope."
 
-An `action()` was invoked from a component body or a computation. Actions are imperative transactions; start them from an event handler, an effect callback, or another imperative scope.
+An `action()` was invoked from a component body or a computation. Actions are imperative transactions; start them from an event handler, an effect callback, or another imperative scope. A cleanup returned from an effect callback or from `onSettled` is such a scope; an `onCleanup` belongs to the computation that registered it, so calling an action from it throws (see `REACTIVE_WRITE_IN_OWNED_SCOPE`).
 
 #### `MISSING_EFFECT_FN`
 
@@ -546,6 +558,12 @@ A `Loading` or `Errored` boundary was created without a parent owner.
 **Message:** "runWithOwner called with a disposed owner. Children created inside will never be disposed."
 
 The owner passed to `runWithOwner` has already been disposed. Any reactive primitives created inside will leak.
+
+#### `RUN_WITH_ANCESTOR_OWNER`
+
+**Message:** "runWithOwner created a computation on an ancestor of the code that is running. It is not disposed with that code, and its place among the ancestor's children depends on when it ran, which shifts hydration ids. Make the owner up front (const scope = createRoot(() => getOwner())) and run the lazy work under it."
+
+A running computation may not create nodes on its own ancestors. `runWithOwner(ancestor, () => createMemo(...))` from inside a memo, effect or render pass attaches the memo to the ancestor: disposing or re-running the code that made it leaves it in place, and it takes the ancestor's next child slot at the moment of the read. While hydrating, that slot is a hydration id the server spent on a sibling, so every later sibling misses its claim (#5280). Make a scope up front (`const scope = createRoot(() => getOwner())` in the component body) and create the lazy work under it, as `mapArray` does with its rows. Reported once per call, for the first node created directly under the ancestor. Not reported: a re-entry from outside any run (an event handler, a timer, an async continuation), one into the running owner itself, one that only reads context, and a node created with an `id` option or `transparent: true`, which is placed by its creator and takes no slot (the runtime's own re-entries, such as a boundary's fallback or a frame's fill, create those).
 
 #### `FLUSH_IN_EFFECT_CALLBACK`
 
@@ -1105,6 +1123,7 @@ The runtime derives a request's trace itself in every tier — the W3C `tracepar
 | `NO_OWNER_CLEANUP`                 | warn       | lifecycle      | `onCleanup` called without owner                                                                                                                                                                 |
 | `NO_OWNER_BOUNDARY`                | warn       | lifecycle      | Boundary created without owner                                                                                                                                                                   |
 | `RUN_WITH_DISPOSED_OWNER`          | warn       | owner          | `runWithOwner` with disposed owner                                                                                                                                                               |
+| `RUN_WITH_ANCESTOR_OWNER`          | warn       | owner          | `runWithOwner` into an ancestor of the running code creates a computation                                                                                                                        |
 | `FLUSH_IN_EFFECT_CALLBACK`         | warn       | lifecycle      | `flush()` from an effect callback (no-op; the drain is already running)                                                                                                                          |
 | `HUGE_FAN_OUT`                     | warn       | graph          | One change reached 2000 live subscribers (always on), or 250 — `fanOut` — on a stamped root write (attribution enabled)                                                                          |
 | `HUGE_FAN_IN`                      | warn       | graph          | One recompute tracked 2000 sources (always on)                                                                                                                                                   |

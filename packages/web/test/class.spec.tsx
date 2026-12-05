@@ -7,6 +7,29 @@ import { className, render } from "@solidjs/web";
 import { createSignal, flush } from "solid-js";
 
 describe("class", () => {
+  test("removes spread class keys that match Object.prototype properties", () => {
+    const [enabled, setEnabled] = createSignal(true);
+    const container = document.createElement("div");
+    const dispose = render(
+      () => (
+        <div {...{ class: { constructor: enabled(), toString: enabled(), active: enabled() } }} />
+      ),
+      container
+    );
+    const element = container.firstElementChild as HTMLDivElement;
+
+    expect(element.className).toBe("constructor toString active");
+
+    setEnabled(false);
+    flush();
+    expect(element.className).toBe("");
+
+    setEnabled(true);
+    flush();
+    expect(element.className).toBe("constructor toString active");
+    dispose();
+  });
+
   test("updates an object value after an in-place mutation", () => {
     const classes = { before: true, after: false };
     const [value, setValue] = createSignal(classes, { equals: false });

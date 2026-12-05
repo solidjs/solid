@@ -133,7 +133,7 @@ describe("a frame stream at the live address (Stage 8 B2)", () => {
 
   it("a standing component's response stays open without a complete, and writes the heartbeat while idle", async () => {
     const { source, state } = standing();
-    const response = serverComponentResponse(componentOver(source), {
+    const response = await serverComponentResponse(componentOver(source), {
       frame: { id: "f0" },
       live: true
     });

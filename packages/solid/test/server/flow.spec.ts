@@ -2,6 +2,7 @@
 import { describe, expect, test } from "vitest";
 import {
   createRoot,
+  flatten,
   For,
   Repeat,
   Show,
@@ -33,6 +34,17 @@ describe("Server For", () => {
       },
       { id: "test" }
     );
+  });
+
+  test("passes the positional index when the callback has a default index", () => {
+    createRoot(() => {
+      const result = For({
+        each: ["a", "b"],
+        keyed: false,
+        children: (item, index = -1) => `${item()}-${index}`
+      });
+      expect(flatten(result)).toEqual(["a-0", "b-1"]);
+    });
   });
 
   test("returns fallback for empty array", () => {

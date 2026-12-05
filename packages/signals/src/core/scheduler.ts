@@ -502,10 +502,15 @@ function unappend(into: unknown[] | null, own: unknown[] | null): void {
 export function joinFuture(t: Transaction | null): void {
   // A lane is never the flush's transaction (D-37, #4440).
   if (laneStageHook && t?._lane) return;
-  const f = flushTransaction;
+  // A landed transaction holds nothing: a write to a node it still lists
+  // (a cleanup its own landing ran) is the landing's, committed after it
+  // (#4089). Joining it would park the flush in it, or merge it while it is
+  // no longer in `transactions` (#5159). `liveTx` resolves the merges.
+  const l = t && liveTx(t),
+    f = flushTransaction;
   if (f === null) {
-    flushTransaction = t === null ? newTransaction(false) : resolveTx(t);
-  } else if (t !== null) merge(resolveTx(t), f);
+    if (t === null || l) flushTransaction = l || newTransaction(false);
+  } else if (l) merge(l, f);
   if (!globalQueue._running) schedule();
 }
 /** `t` merges into `f`: the work that touched both entangles them (A15).
@@ -794,6 +799,10 @@ export let _hitUnhandledAsync = false;
 // fact about the MOUNT ("the root mount will be deferred"), not about each
 // pending render effect — N async siblings at mount used to produce N copies.
 let _reportedUnhandledAsync = false;
+// Dev: render effects that hit root while a flush is mid-heap (`globalQueue._running`);
+// a higher-height `on` in the same flush may still arm its boundary and catch
+// them before the pass settles (#5203). Checked after `settle()`.
+let _unhandledAsync: Computed<any>[] | null = null;
 
 /**
  * Consume the unhandled-async hit. Returns whether this is the first report
@@ -805,6 +814,25 @@ export function resetUnhandledAsync(): boolean {
   _reportedUnhandledAsync = true;
   return true;
 }
+
+export function reportOutsideLoadingBoundary(node: Computed<any>): void {
+  const message =
+    "[ASYNC_OUTSIDE_LOADING_BOUNDARY] An async value was read outside a Loading boundary. The root mount will be deferred until all pending async settles.";
+  reportDiagnostic(
+    emitDiagnostic(
+      {
+        code: "ASYNC_OUTSIDE_LOADING_BOUNDARY",
+        kind: "async",
+        severity: "warn",
+        message,
+        ownerId: node.id,
+        ownerName: node._name
+      },
+      node
+    )
+  );
+}
+
 /**
  * Toggles the dev-mode "must be inside a `<Loading>` boundary" enforcement
  * window. Only `render()` calls this — wrapping the initial mount so that a
@@ -816,6 +844,10 @@ export function resetUnhandledAsync(): boolean {
 export function enforceLoadingBoundary(enabled: boolean): void {
   _enforceLoadingBoundary = enabled;
   if (enabled) _reportedUnhandledAsync = false;
+  if (__DEV__) {
+    _hitUnhandledAsync = false;
+    if (_unhandledAsync !== null) _unhandledAsync.length = 0;
+  }
 }
 
 export function setTrackedQueueCallback(value: boolean) {
@@ -1007,12 +1039,6 @@ export class GlobalQueue implements IQueue {
   /** A store guess written by a derive re-asking in another hold's lane:
    * the two holds merge (D-33; store/optimistic.ts). */
   declare static _slotMerge: ((n: Signal<any>) => void) | undefined;
-  /** A lane dirtied a store's guess carrier: the readers of the leaves of
-   * the keys it changed re-derive as the lane's work (optimistic.ts). */
-  declare static _slotDirty: ((n: Signal<any>, l: Transaction) => void) | undefined;
-  /** A lane re-derives a store's guess carrier's readers at `t`'s landing
-   * (lanes `rerun`): the readers of the leaves of the keys it changed. */
-  declare static _slotRerun: ((n: Signal<any>, t: Transaction) => void) | undefined;
   /** The store's row judgment for a guessed slot (optimistic.ts): the truth
    * is the guess's echo when reconcile would write nothing into it. */
   declare static _echoes: ((guess: unknown, truth: unknown) => boolean) | undefined;
@@ -1021,10 +1047,18 @@ export class GlobalQueue implements IQueue {
   declare static _truth: ((el: any) => unknown) | undefined;
   declare static _confirmed: ((l: Transaction) => void) | undefined;
   /** `affects()` on a store (store/affects.ts): a store's node for a key
-   * (store/store.ts `getNode`); a bare registration (birth inheritance); a
+   * (store/thin.ts `_storeEngine`); a bare registration (birth inheritance); a
    * witnessed mark on an untracked probe (verdict.ts). */
-  declare static _storeNode: ((t: any, key: PropertyKey) => Signal<any>) | undefined;
-  declare static _storeWrappable: ((v: unknown) => boolean) | undefined;
+  declare static _storeEngine:
+    | {
+        node(t: any, key: PropertyKey): Signal<any>;
+        target(v: any, fam: any): any;
+        keys(t: any): PropertyKey[];
+        value(t: any, k: PropertyKey): any;
+        sub(t: any): Iterable<any>;
+        view(on: boolean): void;
+      }
+    | undefined;
   declare static _mark: ((node: Signal<any> | Computed<any>) => void) | undefined;
   declare static _witnessMark: (() => void) | undefined;
   /** A truth landing on a guess (lanes.ts `laneWrite`), `older` when it
@@ -1064,6 +1098,21 @@ export class GlobalQueue implements IQueue {
       runHeap(dirtyQueue, GlobalQueue._update);
       this.settle();
       clock++;
+      if (__DEV__ && _unhandledAsync !== null) {
+        for (let i = 0; i < _unhandledAsync.length; i++) {
+          const n = _unhandledAsync[i];
+          if (
+            n._statusFlags & STATUS_PENDING &&
+            !(n._flags & REACTIVE_DISPOSED) &&
+            !hiddenHook?.(n) &&
+            resetUnhandledAsync()
+          ) {
+            reportOutsideLoadingBoundary(n);
+            break;
+          }
+        }
+        _unhandledAsync.length = 0;
+      }
       // A write the commit sweep staged with no subscriber to dirty is work
       // too — the next round commits it.
       scheduled = dirtyQueue._max >= dirtyQueue._min || pendingNodes.length !== 0;
@@ -1180,14 +1229,20 @@ export class GlobalQueue implements IQueue {
       // it (nothing commits this seam that could dispose it).
       // (Verdict readers exist only with the verdict engine installed.)
       const zombies = deferredZombies.splice(0);
+      // A zombie only its own owner reads is not on screen: the owner's pass
+      // replaced it (a lowered `<Show>`'s condition memo, #5327). Re-running
+      // it would wake that owner to make another, without end.
       if (observeFlightHook) {
         zombies.sort((a, b) => a._height - b._height);
-        for (let i = 0; i < zombies.length; i++)
+        for (const z of zombies) {
+          const s = z._subs;
           if (
-            (zombies[i]._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) === REACTIVE_ZOMBIE &&
-            zombies[i]._config & CONFIG_VERDICT
+            (z._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) === REACTIVE_ZOMBIE &&
+            z._config & CONFIG_VERDICT &&
+            !(s && s._sub === z._parent && !s._nextSub)
           )
-            recompute(zombies[i]);
+            recompute(z);
+        }
       }
       // The unchanged passes' tails stay linked (A30, #3469): their inputs
       // are held, and the committed frame still derives from them — no trim.
@@ -1228,6 +1283,12 @@ export class GlobalQueue implements IQueue {
     for (let k = transactions.length - 1; k >= 0; k--) {
       const u = transactions[k];
       if (blocked(u)) continue;
+      // A landed transaction holds nothing (#5161): the flush stops calling
+      // `u` its own before its lanes end and its commits run. A cleanup an
+      // earlier landing ran can have opened it; a callback either step runs
+      // (a cleanup, a guess's `equals`) that starts an action must start a
+      // transaction of its own, not merge into `u` (#5233).
+      if (flushTransaction && resolveTx(flushTransaction) === u) flushTransaction = null;
       transactions.splice(k, 1);
       endLanesHook?.(u);
       land(u);
@@ -1318,7 +1379,10 @@ export class GlobalQueue implements IQueue {
     if (catchHook?.(node, flags & mask, error)) return true;
     if (mask & STATUS_PENDING) {
       if (flags & STATUS_PENDING) {
-        if (__DEV__ && _enforceLoadingBoundary) _hitUnhandledAsync = true;
+        if (__DEV__ && _enforceLoadingBoundary && !_reportedUnhandledAsync) {
+          if (this._running) (_unhandledAsync ??= []).push(node);
+          else _hitUnhandledAsync = true;
+        }
         // A pass that went pending holds its frame: the async's own
         // synchronous frame is not ready (A15 reveal corollary: a reveal
         // that discovers a flight whose inputs are visible holds and joins
@@ -1428,10 +1492,6 @@ function land(u: Transaction): void {
     n._x!._transaction = null;
     commitPendingNode(n);
   }
-  // A cleanup those commits ran that wrote a node `u` still held joined
-  // `u`, which has left `transactions`: the write is this landing's, and
-  // the next flush must not park in it (#4089).
-  if (flushTransaction === u) flushTransaction = null;
   // An effect re-derives next round (`reruns`): the held runs wait for it
   // (D-9, the A15 reveal corollary, #4071). Its re-derivation can discover a
   // flight — a stale reader whose mainline pass stopped reading it, now
@@ -1584,9 +1644,6 @@ export function reasks(c: Computed<any>, seen: Set<Computed<any>> = new NewSet()
  * `laneRead` re-derives it on the screen if that lane holds (`entered`). */
 export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): void {
   insertSubs(node);
-  // A store's guess carrier: the readers of the keys it changed read their
-  // leaves — dirtied as the lane's work too (store/optimistic.ts).
-  if (node._config & CONFIG_SLOT_NODE) GlobalQueue._slotDirty?.(node as Signal<any>, l);
   for (let s = node._subs; s !== null; s = s._nextSub) {
     const c = s._sub;
     let t = c._x?._transaction,
