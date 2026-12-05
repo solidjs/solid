@@ -1,5 +1,5 @@
 /**
- * #5136 — a guessed row must not remount when the truth lands from a local
+ * #5136: a guessed row must not remount when the truth lands from a local
  * source store with the same `id` (matching the fetch + `refresh()` form).
  */
 import { describe, expect, test } from "vitest";
