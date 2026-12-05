@@ -208,22 +208,25 @@ function catchStatus(
   error?: unknown
 ): boolean | typeof CAUGHT_REARMED {
   if (flags === 0) {
-    for (let b: Boundary | null | undefined = boundaryOf(node); b; b = b._parent)
-      if (
-        b._readers.has(node) &&
-        !(node._statusFlags & b._type & STATUS_PENDING) &&
-        // (Not an error boundary's reader at the head of its own pass while
-        // what threw is still errored: the pass meets it again, D-41.)
-        !(
-          b._type === STATUS_ERROR &&
-          node === getOwner() &&
-          b._readers.get(node)!._statusFlags & STATUS_ERROR
-        )
-      ) {
-        b._readers.delete(node);
-        if (b._fallback && prune(b, 1) === 0) redraw(b);
-        if (revealHooks && b._reveal !== null) revealHooks._changed(b._reveal);
-      }
+    // (Not the pass a hold's flush made of an effect its lane showed in
+    // error ahead of it: the lane's pass shows the recovery, F-12.)
+    if (!(aheadHook && node === getOwner() && flushTransaction && aheadHook(5, node as any)))
+      for (let b: Boundary | null | undefined = boundaryOf(node); b; b = b._parent)
+        if (
+          b._readers.has(node) &&
+          !(node._statusFlags & b._type & STATUS_PENDING) &&
+          // (Not an error boundary's reader at the head of its own pass while
+          // what threw is still errored: the pass meets it again, D-41.)
+          !(
+            b._type === STATUS_ERROR &&
+            node === getOwner() &&
+            b._readers.get(node)!._statusFlags & STATUS_ERROR
+          )
+        ) {
+          b._readers.delete(node);
+          if (b._fallback && prune(b, 1) === 0) redraw(b);
+          if (revealHooks && b._reveal !== null) revealHooks._changed(b._reveal);
+        }
     return false;
   }
   for (let b: Boundary | null | undefined = boundaryOf(node); b; b = b._parent) {
@@ -345,7 +348,9 @@ export function prune(b: Boundary, any?: 1 | 0, pass?: 1): number {
             // A recovery a hold has: the error shows until it commits; the
             // output's pass enters that hold and the content reveals with
             // it (D-41, #4526).
-            (s._config & CONFIG_HELD && !(pass && (joinFuture(txOf(s)), 1)))))
+            (s._config & CONFIG_HELD &&
+              !(s._config & CONFIG_AHEAD) &&
+              !(pass && (joinFuture(txOf(s)), 1)))))
       )
     )
       b._readers.delete(r);
@@ -402,7 +407,15 @@ function boundarySeam(): void {
     if (b._fallback) {
       // The last reader settled, or the hold it waited on is gone: the
       // content reveals.
-      if ((had || b._held) && b._readers.size === 0 && !(b._held = b._armed && heldIn(b))) {
+      // (Not a fallback only its lane shows, the content in error there
+      // alone: the frame's pass has the content; asked again once the lane
+      // ends, F-12.)
+      if (
+        (had || b._held) &&
+        b._readers.size === 0 &&
+        !(aheadHook && aheadHook(5, b._tree as any) && (b._held = true)) &&
+        !(b._held = b._armed && heldIn(b))
+      ) {
         redraw(b);
         if (revealHooks && b._reveal !== null) revealHooks._changed(b._reveal);
       }
