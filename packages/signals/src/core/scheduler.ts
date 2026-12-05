@@ -587,8 +587,12 @@ export function blockersOf(t: Transaction): Computed<any>[] {
  * not (lanes.ts, the body-end corollary). A pending reader counts only if
  * one of the sources it waits on is `t`'s (a render effect marked pending
  * by a lane flight, never re-run, is the lane's wait, not the frame's). */
-export function ownFlights(t: Transaction): boolean {
-  return blockedBy(t._nodes, t, ownSource);
+export function ownFlights(t: Transaction, memosOnly?: boolean): boolean {
+  return blockedBy(t._nodes, t, memosOnly ? ownMemoSource : ownSource);
+}
+
+function ownMemoSource(n: Computed<any>, t: Transaction): boolean {
+  return !(n as any)._type && ownSource(n, t);
 }
 /** A source the pending node waits on that is `t`'s (held by it, or by no
  * one) — not another transaction's or lane's work. Itself, when it is the
