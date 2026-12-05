@@ -1204,6 +1204,7 @@ export class GlobalQueue implements IQueue {
             // A NotReady read there is a change (`isSame`).
             isSame(n, n._value, n._pendingValue)
           ) {
+            if (n._x != null) n._x._reask = false;
             n._pendingValue = NOT_PENDING;
             n._config &= ~CONFIG_STAGED;
             continue;
