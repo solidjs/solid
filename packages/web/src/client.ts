@@ -2094,11 +2094,11 @@ export function acquireAsset(descriptor) {
   if (!entry.element || !entry.element.isConnected) {
     entry.element = mountAssetElement(descriptor);
   } else if (descriptor.type === "style" && entry.element.getAttribute("rel") === "preload") {
-    // Warmed (or adopted hand-authored) preload: flip it live. The element
-    // keeps its fetch-identity qualifiers, so the sheet applies straight
-    // from the preload cache — no second fetch.
-    entry.element.removeAttribute("as");
+    // Warmed (or adopted hand-authored) preload: flip it live. Set `rel` before
+    // removing `as` so the link is never `rel="preload"` without `as`, and keep
+    // fetch-identity qualifiers so the sheet applies from the preload cache.
     entry.element.setAttribute("rel", "stylesheet");
+    entry.element.removeAttribute("as");
   }
   let released = false;
   return () => {
