@@ -228,7 +228,7 @@ GlobalQueue._update = el => {
   }
   // A reader the landing re-derives whose frame flight the seam parked
   // adopts it at its turn (verdict.ts `adoptParked`, D-25, F-9).
-  else if (!(el._x !== null && el._x._parked && laneAdoptHook && laneAdoptHook(el, 1)))
+  else if (!(el._x !== null && laneAdoptHook && el._x._parked && laneAdoptHook(el, 1)))
     recompute(el);
 };
 /** The nearest non-zombie owner carries a lane's value or, an effect, is
@@ -396,12 +396,18 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   const prevLane = passLane;
   // The mount a first pass belongs to, inherited from its creator (#4166).
   const prevMount = laneRoot;
-  const mount =
-    (create || prevMount) && laneStageHook && (laneRoot = create && (prevLane || prevMount));
-  // The seam's re-derive runs with its parked flight current; a later pass
-  // asks its own question (D-25, verdict.ts `reask`).
-  if (!create && el._x !== null) {
-    if (laneAdoptHook) {
+  let mount: Transaction | null | false | undefined;
+  let rooted = false;
+  // One load covers the pass's lane setup: every engine installs the lane engine.
+  const lanes = laneStageHook !== null;
+  if (lanes) {
+    if (create || prevMount) {
+      mount = laneRoot = create && (prevLane || prevMount);
+      rooted = true;
+    }
+    // The seam's re-derive runs with its parked flight current; a later pass
+    // asks its own question (D-25, verdict.ts `reask`).
+    if (!create && el._x !== null && laneAdoptHook) {
       const p = el._x._parked;
       if (
         p
@@ -420,13 +426,13 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       : null
     : null;
   if (
-    create ||
-    prevLane !== null ||
-    el._flags & REACTIVE_LANE_DIRTY ||
-    el._config & CONFIG_OVERRIDE
-  ) {
-    if (laneStageHook) seatLane(el, create, prevLane);
-  }
+    lanes &&
+    (create ||
+      prevLane !== null ||
+      el._flags & REACTIVE_LANE_DIRTY ||
+      el._config & CONFIG_OVERRIDE)
+  )
+    seatLane(el, create, prevLane);
   // Observe: fired while `_deps` still holds the previous run's links.
   let devChanged = false;
   if (__OBSERVE__) {
@@ -501,8 +507,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // Only a node with an error to keep pays the call.
     if (
       el._x !== null &&
-      (el._config & CONFIG_STAGED_ERROR || el._x._aheadError !== undefined) &&
-      passHook
+      passHook &&
+      (el._config & CONFIG_STAGED_ERROR || el._x._aheadError !== undefined)
     )
       passHook(el);
     if (el._config & CONFIG_STAGED_ERROR) {
@@ -596,7 +602,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       if (!selfRegistered && !isAsyncResult) {
         if (el._x !== null) {
           el._x._inFlight = null;
-          if (el._config & CONFIG_ASYNC && holdWorkHook) el._config &= ~CONFIG_ASYNC;
+          if (holdWorkHook) el._config &= ~CONFIG_ASYNC;
         }
         // A sync return is the first real answer.
         el._loading = false;
@@ -607,15 +613,14 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // (F-4, #4862).
     if (
       (el._statusFlags !== 0 || el._x !== null) &&
-      !(el._statusFlags & STATUS_PENDING && laneServedHook && laneServedHook(el, null, true))
+      !(laneServedHook && el._statusFlags & STATUS_PENDING && laneServedHook(el, null, true))
     )
       clearStatus(el, create);
   } catch (e) {
     const notReady = e instanceof NotReadyError;
     // An error or a loading window's unready read answers: no flight is its own
     // (D-25, `holdWork`). A pending pass keeps the last answer's.
-    if (el._config & CONFIG_ASYNC && holdWorkHook && (!notReady || el._loading))
-      el._config &= ~CONFIG_ASYNC;
+    if (holdWorkHook && (!notReady || el._loading)) el._config &= ~CONFIG_ASYNC;
     if (notReady && el._loading) {
       // Loading window: register for the source's settle with no visible pending;
       // the loading value keeps serving and an error stays the answer.
@@ -647,7 +652,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     }
   } finally {
     tracking = prevTracking;
-    if (laneRoot !== prevMount && laneStageHook) laneRoot = prevMount;
+    if (rooted) laneRoot = prevMount;
     if (__DEV__) {
       strictRead = prevStrictRead;
       strictPending = prevStrictPending;
@@ -697,8 +702,12 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     if (released) for (const node of released) releaseIfSettledUnobserved(node);
     // A pending pass on a `refresh()`, or one that read only committed values,
     // is a quiet re-ask (F-9). Asked only of a pending pass: the dep walk is too dear.
-    if (linked && !reask && el._statusFlags & STATUS_PENDING && passHook) reask = !!passHook(el, 1);
-    if (el._x !== null) el._x._reask = reask && (el._statusFlags & STATUS_PENDING) !== 0;
+    let pending = el._statusFlags & STATUS_PENDING;
+    if (pending && linked && !reask && passHook) {
+      reask = !!passHook(el, 1);
+      pending = el._statusFlags & STATUS_PENDING;
+    }
+    if (el._x !== null) el._x._reask = reask && pending !== 0;
   }
 
   // A node that died during its own pass is void: unlink the reads made after
@@ -1902,7 +1911,7 @@ export function read<T>(el: any): T {
     if (c) {
       if (c._config & CONFIG_VERDICT) {
         if (laneStageHook) fresh = tracking && readsFresh(c as Computed<any>, el);
-      } else if (fresh) fresh = false;
+      } else if (fresh && laneStageHook) fresh = false;
       if (tracking) link(el, c as Computed<any>);
       // A pass that reads a held value joins its hold, tracked or not (D-1): a
       // mainline derivation of a held write would tear (F-1). A first pass that
@@ -1928,7 +1937,7 @@ export function read<T>(el: any): T {
     if (
       netted ||
       (((c._config & CONFIG_VERDICT && observeFlightHook) ||
-        (passLane !== null && passLane.folded && laneStageHook)) &&
+        (passLane !== null && laneStageHook && passLane.folded)) &&
         stagedScreen(c as Computed<any>, el))
     ) {
       if (__TEST__) shadowActual(netted ? SLOT_P : SLOT_C);
@@ -1957,7 +1966,7 @@ export function read<T>(el: any): T {
   if (c) {
     if (c._config & CONFIG_VERDICT) {
       if (laneStageHook) fresh = tracking && readsFresh(c as Computed<any>, el);
-    } else if (fresh) fresh = false;
+    } else if (fresh && laneStageHook) fresh = false;
     if (tracking) {
       reread = link(el, c as Computed<any>);
       if ((el as Computed<unknown>)._fn) {
@@ -2030,12 +2039,13 @@ export function read<T>(el: any): T {
   // (D-25), and a verdict reader (`[isPending(x), x()]` is `[true, stale]` in
   // either order, D-23). Not a flight committed beneath inputs on screen
   // (F-1), nor a reader born into its transaction (#4010).
+  let pending = el._statusFlags & STATUS_PENDING;
   if (
-    el._statusFlags & STATUS_PENDING &&
+    pending &&
+    laneStageHook &&
     !committed &&
     !(el._config & CONFIG_OVERRIDE) &&
-    !(el._statusFlags & STATUS_UNINITIALIZED) &&
-    laneStageHook
+    !(el._statusFlags & STATUS_UNINITIALIZED)
   ) {
     // A verdict reader first, routed or not (D-25, #4661). A reader with no
     // committed value sees the flight pending, so a boundary a lane mounts
@@ -2055,8 +2065,9 @@ export function read<T>(el: any): T {
       // Lane work is served the committed value unless it read this flush's
       // staging (F-2, S-57).
       committed = laneServedHook!(c as Computed<any>, el, true) as boolean;
+    pending = el._statusFlags & STATUS_PENDING;
   }
-  if (el._statusFlags & STATUS_PENDING && !committed) {
+  if (pending && !committed) {
     // Untracked, an uninitialized node has nothing to serve and throws. A
     // frame-only reader sees the frame (D-29), and so does a ref callback's
     // own read: a ref is imperative, like an event handler (F-1, #5098).
@@ -2193,14 +2204,16 @@ export function serve(el: Signal<any> | Computed<any>, c: Computed<any> | null):
     if (__TEST__) shadowActual(el._config & CONFIG_HELD ? SLOT_P : SLOT_C);
     return u;
   }
+  if (readerSeesCommitted(el, c)) {
+    if (__TEST__) shadowActual(SLOT_C);
+    return el._value;
+  }
   if (
-    readerSeesCommitted(el, c) ||
-    (c !== null &&
-      c._config & CONFIG_VERDICT &&
-      observeFlightHook &&
-      !((el as Computed<any>)._statusFlags & STATUS_UNINITIALIZED) &&
-      stagedScreen(c!, el) &&
-      !throwShown(el))
+    c!._config & CONFIG_VERDICT &&
+    observeFlightHook &&
+    !((el as Computed<any>)._statusFlags & STATUS_UNINITIALIZED) &&
+    stagedScreen(c!, el) &&
+    !throwShown(el)
   ) {
     if (__TEST__) shadowActual(SLOT_C);
     return el._value;
@@ -2388,19 +2401,21 @@ export function setSignal<T>(el: Signal<T> | Computed<T>, v: T | ((prev: T) => T
 
   // A write landing on a guess is its truth (F-11); one on a lane's
   // derivation is the lane's staging.
-  if (el._config & CONFIG_OVERRIDE && laneWriteHook) return laneWriteHook(el, v);
-  // A write to a held slot is a second proposal: the writer's tick joins the
-  // hold, before the equality gate (D-8).
-  if (el._config & CONFIG_HELD) joinFuture(txOf(el));
+  if (el._config & (CONFIG_OVERRIDE | CONFIG_HELD)) {
+    if (laneWriteHook && el._config & CONFIG_OVERRIDE) return laneWriteHook(el, v);
+    // A write to a held slot is a second proposal: the writer's tick joins the
+    // hold, before the equality gate (D-8).
+    joinFuture(txOf(el));
+  }
   // The first commit has no previous value: the comparator never sees
-  // `undefined`. A write over a shown error is a change (D-41). `custom` is
+  // `undefined`. A write over a shown error is a change (D-41). `plain` is
   // taken once for the gate and the netting so the default `===` runs inline
-  // (CodSpeed `propagation: avoidable`); without the engine it is never `true`.
-  const custom = el._equals === isEqual ? false : observeFlightHook ? true : null;
+  // (CodSpeed `propagation: avoidable`).
+  const plain = el._equals === isEqual;
   const valueChanged =
     !!((el as Computed<T>)._statusFlags & STATUS_UNINITIALIZED) ||
     !!el._x?._shownError ||
-    (custom === false ? currentValue !== v : !isSame(el, currentValue, v));
+    (plain ? currentValue !== v : !isSame(el, currentValue, v));
   if (!valueChanged) return v;
 
   // Observe: a committed write begins a re-run chain; a landing reports itself.
@@ -2421,7 +2436,7 @@ export function setSignal<T>(el: Signal<T> | Computed<T>, v: T | ((prev: T) => T
   // A staged rewrite equal to the committed value nets to it (D-8, #4483).
   // Only the verdict engine reads the netting; under the default comparator
   // `v` already is the committed object.
-  el._pendingValue = custom && wasStaged ? netted(el, v) : v;
+  el._pendingValue = wasStaged && !plain && observeFlightHook ? netted(el, v) : v;
   // A cold helper keeps setSignal within every setter's inlining budget.
   if (__DEV__) devTrackHeldPending(el);
   if (context !== null) notePromotedWrite(el);
