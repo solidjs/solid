@@ -1086,7 +1086,8 @@ export class GlobalQueue implements IQueue {
     // flushed world — re-synced inside the running window (the write is
     // "flushed" from here on).
     resyncUnflushedCompanions();
-    passLane = null;
+    // Guarded so `passLane` is a constant without the lane engine.
+    if (laneStageHook) passLane = null;
     passTx = null;
     try {
       // Sweep before the heap: unobserved() pulls swept nodes out of it, so
