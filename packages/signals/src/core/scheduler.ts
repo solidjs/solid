@@ -1234,13 +1234,12 @@ export class GlobalQueue implements IQueue {
       // it would wake that owner to make another, without end.
       if (observeFlightHook) {
         zombies.sort((a, b) => a._height - b._height);
-        for (let i = 0, z, s; i < zombies.length; i++) {
-          z = zombies[i];
-          for (s = z._subs; s !== null && s._sub === z._parent; ) s = s._nextSub;
+        for (const z of zombies) {
+          const s = z._subs;
           if (
             (z._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) === REACTIVE_ZOMBIE &&
             z._config & CONFIG_VERDICT &&
-            (s !== null || z._subs === null)
+            !(s && s._sub === z._parent && !s._nextSub)
           )
             recompute(z);
         }

@@ -60,7 +60,7 @@ function createQuery<T>(key: () => string | null, fetcher: (key: string) => Prom
     return wrapped.get(promise)!;
   };
   const store = createProjection<{ value: T }>(
-    (draft: any) => {
+    (draft: any): any => {
       const entry = current();
       if (entry === null) return new Promise(() => {});
       if (entry.fetching && (entry.data === undefined || draft.value !== undefined))
@@ -89,11 +89,11 @@ test("#5327: a lowered Show over isPending settles when a sibling projection cha
   const [selected, setSelected] = createSignal<string | null>(null);
   let refetch!: () => void;
   function Footer(props: { isFetching: () => boolean }) {
-    return memo(() =>
+    return memo((): any =>
       memo(() => !!(++conditionRuns < 5000 && !props.isFetching()))() ? (
         <p>Not fetching</p>
       ) : undefined
-    );
+    ) as any;
   }
   function Detail() {
     const detail = createQuery(selected, async id => {
