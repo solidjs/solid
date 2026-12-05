@@ -2,8 +2,10 @@
  * #4648 (replaces #4662). An untracked `isPending()` probe inside a pass the
  * hold runs — the pass read the hold's staging plainly — reads the committed
  * value: "during the hold, reads outside latest() get the committed value"
- * (maintainer ruling on #4662). So `inner: 0` beside `v: 5` in the held pass
- * is correct and pinned here. Two gaps around it:
+ * (maintainer ruling on #4662). Superseded 2026-12-05 (Ryan): untrack does
+ * not matter, owned scope does. The probe runs in the pass, an owned scope,
+ * so it reads the pass's world: `inner: 5` beside `v: 5`, one world per pass.
+ * Two gaps around it:
  *
  * 1. The pass is a stale reader of what its probe was served (A15): it
  *    re-derives at the landing, so the hold ends with one frame on the
@@ -106,11 +108,13 @@ describe.each(shapes)("an untracked isPending probe of a held write (%s)", shape
       if (shape !== "staging flush only") {
         setOther(1);
         flush();
-        // The ruling: during the hold the probe reads the committed value;
-        // the pass's plain read is the frame's staging. The held pass
-        // answers final, never `true` beside it (D-23).
-        expect(log.at(-1)).toEqual({ v: 5, inner: 0, p: false });
-        for (const r of log.slice(staged)) expect(r.inner).toBe(0);
+        // The probe is read under the pass's owned scope: it reads the
+        // pass's world, as its plain read does (re-pinned 2026-12-05,
+        // superseding #4662). The held pass answers final, never `true`
+        // beside it (D-23).
+        expect(log.at(-1)).toEqual({ v: 5, inner: 5, p: false });
+        // One world per pass: the probe never reads another world's value.
+        for (const r of log.slice(staged)) expect(r.inner).toBe(r.v);
       } else for (const r of log) expect(r.p).toBe(false);
       expect(screen).toEqual([first]);
       expect(effects).toEqual([first]);

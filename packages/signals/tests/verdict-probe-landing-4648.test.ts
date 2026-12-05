@@ -8,7 +8,8 @@
  *
  * If a node computed later in that flush blocks the hold again (a new
  * flight starts at the landing), the hold is up again: the pass re-runs on
- * the committed value — `inner: 0` while held (ruling on #4662) — and the
+ * pass's world — `inner: 5`, the probe is under the pass's owned scope
+ * (Ryan 2026-12-05, superseding #4662) — and the
  * screen keeps the old frame until the hold that remains lands, with no
  * value shown and then retracted, and no `p: true` beside `v: 5` (D-23).
  *
@@ -133,10 +134,10 @@ describe.each(["same pass", "sibling", "deep sibling"] as const)(
         resA(5);
         await tick();
         // `b`'s new flight holds the change: nothing shown, and the held
-        // pass's last run read the committed value (D-23: final, `p: false`).
+        // pass's last run read its own world (D-23: final, `p: false`).
         expect(screen).toEqual([initial]);
         expect(effects).toEqual([initial]);
-        if (log.length) expect(log.at(-1)).toEqual({ v: 5, inner: 0, p: false });
+        if (log.length) expect(log.at(-1)).toEqual({ v: 5, inner: 5, p: false });
         resB(5);
         await tick();
         expect(screen).toEqual([initial, landed]);
