@@ -310,7 +310,9 @@ describe("#4393: a latest() reader's lane answer reaches the screen", () => {
       await settle();
       await settle();
       dispose();
-      expect(out).toEqual(["v120", "v220"]);
+      // Re-pinned 2026-12-05 (G2): the pass reads `s()` plainly too, so it
+      // joins the hold and asks once; the torn m1:120 is never asked.
+      expect(out).toEqual(["v220"]);
     });
 
   // A sync memo over `latest(s) + s()` under an unrelated hold, read as

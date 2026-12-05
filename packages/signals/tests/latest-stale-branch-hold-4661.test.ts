@@ -156,18 +156,21 @@ async function run(shape: Shape, reader: "effect" | "view") {
 }
 
 describe("#4661 a memo's latest() posture does not hold a Loading on switch (F-6)", () => {
-  test("latest in the branch, read by an effect: the fallback shows, the count keeps 3", async () => {
+  // Re-pinned 2026-12-05 (Ryan, 11-26 ruling: no difference between latest
+  // and a guess): the branch reads the switch ahead, so the count shows -1
+  // with it.
+  test("latest in the branch, read by an effect: the fallback shows, the count switches with it", async () => {
     expect(await run("latest-branch", "effect")).toEqual({
       before: ["1,2,3", 3],
-      during: ["loading closed", 3],
+      during: ["loading closed", -1],
       after: ["9", -1]
     });
   });
 
-  test("latest in the branch, read by a view outside the boundary: [3]loading closed", async () => {
+  test("latest in the branch, read by a view outside the boundary: [-1]loading closed", async () => {
     expect(await run("latest-branch", "view")).toEqual({
       before: ["[3]1,2,3", undefined],
-      during: ["[3]loading closed", undefined],
+      during: ["[-1]loading closed", undefined],
       after: ["[-1]9", undefined]
     });
   });

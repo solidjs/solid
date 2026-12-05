@@ -273,7 +273,8 @@ describe("a held lane from the outside", () => {
     await settle();
     await advanceTo(9000);
     // Never `1:0`, and never `1:1` (the guess was wrong).
-    expect(frames(log, when).map(f => f.split(": ")[1])).toEqual(["0:0", "0:0"]);
+    // (Re-pinned 2026-12-05: the same frame twice is no frame; it shows once.)
+    expect(frames(log, when).map(f => f.split(": ")[1])).toEqual(["0:0"]);
   });
 
   // #3479 review (fuzzer latest-1 #2481): a loading boundary mounted mid-hold

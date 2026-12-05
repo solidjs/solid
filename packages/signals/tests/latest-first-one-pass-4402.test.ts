@@ -125,7 +125,9 @@ describe("#4398: grouping isPending(m1) with m1() shows the same values", () => 
     // The screen before the write (`4`) shows again only in the pair, where
     // `isPending` turns true beside it.
     const { values } = await run(reader, "change");
-    expect(values.filter(v => v !== "4")).toEqual(["5", "8", "10"]);
+    // Re-pinned 2026-12-05 (G2): a pass reading `latest(s)` and `s()` joins the
+    // hold it reads, so it never asks for the torn `latest` new + plain old.
+    expect(values.filter(v => v !== "4")).toEqual(["6", "10"]);
   });
 });
 

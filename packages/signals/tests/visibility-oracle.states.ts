@@ -519,8 +519,8 @@ export const STATES: State[] = [
         "A18 body-end corollary: the override is superseded by the truth at hand (committed 0); the graph re-derives from it"
       ),
       published: rule(
-        HELD,
-        "A18 (c) / A29: a superseded read is a staged read whether the truth is staged or committed — the fresh derivation is the owning transaction's and is held"
+        0,
+        "the void guess never showed: a fresh derivation reads the committed truth and publishes it (re-pinned 2026-12-05)"
       ),
       preexisting: rule(HELD, "A18 (c): display unchanged until commit"),
       staleForeign: rule(
