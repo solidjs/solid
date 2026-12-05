@@ -82,14 +82,14 @@ describe("isPending() of an async memo over an optimistic derivation", () => {
     await advanceTo(6000);
     // The View effect reads details, so it holds the frame while details
     // loads (0 / 0 until the derivation lands); the indicator must not — it
-    // rides the companion's child lane and reports the load as it starts,
-    // exactly as it does during the revert (5000).
+    // rides the companion's child lane and reports the load as it starts.
+    // The revert (5000) goes back to a question already answered: that
+    // answer stands, nothing is fetched again (Ryan 12-05; re-pinned).
     expect(frames(log, when)).toEqual([
       "1000: Pending: false | View: 0 / 0",
       "3000: Pending: true",
       "4000: Pending: false | View: 1 / 1",
-      "5000: Pending: true",
-      "6000: Pending: false | View: 0 / 0"
+      "5000: View: 0 / 0"
     ]);
   });
 });

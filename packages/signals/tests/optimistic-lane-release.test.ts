@@ -193,12 +193,14 @@ describe("an optimistic lane releases when nothing authoritative is left to wait
     // The optimistic pass asked details(1, page=1) — the held page write is
     // gated for a lane recompute — and before the fix that answer flashed
     // beside Page: 2 | Value: 1 (3000) ahead of the correction (4000). The
-    // correction now re-asks details(0, 2) at the body's end and the page
-    // lands with its answer.
+    // action's hold asks its own question, details(0, 2), at the write, and
+    // the page lands with its answer when the body has ended (re-pinned
+    // 2026-12-05: the hold's question is asked at once, not at the body's
+    // end).
     expect(frames(log, when)).toEqual([
       "0: Page: 1 | Value: 0",
       "1000: Details: 0/1",
-      "3500: Details: 0/2 | Page: 2"
+      "3000: Details: 0/2 | Page: 2"
     ]);
   });
 
