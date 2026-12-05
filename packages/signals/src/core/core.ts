@@ -55,7 +55,6 @@ import {
   REACTIVE_MISSED_WAKE,
   REACTIVE_REASK,
   REACTIVE_PROBING,
-  REACTIVE_READ_NEWER,
   REACTIVE_STAGED_READ,
   REACTIVE_NONE,
   REACTIVE_JOINED,
@@ -320,9 +319,6 @@ export const followers: Computed<any>[] = [];
 let owning = false;
 /** The node whose screen pass is running. */
 let passing: Computed<any> | null = null;
-/** A pass over the screen reads `n`'s staging: it is that pass's own hold's,
- * which the lane never sees (F-11). */
-export const aheadOwn = (n: Signal<any>): boolean => ahead && GlobalQueue._mine(n, passing!);
 /** A read in a pass over the screen: what the screen shows — or is about to. */
 function screenRead(el: any, c: Owner | null): unknown {
   // A node that has not run yet, or sleeps, runs on its first read — here,
@@ -537,15 +533,13 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // write (#3460). An answered deferred node's re-pass lags and joins nothing
       // (D-40). A verdict reader born into the hold is its own work (D-25, D-12,
       // #4467). `EFFECT_RENDER << 23` is CONFIG_FRAME.
-      // A held pass whose staging nets is no proposal (D-8): it publishes
-      // mainline like a frame.
-      const pub =
-        tx !== flushTransaction &&
-        !(el._statusFlags & STATUS_UNINITIALIZED || el._config & CONFIG_HELD_FRAME);
       if (el._config & CONFIG_LAGS) {
-      } else if (!(el._config & (EFFECT_RENDER << 23)) && !(pub && nets(el)))
+      } else if (!(el._config & (EFFECT_RENDER << 23)))
         joinPassTx(tx, freshHook?.(el, el._statusFlags & STATUS_UNINITIALIZED));
-      else if (pub) {
+      else if (
+        tx !== flushTransaction &&
+        !(el._statusFlags & STATUS_UNINITIALIZED || el._config & CONFIG_HELD_FRAME)
+      ) {
         // Published mainline, the frame is replaced on the spot and the landing
         // re-derives a held one (#3404). Readers of the superseded staging re-derive
         // even if the value is unchanged (#4378).
@@ -775,14 +769,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       isEffect &&
       valueChanged &&
       // A re-staging pass owes no run: the commit replays the effect (#3802).
-      unstaged &&
-      // Nor a landing's re-derive of a lane effect that computes what it last
-      // ran with (D-8, F-11).
-      !(
-        aheadHook &&
-        (el as any)._modified === 0 &&
-        (((el as any)._modified = false), Object.is((el as any)._prevValue, value))
-      )
+      unstaged
     ) {
       (el as any)._modified = !el._x?._error;
       // One bound runner per effect. Lane work's run is the lane's; a first pass's
@@ -1893,21 +1880,6 @@ export function read<T>(el: any): T {
         el._statusFlags & STATUS_UNINITIALIZED
       ) {
         if (netHook && servesStaged(c as Computed<any>, el)) return el._pendingValue as T;
-        // A question this batch asked is its hold from the write (X6): a pass
-        // that read a newer value ahead reads the screen here and re-derives
-        // at the landing (G2). One that read ahead only of flights holds (#4661).
-        if (
-          probed &&
-          (c as Computed<any>)._flags & REACTIVE_READ_NEWER &&
-          tracking &&
-          !(c as any)._type &&
-          !(el._statusFlags & STATUS_UNINITIALIZED) &&
-          !(el._config & CONFIG_HELD)
-        ) {
-          joinFuture(null);
-          staleReader(c as Computed<any>, flushTransaction!);
-          return el._value as T;
-        }
         // An untracked read of a pending node still re-runs its reader when it
         // settles, unless nobody reads (`spectating`, #3528) or it reads itself.
         if (!tracking && !spectating && el !== c) link(el, c as Computed<any>);

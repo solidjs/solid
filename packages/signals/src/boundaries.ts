@@ -34,8 +34,6 @@ import {
   EFFECT_TRACKED,
   EFFECT_USER,
   REACTIVE_DISPOSED,
-  REACTIVE_FRAME_READ,
-  REACTIVE_IN_HEAP,
   REACTIVE_JOINED,
   REACTIVE_STAGED_READ,
   REACTIVE_ZOMBIE,
@@ -44,8 +42,7 @@ import {
   STATUS_UNINITIALIZED,
   CONFIG_AHEAD,
   CONFIG_COVERED,
-  CONFIG_FOLLOWS,
-  NOT_PENDING
+  CONFIG_FOLLOWS
 } from "./core/constants.js";
 import {
   computed,
@@ -338,23 +335,14 @@ function hiddenBy(r: Computed<any>, seen?: Set<Computed<any>>): Boundary | undef
   // through the render effects it reaches (F-3). Reaching none, or only
   // effects behind fallbacks, it holds nothing (F-4, D-12, #4638); `h` is `1`
   // then. Each node is walked once (`seen`), so a memo lattice costs its size.
-  // So is a memo outside every boundary that only such readers read — a stale
-  // reader of the flight, or a store's derive through its leaves' readers (B3).
-  let h: any;
-  const subs = (n: any): void => {
-    for (let x = n._subs; h && x; x = x._nextSub)
-      h = seen!.size == seen!.add(x._sub).size || hiddenBy(x._sub, seen);
-  };
-  if (
-    seen ||
-    r._config & CONFIG_REDERIVE ||
-    (!(r as any)._type && r._flags & REACTIVE_FRAME_READ)
-  ) {
-    seen ||= new Set();
-    h = (r as any)._type != EFFECT_RENDER;
-    (r as any)._fam?.each?.(subs);
-    subs(r);
-  }
+  let h: any,
+    s = r._subs;
+  if (seen || r._config & CONFIG_REDERIVE)
+    for (
+      seen ||= new Set(), h = (r as any)._type != EFFECT_RENDER;
+      s && (h = seen.size == seen.add(s._sub).size || hiddenBy(s._sub, seen));
+    )
+      s = s._nextSub;
   return h;
 }
 
@@ -435,23 +423,17 @@ export function prune(b: Boundary, pass?: boolean | 0): number {
       // An error staged on its source is not settled: it publishes with the
       // commit (D-41, #4364). Nor a verdict reader queued to re-derive: its pass,
       // not its source's settling, is its answer (F-9, #4568).
-      // A reader the batch still owes a pass is not settled either: no swap
-      // decision runs ahead of a pass the same batch owes (X6).
       if (
-        ((r._statusFlags & k ||
-          (b._type & STATUS_PENDING && r._flags & REACTIVE_IN_HEAP) ||
-          (s._statusFlags & k && reads(r, s))) &&
+        ((r._statusFlags & k || (s._statusFlags & k && reads(r, s))) &&
           !(mask & STATUS_ERROR && caughtBelow(b, r, s))) ||
         (mask & STATUS_ERROR && s._config & CONFIG_STAGED_ERROR)
       ) {
         if (pass === 0) break;
         continue;
       }
-      // (Not what a lane shows: that is on the screen now, whatever its hold commits later.
-      // A fallback a lane showed over a tree that landed in a hold stays until the
-      // hold commits: the tree is that hold's content, #3540.)
+      // (Not what a lane shows: that is on the screen now, whatever its hold commits later.)
       if (
-        (s !== b._tree || b._armed || (!b._initialized && b._output!._config & CONFIG_AHEAD)) &&
+        (s !== b._tree || b._armed) &&
         s._config & CONFIG_HELD &&
         // (A loading boundary only: an error one keeps the error its hold staged, D-41.)
         !(b._type & STATUS_PENDING && s._config & CONFIG_AHEAD)
@@ -533,12 +515,10 @@ function boundarySeam(): void {
     // the content is ready when that hold commits (D-17, #4379). A loading
     // fallback only: an error boundary's is that hold's staged error (D-41),
     // and folding back re-derived the output into it every round (#4480).
-    // Not a fallback a lane showed ahead of the hold: the screen has it now (D-17).
     if (
       b._type & STATUS_PENDING &&
       !b._initialized &&
       o._config & CONFIG_HELD &&
-      !(o._config & CONFIG_AHEAD) &&
       [...b._readers].every(
         ([, s]) =>
           !(s._statusFlags & STATUS_PENDING) && s._config & CONFIG_HELD && txOf(s) === txOf(o)
@@ -547,8 +527,7 @@ function boundarySeam(): void {
       b._readers.clear();
       b._initialized = true;
     }
-    // (A fallback a lane showed is the display-ahead arm: not reported.)
-    if (__DEV__ && b._armed && !b._initialized && !(o._config & CONFIG_AHEAD)) reportOutsideHold(b);
+    if (__DEV__ && b._armed && !b._initialized) reportOutsideHold(b);
     b._armed = false;
     if (b._readers.size === 0) {
       // (A fallback only its lane shows, the content in error there alone:
@@ -634,8 +613,7 @@ function arm(b: Boundary): void {
   b._output!._config &= ~CONFIG_FRAME;
   collecting.add(b);
   const n = b._readers.size;
-  // (Armed in a lane, over the screen: every hold's content under it waits, B2.)
-  heldUnder(b._owner, screening() ? null : flushTransaction, r => record(b, r));
+  heldUnder(b._owner, flushTransaction, r => record(b, r));
   for (const [r] of b._readers) {
     if (
       b._readers.size !== n ||
@@ -761,7 +739,14 @@ function createBoundary<T>(
           // An `on` that read only ahead shows the swap now, beside the held
           // frame: the output passes over the screen too (D-17, S-21). One
           // that plainly read what a hold has waits with it (S-49).
-          aheadHook && b._output && GlobalQueue._lead(b._output, getOwner() as Computed<any>);
+          const self = getOwner() as Computed<any>;
+          if (
+            probed &&
+            probed.has(self) &&
+            !(self._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED)) &&
+            b._output !== null
+          )
+            GlobalQueue._lead(b._output);
         } else mounted = true;
       })
     )._config |= CONFIG_REDERIVE;
@@ -888,14 +873,7 @@ function createBoundary<T>(
       // (#4856).
       if (isCollecting(b)) {
         if (tree._statusFlags & type & STATUS_PENDING) caught(b, tree);
-        // A boundary mounted over content that read a held node as the
-        // screen shows its fallback: that landing re-derives the tree, and
-        // this pass with it (A29).
-        if (
-          b._readers.size !== 0 ||
-          (tree._flags & REACTIVE_FRAME_READ && self._statusFlags & STATUS_UNINITIALIZED)
-        )
-          return fallback(b);
+        if (b._readers.size !== 0) return fallback(b);
       }
       b._initialized = true;
       // Observe: the fallback stops showing (a hide before its commit means

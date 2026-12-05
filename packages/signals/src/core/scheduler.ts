@@ -760,8 +760,6 @@ export class GlobalQueue implements IQueue {
   declare static _covered: (el: Signal<any>) => unknown;
   /** A lane's reader dirtied by another frame runs over the screen instead (guesses.ts; true: taken). */
   declare static _lane: (el: Computed<any>) => boolean;
-  /** `n` is held by the hold of the lane `pass` runs in (guesses.ts). */
-  declare static _mine: (n: Signal<any>, pass: Computed<any>) => boolean;
   /** A pass over the screen (`pass`) created `el` (guesses.ts). */
   declare static _born: (el: Computed<any>, pass: Computed<any>) => void;
   /** A pass over the screen (`pass`) wrote signal `el`: the value written, or NOT_PENDING when it is not the lane's (guesses.ts). */
@@ -773,7 +771,7 @@ export class GlobalQueue implements IQueue {
   /** Nothing the lane effect `el` read changes at this landing. */
   declare static _unmoved: (el: Computed<any>) => boolean;
   /** `el` shows ahead of this flush's frame, whatever it reads (guesses.ts; a boundary's re-arm). */
-  declare static _lead: (el: Computed<any>, on: Computed<any>) => void;
+  declare static _lead: (el: Computed<any>) => void;
   declare static _dispose: (el: Computed<unknown>, self: boolean, zombie?: boolean) => void;
   declare static _runEffect: (el: Computed<unknown>) => void;
   /** A slot node's truth is in flight (its family's derive — store/store.ts). */
@@ -1164,8 +1162,7 @@ export function reruns(u: Transaction): unknown {
       // that flight until it re-runs — cleared here, the transaction landed
       // at this seam with the flight up and voided the reveal's run (#4397).
       r._flags &= ~REACTIVE_FRAME_READ;
-      (r as any)._modified =
-        aheadHook && r._config & CONFIG_FOLLOWS && !(r._statusFlags & STATUS_ERROR) ? 0 : false;
+      (r as any)._modified = false;
       // Its frame is replaced by the re-derivation: a run one of its
       // children queued this flush (re-run by the same landing) is for the
       // frame being replaced — void too (#3404).

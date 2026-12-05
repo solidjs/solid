@@ -1,4 +1,4 @@
-import { aheadHook, probed } from "./lane-hook.js";
+import { probed } from "./lane-hook.js";
 import {
   CONFIG_AUTO_DISPOSE,
   CONFIG_REDERIVE,
@@ -836,9 +836,7 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
       if (
         sub._config & CONFIG_HELD &&
         globalQueue._running &&
-        !freshHook?.(sub, pendingSource._time === clock) &&
-        // (Not a reader of its hold through a shown guess alone, X3, X4.)
-        !(aheadHook && aheadHook(6, sub as any))
+        !freshHook?.(sub, pendingSource._time === clock)
       )
         joinFuture(txOf(sub));
       return;

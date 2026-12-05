@@ -40,8 +40,6 @@ export function unlinkSubs(link: Link): Link | null {
       // unobserved closure, no NodeExtension to hold it.
       // A user hook that throws is collected like a cleanup (owner.ts): the
       // unlink and the teardown around it carry on.
-      // A lane's request nothing reads any more holds nothing (F-2, F-3): the flush re-decides.
-      aheadHook && aheadHook(7, dep as any);
       if (dep._config & CONFIG_SLOT_NODE) slotUnobservedHook(dep as Signal<any>);
       else if (dep._x?._unobserved) runCleanup(dep._x._unobserved);
       // No more subscribers; only tear down if CONFIG_AUTO_DISPOSE is set.

@@ -41,8 +41,7 @@ import {
   tracking,
   untrackDepth,
   untrack,
-  ahead,
-  aheadOwn
+  ahead
 } from "../core/core.js";
 import {
   asyncTailFlights,
@@ -433,8 +432,7 @@ function peek(node: Signal<any>, t: Target, mode = 0): any {
     }
     // A lane's pass composes on what it wrote (F-11).
     if (ahead && node._config & CONFIG_COVERED) return GlobalQueue._covered(node);
-    // (Nor its own hold's staging: the lane sees the screen there, F-11.)
-    if (node._pendingValue === NOT_PENDING || aheadOwn(node)) return node._value;
+    if (node._pendingValue === NOT_PENDING) return node._value;
     // A user setter that reads a held write joins its hold at its exit (D-33).
     if (mode === 1 && userWrite && node._config & CONFIG_HELD) draftRead = txOf(node);
     return node._pendingValue;

@@ -45,8 +45,6 @@ export const REACTIVE_REASK = 1 << 13;
 export const REACTIVE_STAGED_READ = 1 << 14;
 /** This pass entered a tracked `isPending`/`latest` window (D-23). */
 export const REACTIVE_PROBING = 1 << 15;
-/** This pass read a newer value than the screen's ahead, in `latest` (X6). */
-export const REACTIVE_READ_NEWER = 1 << 16;
 /** An observation-lifecycle node found unobserved by a settle (#2934) while
  * a pass of it was already queued — a source's landing re-enqueued the
  * `_blocked` reader it walks (`settlePendingSource`). The release waits for

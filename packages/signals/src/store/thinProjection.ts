@@ -412,10 +412,6 @@ export function createProjectionInternal<T extends object = {}>(
     node: null,
     live: new Live(),
     st: familyStatus,
-    // Its leaves' readers, for a fallback that hides them all (boundaries.ts, B3).
-    each(fn) {
-      forEachFamilyNode(this, fn);
-    },
     _shallow: !!options?.shallow,
     opt,
     // The row key, for a child paired after the adoption (store.ts

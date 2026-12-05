@@ -23,7 +23,6 @@ import {
   REACTIVE_MANUAL_WRITE,
   REACTIVE_MISSED_WAKE,
   REACTIVE_PROBING,
-  REACTIVE_READ_NEWER,
   STATUS_PENDING,
   STATUS_UNINITIALIZED
 } from "./constants.js";
@@ -34,8 +33,7 @@ import {
   snapshotCaptureActive,
   tickBase,
   tracking,
-  unflushedValue,
-  markLateLinker
+  unflushedValue
 } from "./core.js";
 import { NotReadyError } from "./error.js";
 import { installStageMark } from "./async.js";
@@ -277,8 +275,7 @@ installProbe(
     if (tracking) probed!.add(c);
     if (probe === 2 && unanswered(el, own)) found = true;
     // Something of it may show ahead of its hold: a pass over the screen follows.
-    if (tracking && (staged(el) || el._statusFlags & STATUS_PENDING))
-      (readAhead(c, el), staged(el) && (c._flags |= REACTIVE_READ_NEWER));
+    if (tracking && (staged(el) || el._statusFlags & STATUS_PENDING)) readAhead(c, el);
     // (A node with no answer at all is read as any read: it waits, D-22.)
     if (!own && (staged(el) || !(el._statusFlags & STATUS_UNINITIALIZED))) {
       // Another hold's: read, not joined (D-25). Its landing re-derives the reader (D-9).
@@ -288,12 +285,16 @@ installProbe(
     }
     // A signal's newest value in its own frame's pass, read as what it is: a
     // read ahead, not a plain read of the frame's staging (S-49 tells them apart).
-    // (Before a flush, a rewrite is not visible: the reader is served the flushed
-    // staging and woken by the flush that carries the rewrite, F-10, X5.)
-    if (!el._fn && !snapshotCaptureActive && el._x?._snapshotValue === undefined) {
+    // (Inside a flush only: before it, a write is not visible and the plain read
+    // marks the reader for the flush that carries it, F-10.)
+    if (
+      !el._fn &&
+      globalQueue._running &&
+      !snapshotCaptureActive &&
+      el._x?._snapshotValue === undefined
+    ) {
       if (tracking) link(el, c);
-      const u = unflushedValue(el);
-      return u !== NOT_PENDING ? (markLateLinker(c), u) : staged(el) ? el._pendingValue : el._value;
+      return staged(el) ? el._pendingValue : el._value;
     }
     const was = setProbe(0);
     try {

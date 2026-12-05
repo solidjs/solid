@@ -22,6 +22,7 @@ import {
   CONFIG_HELD_OWN,
   CONFIG_KEPT,
   CONFIG_HELD_FRAME,
+  CONFIG_REDERIVE,
   CONFIG_STAGED,
   CONFIG_STAGED_ERROR,
   CONFIG_VERDICT,
@@ -29,11 +30,9 @@ import {
   NOT_PENDING,
   REACTIVE_CHECK,
   REACTIVE_DIRTY,
-  REACTIVE_IN_HEAP,
   REACTIVE_DISPOSED,
   REACTIVE_FRAME_READ,
   REACTIVE_STAGED_READ,
-  REACTIVE_JOINED,
   REACTIVE_ZOMBIE,
   STATUS_ERROR,
   STATUS_PENDING,
@@ -52,7 +51,6 @@ import {
   recompute,
   frameWake,
   screenPass,
-  screening,
   showKids
 } from "./core.js";
 import { deleteFromHeap, enqueueSub } from "./heap.js";
@@ -67,8 +65,6 @@ import {
   globalQueue,
   holdNode,
   insertSubs,
-  hiddenHook,
-  freshHook,
   joinFuture,
   liveTx,
   merge,
@@ -124,7 +120,8 @@ const loose = new Set<Computed<any>>();
 /** Nodes a lane pass created, with that lane's hold and whether the pass was its hold's too. */
 const born = new WeakMap<Computed<any>, [Transaction, unknown]>();
 /** Nodes showing an error a lane pass threw (F-12), and that error for a derivation. */
-const failed = new WeakMap<Node, unknown>();
+const failed = new WeakSet<Node>();
+const errs = new WeakMap<Node, unknown>();
 /** Boundary outputs waiting for their lane to be able to show: a boundary keeps
  * one fallback-or-content decision, so it takes the lane's pass only then (F-3, F-12). */
 const deferred = new Set<Computed<any>>();
@@ -141,6 +138,8 @@ const under = new WeakSet<Node>();
 const parked = new Map<Computed<any>, Transaction>();
 /** The runs of what a lane pass made in the heap mounted: first in the round's effect phase. */
 const mounted: [any[], any[]] = [[], []];
+/** Holds opened by a guess made before its node's first answer, with that node (S-56). */
+const firsts = new Map<Transaction, Computed<any>>();
 /** The nodes whose own pass ran in this flush, at its seam. */
 const ran = new Set<Computed<any>>();
 /** The frame this flush joined, at the seam. */
@@ -155,6 +154,8 @@ function owe(n: Computed<any>, h: Transaction): void {
 }
 /** A hold about to land first asks what `n` is without the guess (F-2). */
 function askFirst(n: Computed<any>, h: Transaction | null): void {
+  // An effect re-derives at the landing instead (D-9).
+  if ((n as any)._type) return;
   owed.delete(n);
   // (A store's derive that reads a request still out is that request's
   // frame's to run: its truth is not in, and its readers keep waiting, F-4.)
@@ -198,15 +199,15 @@ const erring = (n: Computed<any>): boolean =>
 /** The error `n`'s lane pass threw, covered or shown. */
 function laneErr(n: Node): unknown {
   const c = covers.get(n);
-  return c ? ((c[3] as number) & 8 ? c[0] : undefined) : failed.get(n);
+  return c ? ((c[3] as number) & 8 ? c[0] : undefined) : failed.has(n) ? errs.get(n) : undefined;
 }
-/** What `n`'s hold commits is not what its lane shows (`v`, else its value). */
-function moves(n: Node, v: unknown = n._value): unknown {
+/** What `n`'s hold commits is not what its lane shows. */
+function moves(n: Node): unknown {
   const e = laneErr(n);
   return e !== undefined
     ? !(n._config & CONFIG_STAGED_ERROR && n._pendingValue === e)
     : n._pendingValue !== NOT_PENDING &&
-        (n._config & CONFIG_STAGED_ERROR || !isSame(n, v, n._pendingValue));
+        (n._config & CONFIG_STAGED_ERROR || !isSame(n, n._value, n._pendingValue));
 }
 /** Every lane value `el` reads is what its hold commits there, and its hold
  * changed nothing else it reads: the hold's pass of `el` is the lane's (F-11). */
@@ -219,11 +220,15 @@ function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown, own?: un
     const n = d._dep,
       c = covers.get(n);
     if (c || n._config & CONFIG_AHEAD) {
+      const e = laneErr(n);
       // (`guesses`: a guess is not what its hold commits, and stands all the same.)
-      if (
-        !(guesses && guessed.has(n)) &&
-        ((n._pendingValue === NOT_PENDING && laneErr(n) === undefined) ||
-          moves(n, c ? c[0] : n._value))
+      if (guesses && guessed.has(n)) {
+      } else if (
+        e !== undefined
+          ? !(n._config & CONFIG_STAGED_ERROR && n._pendingValue === e)
+          : n._pendingValue === NOT_PENDING ||
+            n._config & CONFIG_STAGED_ERROR ||
+            !isSame(n, n._pendingValue, c ? c[0] : n._value)
       )
         return false;
       any = true;
@@ -294,16 +299,11 @@ function laneOf(el: Computed<any>): Transaction | null | undefined {
   for (let d = el._deps; d !== null && !h; d = d._nextDep) h = holdOf(d._dep);
   // (A lane's request it asks about, by a pass that reads ahead: D-23.)
   if (!h && probed && probed.has(el))
-    for (let d = el._deps; d !== null && !h; d = d._nextDep) h = askOf(d._dep);
+    for (let d = el._deps; d !== null && !h; d = d._nextDep) {
+      const a = asks.get(d._dep as Computed<any>);
+      h = a && liveTx(a[1]);
+    }
   return h || (el._config & CONFIG_AHEAD ? holdOf(el) : null) || bornIn(el) || ledIn(el);
-}
-/** The live lane asking for `n`, or for a request it derives from (D-23). */
-function askOf(n: any): Transaction | null | undefined {
-  const a = asks.get(n);
-  let h = a && liveTx(a[1]);
-  if (!h && n._fn && !(n._config & (CONFIG_COVERED | CONFIG_AHEAD)))
-    for (let d = n._deps; d !== null && !h; d = d._nextDep) h = askOf(d._dep);
-  return h;
 }
 const bornIn = (el: Computed<any>): Transaction | null | undefined => {
   const b = born.get(el);
@@ -321,63 +321,46 @@ const ledIn = (el: Computed<any>): Transaction | null | undefined => {
       : frame
     : null;
 };
-/** A pass over the screen that read a held value plainly — not a guess the
- * screen shows, nor a verdict reader's answer (D-25) — is that hold's work: the
- * re-arm waits with it (S-49). */
-function plainHeld(c: Computed<any>): boolean {
-  for (let d = c._deps; d !== null; d = d._nextDep) {
-    const n = d._dep as Computed<any>;
-    if (
-      (n._config & CONFIG_HELD || n._pendingValue !== NOT_PENDING) &&
-      !(n._config & CONFIG_AHEAD) &&
-      !probed?.has(n)
-    )
-      return true;
-  }
-  return false;
-}
-GlobalQueue._lead = (el, on) => {
-  // An `on` that read only ahead shows the swap now, beside the held frame
-  // (D-17, S-21). One that plainly read what a hold has waits with it (S-49).
-  if (
-    screening()
-      ? plainHeld(on)
-      : !(probed && probed.has(on) && !(on._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED)))
-  )
-    return;
+GlobalQueue._lead = el => {
   led.set(el, [flushTransaction, -1]);
   el._config |= CONFIG_FOLLOWS;
-  // (Listed with the passes of this flush: the seam names its frame and queues it.
-  // From a pass over the screen, the seam's queue takes it now, B2.)
-  screening() ? queue.add(el) : followers.push(el);
+  // (Listed with the passes of this flush: the seam names its frame and queues it.)
+  followers.push(el);
 };
 /** `c` read `el`'s newest value, not the screen's: it follows the hold that has it (F-6, D-25). */
-/** A pass of `p` is staged: its frame is parked. */
-const parkedOn = (p: any): unknown =>
-  p._config & CONFIG_STAGED || (p._x && (p._x._pendingFirstChild || p._x._pendingDisposal));
 /** `c` was made by a pass its hold has not shown yet: it is not on the screen (D-1). */
-function unshown(c: Computed<any>): any {
+function unshown(c: Computed<any>): unknown {
   for (let k: any = c, p: any = c._parent; p; k = p, p = p._parent)
-    if (!(k._flags & REACTIVE_ZOMBIE) && parkedOn(p)) return p;
+    if (
+      !(k._flags & REACTIVE_ZOMBIE) &&
+      (p._config & CONFIG_STAGED ||
+        (p._x && (p._x._pendingFirstChild !== null || p._x._pendingDisposal !== null)))
+    )
+      return true;
 }
 /** The hold whose pass made `c` and has not shown it yet (D-1). */
 function maker(c: Computed<any>): Transaction | null | undefined {
-  const p = unshown(c);
-  return p && (p._config & CONFIG_HELD ? liveTx(txOf(p)) : frame);
+  for (let k: any = c, p: any = c._parent; p; k = p, p = p._parent)
+    if (
+      !(k._flags & REACTIVE_ZOMBIE) &&
+      (p._config & CONFIG_STAGED ||
+        (p._x && (p._x._pendingFirstChild !== null || p._x._pendingDisposal !== null)))
+    )
+      return p._config & CONFIG_HELD ? liveTx(txOf(p)) : frame;
 }
 /** A lane's request for `el` is out, or its lane cannot show its answer yet (D-23, S-54). */
 export const waiting = (el: Node): unknown => {
-  // (A request whose lane has ended is nobody's. A derivation of one waits with it, D-23.)
-  if (askOf(el)) return true;
+  const a = asks.get(el as Computed<any>);
+  // (A request whose lane has ended is nobody's.)
+  if (a && liveTx(a[1])) return true;
   const c = el._config & CONFIG_COVERED && covers.get(el),
     h = c && !c[2] && liveTx(c[1]);
-  return h && asking(h, 1);
+  return h && asking(h);
 };
 /** Probing readers of `el` run again over the screen: what they asked about changed. */
-function wake(el: Node, seen: Set<Node> = new Set()): void {
-  if (probed && seen.size < seen.add(el).size)
-    for (let s = el._subs; s !== null; s = s._nextSub)
-      probed.has(s._sub) ? follow(s._sub) : (s._sub as any)._type || wake(s._sub, seen);
+function wake(el: Node): void {
+  if (probed)
+    for (let s = el._subs; s !== null; s = s._nextSub) probed.has(s._sub) && follow(s._sub);
 }
 /** The running pass over the screen asked about a request of the lane it is in,
  * or read a value that did: what it shows does not wait for that lane (D-23). */
@@ -411,29 +394,18 @@ const guessing = (h: Transaction): unknown => {
 };
 /** A pass of something reads `n` now: its last pass's links, or the full list of
  * one that errored (A30: a kept tail is not a read; a pass that threw never got there). */
-const read = (n: Node, shown?: 1, guess?: 1): boolean => {
+const read = (n: Node): boolean => {
   for (let s = n._subs; s !== null; s = s._nextSub)
-    if (
-      (s._gen === s._sub._depGen || (s._sub as Computed<any>)._x?._error != null) &&
-      !(guess && guessed.has(s._sub as any)) &&
-      // (`shown`: a reader behind a fallback, or one a boundary re-armed this flush catches, is not on screen, F-3, B3.)
-      !(
-        shown &&
-        (hiddenHook!(s._sub) ||
-          (!(s._sub._statusFlags & STATUS_UNINITIALIZED) && freshHook!(s._sub, false)))
-      )
-    )
-      return true;
+    if (s._gen === s._sub._depGen || (s._sub as Computed<any>)._x?._error != null) return true;
   return false;
 };
 
-const asking = (h: Transaction, guess?: 1): boolean => {
+const asking = (h: Transaction): boolean => {
   for (const [el, a] of asks) {
     const l = liveTx(a[1]);
     if (!l) unask(el);
-    // A request nothing on screen reads holds nothing (F-2, F-3). (`guess`: a
-    // verdict's, which a request only guesses read is not: they stand in for it, A17.)
-    else if (l === h && ((el as any)._type || read(el, 1, guess))) return true;
+    // A request nothing on screen reads holds nothing (F-2, F-3).
+    else if (l === h && ((el as any)._type || read(el))) return true;
   }
   return false;
 };
@@ -493,7 +465,7 @@ GlobalQueue._covered = n => {
   const c = covers.get(n);
   if (c && (c[3] as number) & 32) early = 32;
   // Its lane pass threw: its readers meet the error (F-12).
-  if (c ? (c[3] as number) & 8 : failed.has(n)) throw c ? c[0] : failed.get(n);
+  if (c ? (c[3] as number) & 8 : failed.has(n)) throw c ? c[0] : errs.get(n);
   // A derivation the lane did not write meets the error its frame has (D-41, #4106).
   if (!guessed.has(n) && (n as Computed<any>)._statusFlags & STATUS_ERROR) throw n._x!._error;
   return c ? c[0] : n._value;
@@ -523,6 +495,7 @@ GlobalQueue._unmoved = el => {
   failed.delete(el);
   // What a pass that reads ahead showed ends with the hold, whatever the hold commits.
   if (+asker.delete(el) | +!!(probed && probed.has(el))) return false;
+  if (owed.delete(el)) return false;
   for (let d = el._deps; d !== null; d = d._nextDep) {
     const n = d._dep;
     if (
@@ -540,9 +513,7 @@ GlobalQueue._outside = (el, c, tracked) => {
   // Its hold's pass: the truth beneath, and a pass over the screen follows.
   if (
     (flushTransaction && liveTx(flushTransaction) === h) ||
-    (c._config & CONFIG_HELD && txOf(c) === h) ||
-    // (A pass that reads ahead reads a request its lane asks as the lane does, X5.)
-    (probed && probed.has(c) && asks.has(el as any))
+    (c._config & CONFIG_HELD && txOf(c) === h)
   ) {
     // (Before a pass of a hold about to land reads it: as at the seam.)
     const ow = owed.get(el as Computed<any>);
@@ -553,13 +524,15 @@ GlobalQueue._outside = (el, c, tracked) => {
     // The landing re-derives it (D-9).
     if (tracked) staleReader(c, h);
     // The error its lane pass threw is what the screen has of it (F-12).
-    if (failed.has(el)) throw failed.get(el);
+    if (failed.has(el)) throw errs.get(el);
   } else {
     // Before the lane shows, its pass over the screen follows.
     if (tracked) follow(c);
     // A truth staged beneath a guess the screen has not shown reads as any staged value does:
     // to its own frame's passes it is the answer (D-34: a different one voids the guess).
     if (el._pendingValue !== NOT_PENDING) return false;
+    // A node the screen has no value for — no answer yet, or an error — reads as any other.
+    if ((el as any)._statusFlags & (STATUS_UNINITIALIZED | STATUS_ERROR)) return false;
   }
   return true;
 };
@@ -581,43 +554,44 @@ function reveal(
   const type = (n as any)._type,
     c = n as Computed<any>;
   // What the node shows are this pass's children. A held pass of its own keeps its lists.
-  const parked = parkedOn(c),
+  const parked =
+      c._config & CONFIG_STAGED ||
+      (c._x && (c._x._pendingFirstChild !== null || c._x._pendingDisposal !== null)),
     had = !guess && (kids || c._firstChild != null || c._disposal != null);
   if (had) showKids(c, kids, own);
   const err = (saw as number) & 8;
   if (type) {
-    run: {
-      if (err) {
-        // No boundary takes it: an error its hold has not committed halts
-        // nothing. The effect keeps what it shows; the landing re-derives it (D-9).
-        // (A user effect's own error arm takes its error: never a halt.)
-        if (type === EFFECT_RENDER && !globalQueue.notify(c, STATUS_ERROR, STATUS_ERROR, v))
-          break run;
-        // Its pass threw: the effect is in error on the screen, as after any pass (F-12).
-        failed.set(n, v);
-        notifyStatus(c, STATUS_ERROR, v);
-      } else {
-        if (failed.delete(n)) clearStatus(c);
-        // (Unchanged, it owes no run — but its hold's landing still re-derives it, D-9.)
-        if (Object.is((n as any)._prevValue, v)) {
-          if (!(n as any)._modified && !((saw as number) & 64)) break run;
-          // Its hold's pass staged a run; the lane still shows what the effect last ran with.
-          if (ran.has(n as Computed<any>) && !(probed && probed.has(n))) {
-            n._value = v;
-            (n as any)._modified = false;
-            break run;
-          }
+    if (err) {
+      // No boundary takes it: an error its hold has not committed halts
+      // nothing. The effect keeps what it shows; the landing re-derives it (D-9).
+      // (A user effect's own error arm takes its error: never a halt.)
+      if (type === EFFECT_RENDER && !globalQueue.notify(c, STATUS_ERROR, STATUS_ERROR, v))
+        return landing ? undefined : staleReader(c, h);
+      // Its pass threw: the effect is in error on the screen, as after any pass (F-12).
+      (failed.add(n), errs.set(n, v));
+      notifyStatus(c, STATUS_ERROR, v);
+    } else {
+      if (failed.delete(n)) clearStatus(c);
+      // (Unchanged, it owes no run — but its hold's landing still re-derives it, D-9.)
+      if (Object.is((n as any)._prevValue, v)) {
+        if (!(n as any)._modified && !((saw as number) & 64))
+          return landing ? undefined : staleReader(n as Computed<any>, h);
+        // Its hold's pass staged a run; the lane still shows what the effect last ran with.
+        if (ran.has(n as Computed<any>) && !(probed && probed.has(n))) {
+          n._value = v;
+          (n as any)._modified = false;
+          return landing ? undefined : staleReader(n as Computed<any>, h);
         }
-        n._value = v;
       }
-      (n as any)._modified = true;
-      globalQueue.enqueue(
-        type,
-        ((n as any)._boundRunEffect ??= GlobalQueue._runEffect.bind(null, n as any))
-      );
+      n._value = v;
     }
+    (n as any)._modified = true;
+    globalQueue.enqueue(
+      type,
+      ((n as any)._boundRunEffect ??= GlobalQueue._runEffect.bind(null, n as any))
+    );
     // The landing re-derives it (D-9).
-    return void (landing || staleReader(c, h));
+    return landing ? undefined : staleReader(n as Computed<any>, h);
   }
   if (guess) {
     // What the hold commits: the value the guess reverts to, until a truth is
@@ -664,7 +638,7 @@ function reveal(
   n._config |= CONFIG_AHEAD;
   shown.set(n, h);
   // An error its lane pass threw is what the screen has of it until its hold commits (F-12).
-  if (err) failed.set(n, v);
+  if (err) (failed.add(n), errs.set(n, v));
   else (failed.delete(n), (n._value = v));
 }
 
@@ -737,11 +711,6 @@ GlobalQueue._show = (el, value, saw, kids) => {
 // A lane's reader dirtied in its own hold's flush, every guess it reads
 // confirmed, runs once for both (F-11). Dirtied by another frame's write it is
 // not that frame's work: it runs over the screen with that frame's values (S-57).
-GlobalQueue._mine = (n, pass) => {
-  const h = laneOf(pass),
-    t = n._config & CONFIG_HELD ? txOf(n) : flushTransaction;
-  return !!h && !!t && liveTx(t) === h;
-};
 GlobalQueue._lane = el => {
   const h = laneOf(el);
   // (A store's derive the lane cannot run stays its frame's: see the queue.)
@@ -834,36 +803,17 @@ GlobalQueue._lane = el => {
 };
 
 installAheadHook((phase, t) =>
-  // (5: `t`'s lane has it in the error its pass threw, shown or about to be.
-  // 6: `t`, a held reader, reads its hold only through a guess the screen shows.
-  // 7: `t` lost its last reader.)
-  phase === 7
-    ? asks.has(t as any) && schedule()
-    : phase === 6
-      ? throughGuess(t as any)
-      : phase === 5
-        ? erring(t as any)
-        : phase === 4
-          ? frameWake(t as any)
-          : phase === 3
-            ? waits(t!)
-            : phase === 2
-              ? show()
-              : seam(phase)
+  // (5: `t`'s lane has it in the error its pass threw, shown or about to be.)
+  phase === 5
+    ? erring(t as any)
+    : phase === 4
+      ? frameWake(t as any)
+      : phase === 3
+        ? waits(t!)
+        : phase === 2
+          ? show()
+          : seam(phase)
 );
-/** A re-ask reaching `sub` is its hold's work (D-9) unless all it reads of that
- * hold is a guess the screen shows: that is the lane's value, not a question
- * the hold asks (X4), and the hold does not take the new question (X3). */
-function throughGuess(sub: Computed<any>): unknown {
-  const t = txOf(sub);
-  let guess;
-  for (let d = sub._deps; d !== null; d = d._nextDep)
-    if (d._dep._config & CONFIG_HELD && txOf(d._dep) === t) {
-      if (!(d._dep._config & CONFIG_AHEAD)) return;
-      guess = 1;
-    }
-  return guess;
-}
 /** Before a seam: a store re-bases its lists' guesses over what landed. */
 function seam(early?: number): void {
   // What a hold showed ahead ends with it: a pass of this flush reads what it committed (F-11).
@@ -895,21 +845,11 @@ function seam(early?: number): void {
     ) {
       joinFuture(null);
       h = frame = flushTransaction!;
+      (n as any)._statusFlags & STATUS_UNINITIALIZED && firsts.set(h, n as any);
     }
     if (h) {
       if (o && o !== h && !keySet(n)) (merge(o, h), guessed.has(n) && under.add(n));
-      // (Over a truth already staged: that truth is its base, not a later one, D-34, X7.
-      // One this flush is about to re-derive: the base is what that pass stages.)
-      cover(
-        n,
-        v,
-        h,
-        (n as any)._fn && (n as Computed<any>)._flags & REACTIVE_IN_HEAP
-          ? []
-          : n._pendingValue !== NOT_PENDING
-            ? [n._pendingValue]
-            : 1
-      );
+      cover(n, v, h, 1);
       written.delete(n);
     }
   }
@@ -918,10 +858,7 @@ function seam(early?: number): void {
   // With no frame by the seam to be optimistic over, the write never happened (D-33).
   written.clear();
   // A different truth beneath a guess that has not shown: the guess is void (D-34).
-  for (const [n, c] of covers) {
-    // (A base this flush's pass was to stage is what it staged, if anything.)
-    if (Array.isArray(c[2]) && !c[2].length)
-      c[2] = n._pendingValue !== NOT_PENDING ? [n._pendingValue] : 1;
+  for (const [n, c] of covers)
     if (
       c[2] &&
       !(n._config & CONFIG_AHEAD) &&
@@ -933,7 +870,6 @@ function seam(early?: number): void {
       n._config &= ~CONFIG_COVERED;
       for (let s = n._subs; s !== null; s = s._nextSub) follow(s._sub);
     }
-  }
   for (const el of deferred) {
     const h = laneOf(el);
     if (!h || el._flags & REACTIVE_DISPOSED) deferred.delete(el);
@@ -1012,15 +948,13 @@ function seam(early?: number): void {
         !covers.has(el) &&
         !(el._config & CONFIG_AHEAD) &&
         unshown(el)) ||
-      // A derived store's derive (its pass writes the store) is not the lane's to run.
-      // (A boundary's `on` is: a guess it reads arms the boundary in the lane, B2.)
-      // (A store's derive under a guess of its own store waits: `parked`. One still asking, or
-      // waiting on the screen, is its frame's; one a hold keeps waiting runs over the screen.)
+      // A boundary's `on` (nothing reads it; its pass arms the boundary) and a derived store's
+      // derive (its pass writes the store) are not the lane's to run.
       (el._subs === null &&
-        (el as any)._fam &&
-        (parked.has(el) ||
-          el._x?._inFlight ||
-          (el._statusFlags & STATUS_PENDING && !(el._config & CONFIG_HELD)))) ||
+        (el._config & CONFIG_REDERIVE ||
+          // (A store's derive under a guess of its own store waits: `parked`. One still asking, or waiting, is its frame's.)
+          ((el as any)._fam &&
+            (parked.has(el) || el._x?._inFlight || el._statusFlags & STATUS_PENDING)))) ||
       replaced(el)
     )
       continue;
@@ -1031,6 +965,7 @@ function seam(early?: number): void {
     // lane's content.)
     if (h && !born.has(el) && !covers.has(el) && !(el._config & CONFIG_AHEAD) && maker(el) === h) {
       el._config &= ~CONFIG_FOLLOWS;
+      if (+owed.delete(el) | +taken.delete(el)) enqueueSub(el);
       continue;
     }
     if (h && structure(el) && asking(h)) {
@@ -1105,9 +1040,7 @@ function seam(early?: number): void {
       if ((el as any)._fam) owed.set(el, h);
       screenPass(el, frame === h ? undefined : frame);
       // An effect whose commit computed what the lane already ran it with owes no run (D-8, F-11).
-      (el as any)._type &&
-        Object.is((el as any)._prevValue, el._value) &&
-        ((el as any)._modified = false);
+      (el as any)._type && Object.is((el as any)._prevValue, el._value) && ((el as any)._modified = false);
       known = 0;
       if (k) settled(el);
     }
@@ -1254,6 +1187,16 @@ function waits(t: Transaction): unknown {
     )
       return true;
   }
+  // A hold a guess opened over a first load ends with that load (S-56).
+  for (const [x, n] of firsts)
+    if (
+      !liveTx(x) ||
+      !(n._statusFlags & STATUS_PENDING) ||
+      n._flags & REACTIVE_DISPOSED ||
+      n._subs === null
+    )
+      firsts.delete(x);
+    else if (liveTx(x) === t) return true;
 }
 
 installRows();
