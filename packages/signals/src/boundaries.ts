@@ -392,14 +392,17 @@ function boundarySeam(): void {
     // an armed boundary waits on too, until it commits.
     if (b._armed)
       for (const [r] of b._readers)
-        if (r._statusFlags & STATUS_PENDING)
-          for (const n of r._x?._pendingSources || [])
-            if (!(n._config & CONFIG_HELD))
-              for (let d = n._deps; d; d = d._nextDep) {
-                const h = d._dep as Computed<any>;
-                if (h._config & CONFIG_HELD && !(h._config & CONFIG_AHEAD) && !txOf(h)._open)
-                  record(b, h, n);
-              }
+        for (const n of r._statusFlags & STATUS_PENDING ? r._x?._pendingSources || [] : [r])
+          if (!(n._config & CONFIG_HELD))
+            for (let d = n._deps; d; d = d._nextDep) {
+              const h = d._dep as Computed<any>;
+              if (
+                h._config & CONFIG_HELD &&
+                !(h._config & CONFIG_AHEAD) &&
+                (n === r || !txOf(h)._open)
+              )
+                record(b, h, n);
+            }
     const had = b._readers.size;
     prune(b);
     if (__DEV__ && b._onArmed && b._fallback && !(o._config & CONFIG_AHEAD)) reportOutsideHold(b);
