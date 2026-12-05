@@ -163,11 +163,14 @@ function write(t: Target, i: number, v: any): void {
   if (i < 0) {
     if (rowAt(t, cur, -1) === v && !lands) return;
   } else {
+    const p = rowAt(t, cur, i);
+    // A row the truth echoes is the truth's row (#3672), unless that row is
+    // the one shown: then the value is a rewrite of it under its own key,
+    // its fields' guesses below (#5326).
     if (echo !== null && userWrite && isWrappable(v)) {
       const u = rowAt(t, k === null ? cur : k._config & CONFIG_GUESS ? under!(k) : k._value, i);
-      if (u !== v && isWrappable(u) && echo(u, v)) v = u;
+      if (u !== v && u !== p && isWrappable(u) && echo(u, v)) v = u;
     }
-    const p = rowAt(t, cur, i);
     if (userWrite && guess !== null && i < rowAt(t, cur, -1)) {
       // A row rewritten under its own key is its fields' guesses, and a
       // value that is no row is its index's: neither moves the list (D-33).
