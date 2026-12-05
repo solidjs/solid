@@ -13,6 +13,7 @@ import {
   EFFECT_USER,
   NOT_PENDING,
   REACTIVE_DIRTY,
+  REACTIVE_JOINED,
   REACTIVE_WINDOW,
   REACTIVE_DISPOSED,
   REACTIVE_IN_HEAP,
@@ -50,10 +51,13 @@ import { cleanup, disposeChildren } from "./owner.js";
 import {
   clock,
   flush,
+  flushTransaction,
+  firstAnswerHook,
   globalQueue,
   joinFuture,
   MAINLINE_QUESTION,
   passLane,
+  passTx,
   pendingNodes,
   question,
   queuePendingNode,
@@ -445,6 +449,7 @@ export function handleAsync<T>(
   // stack. Not inside a try (attribution-hooks.ts).
   if (__OBSERVE__ && attrHooks !== null) attrHooks.flightStart(el, result as object);
   let syncValue: T;
+  let firstAnswer: (() => void) | undefined;
 
   const handleError = (error: any) => {
     if (el._x?._inFlight !== result) return;
@@ -470,6 +475,7 @@ export function handleAsync<T>(
       el._time = clock;
       return;
     }
+    if (!stillPending) firstAnswer?.();
     // A held node's error is staged (D-41), a derived store's derive's too (#4489).
     if (stillPending || !stageError(el, error)) {
       notifyStatus(el, stillPending ? STATUS_PENDING : STATUS_ERROR, error);
@@ -495,6 +501,7 @@ export function handleAsync<T>(
     // A write's flush is queued: it carries this landing (#4495).
     const carried = holdWorkHook && pendingNodes.some(n => n._pendingValue !== NOT_PENDING);
     const wasUninitialized = el._statusFlags & STATUS_UNINITIALIZED;
+    firstAnswer?.();
     landStatus(el);
     const observed = __OBSERVE__ && attrHooks !== null;
     if (setter) {
@@ -706,6 +713,17 @@ export function handleAsync<T>(
 
   if (liveLanded !== null) {
     if (!liveLanded) {
+      // Retire the provenance with the hold, even if the flight outlives it (D-25).
+      if (
+        firstAnswerHook &&
+        el._statusFlags & STATUS_UNINITIALIZED &&
+        !(el._config & (CONFIG_HELD | CONFIG_OVERRIDE)) &&
+        el._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED) &&
+        passLane === null
+      ) {
+        const tx = flushTransaction ?? passTx;
+        if (tx?._acted) firstAnswer = firstAnswerHook(el, result as object, tx);
+      }
       if (el._loading) return el._value;
       throw new NotReadyError(context!);
     }
