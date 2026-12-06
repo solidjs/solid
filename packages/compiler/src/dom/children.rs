@@ -17,6 +17,20 @@ use oxc_ast::ast::{
     Statement,
 };
 
+/// What the lowering of each child reads about its siblings, computed once
+/// for the element whose children are being lowered and indexed like its
+/// `children`. Deriving a fact per child rescans the siblings, which is
+/// quadratic in the sibling count.
+#[derive(Default)]
+pub(crate) struct ChildFacts {
+    /// `detect_expressions` of the child.
+    detects_expressions: std::vec::Vec<bool>,
+    /// The slot at the child's position is boxed by template text.
+    boxed_by_text: std::vec::Vec<bool>,
+    /// `check_length` of the children.
+    multiple: bool,
+}
+
 impl<'a> AstDomTransform<'a, '_> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn lower_dom_children(
@@ -35,6 +49,7 @@ impl<'a> AstDomTransform<'a, '_> {
         let saved_anchor = self.hydration_walk_anchor.take();
         let saved_walk = self.last_child_walk.take();
         let saved_dropped = std::mem::take(&mut self.dropped_leading_children);
+        let saved_facts = std::mem::take(&mut self.child_facts);
         let result = self.lower_dom_children_inner(
             element,
             tag_name,
@@ -48,6 +63,7 @@ impl<'a> AstDomTransform<'a, '_> {
         self.hydration_walk_anchor = saved_anchor;
         self.last_child_walk = saved_walk;
         self.dropped_leading_children = saved_dropped;
+        self.child_facts = saved_facts;
         result
     }
 
@@ -84,24 +100,7 @@ impl<'a> AstDomTransform<'a, '_> {
         }
         let mut index = dropped;
         let mut child_node_index = 0;
-        // Mirrors Babel's `filterChildren`: `detectExpressions` receives the
-        // filtered list, so previous-sibling checks index into it.
-        let filtered: std::vec::Vec<&JSXChild<'a>> = element
-            .children
-            .iter()
-            .filter(|child| match child {
-                JSXChild::Text(text) => !trim_jsx_text(&text.value).is_empty(),
-                JSXChild::ExpressionContainer(container) => {
-                    !matches!(container.expression, JSXExpression::EmptyExpression(_))
-                }
-                _ => true,
-            })
-            .collect();
-        let filtered_index = |child: &JSXChild<'a>| {
-            filtered
-                .iter()
-                .position(|candidate| std::ptr::eq(*candidate, child))
-        };
+        self.child_facts = self.collect_child_facts(&element.children, dropped);
         // Adjacent text and static-expression children merge into a single
         // template text node (Babel merges `text: true` results); only the
         // run's first child claims a node position and a walk id.
@@ -123,11 +122,7 @@ impl<'a> AstDomTransform<'a, '_> {
                             // A preceding dynamic slot may have already
                             // claimed this node's id as its insert marker.
                             let claimed = self.pending_child_walk.take();
-                            if claimed.is_some()
-                                || filtered_index(child).is_some_and(|position| {
-                                    self.detect_expressions(&filtered, position)
-                                })
-                            {
+                            if claimed.is_some() || self.child_facts.detects_expressions[index] {
                                 let name = claimed.unwrap_or_else(|| self.next_element_id());
                                 let lookup = self.child_walk_expression(
                                     element.span,
@@ -196,11 +191,7 @@ impl<'a> AstDomTransform<'a, '_> {
                         // In dev hydratable mode the walk validates the tag
                         // (`getFirstChild`/`getNextSibling`).
                         let claimed = self.pending_child_walk.take();
-                        if claimed.is_some()
-                            || filtered_index(&element.children[index]).is_some_and(|position| {
-                                self.detect_expressions(&filtered, position)
-                            })
-                        {
+                        if claimed.is_some() || self.child_facts.detects_expressions[index] {
                             let child_tag = element_name(&child.opening_element.name)?;
                             let name = claimed.unwrap_or_else(|| self.next_element_id());
                             let lookup = self.child_element_expression(
@@ -251,11 +242,7 @@ impl<'a> AstDomTransform<'a, '_> {
                         template.push_both(&escape_html_text_expression(&value));
                         if !in_text_run {
                             let claimed = self.pending_child_walk.take();
-                            if claimed.is_some()
-                                || filtered_index(child).is_some_and(|position| {
-                                    self.detect_expressions(&filtered, position)
-                                })
-                            {
+                            if claimed.is_some() || self.child_facts.detects_expressions[index] {
                                 let name = claimed.unwrap_or_else(|| self.next_element_id());
                                 let lookup = self.child_walk_expression(
                                     element.span,
@@ -467,128 +454,154 @@ impl<'a> AstDomTransform<'a, '_> {
     /// custom-element context, spreads/dynamic attributes, or such content
     /// nested inside a native element).
     pub(crate) fn detect_expressions(&self, children: &[&JSXChild<'a>], index: usize) -> bool {
-        if index > 0 {
-            match children[index - 1] {
-                JSXChild::ExpressionContainer(container)
-                    if !matches!(container.expression, JSXExpression::EmptyExpression(_))
-                        && self
-                            .static_jsx_expression_value(&container.expression)
-                            .is_none() =>
-                {
-                    return true;
-                }
-                JSXChild::Element(element) if is_component_name(&element.opening_element.name) => {
-                    return true;
-                }
-                _ => {}
-            }
+        (index > 0 && self.anchors_next_sibling(children[index - 1]))
+            || children[index..]
+                .iter()
+                .any(|child| self.compiles_to_expressions(child))
+    }
+
+    fn collect_child_facts(&self, children: &[JSXChild<'a>], dropped: usize) -> ChildFacts {
+        ChildFacts {
+            detects_expressions: self.detect_expressions_per_child(children),
+            boxed_by_text: self.boxed_by_text_per_child(children, dropped),
+            multiple: check_length(children),
         }
-        for child in &children[index..] {
-            match child {
-                JSXChild::ExpressionContainer(container)
-                    if !matches!(container.expression, JSXExpression::EmptyExpression(_))
-                        && self
-                            .static_jsx_expression_value(&container.expression)
-                            .is_none() =>
+    }
+
+    /// `detects_expressions` of `ChildFacts`, in two passes.
+    fn detect_expressions_per_child(&self, children: &[JSXChild<'a>]) -> std::vec::Vec<bool> {
+        let mut detected = std::vec![false; children.len()];
+        let mut following = false;
+        for (index, child) in children.iter().enumerate().rev() {
+            if is_filtered_child(child) {
+                continue;
+            }
+            following = following || self.compiles_to_expressions(child);
+            detected[index] = following;
+        }
+        let mut anchored = false;
+        for (index, child) in children.iter().enumerate() {
+            if is_filtered_child(child) {
+                continue;
+            }
+            detected[index] |= anchored;
+            anchored = self.anchors_next_sibling(child);
+        }
+        detected
+    }
+
+    fn anchors_next_sibling(&self, child: &JSXChild<'a>) -> bool {
+        match child {
+            JSXChild::ExpressionContainer(container) => {
+                !matches!(container.expression, JSXExpression::EmptyExpression(_))
+                    && self
+                        .static_jsx_expression_value(&container.expression)
+                        .is_none()
+            }
+            JSXChild::Element(element) => is_component_name(&element.opening_element.name),
+            _ => false,
+        }
+    }
+
+    fn compiles_to_expressions(&self, child: &JSXChild<'a>) -> bool {
+        match child {
+            JSXChild::ExpressionContainer(container)
+                if !matches!(container.expression, JSXExpression::EmptyExpression(_))
+                    && self
+                        .static_jsx_expression_value(&container.expression)
+                        .is_none() =>
+            {
+                return true;
+            }
+            JSXChild::Element(element) => {
+                if is_component_name(&element.opening_element.name) {
+                    return true;
+                }
+                let tag_name = element_name(&element.opening_element.name).unwrap_or_default();
+                if self.context_to_custom_elements
+                    && (tag_name == "slot"
+                        || tag_name.contains('-')
+                        || element.opening_element.attributes.iter().any(|attr| {
+                            matches!(
+                                attr,
+                                JSXAttributeItem::Attribute(attr)
+                                    if matches!(&attr.name, JSXAttributeName::Identifier(name) if name.name == "is")
+                            )
+                        }))
                 {
                     return true;
                 }
-                JSXChild::Element(element) => {
-                    if is_component_name(&element.opening_element.name) {
-                        return true;
-                    }
-                    let tag_name = element_name(&element.opening_element.name).unwrap_or_default();
-                    if self.context_to_custom_elements
-                        && (tag_name == "slot"
-                            || tag_name.contains('-')
-                            || element.opening_element.attributes.iter().any(|attr| {
-                                matches!(
-                                    attr,
-                                    JSXAttributeItem::Attribute(attr)
-                                        if matches!(&attr.name, JSXAttributeName::Identifier(name) if name.name == "is")
-                                )
-                            }))
-                    {
-                        return true;
-                    }
-                    // claim targets (a[href] / form[action]) need an element
-                    // reference even when fully static — the emitted
-                    // claimElement call walks to them
-                    if crate::dom::element::element_is_claim_target(element) {
-                        return true;
-                    }
-                    let has_expression_attr =
-                        element
-                            .opening_element
-                            .attributes
-                            .iter()
-                            .any(|attr| match attr {
-                                JSXAttributeItem::SpreadAttribute(_) => true,
-                                JSXAttributeItem::Attribute(attr) => {
-                                    let named_dynamic = match &attr.name {
-                                        JSXAttributeName::Identifier(name) => {
-                                            matches!(
-                                                name.name.as_str(),
-                                                "textContent" | "innerHTML" | "innerText"
-                                            ) || (tag_name == "select"
-                                                && name.name == "value"
-                                                && attr.value.is_some())
-                                                || stateful_prop_beside_default(
-                                                    element, &tag_name, &name.name,
-                                                )
-                                                || (!self.inline_styles
-                                                    && name.name == "style"
-                                                    && match &attr.value {
-                                                        Some(JSXAttributeValue::StringLiteral(
-                                                            _,
-                                                        )) => true,
-                                                        Some(
-                                                            JSXAttributeValue::ExpressionContainer(
-                                                                container,
-                                                            ),
-                                                        ) => !matches!(
-                                                            container.expression,
-                                                            JSXExpression::EmptyExpression(_)
-                                                        ),
-                                                        _ => false,
-                                                    })
-                                        }
-                                        JSXAttributeName::NamespacedName(namespaced) => {
-                                            namespaced.namespace.name == "prop"
-                                        }
-                                    };
-                                    named_dynamic
-                                        || matches!(
-                                            &attr.value,
-                                            Some(JSXAttributeValue::ExpressionContainer(container))
-                                                if !matches!(
-                                                    container.expression,
-                                                    JSXExpression::StringLiteral(_)
-                                                        | JSXExpression::NumericLiteral(_)
-                                                )
-                                        )
-                                }
-                            });
-                    if has_expression_attr {
-                        return true;
-                    }
-                    let nested: std::vec::Vec<&JSXChild<'a>> = element
-                        .children
-                        .iter()
-                        .filter(|child| match child {
-                            JSXChild::Text(text) => !trim_jsx_text(&text.value).is_empty(),
-                            JSXChild::ExpressionContainer(container) => {
-                                !matches!(container.expression, JSXExpression::EmptyExpression(_))
-                            }
-                            _ => true,
-                        })
-                        .collect();
-                    if !nested.is_empty() && self.detect_expressions(&nested, 0) {
-                        return true;
-                    }
+                // claim targets (a[href] / form[action]) need an element
+                // reference even when fully static — the emitted
+                // claimElement call walks to them
+                if crate::dom::element::element_is_claim_target(element) {
+                    return true;
                 }
-                _ => {}
+                let has_expression_attr =
+                    element
+                        .opening_element
+                        .attributes
+                        .iter()
+                        .any(|attr| match attr {
+                            JSXAttributeItem::SpreadAttribute(_) => true,
+                            JSXAttributeItem::Attribute(attr) => {
+                                let named_dynamic = match &attr.name {
+                                    JSXAttributeName::Identifier(name) => {
+                                        matches!(
+                                            name.name.as_str(),
+                                            "textContent" | "innerHTML" | "innerText"
+                                        ) || (tag_name == "select"
+                                            && name.name == "value"
+                                            && attr.value.is_some())
+                                            || stateful_prop_beside_default(
+                                                element, &tag_name, &name.name,
+                                            )
+                                            || (!self.inline_styles
+                                                && name.name == "style"
+                                                && match &attr.value {
+                                                    Some(JSXAttributeValue::StringLiteral(_)) => {
+                                                        true
+                                                    }
+                                                    Some(
+                                                        JSXAttributeValue::ExpressionContainer(
+                                                            container,
+                                                        ),
+                                                    ) => !matches!(
+                                                        container.expression,
+                                                        JSXExpression::EmptyExpression(_)
+                                                    ),
+                                                    _ => false,
+                                                })
+                                    }
+                                    JSXAttributeName::NamespacedName(namespaced) => {
+                                        namespaced.namespace.name == "prop"
+                                    }
+                                };
+                                named_dynamic
+                                    || matches!(
+                                        &attr.value,
+                                        Some(JSXAttributeValue::ExpressionContainer(container))
+                                            if !matches!(
+                                                container.expression,
+                                                JSXExpression::StringLiteral(_)
+                                                    | JSXExpression::NumericLiteral(_)
+                                            )
+                                    )
+                            }
+                        });
+                if has_expression_attr {
+                    return true;
+                }
+                let nested: std::vec::Vec<&JSXChild<'a>> = element
+                    .children
+                    .iter()
+                    .filter(|child| !is_filtered_child(child))
+                    .collect();
+                if !nested.is_empty() && self.detect_expressions(&nested, 0) {
+                    return true;
+                }
             }
+            _ => {}
         }
         false
     }
@@ -662,7 +675,6 @@ impl<'a> AstDomTransform<'a, '_> {
     ) -> Option<InsertMarker<'a>> {
         if self.hydratable {
             return self.hydration_slot_marker(
-                children,
                 span,
                 element_id,
                 child_node_index,
@@ -690,7 +702,7 @@ impl<'a> AstDomTransform<'a, '_> {
         // single node during HTML parsing, leaving the following-sibling walk
         // pointing past the slot (solidjs/solid#3004: a component between two
         // static texts was inserted after the trailing text).
-        if self.slot_boxed_by_text(children, index) {
+        if self.child_facts.boxed_by_text[index] {
             return Some(InsertMarker {
                 marker: self.dedicated_slot_placeholder(
                     span,
@@ -713,7 +725,7 @@ impl<'a> AstDomTransform<'a, '_> {
         // Babel: `multi ? insert(el, expr, nextChild || null) : insert(el,
         // expr)` — the null marker rides on `checkLength`, not on template
         // position.
-        if check_length(children) {
+        if self.child_facts.multiple {
             return Some(InsertMarker {
                 marker: self.ast().expression_null_literal(span),
                 initial: None,
@@ -725,7 +737,6 @@ impl<'a> AstDomTransform<'a, '_> {
     #[allow(clippy::too_many_arguments)]
     fn hydration_slot_marker(
         &mut self,
-        children: &[JSXChild<'a>],
         span: oxc_span::Span,
         element_id: &str,
         child_node_index: &mut usize,
@@ -735,7 +746,7 @@ impl<'a> AstDomTransform<'a, '_> {
         // Babel: `markers = config.hydratable && multi` — a lone meaningful
         // child inserts without markers (`checkLength`), anything else gets a
         // `<!$><!/>` pair.
-        if !check_length(children) {
+        if !self.child_facts.multiple {
             return None;
         }
 
@@ -782,7 +793,7 @@ impl<'a> AstDomTransform<'a, '_> {
     ) -> Expression<'a> {
         // Babel: `exprId = childNodes[index + 1].id` — ride the immediately
         // following sibling's positional id when it will exist.
-        if !self.slot_boxed_by_text(children, index)
+        if !self.child_facts.boxed_by_text[index]
             && let Some(marker) = self.claim_following_walk(children, index + 1, span)
         {
             return marker;
@@ -809,46 +820,47 @@ impl<'a> AstDomTransform<'a, '_> {
         self.identifier_expression(span, &marker_name)
     }
 
-    /// Nearest template-contributing sibling on both sides is text (mirrors
-    /// the Babel generate's `wrappedByText`): dynamic slots and components are
-    /// transparent to the walk; a native element or slot-free boundary stops it.
-    fn slot_boxed_by_text(&self, children: &[JSXChild<'a>], index: usize) -> bool {
-        self.nearest_template_sibling_is_text(
-            children[self.dropped_leading_children..index].iter().rev(),
-        ) && self.nearest_template_sibling_is_text(children[index + 1..].iter())
+    /// `boxed_by_text` of `ChildFacts`: the nearest template-contributing
+    /// sibling on both sides is text (mirrors the Babel generate's
+    /// `wrappedByText`). Dynamic slots and components are transparent to the
+    /// walk; a native element or slot-free boundary stops it.
+    fn boxed_by_text_per_child(
+        &self,
+        children: &[JSXChild<'a>],
+        dropped: usize,
+    ) -> std::vec::Vec<bool> {
+        let mut boxed = std::vec![false; children.len()];
+        let mut text = false;
+        for (index, child) in children.iter().enumerate().skip(dropped) {
+            boxed[index] = text;
+            text = self.template_sibling_is_text(child).unwrap_or(text);
+        }
+        let mut text = false;
+        for (index, child) in children.iter().enumerate().skip(dropped).rev() {
+            boxed[index] &= text;
+            text = self.template_sibling_is_text(child).unwrap_or(text);
+        }
+        boxed
     }
 
-    fn nearest_template_sibling_is_text<'b>(
-        &self,
-        children: impl Iterator<Item = &'b JSXChild<'a>>,
-    ) -> bool
-    where
-        'a: 'b,
-    {
-        for child in children {
-            match child {
-                JSXChild::Text(text) if !trim_jsx_text(&text.value).is_empty() => {
-                    return true;
-                }
-                JSXChild::ExpressionContainer(container) => {
-                    if matches!(container.expression, JSXExpression::EmptyExpression(_)) {
-                        continue;
-                    }
-                    if self
+    /// `Some(true)` for template text, `Some(false)` for a native element,
+    /// `None` for a child the walk passes through.
+    fn template_sibling_is_text(&self, child: &JSXChild<'a>) -> Option<bool> {
+        match child {
+            JSXChild::Text(text) if !trim_jsx_text(&text.value).is_empty() => Some(true),
+            JSXChild::ExpressionContainer(container)
+                if !matches!(container.expression, JSXExpression::EmptyExpression(_))
+                    && self
                         .static_jsx_expression_value(&container.expression)
-                        .is_some()
-                    {
-                        return true;
-                    }
-                }
-                JSXChild::Element(child) if !is_component_name(&child.opening_element.name) => {
-                    return false;
-                }
-                JSXChild::Element(_) => {}
-                _ => {}
+                        .is_some() =>
+            {
+                Some(true)
             }
+            JSXChild::Element(child) if !is_component_name(&child.opening_element.name) => {
+                Some(false)
+            }
+            _ => None,
         }
-        false
     }
 
     /// Babel rides the immediately following sibling's positional id as the
@@ -865,8 +877,8 @@ impl<'a> AstDomTransform<'a, '_> {
         start: usize,
         span: oxc_span::Span,
     ) -> Option<Expression<'a>> {
-        let mut following: Option<&JSXChild<'a>> = None;
-        for child in &children[start..] {
+        let mut following: Option<usize> = None;
+        for (index, child) in children.iter().enumerate().skip(start) {
             let is_template_node = match child {
                 JSXChild::Text(text) => {
                     if trim_jsx_text(&text.value).is_empty() {
@@ -885,7 +897,7 @@ impl<'a> AstDomTransform<'a, '_> {
                 _ => false,
             };
             if is_template_node {
-                following = Some(child);
+                following = Some(index);
             }
             break;
         }
@@ -894,20 +906,7 @@ impl<'a> AstDomTransform<'a, '_> {
         // over the filtered child list; only claim an id the sibling will
         // actually declare. (Dynamic native elements always declare, but a
         // dynamic slot immediately before them makes the detect true anyway.)
-        let filtered: std::vec::Vec<&JSXChild<'a>> = children
-            .iter()
-            .filter(|child| match child {
-                JSXChild::Text(text) => !trim_jsx_text(&text.value).is_empty(),
-                JSXChild::ExpressionContainer(container) => {
-                    !matches!(container.expression, JSXExpression::EmptyExpression(_))
-                }
-                _ => true,
-            })
-            .collect();
-        let position = filtered
-            .iter()
-            .position(|candidate| std::ptr::eq(*candidate, following))?;
-        if !self.detect_expressions(&filtered, position) {
+        if !self.child_facts.detects_expressions[following] {
             return None;
         }
         let name = self.next_element_id();
@@ -1105,6 +1104,18 @@ impl<'a> AstDomTransform<'a, '_> {
             _ => self.child_walk_expression(span, parent, index - 1),
         };
         self.call_identifier(span, "_$getNextSibling", vec![previous, tag])
+    }
+}
+
+/// Babel's `filterChildren`: whitespace-only text and empty expression
+/// containers are not children.
+fn is_filtered_child(child: &JSXChild<'_>) -> bool {
+    match child {
+        JSXChild::Text(text) => trim_jsx_text(&text.value).is_empty(),
+        JSXChild::ExpressionContainer(container) => {
+            matches!(container.expression, JSXExpression::EmptyExpression(_))
+        }
+        _ => false,
     }
 }
 
