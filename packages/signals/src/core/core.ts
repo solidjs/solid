@@ -115,7 +115,8 @@ import {
   noteThrownRead,
   reportDiagnostic,
   throwPendingUntrackedRead,
-  warnStrictReadUntracked
+  warnStrictReadUntracked,
+  checkAsyncDisabled
 } from "./dev.js";
 import { attrHooks } from "./attribution-hooks.js";
 import { devTrackHeldPending } from "./invariants.js";
@@ -572,7 +573,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // A projection self-registers its flight; its undefined return is not an answer.
       const prevInFlight = el._x?._inFlight;
       const fnResult = el._fn(value);
-      const isAsyncResult = typeof fnResult === "object" && fnResult !== null;
+      // Without the async tier, an object result is a plain value.
+      const isAsyncResult = __ASYNC__ && typeof fnResult === "object" && fnResult !== null;
+      if (__DEV__ && !__ASYNC__) checkAsyncDisabled(fnResult);
       const selfRegistered = el._x?._inFlight !== prevInFlight;
       // Dev: a body that returned after a read threw into it caught the throw,
       // unless it returned the flight the throw became (D-42).
@@ -596,7 +599,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     )
       clearStatus(el, create);
   } catch (e) {
-    const notReady = e instanceof NotReadyError;
+    const notReady = __ASYNC__ && e instanceof NotReadyError;
     // An error or a loading window's unready read answers: no flight is its own
     // (D-25, `holdWork`). A pending pass keeps the last answer's.
     if (holdWorkHook && (!notReady || el._loading)) el._config &= ~CONFIG_ASYNC;
