@@ -927,17 +927,9 @@ function collectMounts(): void {
     t.scanned = nodes.length;
   }
 }
-/** The hold `t` waits: an action open in its frame, or a flight it holds. */
 function holdsOn(t: Transaction): boolean {
-  return (
-    t._open !== 0 ||
-    t._nodes.some(
-      n =>
-        !(n as any)._type &&
-        (n as Computed<any>)._statusFlags! & STATUS_PENDING &&
-        !((n as Computed<any>)._flags & REACTIVE_DISPOSED)
-    )
-  );
+  // A mount's wait for the lane's reveal cannot keep that lane held (D-25).
+  return t._open !== 0 || ownFlights(t, true);
 }
 function shownBy(r: Computed<any>): unknown {
   for (let s = r._subs; s !== null; s = s._nextSub)
