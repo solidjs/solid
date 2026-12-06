@@ -260,4 +260,40 @@ describe("useHead stylesheet reveal gating — client integration", () => {
     expect(links[0].getAttribute("rel")).toBe("stylesheet");
     dispose();
   });
+
+  test("flipping a warmed preload to stylesheet never leaves rel=preload without as (#5321)", async () => {
+    const div = document.createElement("div");
+    const dispose = render(
+      () => (
+        <Loading fallback={<span>Loading...</span>}>
+          <Route name="flip" css="/gate-flip-order.css" />
+        </Loading>
+      ),
+      div
+    );
+    flush();
+
+    const link = headLink("/gate-flip-order.css");
+    expect(link.getAttribute("rel")).toBe("preload");
+    expect(link.getAttribute("as")).toBe("style");
+
+    const states: Array<{ rel: string | null; as: string | null }> = [];
+    const origSetAttr = link.setAttribute.bind(link);
+    const origRemoveAttr = link.removeAttribute.bind(link);
+    vi.spyOn(link, "setAttribute").mockImplementation((name, value) => {
+      origSetAttr(name, value);
+      states.push({ rel: link.getAttribute("rel"), as: link.getAttribute("as") });
+    });
+    vi.spyOn(link, "removeAttribute").mockImplementation(name => {
+      origRemoveAttr(name);
+      states.push({ rel: link.getAttribute("rel"), as: link.getAttribute("as") });
+    });
+
+    await settleLoad("/gate-flip-order.css");
+    expect(link.getAttribute("rel")).toBe("stylesheet");
+    expect(link.getAttribute("as")).toBeNull();
+    expect(states.length).toBeGreaterThanOrEqual(2);
+    expect(states.some(s => s.rel === "preload" && s.as === null)).toBe(false);
+    dispose();
+  });
 });
