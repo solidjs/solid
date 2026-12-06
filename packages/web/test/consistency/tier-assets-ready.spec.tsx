@@ -135,6 +135,62 @@ afterEach(async () => {
 });
 
 describe("the FOUC guard — a style-gated segment before the tier", () => {
+  test("a client-mounted root waits for both the assets tier and its stylesheet (#5282)", async () => {
+    const gate = gatedAssets();
+    const WIRE = "tier-assets/root";
+    const fid = freshFid("tier-assets-root");
+    const getStory = createServerReference(fid);
+    const held = heldResponse(WIRE);
+    vi.stubGlobal("fetch", async () => held.response);
+    const { host } = makeHost();
+    installServerComponents(host, { tiers: gate.tiers });
+    const Story = dynamic(() => getStory() as any);
+    let div!: HTMLDivElement;
+    disposers.push(
+      createRoot(dispose => {
+        <div ref={div}>
+          <Loading fallback={<span>outer</span>}>
+            <Story />
+          </Loading>
+        </div>;
+        document.body.appendChild(div);
+        return dispose;
+      })
+    );
+    await pump();
+    const seen = watchFrames(div);
+    held.send({ type: "start", id: WIRE, version: 1 });
+    held.send({
+      type: "assets",
+      id: WIRE,
+      version: 1,
+      key: "",
+      styles: ["/root-cold.css"],
+      tiers: ["assets"]
+    });
+    held.send({ type: "html", id: WIRE, version: 1, html: '<p class="styled">root</p>' });
+    held.send({ type: "complete", id: WIRE, version: 1 });
+    held.close();
+    await pump();
+    expect(gate.loader).toHaveBeenCalledTimes(1);
+    expect(resident()).toBe(false);
+    expect(div.textContent).toBe("outer");
+    expect(div.querySelector(".styled")).toBeNull();
+    expect(links()).toEqual([]);
+
+    await gate.release();
+    await pump();
+    expect(links().map(link => link.getAttribute("href"))).toEqual(["/root-cold.css"]);
+    expect(div.textContent).toBe("outer");
+    expect(div.querySelector(".styled")).toBeNull();
+
+    load("/root-cold.css");
+    await pump();
+    expect(div.querySelector(".styled")?.textContent).toBe("root");
+    seen.stop();
+    expect(seen.frames).toEqual(["outer", "root"]);
+  });
+
   test("announced in-band: the fallback stays on screen, no unstyled reveal; the tier's install requests the sheet; the reveal is at the sheet's load", async () => {
     const gate = gatedAssets();
     const WIRE = "tier-assets/fouc";
