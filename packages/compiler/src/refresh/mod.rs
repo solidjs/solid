@@ -19,18 +19,19 @@
 mod signature;
 mod transform;
 
-use napi::bindgen_prelude::*;
+#[cfg(feature = "node")]
 use napi_derive::napi;
 use oxc_allocator::Allocator;
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_parser::{ParseOptions, Parser};
 
-use crate::config::{TransformResult, secondary_source_type};
+use crate::error::{Error, Result};
+use crate::pass::{TransformResult, secondary_source_type};
 use transform::{Bundler, RefreshConfig, RefreshTransform};
 
 pub const DEFAULT_IMPORT_SOURCE: &str = "solid-refresh";
 
-#[napi(object)]
+#[cfg_attr(feature = "node", napi(object))]
 #[derive(Default)]
 pub struct TransformRefreshOptions {
     /// Used for `location` metadata (cwd-relative, like the Babel plugin)
