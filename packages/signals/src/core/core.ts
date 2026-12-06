@@ -678,7 +678,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // A pending pass on a `refresh()`, or one that read only committed values,
     // is a quiet re-ask (F-9). Asked only of a pending pass: the dep walk is too dear.
     if (linked && !reask && el._statusFlags & STATUS_PENDING) reask = !!passHook!(el, 1);
-    if (el._x !== null) el._x._reask = reask && (el._statusFlags & STATUS_PENDING) !== 0;
+    if (el._x !== null)
+      el._x._reask =
+        reask && ((el._statusFlags & STATUS_PENDING) !== 0 || el._pendingValue !== NOT_PENDING);
   }
 
   // A node that died during its own pass is void: unlink the reads made after
@@ -798,6 +800,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
         el._value = value;
       } else {
         el._pendingValue = value;
+        // A quiet re-ask that answers synchronously stays verdict-quiet while staged in a hold (F-9, D-31).
+        if (reask) ext(el)._reask = true;
         // A staged recovery keeps the error on display until it commits (D-41).
         if (outgoingError) el._x!._shownError = outgoingError;
         // Born held: a read of it this tick is a read of the hold's world.

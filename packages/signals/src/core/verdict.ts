@@ -215,7 +215,7 @@ function heldNotFinal(owner: Computed<any>): unknown {
   return (
     owner._pendingValue !== NOT_PENDING &&
     !latestActive &&
-    !owner._x!._reask &&
+    (!owner._x!._reask || heldBeneath(owner)) &&
     (owner._x!._shownError ||
       !owner._equals ||
       !owner._equals(owner._value as any, owner._pendingValue as any))
@@ -228,11 +228,11 @@ function aheadError(el: Computed<any>): void {
   if (e) throw e;
 }
 /** A source holds an answer to a new question, so a quiet flight does not make `el` final (F-9). */
-function heldBeneath(el: Computed<any>): boolean {
+function heldBeneath(el: Computed<any>, staged?: boolean): boolean {
   for (let d = el._deps; d !== null; d = d._nextDep) {
     const dep = d._dep;
     if (
-      dep._config & CONFIG_HELD &&
+      (dep._config & CONFIG_HELD || (staged && !(dep._config & CONFIG_OVERRIDE))) &&
       dep._pendingValue !== NOT_PENDING &&
       !dep._x?._reask &&
       !isSame(dep, dep._value, dep._pendingValue)
@@ -560,7 +560,12 @@ function verdictValue(el: Signal<any> | Computed<any>, c: Computed<any> | null):
       el._pendingValue === el._value &&
       Object.is(el._pendingValue, el._value)
         ? route(c!, flushTransaction)
-        : provisionalVerdict(c!, !latestActive && !uninitialized);
+        : provisionalVerdict(
+            c!,
+            !latestActive &&
+              !uninitialized &&
+              !((el as any)._fn && owner._x?._reask && !heldBeneath(owner, true))
+          );
     // An unflushed write is invisible (F-10); watch the flush that carries it (#3078).
     else if (tracked && probing) watchVerdict(c!);
     if (latestActive || uninitialized || (owned && !tracked)) {
