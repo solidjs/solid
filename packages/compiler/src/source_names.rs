@@ -36,7 +36,7 @@
 //!   adapter folds the tail into the primitive on its labels. Inside a
 //!   component the owner path already says `<Counter>`, so no prefix.
 
-use napi::bindgen_prelude::*;
+#[cfg(feature = "node")]
 use napi_derive::napi;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
@@ -51,14 +51,15 @@ use oxc_semantic::{Scoping, SemanticBuilder, SymbolId};
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 
-use crate::config::{TransformResult, secondary_source_type};
+use crate::error::{Error, Result};
+use crate::pass::{TransformResult, secondary_source_type};
 use crate::shared::ast::object_property;
 use crate::shared::ast_builder::AstBuilder;
 
 /// The modules whose primitives the pass names.
 const PRIMITIVE_SOURCES: &[&str] = &["solid-js", "@solidjs/signals"];
 
-#[napi(object)]
+#[cfg_attr(feature = "node", napi(object))]
 #[derive(Default)]
 pub struct TransformSourceNamesOptions {
     /// Decides the source type (`.ts`, `.tsx`, `.js`, `.jsx`); TSX without
