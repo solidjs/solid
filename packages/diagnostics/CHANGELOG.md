@@ -1,5 +1,58 @@
 # @solidjs/diagnostics
 
+## 2.0.5
+
+### Patch Changes
+
+- Updated dependencies [56bca54]
+- Updated dependencies [f7b6b9c]
+- Updated dependencies [a3df43a]
+- Updated dependencies [e0f2ad4]
+- Updated dependencies [162d46a]
+- Updated dependencies [caba92a]
+- Updated dependencies [91260dc]
+- Updated dependencies [00fba00]
+- Updated dependencies [7898398]
+- Updated dependencies [a50909b]
+- Updated dependencies [5a729a9]
+- Updated dependencies [97d54b0]
+- Updated dependencies [7de4595]
+- Updated dependencies [cbc14c8]
+- Updated dependencies [e77da6f]
+- Updated dependencies [185a5c2]
+- Updated dependencies [6e6963b]
+- Updated dependencies [cc4b6cf]
+- Updated dependencies [8fa0476]
+- Updated dependencies [cf3006c]
+- Updated dependencies [185a5c2]
+- Updated dependencies [623a4f6]
+- Updated dependencies [a88836f]
+- Updated dependencies [a440e01]
+- Updated dependencies [9f7d51d]
+- Updated dependencies [ae5ce50]
+- Updated dependencies [0b703b4]
+- Updated dependencies [cc3575f]
+- Updated dependencies [44f26d6]
+- Updated dependencies [14f48f4]
+- Updated dependencies [510bb8d]
+- Updated dependencies [4752ff1]
+- Updated dependencies [d92fc73]
+- Updated dependencies [50a4bfd]
+- Updated dependencies [0e29f37]
+- Updated dependencies [a50909b]
+- Updated dependencies [6181f4b]
+- Updated dependencies [8fa0476]
+- Updated dependencies [b72a531]
+- Updated dependencies [be566af]
+- Updated dependencies [1465dfd]
+- Updated dependencies [6e69108]
+- Updated dependencies [c787ec8]
+- Updated dependencies [0df6d19]
+- Updated dependencies [46e665b]
+  - @solidjs/signals@2.0.5
+  - solid-js@2.0.5
+  - @solidjs/web@2.0.5
+
 ## 2.0.4
 
 ### Patch Changes
