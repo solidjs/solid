@@ -1209,7 +1209,9 @@ export class GlobalQueue implements IQueue {
             continue;
           }
           holdNode(n, t);
-        }
+        } else if (guessing && n._config & CONFIG_GUESS)
+          // A re-ask in a hold over a guess merges the holds (D-31, D-33).
+          merge(txOf(n)._parent!, t);
         // A held pass's frame is held with it (ruling A, O2): the children it
         // created are the transaction's — they compute, and a pass over them
         // or a write that reaches them joins; they effect at the landing.
