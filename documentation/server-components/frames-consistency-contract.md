@@ -958,7 +958,7 @@ harness found.
 | C11 | SC-only          | container traces                                                                                                             | —                                                                 |
 | C12 | generic-restated | §3 68 — `_fr` states pending / settled / parked / superseded / rejected (the rejected arm has a client twin on plain pages)  | holds (the transient violation was GH4, fixed)                    |
 | C13 | SC-only          | live holes / sweeps                                                                                                          | —                                                                 |
-| C14 | generic-restated | §3 35, 69 — `initBoundaryResume` disposal release + `cleanupFragment`; the preload path's deferred disposer                  | holds for boundaries; **red GH6** (dispose during preload)        |
+| C14 | generic-restated | §3 35, 69 — `initBoundaryResume` disposal release + `cleanupFragment`; the preload path's deferred disposer                  | holds (GH6 fixed: dispose cancels the deferred render)            |
 | C15 | SC-only          | staging                                                                                                                      | —                                                                 |
 | C16 | SC-only          | component identity                                                                                                           | —                                                                 |
 | C17 | SC-only          | shell gate / address                                                                                                         | —                                                                 |
@@ -1129,6 +1129,10 @@ its owner requirement: `hydrate`'s preload branch has no owner yet) around
 the `p.then`.
 
 #### GH6 — C14: disposing a root during its module preload does not cancel the deferred render
+
+**Fixed.** The preload branch's disposer marks the root disposed: the
+deferred render and the failure fallback skip, `hydrating` clears, and the
+root's hold releases at once. The record below is the original finding.
 
 **Shape.** `const dispose = hydrate(App, el)` with a pending `_assets`
 preload; `dispose()` before the module lands. **Observed:** `hydrate` returns

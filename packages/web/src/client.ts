@@ -2695,6 +2695,8 @@ export function hydrate(code, element, options = {}) {
       let disposer;
       p.then(
         () => {
+          // A disposer set before the module lands means the root was disposed.
+          if (disposer) return;
           sharedConfig.registry = registry;
           sharedConfig.gather = gather;
           sharedConfig.hydrating = true;
@@ -2706,6 +2708,7 @@ export function hydrate(code, element, options = {}) {
           }
         },
         err => {
+          if (disposer) return;
           // A chunk failed to preload; hydration can't claim the server DOM
           // (lazy components have no module). Fall back to a fresh client
           // render replacing the server markup — lazy's own import() gets to
@@ -2735,7 +2738,16 @@ export function hydrate(code, element, options = {}) {
           disposer = render(code, element, [...element.childNodes], options);
         }
       );
-      return () => disposer && disposer();
+      // A root disposed while it waits must not render later (preload-hold.spec.tsx).
+      return () => {
+        if (disposer) return disposer();
+        disposer = () => {};
+        // Only dev's unclaimed-node check reads the registry after this.
+        if ("_SOLID_DEV_") registry.clear();
+        // Leave another root's running pass hydrating.
+        if (sharedConfig.registry === registry) sharedConfig.hydrating = false;
+        release?.();
+      };
     }
   }
   try {
