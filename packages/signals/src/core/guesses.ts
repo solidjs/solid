@@ -19,10 +19,12 @@ import { covers, latestOf, underOf } from "./truth.js";
 import {
   armGuessing,
   clock,
+  flushTransaction,
   GlobalQueue,
   holdNode,
   insertSubs,
   installGuessHooks,
+  joinFuture,
   laneDirty,
   list,
   merge,
@@ -224,6 +226,8 @@ function guessWrite(el: Signal<any> | Computed<any>, v: unknown): void {
  * beneath (provenance, D-34). */
 function laneOutcome(el: Computed<any>, value: unknown, errored: boolean): boolean {
   if (errored) return true;
+  // A re-ask in a hold over a guess merges the holds (D-31, D-33).
+  if (flushTransaction !== null) joinFuture(txOf(el)._parent);
   if (stale(el, answered(el))) {
     landBeneath(el, value);
     return true;
