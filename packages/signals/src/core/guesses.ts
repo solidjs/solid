@@ -67,6 +67,8 @@ import {
   globalQueue,
   holdNode,
   insertSubs,
+  isHidden,
+  freshHook,
   joinFuture,
   liveTx,
   merge,
@@ -431,7 +433,11 @@ const read = (n: Node, guess?: 1): boolean => {
   for (let s = n._subs; s !== null; s = s._nextSub)
     if (
       (s._gen === s._sub._depGen || (s._sub as Computed<any>)._x?._error != null) &&
-      !(guess && guessed.has(s._sub as any))
+      !(guess && guessed.has(s._sub as any)) &&
+      // (Behind a fallback a reader is not on screen: it holds nothing, B3.)
+      !isHidden(s._sub) &&
+      // (Nor under a boundary a change re-armed: its fallback answers for it.)
+      !(freshHook && !(s._sub._statusFlags & STATUS_UNINITIALIZED) && freshHook(s._sub as any))
     )
       return true;
   return false;
