@@ -595,28 +595,31 @@ function keysOf(t: Target): (string | symbol)[] {
       k !== "length" && (typeof k === "symbol" || "" + (+k >>> 0) !== k);
     for (const k of (t.mk ??= Reflect.ownKeys(t.v).filter(meta)))
       if (valueOf(t, k) !== ABSENT) keys.push(k as any);
+    const at = keys.length;
     if (n !== null)
       for (const k of Reflect.ownKeys(n))
         if (meta(k) && !hasOwn.call(t.v, k) && peek(n[k as any], t, 2) !== ABSENT)
           keys.push(k as any);
-    return keys;
+    return ordered(keys, at);
   }
   if (t.c !== null) {
     const out = keysOf(t.c[$THIN]).filter(key => valueOf(t, key) !== ABSENT);
+    const at = out.length;
     if (n !== null)
       for (const key of Reflect.ownKeys(n))
         if (!out.includes(key as any) && valueOf(t, key) !== ABSENT) out.push(key as any);
-    return out;
+    return ordered(out, at);
   }
   const keys = ownOf(t.v);
   if (n === null || !(t.gone || t.x)) return keys;
   const out = t.gone
     ? keys.filter(key => n[key] === undefined || peek(n[key], t, 2) !== ABSENT)
     : keys;
+  const at = out.length;
   if (t.x)
     for (const key of Reflect.ownKeys(n))
       if (!hasOwn.call(t.v, key) && peek(n[key], t, 2) !== ABSENT) out.push(key);
-  return out;
+  return ordered(out, at);
 }
 /** A chained list's rows are the chain's while nothing of its own covers them. */
 const CHAINED: any[] = [];
@@ -1051,6 +1054,19 @@ const ownOf = (o: object): (string | symbol)[] => {
   return s.length ? k.concat(s) : k;
 };
 const NONE = Object.create(null);
+const rank = (k: any): number => (typeof k === "symbol" ? 2 : "" + (+k >>> 0) === k ? 0 : 1);
+const byRank = (a: any, b: any): number => rank(a) - rank(b) || (rank(a) ? 0 : a - b);
+/** Keys appended at `at` past the raw's own (already in `Reflect.ownKeys`
+ * order) can land out of it: an index after names, a name after symbols. */
+function ordered(keys: (string | symbol)[], at: number): (string | symbol)[] {
+  for (let i = at; i < keys.length; i++)
+    if (byRank(keys[i - 1], keys[i]) > 0) {
+      const by: any[][] = [[], [], []];
+      for (const k of keys) by[rank(k)].push(k);
+      return by[0].sort((a, b) => a - b).concat(by[1], by[2]);
+    }
+  return keys;
+}
 /** A record's prototype in the reader's frame: a node once a reader of a
  * class member tracks it or a reconcile swaps it (A29, #3706). */
 const protoNode = (t: Target): Signal<any> =>
