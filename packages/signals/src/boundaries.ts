@@ -27,6 +27,7 @@
 import {
   CAUGHT_REARMED,
   CONFIG_REDERIVE,
+  NOT_PENDING,
   CONFIG_STAGED_ERROR,
   CONFIG_FRAME,
   CONFIG_HELD,
@@ -215,6 +216,9 @@ function catchStatus(
         if (
           b._readers.has(node) &&
           !(node._statusFlags & b._type & STATUS_PENDING) &&
+          // (An armed boundary's reader whose answer a hold keeps is not on
+          // the screen yet: the fallback answers for it until it commits, B3.)
+          !(b._type & STATUS_PENDING && b._armed && aheadSwap(b) && held(node)) &&
           // (Not an error boundary's reader at the head of its own pass while
           // what threw is still errored: the pass meets it again, D-41.)
           !(
@@ -325,25 +329,33 @@ function caughtBelow(b: Boundary, r: Computed<any>, s: Computed<any>): boolean {
   return false;
 }
 
+/** All `c` read of what a hold changes is memos that read ahead: it is display too (D-25). */
+function readsAhead(c: Computed<any>): unknown {
+  let a;
+  for (let d = c._deps; d !== null; d = d._nextDep) {
+    const n = d._dep as Computed<any>;
+    // (A guess is read ahead as `latest` is: 11-26.)
+    if ((probed!.has(n) || n._config & (CONFIG_COVERED | CONFIG_AHEAD)) && !(n._statusFlags & STATUS_PENDING)) a = 1;
+    else if (n._config & CONFIG_HELD || n._pendingValue !== NOT_PENDING) return;
+  }
+  return a;
+}
+/** `b`'s swap shows ahead of its frame (a read ahead armed it). */
+const aheadSwap = (b: Boundary): unknown => b._output && b._output._config & (CONFIG_COVERED | CONFIG_AHEAD);
+/** A node a hold keeps: not on the screen, nor shown ahead of it. */
+const held = (n: Computed<any>): unknown => n._config & CONFIG_HELD && !(n._config & CONFIG_AHEAD);
 /** Drop the readers that settled or died; what is left is what `b` waits on.
  * Settled: a loading reader no longer pending; an error's source neither
  * errored nor in flight. */
-const held = (n: Computed<any>): unknown => n._config & CONFIG_HELD && !(n._config & CONFIG_AHEAD);
-/** `r` read an answer a hold has not committed. */
-function heldDep(r: Computed<any>): unknown {
-  for (let d = r._deps; d !== null; d = d._nextDep) if (held(d._dep as Computed<any>)) return true;
-}
 export function prune(b: Boundary, any?: 1 | 0, pass?: 1): number {
-  let n = 0;
-  for (const [r, s] of b._readers) {
-    // A reader that settled in a hold: waited on until that hold commits (F-7)
-    // — by a pass over the screen; its hold's own pass has the answer (B2).
-    const kept = b._type & STATUS_PENDING && b._armed && (held(r) || (r === s && heldDep(r)));
+  for (const [r, s] of b._readers)
     if (
       (r._flags | s._flags) & REACTIVE_DISPOSED ||
       !(
         (r._statusFlags & STATUS_PENDING && !caughtBelow(b, r, s)) ||
-        kept ||
+        // A held node the seam found under a loading source, or one the swap
+        // shown ahead answers for: waited on until its hold commits (F-7, B3).
+        (b._type & STATUS_PENDING && b._armed && (r !== s || aheadSwap(b)) && held(r)) ||
         (b._type === STATUS_ERROR &&
           (r._statusFlags & STATUS_ERROR ||
             (s._statusFlags & (STATUS_ERROR | STATUS_PENDING) && reads(r, s)) ||
@@ -358,13 +370,8 @@ export function prune(b: Boundary, any?: 1 | 0, pass?: 1): number {
     )
       b._readers.delete(r);
     // (`any`: is one left? A recovery of N readers clears each once, #4526.)
-    else if (
-      (r._statusFlags & STATUS_PENDING || !kept || r !== s || !pass || screening()) &&
-      (n++, any)
-    )
-      break;
-  }
-  return n;
+    else if (any) break;
+  return b._readers.size;
 }
 
 /** Reveal order: a slot is ready when its content can show — it has shown
@@ -627,8 +634,8 @@ function createBoundary<T>(
           const self = getOwner() as Computed<any>;
           if (
             probed &&
-            probed.has(self) &&
-            !(self._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED)) &&
+            ((probed.has(self) && !(self._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED))) ||
+              readsAhead(self)) &&
             b._output !== null
           )
             GlobalQueue._lead(b._output);

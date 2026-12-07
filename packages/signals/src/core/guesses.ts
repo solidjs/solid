@@ -304,6 +304,13 @@ function laneOf(el: Computed<any>): Transaction | null | undefined {
     for (let d = el._deps; d !== null && !h; d = d._nextDep) h = askOf(d._dep);
   return h || (el._config & CONFIG_AHEAD ? holdOf(el) : null) || bornIn(el) || ledIn(el);
 }
+/** `el` read a guess the screen shows, or is about to. */
+function readsGuess(el: Computed<any>): unknown {
+  for (let d = el._deps; d !== null; d = d._nextDep)
+    if (guessed.has(d._dep as any)) return covers.get(d._dep) || d._dep._value;
+}
+/** The guess a boundary's `on` last armed on. */
+const onSaw = new WeakMap<Computed<any>, unknown>();
 /** Readers the seam runs over the screen as display work (seat). */
 const displays = new Set<Computed<any>>();
 /** A reader of a pass that reads ahead is that pass's display work (seat). */
@@ -784,6 +791,7 @@ GlobalQueue._lane = el => {
     !h &&
     flushTransaction &&
     !(el as any)._type &&
+    !(el._config & CONFIG_REDERIVE) &&
     !el._x?._inFlight &&
     !(el._statusFlags & (STATUS_PENDING | STATUS_ERROR))
   ) {
@@ -1054,8 +1062,18 @@ function seam(early?: number): void {
               el._x?._inFlight ||
               (el._statusFlags & STATUS_PENDING && !(el._config & CONFIG_HELD)))))) ||
       replaced(el)
-    )
+    ) {
+      // (A boundary's `on` reading a guess: the guess is a change it reads;
+      // its pass arms the boundary, whose swap shows ahead with it, B2.)
+      if (
+        el._subs === null &&
+        el._config & CONFIG_REDERIVE &&
+        !(el._flags & REACTIVE_DISPOSED) &&
+        readsGuess(el) !== onSaw.get(el)
+      )
+        (onSaw.set(el, readsGuess(el)), recompute(el));
       continue;
+    }
     const d = displays.delete(el),
       h = laneOf(el) || (d ? displayOf(el) : null);
     // A reader a held pass made is not on the screen (D-1): not the lane's to
