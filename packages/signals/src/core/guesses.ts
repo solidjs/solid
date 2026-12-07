@@ -304,6 +304,18 @@ function laneOf(el: Computed<any>): Transaction | null | undefined {
     for (let d = el._deps; d !== null && !h; d = d._nextDep) h = askOf(d._dep);
   return h || (el._config & CONFIG_AHEAD ? holdOf(el) : null) || bornIn(el) || ledIn(el);
 }
+/** Readers the seam runs over the screen as display work (seat). */
+const displays = new Set<Computed<any>>();
+/** A reader of a pass that reads ahead is that pass's display work (seat). */
+function displayOf(el: Computed<any>): Transaction | null | undefined {
+  let h;
+  if (probed && !probed.has(el))
+    for (let d = el._deps; d !== null && !h; d = d._nextDep)
+      // (A sync one: an async pass that reads ahead asks its own question, F-6.)
+      if (probed.has(d._dep as any) && !(d._dep as any)._x?._inFlight && !((d._dep as any)._statusFlags & (STATUS_PENDING | STATUS_ERROR)))
+        h = ledIn(d._dep as any);
+  return h;
+}
 /** The live lane asking for `n`, or for a request it derives from (D-23). */
 function askOf(n: any): Transaction | null | undefined {
   const a = asks.get(n);
@@ -398,6 +410,8 @@ export function readAhead(c: Computed<any>, el: Node, lane?: unknown): void {
   // (One hold a pass: the first it read ahead of.)
   if (!l || l[1] !== c._depGen || l[0] === null) led.set(c, [t || flushTransaction, c._depGen]);
   c._config |= CONFIG_FOLLOWS;
+  // Its readers are display work too (seat): they follow.
+  if (!(c as any)._type) for (let s = c._subs; s !== null; s = s._nextSub) s._sub._config |= CONFIG_FOLLOWS;
   if (lane || waiting(el)) early = 32;
 }
 /** A written guess is shown, or about to be, ahead of `h`. */
@@ -465,7 +479,7 @@ function cover(
     v,
     h,
     guess || (c && c[2]),
-    own ? 0 : ((saw as number) & 96) | (((saw as number) | ((c && c[3]) as number)) & 23) | err,
+    own ? 0 : ((saw as number) & 352) | (((saw as number) | ((c && c[3]) as number)) & 23) | err,
     kids,
     own
   ]);
@@ -630,6 +644,10 @@ function reveal(
     if (landing) return;
   } else {
     if (!err && !failed.has(n) && !had && isSame(n, n._value, v)) return;
+    // Display work: what it shows is the screen's, and its hold has no pass of it (seat).
+    // (Its landing re-derives it, D-9.)
+    if ((saw as number) & 256) staleReader(c, h);
+    else
     // Computed against values its hold does not commit, or with children its
     // hold's pass has not made: what it is without the guess is not known (S-57).
     // (A pass of its hold's own is that answer — but not for the children it
@@ -759,7 +777,19 @@ GlobalQueue._mine = (n, pass) => {
   return !!h && !!t && liveTx(t) === h;
 };
 GlobalQueue._lane = el => {
-  const h = laneOf(el);
+  let h = laneOf(el),
+    disp: unknown;
+  // (In its own frame's flush, a reader of a pass that reads ahead runs over the screen: seat.)
+  if (
+    !h &&
+    flushTransaction &&
+    !(el as any)._type &&
+    !el._x?._inFlight &&
+    !(el._statusFlags & (STATUS_PENDING | STATUS_ERROR))
+  ) {
+    const d = displayOf(el);
+    if (d && liveTx(flushTransaction) === d && blocked(d)) (h = d), (disp = displays.add(el));
+  }
   // (A store's derive the lane cannot run stays its frame's: see the queue.)
   if (
     !h ||
@@ -778,7 +808,7 @@ GlobalQueue._lane = el => {
     // Created by a pass that was the lane's alone: its hold has no such node.
     lanes = b && liveTx(b[0]) === h && !b[1];
   if (flushTransaction && liveTx(flushTransaction) === h) {
-    if (lanes) queue.add(el);
+    if (lanes || disp) queue.add(el);
     else {
       // (Nor one whose pass over the screen wrote signals: its hold's own pass writes them for the hold.)
       if (pass || wrote.has(el) || !(b ? confirmed(el, true) : confirmed(el))) return false;
@@ -1026,7 +1056,8 @@ function seam(early?: number): void {
       replaced(el)
     )
       continue;
-    const h = laneOf(el);
+    const d = displays.delete(el),
+      h = laneOf(el) || (d ? displayOf(el) : null);
     // A reader a held pass made is not on the screen (D-1): not the lane's to
     // pass ahead of the very hold that made it, and the pass its frame owes
     // it is that frame's again. (What a pass over the screen made is the
@@ -1100,6 +1131,8 @@ function seam(early?: number): void {
       )
         continue;
       if (k) known = 16;
+      // (Display work: the hold has no pass of it, seat.)
+      if (d) known |= 256;
       early = 0;
       // A store's derive run by the lane writes lane values: what the store is
       // without them is its hold's to ask before it lands (F-2).
