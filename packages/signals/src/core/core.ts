@@ -308,6 +308,10 @@ function quietReask(el: Computed<any>): boolean {
 
 /** The running pass reads the screen (F-11): set by `screenPass` only. */
 export let ahead = false;
+/** The running pass over the screen shows ahead of a lane that cannot show
+ * yet: its plain reads are the screen's, its reads ahead the lane's (11-26). */
+let displaying = false;
+let lastSee: Transaction | null | undefined;
 /** The frame whose stagings the running screen pass sees before they show
  * (S-57): undefined none, null this flush's own, else that hold's too. */
 let seen: Transaction | null | undefined;
@@ -336,11 +340,11 @@ function screenRead(el: any, c: Owner | null): unknown {
   // before its first answer (S-56), over an error it is recovering from (D-41).
   if (el._config & (CONFIG_COVERED | CONFIG_AHEAD)) {
     if (probe) probeHook!(el, c, true);
-    const v = GlobalQueue._covered(el);
+    const v = GlobalQueue._covered(el, displaying && !probe);
     // Its hold commits another value here: the pass is not the hold's (F-11).
     if (owning && (el._pendingValue === NOT_PENDING || !isSame(el, el._pendingValue, v))) saw |= 2;
     // (64: it reads a guess that differs from what the screen committed.)
-    if (!isSame(el, el._value, v)) saw |= 64;
+    if (!isSame(el, el._value, v)) saw |= probe ? 64 : 192;
     // A reader the pass created follows the lane like the pass itself.
     if (c && c !== passing) GlobalQueue._nested(c as Computed<any>, el);
     return v;
@@ -379,6 +383,16 @@ export function frameWake(el: Computed<any>): void {
     prepareComputed(el, false);
   } finally {
     ahead = true;
+  }
+}
+/** `el`'s pass over the screen again, as a pass shown ahead of its lane:
+ * plain reads of what the lane has not shown are the screen's. */
+export function displayPass(el: Computed<any>): unknown {
+  displaying = true;
+  try {
+    return screenPass(el, lastSee);
+  } finally {
+    displaying = false;
   }
 }
 /** A pass over the screen is running. */
@@ -462,7 +476,7 @@ export function screenPass(
   el._childCount = 0;
   context = el;
   tracking = ahead = true;
-  seen = see;
+  seen = lastSee = see;
   saw = 0;
   owning = !!own;
   passing = el;

@@ -45,6 +45,7 @@ import { attrHooks } from "./attribution-hooks.js";
 import { installRows } from "./rows.js";
 import {
   creatorReads,
+  displayPass,
   dropKids,
   followers,
   isSame,
@@ -477,8 +478,11 @@ function cover(
 function follow(c: Computed<any>): void {
   if (!(c._config & CONFIG_AUTHORITATIVE)) (queue.add(c), (c._config |= CONFIG_FOLLOWS));
 }
-GlobalQueue._covered = n => {
+GlobalQueue._covered = (n, plain) => {
   const c = covers.get(n);
+  // A plain read in a pass shown ahead of its lane: the screen's, unless the
+  // lane's value is itself a read ahead (memo or inline alike, D-25).
+  if (plain && c && !((c[3] as number) & 32)) return n._value;
   if (c && (c[3] as number) & 32) early = 32;
   // Its lane pass threw: its readers meet the error (F-12).
   if (c ? (c[3] as number) & 8 : failed.has(n)) throw c ? c[0] : errs.get(n);
@@ -660,7 +664,8 @@ function reveal(
   else (failed.delete(n), (n._value = v));
 }
 
-let known = 0;
+let known = 0,
+  redo = 0;
 GlobalQueue._show = (el, value, saw, kids) => {
   const h = laneOf(el),
     own = owning;
@@ -672,7 +677,7 @@ GlobalQueue._show = (el, value, saw, kids) => {
   if (taken.delete(el)) lent.add(el);
   // A node that is an error in its hold's world is left as it shows. A pass
   // that read what its hold does not commit is not the hold's (F-11).
-  if (!h || (el._statusFlags & STATUS_ERROR && !failed.has(el)) || (own && (saw as number) & ~64)) {
+  if (!h || (el._statusFlags & STATUS_ERROR && !failed.has(el)) || (own && (saw as number) & ~192)) {
     if (!h && !((saw as number) & 8)) back(el);
     // A request of a pass that is not kept is nobody's to wait on.
     if (isThenable(value)) value.then(undefined, () => {});
@@ -694,6 +699,25 @@ GlobalQueue._show = (el, value, saw, kids) => {
     // The lane shows what it read of the frame no sooner than the frame does.
     else if (frame && frame !== h && !tied.has(frame)) (tied.set(frame, h), free.add(frame));
   } else loose.delete(el);
+  // It shows ahead of a lane that cannot show yet, and read that lane's values
+  // plainly: those reads are the screen's in the pass that shows (11-26, #4284).
+  if (
+    (saw as number) & 32 &&
+    (saw as number) & 128 &&
+    !own &&
+    !redo &&
+    blocked(h) &&
+    asking(h) &&
+    !isThenable(value)
+  ) {
+    dropKids(kids);
+    redo = 1;
+    try {
+      return displayPass(el);
+    } finally {
+      redo = 0;
+    }
+  }
   unask(el);
   if ((saw as number) & 8 && !(value instanceof StatusError)) value = new StatusError(el, value);
   if (isThenable(value)) {

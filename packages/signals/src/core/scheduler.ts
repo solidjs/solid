@@ -757,7 +757,7 @@ export class GlobalQueue implements IQueue {
   /** A pass over the screen produced `value`; `saw`: it read a frame's staging (guesses.ts). */
   declare static _show: (el: Computed<any>, value: unknown, saw: number, kids: unknown) => unknown;
   /** What a lane has of a node, shown or about to be: its value, or the error its pass threw — thrown (guesses.ts). */
-  declare static _covered: (el: Signal<any>) => unknown;
+  declare static _covered: (el: Signal<any>, plain?: unknown) => unknown;
   /** A lane's reader dirtied by another frame runs over the screen instead (guesses.ts; true: taken). */
   declare static _lane: (el: Computed<any>) => boolean;
   /** `n` is held by the hold of the lane `pass` runs in (guesses.ts). */
