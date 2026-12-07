@@ -30,6 +30,7 @@ import {
   NOT_PENDING,
   REACTIVE_CHECK,
   REACTIVE_DIRTY,
+  REACTIVE_IN_HEAP,
   REACTIVE_DISPOSED,
   REACTIVE_FRAME_READ,
   REACTIVE_STAGED_READ,
@@ -871,8 +872,18 @@ function seam(early?: number): void {
     }
     if (h) {
       if (o && o !== h && !keySet(n)) (merge(o, h), guessed.has(n) && under.add(n));
-      // (Over a truth already staged: that truth is its base, not a later one, D-34, X7.)
-      cover(n, v, h, n._pendingValue !== NOT_PENDING ? [n._pendingValue] : 1);
+      // (Over a truth already staged: that truth is its base, not a later one, D-34, X7.
+      // One this flush is about to re-derive: the base is what that pass stages.)
+      cover(
+        n,
+        v,
+        h,
+        (n as any)._fn && (n as Computed<any>)._flags & REACTIVE_IN_HEAP
+          ? []
+          : n._pendingValue !== NOT_PENDING
+            ? [n._pendingValue]
+            : 1
+      );
       written.delete(n);
     }
   }
@@ -881,7 +892,10 @@ function seam(early?: number): void {
   // With no frame by the seam to be optimistic over, the write never happened (D-33).
   written.clear();
   // A different truth beneath a guess that has not shown: the guess is void (D-34).
-  for (const [n, c] of covers)
+  for (const [n, c] of covers) {
+    // (A base this flush's pass was to stage is what it staged, if anything.)
+    if (Array.isArray(c[2]) && !c[2].length)
+      c[2] = n._pendingValue !== NOT_PENDING ? [n._pendingValue] : 1;
     if (
       c[2] &&
       !(n._config & CONFIG_AHEAD) &&
@@ -893,6 +907,7 @@ function seam(early?: number): void {
       n._config &= ~CONFIG_COVERED;
       for (let s = n._subs; s !== null; s = s._nextSub) follow(s._sub);
     }
+  }
   for (const el of deferred) {
     const h = laneOf(el);
     if (!h || el._flags & REACTIVE_DISPOSED) deferred.delete(el);
