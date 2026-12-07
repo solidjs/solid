@@ -76,7 +76,10 @@ import {
   txOf,
   unhold,
   installBoundaryHooks,
-  swapHook
+  swapHook,
+  blocked,
+  liveTx,
+  type Transaction
 } from "./core/scheduler.js";
 import { attrHooks } from "./core/attribution-hooks.js";
 import type { Computed, Owner, Signal } from "./core/types.js";
@@ -100,6 +103,8 @@ interface Boundary {
   _armed: boolean;
   /** Loading: armed by an `on` change this flush. */
   _onArmed: boolean;
+  /** The hold a plain `on` change armed it in: the screen does not see that arm before it commits. */
+  _heldArm?: Transaction | null;
   /** Loading: on its fallback for content a hold is changing (A29). */
   _held: boolean;
   /** The output's last pass chose the fallback: readers under it are off
@@ -341,7 +346,8 @@ function readsAhead(c: Computed<any>): unknown {
   return a;
 }
 /** `b`'s swap shows ahead of its frame (a read ahead armed it). */
-const aheadSwap = (b: Boundary): unknown => b._output && b._output._config & (CONFIG_COVERED | CONFIG_AHEAD);
+const aheadSwap = (b: Boundary): unknown =>
+  b._heldArm === null && b._output && b._output._config & (CONFIG_COVERED | CONFIG_AHEAD);
 /** A node a hold keeps: not on the screen, nor shown ahead of it. */
 const held = (n: Computed<any>): unknown => n._config & CONFIG_HELD && !(n._config & CONFIG_AHEAD);
 /** Drop the readers that settled or died; what is left is what `b` waits on.
@@ -638,7 +644,8 @@ function createBoundary<T>(
               readsAhead(self)) &&
             b._output !== null
           )
-            GlobalQueue._lead(b._output);
+            (GlobalQueue._lead(b._output), (b._heldArm = null));
+          else b._heldArm = flushTransaction;
         } else mounted = true;
       })
     )._config |= CONFIG_REDERIVE;
@@ -692,7 +699,10 @@ function createBoundary<T>(
       // B3: an armed boundary answers for its subtree: what under it waits
       // shows the fallback. B1/A29: so does content a hold other than this
       // pass's is changing — unless a pass that read ahead mounted it (11-26).
-      const on = armed(b);
+      // (A pass over the screen does not see an arm a hold keeps, B1.)
+      const on =
+        armed(b) &&
+        !(screening() && type & STATUS_PENDING && b._heldArm && liveTx(b._heldArm));
       // (An error boundary: an error under it not yet answered, B5.)
       // (Linked: the tree settling or failing again re-derives this pass.)
       if (type === STATUS_ERROR && tree._statusFlags & STATUS_ERROR) {
