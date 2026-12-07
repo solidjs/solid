@@ -328,19 +328,22 @@ function caughtBelow(b: Boundary, r: Computed<any>, s: Computed<any>): boolean {
 /** Drop the readers that settled or died; what is left is what `b` waits on.
  * Settled: a loading reader no longer pending; an error's source neither
  * errored nor in flight. */
+const held = (n: Computed<any>): unknown => n._config & CONFIG_HELD && !(n._config & CONFIG_AHEAD);
+/** `r` read an answer a hold has not committed. */
+function heldDep(r: Computed<any>): unknown {
+  for (let d = r._deps; d !== null; d = d._nextDep) if (held(d._dep as Computed<any>)) return true;
+}
 export function prune(b: Boundary, any?: 1 | 0, pass?: 1): number {
-  for (const [r, s] of b._readers)
+  let n = 0;
+  for (const [r, s] of b._readers) {
+    // A reader that settled in a hold: waited on until that hold commits (F-7)
+    // — by a pass over the screen; its hold's own pass has the answer (B2).
+    const kept = b._type & STATUS_PENDING && b._armed && (held(r) || (r === s && heldDep(r)));
     if (
       (r._flags | s._flags) & REACTIVE_DISPOSED ||
       !(
         (r._statusFlags & STATUS_PENDING && !caughtBelow(b, r, s)) ||
-        // A held node the seam found under a loading source (keyed by it,
-        // mapped to the source): waited on until its hold commits (F-7).
-        (b._type & STATUS_PENDING &&
-          b._armed &&
-          r !== s &&
-          r._config & CONFIG_HELD &&
-          !(r._config & CONFIG_AHEAD)) ||
+        kept ||
         (b._type === STATUS_ERROR &&
           (r._statusFlags & STATUS_ERROR ||
             (s._statusFlags & (STATUS_ERROR | STATUS_PENDING) && reads(r, s)) ||
@@ -355,8 +358,13 @@ export function prune(b: Boundary, any?: 1 | 0, pass?: 1): number {
     )
       b._readers.delete(r);
     // (`any`: is one left? A recovery of N readers clears each once, #4526.)
-    else if (any) break;
-  return b._readers.size;
+    else if (
+      (r._statusFlags & STATUS_PENDING || !kept || r !== s || !pass || screening()) &&
+      (n++, any)
+    )
+      break;
+  }
+  return n;
 }
 
 /** Reveal order: a slot is ready when its content can show — it has shown
