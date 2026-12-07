@@ -871,7 +871,8 @@ function seam(early?: number): void {
     }
     if (h) {
       if (o && o !== h && !keySet(n)) (merge(o, h), guessed.has(n) && under.add(n));
-      cover(n, v, h, 1);
+      // (Over a truth already staged: that truth is its base, not a later one, D-34, X7.)
+      cover(n, v, h, n._pendingValue !== NOT_PENDING ? [n._pendingValue] : 1);
       written.delete(n);
     }
   }
