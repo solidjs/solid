@@ -389,6 +389,14 @@ const a = <a title="&#xD83D;&#xDE00; &#55357;&#56832; &#xD83D;&#56832;">x</a>;
 const a = <div>{/* just a comment */}</div>;
 const b = <div>{ }</div>;
 `,
+  "explicit component children with an empty body": `
+const a = <Label children={label()}>{/* note */}</Label>;
+const b = <Label children={label()}>
+</Label>;
+const c = <Label {...props} children={label()}>\x20\x20
+</Label>;
+const d = <Label children={label()} {...props}>{/* note */}</Label>;
+`,
   "whitespace and newline handling": `
 const a = (
   <div>

@@ -137,6 +137,77 @@ describe("createRevealOrder", () => {
     expect(result).toEqual([1, 2, 3]);
   });
 
+  it.each([false, true])(
+    "together waits for a pending sibling (pending first: %s)",
+    async pendingFirst => {
+      const answer = deferred<string>();
+      let result: string[] = [];
+      const dispose = createRoot(dispose => {
+        const value = createMemo(() => answer.promise);
+        const ready = () =>
+          createLoadingBoundary(
+            () => "ready",
+            () => "ready fallback"
+          );
+        const pending = () => createLoadingBoundary(value, () => "pending fallback");
+        const ordered = createRevealOrder(
+          () => (pendingFirst ? [pending(), ready()] : [ready(), pending()]),
+          { order: "together" }
+        );
+        createRenderEffect(
+          () => ordered.map(slot => slot()),
+          values => void (result = values)
+        );
+        return dispose;
+      });
+
+      try {
+        flush();
+        expect(result).toEqual(
+          pendingFirst
+            ? ["pending fallback", "ready fallback"]
+            : ["ready fallback", "pending fallback"]
+        );
+        answer.resolve("answer");
+        await settle();
+        expect(result).toEqual(pendingFirst ? ["answer", "ready"] : ["ready", "answer"]);
+      } finally {
+        dispose();
+      }
+    }
+  );
+
+  it("together does not create fallbacks when every sibling is ready", () => {
+    const fallbacks: string[] = [];
+    let result: string[] = [];
+    const fallback = (label: string) => () => {
+      fallbacks.push(label);
+      return label;
+    };
+    const dispose = createRoot(dispose => {
+      const ordered = createRevealOrder(
+        () => [
+          createLoadingBoundary(() => "first", fallback("first fallback")),
+          createLoadingBoundary(() => "second", fallback("second fallback"))
+        ],
+        { order: "together" }
+      );
+      createRenderEffect(
+        () => ordered.map(slot => slot()),
+        values => void (result = values)
+      );
+      return dispose;
+    });
+
+    try {
+      flush();
+      expect(result).toEqual(["first", "second"]);
+      expect(fallbacks).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
   it("together mode keeps all fallbacks visible until all are ready", async () => {
     let result: any[] = [];
     const first = deferred<number>();

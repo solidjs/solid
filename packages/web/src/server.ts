@@ -1217,8 +1217,7 @@ function emitHeadResource(registry, context, tracking, emitResource, nonce, desc
       return;
     }
   }
-  const url = props.href || props.src;
-  if (url != null && tracking.emittedAssets.has(url)) return;
+  if (desc.tag === "link" && tracking.emittedAssets.has(props.href)) return;
   const markup = renderHeadTagMarkup(desc.tag, props, null, nonce);
   if (emitResource) emitResource(markup);
   else registry.eagerHtml += markup;
@@ -1652,7 +1651,7 @@ const VOID_ELEMENTS =
 // on every render of a spread element: its opening and closing markup, and
 // whether it is void, a textarea (its value is content), or raw text
 // (`script`/`style`, whose content is not escaped), plus the default/attribute
-// names for input and option. One lookup per element in
+// names for input, option, audio and video. One lookup per element in
 // place of a regex run, four string compares per key, and — the part that
 // shows — building `<tag` and `</tag>` from the name on every call: three
 // string allocations per element, a third of the walk's cost over a writer
@@ -1683,7 +1682,7 @@ function tagInfo(tag: string): TagInfo {
     if (!TAG_START.test(tag) || NOT_NAME.test(tag))
       throw new Error(`"${tag}" is not a valid tag name`);
     let formDefaults, formAttributes;
-    if (tag === "input" || tag === "option") {
+    if (tag === "input" || tag === "option" || tag === "audio" || tag === "video") {
       formDefaults = Object.create(null);
       formAttributes = Object.create(null);
       const state = DOMWithState[tag.toUpperCase()];
@@ -2303,6 +2302,9 @@ export function renderToStream(code, options = {}) {
     // this a no-op (once per error). With no hook anywhere the failure is
     // never silent.
     reportFailure(err, "failed");
+    // A frame stream answers the failure in-band (its `:error` record,
+    // #5283); the document has no such record and ends through `abandon`.
+    if (options.sink && options.sink.failed) options.sink.failed(err);
     abandon();
   };
   // The same containment reached from the renderer's OWN retry passes (root
@@ -2569,6 +2571,15 @@ export function renderToStream(code, options = {}) {
       // A rejected fragment's template is marked: its swap lists the nodes
       // it inserts in the reveal record (`_$HY.v`), for a client boundary
       // that renders the failure fresh to clear first (#4287).
+      // A failure the server drew no outcome for (no server `<Errored>`
+      // answered at this position) has nothing to swap in: the fallback
+      // stays until the hydrating client renders the failure over it,
+      // rather than a blank in its place (#5223). Only the `pl-*` markers
+      // go, as a swap would take them: nothing will land between them.
+      if (meta.blank)
+        return pushTask(
+          `(e=>{let o=document.getElementById(e),n=o;for(;n&&(8!==n.nodeType||n.nodeValue!==e);)n=n.nextSibling;n&&n.remove(),o&&o.remove()})("pl-${key}")`
+        );
       const tpl = `<template id="${key}"${meta.error ? " e" : ""}>${value}</template>`;
       for (let i = 0; i < styles.inline.length; i++) {
         buffer.write(renderInlineStyle(styles.inline[i], nonce));
@@ -3318,13 +3329,14 @@ export function renderToStream(code, options = {}) {
               // error path `value` is what the boundary rendered for the
               // outcome — a server <Errored>'s fallback or the boundary's own
               // markup inside a server component (frames-rulings 3.3) — and
-              // nothing outside one, where the client twin renders fresh over
-              // the blank: an empty template, so what its swap lists is the
-              // outcome alone (the client reads a listed outcome as the
-              // server's answer for the failure, #4287).
+              // nothing outside one (`blank`): the document keeps the
+              // boundary's fallback and the client twin renders the failure
+              // fresh over it (#5223). A listed outcome is the server's
+              // answer for the failure (#4287).
               sink.fragment(key, value !== undefined ? value : error ? "" : " ", {
                 styles,
                 revealGroup,
+                blank: error && value === undefined,
                 error: error
                   ? ssrSanitizeError(error, null, undefined, undefined, errorScope)
                   : error

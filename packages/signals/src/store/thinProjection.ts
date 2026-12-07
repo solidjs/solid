@@ -112,7 +112,7 @@ function wrapDraft(
   const traps: ProxyHandler<any> = {
     get(_, prop) {
       const value = read(() => inner[prop]);
-      return !shallow && typeof value === "object" && value !== null && prop !== $THIN
+      return !shallow && prop !== $THIN && isWrappable(value)
         ? wrapDraft(value, isActive, aroundWrite, false, afterWrite, asking)
         : value;
     },
@@ -127,9 +127,12 @@ function wrapDraft(
       }),
     ownKeys: () => read(() => Reflect.ownKeys(inner)),
     getPrototypeOf: () => protoOf(inner),
-    getOwnPropertyDescriptor(_, prop) {
+    getOwnPropertyDescriptor(target, prop) {
       const d = read(() => Reflect.getOwnPropertyDescriptor(inner, prop));
-      if (d) d.configurable = true;
+      if (d) {
+        d.configurable = prop !== "length" || !Array.isArray(target);
+        if (!d.configurable) d.writable = true;
+      }
       return d;
     },
     defineProperty: (_, prop, desc) =>

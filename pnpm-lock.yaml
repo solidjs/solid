@@ -47,7 +47,7 @@ importers:
         version: link:packages/babel-plugin
       '@solidjs/vite-plugin':
         specifier: 3.0.0-next.35
-        version: 3.0.0-next.35(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 3.0.0-next.35(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       '@solidjs/web':
         specifier: workspace:*
         version: link:packages/web
@@ -107,7 +107,7 @@ importers:
         version: 6.0.3
       vitest:
         specifier: ^4.1.6
-        version: 4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
 
   examples/board:
     dependencies:
@@ -123,13 +123,13 @@ importers:
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: 3.0.0-next.50
-        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       '@vitejs/plugin-basic-ssl':
         specifier: ^2.3.0
-        version: 2.3.0(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 2.3.0(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       vite:
         specifier: ^8.0.0
-        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
+        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
 
   examples/canvas:
     dependencies:
@@ -142,13 +142,13 @@ importers:
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: 3.0.0-next.50
-        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       '@vitejs/plugin-basic-ssl':
         specifier: ^2.3.0
-        version: 2.3.0(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 2.3.0(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       vite:
         specifier: ^8.0.0
-        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
+        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
 
   examples/chat:
     dependencies:
@@ -176,13 +176,13 @@ importers:
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: 3.0.0-next.50
-        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       '@vitejs/plugin-basic-ssl':
         specifier: ^2.3.0
-        version: 2.3.0(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 2.3.0(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       vite:
         specifier: ^8.0.0
-        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
+        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
 
   examples/chat-client:
     dependencies:
@@ -198,16 +198,16 @@ importers:
         version: link:../../packages/diagnostics
       '@solidjs/vite-plugin':
         specifier: 3.0.0-next.50
-        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       jsdom:
         specifier: ^25.0.1
         version: 25.0.1
       vite:
         specifier: ^8.0.0
-        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
+        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
       vitest:
         specifier: ^4.1.6
-        version: 4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
 
   examples/effect:
     dependencies:
@@ -217,7 +217,7 @@ importers:
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: 3.0.0-next.50
-        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       '@solidjs/web':
         specifier: workspace:*
         version: link:../../packages/web
@@ -232,7 +232,7 @@ importers:
         version: 6.0.3
       vite:
         specifier: ^8.0.0
-        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
+        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
 
   examples/hackernews:
     dependencies:
@@ -248,10 +248,10 @@ importers:
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: 3.0.0-next.50
-        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       vite:
         specifier: ^8.0.0
-        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
+        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
 
   examples/hackernews-spa:
     dependencies:
@@ -267,16 +267,16 @@ importers:
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: 3.0.0-next.50
-        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       vite:
         specifier: ^8.0.0
-        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
+        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
 
   examples/migrating-element:
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: 3.0.0-next.50
-        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       '@solidjs/web':
         specifier: workspace:*
         version: link:../../packages/web
@@ -291,7 +291,7 @@ importers:
         version: 6.0.3
       vite:
         specifier: ^8.0.0
-        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
+        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
 
   examples/notes:
     dependencies:
@@ -316,16 +316,16 @@ importers:
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: 3.0.0-next.50
-        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       vite:
         specifier: ^8.0.0
-        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
+        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
 
   examples/rendering:
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: 3.0.0-next.50
-        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       '@solidjs/web':
         specifier: workspace:*
         version: link:../../packages/web
@@ -343,7 +343,7 @@ importers:
         version: 6.0.2
       vite:
         specifier: ^8.0.0
-        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
+        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
 
   examples/server-dbmon:
     dependencies:
@@ -359,19 +359,19 @@ importers:
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: 3.0.0-next.50
-        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       '@vitejs/plugin-basic-ssl':
         specifier: ^2.3.0
-        version: 2.3.0(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 2.3.0(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       vite:
         specifier: ^8.0.0
-        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
+        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
 
   examples/sierpinski:
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: 3.0.0-next.50
-        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       '@solidjs/web':
         specifier: workspace:*
         version: link:../../packages/web
@@ -386,13 +386,13 @@ importers:
         version: 6.0.2
       vite:
         specifier: ^8.0.0
-        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
+        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
 
   examples/todos:
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: 3.0.0-next.50
-        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       '@solidjs/web':
         specifier: workspace:*
         version: link:../../packages/web
@@ -407,7 +407,7 @@ importers:
         version: 6.0.2
       vite:
         specifier: ^8.0.0
-        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
+        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
 
   examples/todos-server:
     dependencies:
@@ -426,10 +426,10 @@ importers:
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: 3.0.0-next.50
-        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       vite:
         specifier: ^8.0.0
-        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
+        version: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
 
   packages/babel-plugin:
     dependencies:
@@ -528,10 +528,10 @@ importers:
         version: 6.0.3
       vite:
         specifier: ^7.3.7
-        version: 7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.49.0)
+        version: 7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.51.3)
       vitest:
         specifier: ^4.1.6
-        version: 4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.49.0))
+        version: 4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.51.3))
 
   packages/element:
     dependencies:
@@ -572,10 +572,10 @@ importers:
     devDependencies:
       '@codspeed/vitest-plugin':
         specifier: ^5.4.0
-        version: 5.4.0(tinybench@2.9.0)(vite@7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.49.0))(vitest@4.1.6)
+        version: 5.4.0(tinybench@2.9.0)(vite@7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.51.3))(vitest@4.1.6)
       '@ianvs/prettier-plugin-sort-imports':
         specifier: ^4.1.1
-        version: 4.7.1(prettier@3.10.1)
+        version: 4.7.1(prettier@3.10.2)
       '@rollup/plugin-replace':
         specifier: ^6.0.3
         version: 6.0.3(rollup@4.59.0)
@@ -593,10 +593,10 @@ importers:
         version: 4.59.0
       rollup-plugin-prettier:
         specifier: ^4.1.2
-        version: 4.1.2(prettier@3.10.1)(rollup@4.59.0)
+        version: 4.1.2(prettier@3.10.2)(rollup@4.59.0)
       terser:
-        specifier: ^5.49.0
-        version: 5.49.0
+        specifier: ^5.51.3
+        version: 5.51.3
       tslib:
         specifier: ^2.8.1
         version: 2.8.1
@@ -605,10 +605,10 @@ importers:
         version: 6.0.3
       vite:
         specifier: ^7.3.7
-        version: 7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.49.0)
+        version: 7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.51.3)
       vitest:
         specifier: ^4.1.6
-        version: 4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.49.0))
+        version: 4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.51.3))
 
   packages/solid:
     dependencies:
@@ -673,7 +673,7 @@ importers:
     devDependencies:
       '@codspeed/vitest-plugin':
         specifier: ^5.4.0
-        version: 5.4.0(tinybench@2.9.0)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))(vitest@4.1.6)
+        version: 5.4.0(tinybench@2.9.0)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))(vitest@4.1.6)
       '@solidjs/signals':
         specifier: workspace:*
         version: link:../signals
@@ -685,7 +685,7 @@ importers:
         version: link:../solid
       vitest:
         specifier: ^4.1.6
-        version: 4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+        version: 4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
 
 packages:
 
@@ -2763,13 +2763,13 @@ packages:
     resolution: {integrity: sha512-mCfR3gylCzPC+iqdxEA6z5SxJeOgzgbwmyxanKriIne5qZLswDe/M43aD3p5MNzwzXRhbZg/OX+MpES6Zk1a6A==}
     engines: {node: '>=12.10'}
 
-  acorn@8.16.0:
-    resolution: {integrity: sha512-UVJyE9MttOsBQIDKw1skb9nAwQuR5wuGD3+82K6JgJlm/Y+KI92oNsMNGZCYdDsVtRHSak0pcV5Dno5+4jh9sw==}
+  acorn@8.18.0:
+    resolution: {integrity: sha512-lGq+9yr1/GuAWaVYIHRjvvySG5/4VfKIvC8EWxStPdcDh/Ka7FG3twP6v4d5BkravUilhIAsG4Qj83t02LWUPQ==}
     engines: {node: '>=0.4.0'}
     hasBin: true
 
-  acorn@8.18.0:
-    resolution: {integrity: sha512-lGq+9yr1/GuAWaVYIHRjvvySG5/4VfKIvC8EWxStPdcDh/Ka7FG3twP6v4d5BkravUilhIAsG4Qj83t02LWUPQ==}
+  acorn@8.19.0:
+    resolution: {integrity: sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw==}
     engines: {node: '>=0.4.0'}
     hasBin: true
 
@@ -3827,8 +3827,8 @@ packages:
     engines: {node: '>=10.13.0'}
     hasBin: true
 
-  prettier@3.10.1:
-    resolution: {integrity: sha512-70vp3ZUYoPlFbF9uiTdXHUUCGEIp7d4+6p+8DYbkm2jP7x/3i/paXVF6dopSI3zd/CEitrZN1rc4i85xWmmXlg==}
+  prettier@3.10.2:
+    resolution: {integrity: sha512-VQGIFOC0JNYLvfT57+Tre9wvgpc1Njx0JcnTDwRD6IFQGPTfPMghvi2A7gSwa/I0emKTK4KpBIN4mWYHyCDNDQ==}
     engines: {node: '>=14'}
     hasBin: true
 
@@ -4110,8 +4110,8 @@ packages:
     resolution: {integrity: sha512-wK0Ri4fOGjv/XPy8SBHZChl8CM7uMc5VML7SqiQ0zG7+J5Vr+RMQDoHa2CNT6KHUnTGIXH34UDMkPzAUyapBZg==}
     engines: {node: '>=8'}
 
-  terser@5.49.0:
-    resolution: {integrity: sha512-SNiDnXyHSrxVcIOtVbULzcTmniUiwcV7Nwdyj1twVubeTmbjoa8p69KKDpfkdoOavuM4/GRm1+ykI8qqnavHoA==}
+  terser@5.51.3:
+    resolution: {integrity: sha512-j5jPZZ6Sz0Eg2unusKhdRzUhUlHXJ3Bw2AkIXyJ6AqajWwihUlZOdJS+KSnZzmtVk6mFGdm3hHg0+M2sgyEz5Q==}
     engines: {node: '>=10'}
     hasBin: true
 
@@ -5395,21 +5395,21 @@ snapshots:
     transitivePeerDependencies:
       - debug
 
-  '@codspeed/vitest-plugin@5.4.0(tinybench@2.9.0)(vite@7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.49.0))(vitest@4.1.6)':
+  '@codspeed/vitest-plugin@5.4.0(tinybench@2.9.0)(vite@7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.51.3))(vitest@4.1.6)':
     dependencies:
       '@codspeed/core': 5.4.0
       tinybench: 2.9.0
-      vite: 7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.49.0)
-      vitest: 4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.49.0))
+      vite: 7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.51.3)
+      vitest: 4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.51.3))
     transitivePeerDependencies:
       - debug
 
-  '@codspeed/vitest-plugin@5.4.0(tinybench@2.9.0)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))(vitest@4.1.6)':
+  '@codspeed/vitest-plugin@5.4.0(tinybench@2.9.0)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))(vitest@4.1.6)':
     dependencies:
       '@codspeed/core': 5.4.0
       tinybench: 2.9.0
-      vite: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
-      vitest: 4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+      vite: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
+      vitest: 4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
     transitivePeerDependencies:
       - debug
 
@@ -5567,13 +5567,13 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@ianvs/prettier-plugin-sort-imports@4.7.1(prettier@3.10.1)':
+  '@ianvs/prettier-plugin-sort-imports@4.7.1(prettier@3.10.2)':
     dependencies:
       '@babel/generator': 7.29.1
       '@babel/parser': 7.29.0
       '@babel/traverse': 7.29.0
       '@babel/types': 7.29.0
-      prettier: 3.10.1
+      prettier: 3.10.2
       semver: 7.7.4
     transitivePeerDependencies:
       - supports-color
@@ -6394,7 +6394,7 @@ snapshots:
       '@solidjs/web': link:packages/web
       solid-js: link:packages/solid
 
-  '@solidjs/vite-plugin@3.0.0-next.35(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))':
+  '@solidjs/vite-plugin@3.0.0-next.35(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))':
     dependencies:
       '@ampproject/remapping': 2.3.0
       '@babel/core': 7.29.0
@@ -6403,14 +6403,14 @@ snapshots:
       '@solidjs/web': link:packages/web
       '@types/babel__core': 7.20.5
       merge-anything: 5.1.7
-      vite: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
-      vitefu: 1.1.3(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+      vite: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
+      vitefu: 1.1.3(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
     optionalDependencies:
       '@testing-library/jest-dom': 6.9.1
     transitivePeerDependencies:
       - supports-color
 
-  '@solidjs/vite-plugin@3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))':
+  '@solidjs/vite-plugin@3.0.0-next.50(@solidjs/web@packages+web)(@testing-library/jest-dom@6.9.1)(solid-js@packages+solid)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))':
     dependencies:
       '@ampproject/remapping': 2.3.0
       '@babel/core': 7.29.0
@@ -6420,8 +6420,8 @@ snapshots:
       '@types/babel__core': 7.20.5
       merge-anything: 5.1.7
       solid-js: link:packages/solid
-      vite: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
-      vitefu: 1.1.3(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+      vite: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
+      vitefu: 1.1.3(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
     optionalDependencies:
       '@testing-library/jest-dom': 6.9.1
     transitivePeerDependencies:
@@ -6523,9 +6523,9 @@ snapshots:
 
   '@types/resolve@1.20.2': {}
 
-  '@vitejs/plugin-basic-ssl@2.3.0(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))':
+  '@vitejs/plugin-basic-ssl@2.3.0(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))':
     dependencies:
-      vite: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
+      vite: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
 
   '@vitest/coverage-v8@4.1.6(vitest@4.1.6)':
     dependencies:
@@ -6539,7 +6539,7 @@ snapshots:
       obug: 2.1.1
       std-env: 4.1.0
       tinyrainbow: 3.1.0
-      vitest: 4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+      vitest: 4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
 
   '@vitest/expect@4.1.6':
     dependencies:
@@ -6550,21 +6550,21 @@ snapshots:
       chai: 6.2.2
       tinyrainbow: 3.1.0
 
-  '@vitest/mocker@4.1.6(vite@7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.49.0))':
+  '@vitest/mocker@4.1.6(vite@7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.51.3))':
     dependencies:
       '@vitest/spy': 4.1.6
       estree-walker: 3.0.3
       magic-string: 0.30.21
     optionalDependencies:
-      vite: 7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.49.0)
+      vite: 7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.51.3)
 
-  '@vitest/mocker@4.1.6(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))':
+  '@vitest/mocker@4.1.6(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))':
     dependencies:
       '@vitest/spy': 4.1.6
       estree-walker: 3.0.3
       magic-string: 0.30.21
     optionalDependencies:
-      vite: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
+      vite: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
 
   '@vitest/pretty-format@4.1.6':
     dependencies:
@@ -6594,9 +6594,9 @@ snapshots:
     dependencies:
       rimraf: 3.0.2
 
-  acorn@8.16.0: {}
-
   acorn@8.18.0: {}
+
+  acorn@8.19.0: {}
 
   agent-base@7.1.4: {}
 
@@ -7563,7 +7563,7 @@ snapshots:
 
   prettier@2.8.8: {}
 
-  prettier@3.10.1: {}
+  prettier@3.10.2: {}
 
   prettier@3.8.1: {}
 
@@ -7673,7 +7673,7 @@ snapshots:
       rollup: 4.59.0
       rollup-pluginutils: 2.8.2
 
-  rollup-plugin-prettier@4.1.2(prettier@3.10.1)(rollup@4.59.0):
+  rollup-plugin-prettier@4.1.2(prettier@3.10.2)(rollup@4.59.0):
     dependencies:
       '@types/prettier': 3.0.0
       diff: 7.0.0
@@ -7682,7 +7682,7 @@ snapshots:
       lodash.isnil: 4.0.0
       lodash.omitby: 4.6.0
       magic-string: 0.30.17
-      prettier: 3.10.1
+      prettier: 3.10.2
       rollup: 4.59.0
 
   rollup-pluginutils@2.8.2:
@@ -7881,10 +7881,10 @@ snapshots:
 
   term-size@2.2.1: {}
 
-  terser@5.49.0:
+  terser@5.51.3:
     dependencies:
       '@jridgewell/source-map': 0.3.11
-      acorn: 8.16.0
+      acorn: 8.19.0
       commander: 2.20.3
       source-map-support: 0.5.21
 
@@ -8008,7 +8008,7 @@ snapshots:
       escalade: 3.2.0
       picocolors: 1.1.1
 
-  vite@7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.49.0):
+  vite@7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.51.3):
     dependencies:
       esbuild: 0.28.2
       fdir: 6.5.0(picomatch@4.0.7)
@@ -8020,9 +8020,9 @@ snapshots:
       '@types/node': 25.6.0
       fsevents: 2.3.3
       lightningcss: 1.33.0
-      terser: 5.49.0
+      terser: 5.51.3
 
-  vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0):
+  vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -8033,16 +8033,16 @@ snapshots:
       '@types/node': 25.6.0
       esbuild: 0.28.2
       fsevents: 2.3.3
-      terser: 5.49.0
+      terser: 5.51.3
 
-  vitefu@1.1.3(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)):
+  vitefu@1.1.3(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)):
     optionalDependencies:
-      vite: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
+      vite: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
 
-  vitest@4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.49.0)):
+  vitest@4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.51.3)):
     dependencies:
       '@vitest/expect': 4.1.6
-      '@vitest/mocker': 4.1.6(vite@7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.49.0))
+      '@vitest/mocker': 4.1.6(vite@7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.51.3))
       '@vitest/pretty-format': 4.1.6
       '@vitest/runner': 4.1.6
       '@vitest/snapshot': 4.1.6
@@ -8059,7 +8059,7 @@ snapshots:
       tinyexec: 1.1.2
       tinyglobby: 0.2.16
       tinyrainbow: 3.1.0
-      vite: 7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.49.0)
+      vite: 7.3.7(@types/node@25.6.0)(lightningcss@1.33.0)(terser@5.51.3)
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 25.6.0
@@ -8068,10 +8068,10 @@ snapshots:
     transitivePeerDependencies:
       - msw
 
-  vitest@4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)):
+  vitest@4.1.6(@types/node@25.6.0)(@vitest/coverage-v8@4.1.6)(jsdom@25.0.1)(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)):
     dependencies:
       '@vitest/expect': 4.1.6
-      '@vitest/mocker': 4.1.6(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0))
+      '@vitest/mocker': 4.1.6(vite@8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3))
       '@vitest/pretty-format': 4.1.6
       '@vitest/runner': 4.1.6
       '@vitest/snapshot': 4.1.6
@@ -8088,7 +8088,7 @@ snapshots:
       tinyexec: 1.1.2
       tinyglobby: 0.2.16
       tinyrainbow: 3.1.0
-      vite: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.49.0)
+      vite: 8.1.5(@types/node@25.6.0)(esbuild@0.28.2)(terser@5.51.3)
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 25.6.0

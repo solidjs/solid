@@ -1044,7 +1044,7 @@ export function className(node, value, prev) {
   let i, len;
   for (i = 0, len = prevKeys.length; i < len; i++) {
     const key = prevKeys[i];
-    if (!key || key === "undefined" || value[key]) continue;
+    if (!key || key === "undefined" || hasOwn.call(value, key)) continue;
     node.classList.remove(key);
   }
   for (i = 0, len = classKeys.length; i < len; i++) {
@@ -1893,7 +1893,9 @@ function assetEntryKey(descriptor) {
 }
 
 // Attribute-compared lookup (instead of an attribute selector) so href/id
-// values never need selector escaping.
+// values never need selector escaping. The head is searched first so a hit
+// never walks the body (hydration looks up every head resource); a miss
+// falls back to the whole document, which also finds streamed body links.
 // `qualifiers` narrows a match to the same request: two preloads sharing an
 // href still differ if their destination, CORS mode or source set differ, so
 // adopting across them would drop a link the server meant to emit. Both sides
@@ -1901,20 +1903,21 @@ function assetEntryKey(descriptor) {
 // a server-emitted `crossorigin=""` and an authored `crossorigin="anonymous"`
 // are one request, so adoption must see them as one.
 function findAssetElement(selector, attr, value, qualifiers) {
-  const nodes = document.querySelectorAll(selector);
-  outer: for (let i = 0; i < nodes.length; i++) {
-    if (nodes[i].getAttribute(attr) !== value) continue;
-    if (!qualifiers) return nodes[i];
-    for (let q = 0; q < RESOURCE_QUALIFIERS.length; q++) {
-      const name = RESOURCE_QUALIFIERS[q];
+  for (const root of [document.head || document, document]) {
+    const nodes = root.querySelectorAll(selector);
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
       if (
-        qualifierValue(name, qualifiers[name]) !== qualifierValue(name, nodes[i].getAttribute(name))
+        el.getAttribute(attr) === value &&
+        (!qualifiers ||
+          RESOURCE_QUALIFIERS.every(
+            name =>
+              qualifierValue(name, qualifiers[name]) === qualifierValue(name, el.getAttribute(name))
+          ))
       )
-        continue outer;
+        return el;
     }
-    return nodes[i];
   }
-  return null;
 }
 
 function setAssetAttrs(el, attrs) {
@@ -2094,11 +2097,11 @@ export function acquireAsset(descriptor) {
   if (!entry.element || !entry.element.isConnected) {
     entry.element = mountAssetElement(descriptor);
   } else if (descriptor.type === "style" && entry.element.getAttribute("rel") === "preload") {
-    // Warmed (or adopted hand-authored) preload: flip it live. The element
-    // keeps its fetch-identity qualifiers, so the sheet applies straight
-    // from the preload cache — no second fetch.
-    entry.element.removeAttribute("as");
+    // Warmed (or adopted hand-authored) preload: flip it live. Set `rel` before
+    // removing `as` so the link is never `rel="preload"` without `as`, and keep
+    // fetch-identity qualifiers so the sheet applies from the preload cache.
     entry.element.setAttribute("rel", "stylesheet");
+    entry.element.removeAttribute("as");
   }
   let released = false;
   return () => {
@@ -2686,6 +2689,9 @@ export function hydrate(code, element, options = {}) {
       // resume gets from captureBoundaryScope).
       const registry = sharedConfig.registry;
       const gather = sharedConfig.gather;
+      // This root has claimed nothing yet; another root finishing must not
+      // end hydration for the page (preload-hold.spec.tsx).
+      const release = sharedConfig.holdHydration?.();
       let disposer;
       p.then(
         () => {
@@ -2696,6 +2702,7 @@ export function hydrate(code, element, options = {}) {
             disposer = render(code, element, [...element.childNodes], options);
           } finally {
             sharedConfig.hydrating = false;
+            release?.();
           }
         },
         err => {
@@ -2712,6 +2719,7 @@ export function hydrate(code, element, options = {}) {
           // the same way an uncaught reactive error is reported.
           sharedConfig.hydrating = false;
           sharedConfig.registry = undefined;
+          release?.();
           if (element.nodeType === 9) {
             // The preload failure itself is what monitoring needs (which chunk,
             // why); the framing is dev-only so prod ships no wrapper Error.
@@ -2934,8 +2942,9 @@ export function runHydrationEvents() {
         flush();
       }
       if (sharedConfig.done) {
-        sharedConfig.events = _$HY.events = null;
-        sharedConfig.completed = _$HY.completed = null;
+        const hy = globalThis._$HY;
+        sharedConfig.events = sharedConfig.completed = null;
+        if (hy) hy.events = hy.completed = null;
       }
     });
     sharedConfig.events.queued = true;
@@ -3274,13 +3283,27 @@ function insertExpression(parent, value, current, marker) {
   // in the same order — a removal or a reorder still reconciles.
   if (hydrationRt !== null && sharedConfig.hydrating && value && value.length !== 0) {
     const tracked = [].concat(current ?? []);
-    if (
-      []
-        .concat(value)
-        .every(n => (n === tracked[0] && tracked.shift(), n?.parentNode === parent)) &&
-      !tracked.length
-    )
-      return value;
+    const items = [].concat(value);
+    if (items.every(n => (n === tracked[0] && tracked.shift(), n?.parentNode === parent))) {
+      if (!tracked.length) return value;
+      // A dropped element still unclaimed in the registry belongs to a sibling
+      // boundary that has not resumed: keep the region until it does
+      // (loading-lazy-sibling-boundaries.spec.tsx). Text-only output is not covered.
+      let i = 0,
+        held;
+      if (
+        []
+          .concat(current)
+          .every(n =>
+            n === items[i]
+              ? ++i
+              : n.nodeType !== 1 || (held = sharedConfig.registry?.get(n.getAttribute("_hk")) === n)
+          ) &&
+        held &&
+        i === items.length
+      )
+        return current;
+    }
   }
   const t = typeof value;
 

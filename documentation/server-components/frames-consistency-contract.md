@@ -947,7 +947,7 @@ harness found.
 | --- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | C1  | generic-restated | §3 1–2, 8 — `getNextElement` claim-by-key, the claim pass never mutates (`client.ts:insertExpression`)                       | holds; key misses only as consequences of GH3 (GH4 fixed)         |
 | C2  | generic-restated | §3 70, 76 — `resumeBoundaryHydration` is driven by the `_fr` settle + `whenRevealed`, not by the DOM reveal                  | holds (every range live and reactive, 1000 cases)                 |
-| C3  | generic-restated | §3 35–37, 69 — `_pendingBoundaries` / `checkHydrationComplete`; the root preload wait (`client.ts:hydrate` `rootMapping`)    | holds for `<Loading>`; **red GH5** (preload hold not counted)     |
+| C3  | generic-restated | §3 35–37, 69 — `_pendingBoundaries` / `checkHydrationComplete`; the root preload wait (`client.ts:hydrate` `rootMapping`)    | holds (GH5 fixed: the preload wait holds hydration open)          |
 | C4  | SC-only          | document records (`drainRecords`) have no plain twin; the plain "applies once" is C1's no-duplicate                          | —                                                                 |
 | C5  | SC-only          | per-response data tables                                                                                                     | —                                                                 |
 | C6  | SC-only          | held `slot:*` records across rebind                                                                                          | —                                                                 |
@@ -1099,6 +1099,12 @@ settled fragment starts revealed — is not needed for this shape; an
 unrevealed boundary over a pending source with NO snapshot still falls back.
 
 #### GH5 — C3: hydration-done does not count a root's module preload
+
+**Fixed.** `hydrate()` takes `sharedConfig.holdHydration()` (a pending
+registration with no owner) for the preload wait and releases it after the
+deferred render or on a preload failure. The `preload-hold.spec.tsx` pins
+pass, plus a two-deferred-roots case. The record below is the original
+finding.
 
 **Shape.** Two roots; A's `hydrate()` finds `a_assets` and defers its render
 behind `loadModuleAssets`; B's `hydrate()` runs synchronously meanwhile

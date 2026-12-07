@@ -1504,6 +1504,10 @@ export function live(fn) {
           while (ends.length) settle(ends.pop(), error);
         };
         const wireOptions = {
+          // A live answer never ends and is never cacheable: `no-store` also
+          // keeps Firefox from holding a second tab's request to the same
+          // url behind the first's open response (#5335).
+          cache: "no-store",
           ...invokeOptions,
           [LIVE_WIRE]: wire,
           signal: invokeSignal

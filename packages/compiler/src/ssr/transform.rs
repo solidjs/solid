@@ -1762,9 +1762,13 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     prop_objects.push(argument);
                 }
                 JSXAttributeItem::Attribute(attr) => {
-                    if let Some(property) =
-                        self.spread_prop_property(tag_name, attr, has_children, i > last_spread)?
-                    {
+                    if let Some(property) = self.spread_prop_property(
+                        tag_name,
+                        attr,
+                        attributes,
+                        has_children,
+                        i > last_spread,
+                    )? {
                         match property {
                             SpreadProp::Source(property) => running_props.push(property),
                             SpreadProp::Tail(key, part) => {
@@ -1816,10 +1820,11 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         &mut self,
         tag_name: &str,
         attr: &oxc_ast::ast::JSXAttribute<'a>,
+        attributes: &[JSXAttributeItem<'a>],
         has_children: bool,
         in_tail: bool,
     ) -> Result<Option<SpreadProp<'a>>> {
-        let name = match &attr.name {
+        let mut name = match &attr.name {
             oxc_ast::ast::JSXAttributeName::Identifier(name) => name.name.to_string(),
             oxc_ast::ast::JSXAttributeName::NamespacedName(name) => {
                 format!("{}:{}", name.namespace.name, name.name.name)
@@ -1831,6 +1836,29 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         // `ref`/`onXxx` render nothing on the server.
         if name == "ref" || name.starts_with("prop:") || is_event_name(&name) {
             return Ok(None);
+        }
+        // Match the template path before the source/tail split: the default
+        // owns the initial HTML name, while its explicitly named live binding
+        // is client-only, even when the two are on opposite sides of a spread.
+        let form_default = match name.as_str() {
+            "value" | "defaultValue" => Some(("value", "defaultValue")),
+            "checked" | "defaultChecked" => Some(("checked", "defaultChecked")),
+            "selected" | "defaultSelected" => Some(("selected", "defaultSelected")),
+            "muted" | "defaultMuted" => Some(("muted", "defaultMuted")),
+            _ => None,
+        };
+        if let Some((key, default)) = form_default
+            && dom_with_state(tag_name, default) == Some(DomPropertyState::Locked)
+        {
+            if name == default {
+                name = key.to_string();
+            } else if attributes.iter().any(|item| {
+                matches!(item, JSXAttributeItem::Attribute(attr)
+                    if matches!(&attr.name, oxc_ast::ast::JSXAttributeName::Identifier(id)
+                        if id.name == default))
+            }) {
+                return Ok(None);
+            }
         }
         // `$key` on an intrinsic element compiles to the `_key` attribute
         // the frame morph matches keyed elements by, in a spread element's

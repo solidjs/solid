@@ -68,9 +68,10 @@ describe("#4317: the wait for an Errored fallback's async holes", () => {
     // The discovery render plus one per budgeted pass, never more.
     expect(asks).toBe(MAX_RESUME_PASSES + 1);
     const html = chunks.join("");
-    // No finished fallback: the fragment rejects with nothing drawn, and no
-    // error record claims a fallback that was never sent.
-    expect(html).toMatch(/<template id="[^"]+" e><\/template>/);
+    // No finished fallback: the fragment rejects with nothing drawn (no
+    // swap, the Loading fallback stays, #5223), and no error record claims
+    // a fallback that was never sent.
+    expect(html).not.toMatch(/<template id="[^"]+" e>/);
     expect(html).not.toContain("failed:");
     expect(html).toContain('new Error("no user 7")');
   }, 20000);
