@@ -327,7 +327,7 @@ let passing: Computed<any> | null = null;
 export const aheadOwn = (n: Signal<any>): boolean => ahead && GlobalQueue._mine(n, passing!);
 /** This pass read a newer (staged) value ahead (on its link, verdict.ts). */
 function readNewer(c: Computed<any>): boolean {
-  for (let d: any = c._deps; d !== null; d = d._nextDep) if (d._newer === c._depGen) return true;
+  for (let d: any = c._deps; d !== null; d = d._nextDep) if (d._newer && d._ahead === c._depGen) return true;
   return false;
 }
 /** A read in a pass over the screen: what the screen shows — or is about to. */

@@ -338,13 +338,13 @@ const bornIn = (el: Computed<any>): Transaction | null | undefined => {
   return b && liveTx(b[0]);
 };
 /** The hold `c` reads ahead of (`latest`, `isPending`), as recorded on the links
- * it read through (`_led`, `_ledGen`; the first hold a pass read ahead of; false:
+ * it read through (`_led` beside its pass's `_ahead` mark; the first hold a pass read ahead of; false:
  * a pass with no screen to show ahead on; null: this flush's frame, if it gets
  * one), or as a boundary led it (`seamLed`). */
 function ledIn(c: Computed<any>): Transaction | null | undefined {
   let t: Transaction | null | false | undefined, nul = 0;
   for (let d: any = c._deps; d !== null; d = d._nextDep)
-    if (d._led !== undefined && d._ledGen === c._depGen) {
+    if (d._led !== undefined && d._ahead === c._depGen) {
       if (d._led === false) return null;
       if (d._led === null) nul = 1;
       else t ||= d._led;
@@ -408,8 +408,8 @@ const ledSet = (c: any, el: any, v: Transaction | null | false): void => {
   while (k !== null && k._dep !== el) k = k._nextDep;
   if (!k) return void seamLed.set(c, [v, c._depGen]);
   // (One hold a pass: the first it read ahead of; false sticks.)
+  k._ahead !== k._gen && ((k._ahead = k._gen), (k._newer = undefined));
   k._led = v;
-  k._ledGen = k._gen;
 };
 /** Leads with no link to hold them: a boundary's output (`_lead`), an untracked
  * read ahead, a pass that stopped at a wait before it read ahead (D-25). */
@@ -1012,7 +1012,7 @@ function seam(early?: number): void {
     // What it read ahead of was this flush's: it follows this flush's frame, if there is one.
     let l: unknown;
     for (let d: any = c._deps; d !== null; d = d._nextDep)
-      d._ledGen === c._depGen && ((l = 1), d._led === null && (d._led = frame || undefined));
+      d._led !== undefined && d._ahead === c._depGen && ((l = 1), d._led === null && (d._led = frame || undefined));
     const q = seamLed.get(c);
     if (q && q[0] === null) frame ? (q[0] = frame) : seamLed.delete(c);
     // A pass that reads ahead and stopped at a wait before it did follows this frame (D-25).

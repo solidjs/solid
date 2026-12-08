@@ -179,7 +179,8 @@ export const linkOf = (el: any, c: any): any => {
 /** `c` read `el` ahead in this pass: recorded on its link (lane-hook `readsAhead`). */
 function mark(el: any, c: any): void {
   const l = linkOf(el, c);
-  if (l) l._ahead = l._gen;
+  // (A new pass's mark drops what the last one recorded.)
+  if (l && l._ahead !== l._gen) (l._ahead = l._gen), (l._led = l._newer = undefined);
 }
 installProbe(
   (el, c, screen) => {
@@ -285,7 +286,7 @@ installProbe(
     if (probe === 2 && unanswered(el, own)) found = true;
     // Something of it may show ahead of its hold: a pass over the screen follows.
     if (tracking && (staged(el) || el._statusFlags & STATUS_PENDING))
-      (readAhead(c, el), staged(el) && ((linkOf(el, c) || {})._newer = c._depGen));
+      (readAhead(c, el), staged(el) && ((linkOf(el, c) || {})._newer = 1));
     // (A node with no answer at all is read as any read: it waits, D-22.)
     if (!own && (staged(el) || !(el._statusFlags & STATUS_UNINITIALIZED))) {
       // Another hold's: read, not joined (D-25). Its landing re-derives the reader (D-9).
