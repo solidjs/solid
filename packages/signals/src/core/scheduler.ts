@@ -808,6 +808,8 @@ export class GlobalQueue implements IQueue {
   declare static _laneGuesses: ((t: Transaction) => (Signal<any> | Computed<any>)[]) | undefined;
   declare static _guess: ((el: Signal<any> | Computed<any>) => boolean) | undefined;
   /** A guess an action writes joins the holds of the guesses it read (guesses.ts, #4788). */
+  /** A store row's echo of a guess (thinOptimistic.ts, #3898). */
+  declare static _echoes: ((guess: unknown, truth: unknown) => boolean) | undefined;
   declare static _entangle: (() => void) | undefined;
   /** Guesses written after the seam keep the frame they were written in (guesses.ts, #5239). */
   declare static _late: (() => number) | undefined;

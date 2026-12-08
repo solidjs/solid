@@ -70,7 +70,8 @@ import {
   NewSet,
   CONFIG_AHEAD,
   CONFIG_FOLLOWS,
-  CONFIG_COVERED
+  CONFIG_COVERED,
+  CONFIG_AUTHORITATIVE
 } from "./constants.js";
 import { NotReadyError } from "./error.js";
 import {
@@ -1775,7 +1776,7 @@ export function read<T>(el: any): T {
     if (!c) return GlobalQueue._covered(el) as T;
     // Only the guess's own hold reads the truth beneath it; any other pass reads the screen (S-57).
     if (GlobalQueue._outside(el, c as Computed<any>, tracking))
-      return (tracking && link(el, c as Computed<any>), el._value);
+      return (tracking && link(el, c as Computed<any>), (c._config & CONFIG_AUTHORITATIVE ? el._pendingValue : el._value) as T);
   }
 
   if (typeof el._fn === "function") prepareComputed(el as Computed<unknown>, false);

@@ -7,6 +7,7 @@ import {
 import { devGuardOptimisticBeforeLoad } from "../core/dev.js";
 import { holdOf, optimisticWrite, standing } from "../core/guesses.js";
 import {
+  GlobalQueue,
   installStoreHooks,
   joinFuture,
   liveTx,
@@ -79,6 +80,7 @@ function reasked(d: Computed<any>): boolean {
 let installed = false;
 function install(): void {
   installed = true;
+  GlobalQueue._echoes = echo;
   // A new question asked under a family's guesses, or a guess written
   // while it is open, waits for the guesses' actions: the frame
   // that asked is held with their holds (base rule, D-34).
