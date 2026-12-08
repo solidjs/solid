@@ -186,6 +186,8 @@ function mark(el: any, c: any): void {
   const l = linkOf(el, c);
   // (A new pass's mark drops what the last one recorded.)
   if (l && l._ahead !== l._gen) (l._ahead = l._gen), (l._led = l._newer = undefined);
+  // (`isPending` of it: a question it gets is one this pass asked about.)
+  if (l && probe === 2) l._pend = l._gen;
 }
 installProbe(
   (el, c, screen) => {

@@ -1,6 +1,7 @@
 import { aheadHook, probeHook, readsAhead } from "./lane-hook.js";
 import {
   CONFIG_AHEAD,
+  CONFIG_COVERED,
   CONFIG_AUTO_DISPOSE,
   CONFIG_REDERIVE,
   CONFIG_HELD,
@@ -833,7 +834,16 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
     // - it carries a staged error: the source asks again (#4109).
     if (
       sub._config & CONFIG_REDERIVE ||
-      (probeHook && readsAhead(sub)) ||
+      // (Not a `latest` reader of a slot showing a lane's value: what it reads
+      // is that value, and the request beneath it is its hold's, X4.)
+      (probeHook &&
+        readsAhead(sub) &&
+        !(
+          status === STATUS_PENDING &&
+          el._config & (CONFIG_AHEAD | CONFIG_COVERED) &&
+          // (`isPending` of it asked whether it has a question: it does now.)
+          (link as any)._pend !== sub._depGen
+        )) ||
       (pendingSource && sub._config & CONFIG_STAGED_ERROR) ||
       (link._gen !== sub._depGen && status)
     ) {
