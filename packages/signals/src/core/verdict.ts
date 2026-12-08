@@ -131,8 +131,10 @@ const unanswered = (el: any, own?: unknown): unknown =>
   (!own &&
     !(el._config & (CONFIG_COVERED | CONFIG_AHEAD)) &&
     el._pendingValue !== NOT_PENDING &&
-    // (A first answer still held is a load, not a new question: A19.)
+    // (A first answer still held is a load, not a new question: A19. A re-ask's
+    // staging answers the question asked before: quiet, F-9.)
     !(el._statusFlags & STATUS_UNINITIALIZED) &&
+    !el._x?._reask &&
     // (An error a hold has staged is an answer it has not shown, D-41.)
     (el._config & CONFIG_STAGED_ERROR || !isSame(el, el._value, el._pendingValue))) ||
   (!framed && !(el._statusFlags & STATUS_UNINITIALIZED) && waiting(el)) ||
