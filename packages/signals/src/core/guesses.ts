@@ -57,6 +57,7 @@ import {
   showKids
 } from "./core.js";
 import { deleteFromHeap, enqueueSub } from "./heap.js";
+import { unlinkSubs } from "./graph.js";
 import { installAheadHook, leftHook, probeHook, readsAhead, setProbe, stillHook } from "./lane-hook.js";
 import {
   actionDepth,
@@ -566,6 +567,12 @@ GlobalQueue._unmoved = el => {
       moves(n)
     )
       return false;
+    // (Past what its last pass read: a tail it kept for the lane, which ends here, A30.)
+    if (d === el._depsTail && !el._x?._error) {
+      for (let k = d._nextDep; k !== null; ) k = unlinkSubs(k);
+      d._nextDep = null;
+      break;
+    }
   }
   return true;
 };
@@ -719,7 +726,8 @@ GlobalQueue._show = (el, value, saw, kids) => {
     own = owning;
   saw = (saw as number) | known | early;
   // What it asked about ends with the lane: the landing re-derives it (D-9).
-  if (early && (el as any)._type) asker.add(el);
+  // (A pass that asked nothing ahead shows what it read: an earlier ask is over.)
+  early && (el as any)._type ? asker.add(el) : asker.delete(el);
   early = 0;
   // (Its frame's pass, if the lane took it, is owed again should the lane not show this one.)
   if (taken.delete(el)) lent.add(el);
