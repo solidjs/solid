@@ -385,7 +385,8 @@ function blockedBy(
       // nothing.
       if (
         (((r as any)._type === EFFECT_RENDER && r._statusFlags & STATUS_PENDING) ||
-          r._flags & REACTIVE_FRAME_READ ||
+          // (Its stale read is another hold's — a lane's, read ahead — not this one's, F-6.)
+          (r._flags & REACTIVE_FRAME_READ && !(aheadHook && !owner._reruns.includes(r))) ||
           (r._config & CONFIG_REDERIVE && r._statusFlags === STATUS_PENDING)) &&
         (s._gen === r._depGen || r._x?._error != null) &&
         !(r._flags & REACTIVE_DISPOSED) &&
