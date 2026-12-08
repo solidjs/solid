@@ -150,6 +150,9 @@ const flying = (el: any): unknown =>
   (el._fn &&
     (el._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) === STATUS_PENDING &&
     !(el._x && reasks(el)));
+/** `el`'s derivation has a new question out: its own, or (a store's key) its derive's. */
+const asksNew = (el: any, f?: any): unknown =>
+  flying(el) || ((f = el._host?._fam?.node) && f._fn && flying(f));
 /** A waiting derivation reads something with a question of its own: its question is new too. */
 function asked(el: any, own: unknown): unknown {
   for (let d = el._deps; d !== null; d = d._nextDep) if (unanswered(d._dep, own)) return true;
@@ -235,7 +238,7 @@ installProbe(
       if (el._config & (CONFIG_COVERED | CONFIG_AHEAD)) {
         // `latest` of a value its lane has not shown: read ahead of that lane (D-22, S-33).
         if (probe === 1) el._config & CONFIG_COVERED && c && readAhead(c, el, 1);
-        else if (flying(el) || corrected(el)) ((found = true), c && readAhead(c, el, 1));
+        else if (asksNew(el) || corrected(el)) ((found = true), c && readAhead(c, el, 1));
         return NOT_PENDING;
       }
       if (probe === 2) {
@@ -264,7 +267,7 @@ installProbe(
       if (
         probe === 2 &&
         // (A derivation's new question under a guess is one too: only the guessed slot is inert.)
-        (flying(el) ||
+        (asksNew(el) ||
           (corrected(el) && !(flushTransaction && liveTx(flushTransaction) === corrected(el))))
       )
         ((found = true), c && tracking && readAhead(c, el, 1));
