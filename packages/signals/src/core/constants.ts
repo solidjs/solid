@@ -44,7 +44,6 @@ export const REACTIVE_REASK = 1 << 13;
  * frame as the async): a verdict read cannot break it out. Per pass. */
 export const REACTIVE_STAGED_READ = 1 << 14;
 /** This pass entered a tracked `isPending`/`latest` window (D-23). */
-export const REACTIVE_PROBING = 1 << 15;
 /** An observation-lifecycle node found unobserved by a settle (#2934) while
  * a pass of it was already queued — a source's landing re-enqueued the
  * `_blocked` reader it walks (`settlePendingSource`). The release waits for
