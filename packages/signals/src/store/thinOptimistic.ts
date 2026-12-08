@@ -5,7 +5,8 @@ import {
   STATUS_UNINITIALIZED
 } from "../core/constants.js";
 import { devGuardOptimisticBeforeLoad } from "../core/dev.js";
-import { holdOf, optimisticWrite, standing } from "../core/guesses.js";
+import { holdOf } from "../core/guesses.js";
+import { optimisticWrite, standing } from "../core/guess.js";
 import { installRows } from "../core/rows.js";
 import {
   GlobalQueue,

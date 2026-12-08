@@ -4,7 +4,7 @@ import {
   STATUS_UNINITIALIZED as STATUS_UNINITIALIZED_
 } from "./core/constants.js";
 import type { Computed, Disposable, Owner, Refreshable } from "./core/index.js";
-import { optimisticWrite } from "./core/guesses.js";
+import { optimisticWrite } from "./core/guess.js";
 import { installRows } from "./core/rows.js";
 import {
   $REFRESH,

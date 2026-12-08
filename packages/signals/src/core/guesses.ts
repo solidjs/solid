@@ -99,9 +99,7 @@ type Cover = [
 ];
 // `saw`: 1 it read another frame's stagings; 2 it read the screen's value of
 // something a hold has staged; 4 it is the answer to a request.
-/** Guesses written since the last flush: nothing shows them before it (F-10). */
-const written = new Map<Signal<any>, unknown>();
-const covers = new Map<Node, Cover>();
+export const covers = new Map<Node, Cover>();
 /** The hold each node showing a lane's value shows ahead of (CONFIG_AHEAD). */
 const shown = new Map<Node, Transaction>();
 /** Lane nodes whose value for their hold is not known: another frame changed
@@ -138,19 +136,34 @@ const taken = new Set<Computed<any>>();
 /** Readers whose frame's pass the lane took and answered with a value it has not shown yet. */
 const lent = new WeakSet<Computed<any>>();
 /** Slots holding a written guess, covered or shown. */
-const guessed = new Set<Node>();
+export const guessed = new Set<Node>();
 /** Slots showing a guess that another hold's lane reached (D-33). */
-const under = new WeakSet<Node>();
+export const under = new WeakSet<Node>();
 /** Store derives a lane reached under a shown guess, with the lane's hold. */
 const parked = new Map<Computed<any>, Transaction>();
 /** The runs of what a lane pass made in the heap mounted: first in the round's effect phase. */
 const mounted: [any[], any[]] = [[], []];
-/** Holds opened by a guess made before its node's first answer, with that node (S-56). */
-const firsts = new Map<Transaction, Computed<any>>();
 /** The nodes whose own pass ran in this flush, at its seam. */
 const ran = new Set<Computed<any>>();
 /** The frame this flush joined, at the seam. */
 let frame: Transaction | null = null;
+/** Written guesses (guess.ts), installed by createOptimistic and the optimistic
+ * store: pages that only read ahead carry none of it. At the seam, `placed`
+ * covers each written guess in its frame; `voided` drops a guess a different
+ * truth landed beneath; `guessHeld` keeps a hold waiting on what is beneath its
+ * guesses; `noted` records an action's read of a guess. */
+let placed: ((f: Transaction | null, early?: number) => Transaction | null) | undefined,
+  voided: (() => void) | undefined,
+  guessHeld: ((t: Transaction) => unknown) | undefined,
+  noted: ((n: Node) => void) | undefined;
+export function installGuesses(
+  p: typeof placed,
+  v: typeof voided,
+  h: typeof guessHeld,
+  n: typeof noted
+): void {
+  (placed = p), (voided = v), (guessHeld = h), (noted = n);
+}
 /** The running pass over the screen is its hold's too. */
 let owning: unknown;
 
@@ -256,24 +269,6 @@ function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown, own?: un
   return any;
 }
 
-/** Guesses written after a flush's seam, with the frame they were written in. */
-const late = new Map<Node, Transaction | null>();
-GlobalQueue._late = () => {
-  for (const n of written.keys()) late.has(n) || late.set(n, flushTransaction);
-  return written.size;
-};
-/** `n` as its newest guess has it: what a guess written now composes on. */
-export const standing = (n: Signal<any>): unknown =>
-  written.has(n) ? written.get(n) : covers.has(n) ? covers.get(n)![0] : n._value;
-export function optimisticWrite<T>(n: Signal<T>, v: T | ((prev: T) => T)): T {
-  if (typeof v === "function") v = (v as (prev: T) => T)(standing(n) as T);
-  written.set(n, v);
-  entangle();
-  // Observe tier: the guess carries the origin it was written under.
-  if (__OBSERVE__ && attrHooks !== null) attrHooks.staged(n);
-  schedule();
-  return v as T;
-}
 
 /** `el` reads a derivation with a request out. */
 function awaits(el: Computed<any>): unknown {
@@ -490,7 +485,7 @@ function stage(n: Node, v: unknown, h: Transaction): void {
   if (!isSame(n, prev, v)) insertSubs(n);
 }
 /** `v` is `n`'s value in the lane of hold `h`, from now. */
-function cover(
+export function cover(
   n: Node,
   v: unknown,
   h: Transaction,
@@ -526,25 +521,11 @@ function cover(
   if (!same || guess) for (let s = n._subs; s !== null; s = s._nextSub) follow(s._sub);
 }
 /** `c` read a lane value: it runs over the screen. Not a reader of the truth (`until`, `refresh`). */
-function follow(c: Computed<any>): void {
+export function follow(c: Computed<any>): void {
   if (!(c._config & CONFIG_AUTHORITATIVE)) (queue.add(c), (c._config |= CONFIG_FOLLOWS));
 }
-/** Holds whose guesses an action read imperatively (its body, a setter), with
- * the question it asks: a guess it writes next derives from them (#4788, D-33). */
-let reads: [Transaction, number][] = [];
-/** An action's read of a live guess outside any pass is noted (#4788). */
-const noteGuess = (n: Node): void => {
-  const h = actionDepth && guessed.has(n) && (!context || (context as any)._root) && holdOf(n);
-  if (h) (reads = reads.filter(r => liveTx(r[0]))).push([h, question]);
-};
-/** A guess this action writes derives from the guesses it read: their holds
- * are its own, as a setter's draft read of a held write is (D-33, #4788). */
-export const entangle = (): void => {
-  for (const r of reads) r[1] === question && liveTx(r[0]) && joinFuture(r[0]);
-};
-GlobalQueue._entangle = entangle;
 GlobalQueue._covered = (n, plain) => {
-  noteGuess(n);
+  noted && noted(n);
   const c = covers.get(n);
   // A plain read in a pass shown ahead of its lane: the screen's, unless the
   // lane's value is itself a read ahead (memo or inline alike, D-25).
@@ -638,7 +619,7 @@ GlobalQueue._outside = (el, c, tracked) => {
 
 /** A record's key-set node: it only says the keys changed. Each key is its own
  * slot, so two holds that add different keys settle apart (D-33). */
-const keySet = (n: any): boolean => n._host && n._host.k === n && !n._host.l;
+export const keySet = (n: any): boolean => n._host && n._host.k === n && !n._host.l;
 
 /** The lane's value becomes what the screen shows of `n` (F-11). `landing`:
  * its hold lands at this seam, and the commit is the reveal. */
@@ -973,65 +954,10 @@ function seam(early?: number): void {
       // Nothing was ever produced: the guess leaves no value behind.
       (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED && (n._value = undefined));
   frame = flushTransaction && liveTx(flushTransaction);
-  // Placed before its hold's passes, so they find a confirmed guess (F-11).
-  for (const [n, v] of written) {
-    // A slot already ahead of a hold: the write is over that hold too, and
-    // a frame of its own entangles with it (D-33).
-    const o = holdOf(n);
-    // (Written after an earlier seam, by an action a cleanup or an effect
-    // started: judged in that action's frame, not this flush's, #5239.)
-    let h = late.has(n) ? (late.get(n) && liveTx(late.get(n)!)) || o : frame || o;
-    late.delete(n);
-    // A guess over its own request in flight is over that request: it shows
-    // until the answer judges it (RUL-4, #2951). Before the first answer (S-56).
-    // (A store's key: over its derive's request.)
-    if (
-      !h &&
-      (n._subs !== null || (n as any)._host) &&
-      ((n as any)._host?._fam?.node || n)._statusFlags & STATUS_PENDING
-    ) {
-      joinFuture(null);
-      h = frame = flushTransaction!;
-      (n as any)._statusFlags & STATUS_UNINITIALIZED && firsts.set(h, n as any);
-    }
-    if (h) {
-      if (o && o !== h && !keySet(n)) (merge(o, h), guessed.has(n) && under.add(n));
-      // (Over a truth already staged: that truth is its base, not a later one, D-34, X7.
-      // One this flush is about to re-derive: the base is what that pass stages.)
-      cover(
-        n,
-        v,
-        h,
-        (n as any)._fn && (n as Computed<any>)._flags & REACTIVE_IN_HEAP
-          ? []
-          : n._pendingValue !== NOT_PENDING
-            ? [n._pendingValue]
-            : 1
-      );
-      written.delete(n);
-    }
-  }
+  if (placed) frame = placed(frame, early);
   if (early) return;
   for (let i = 0; i < 2; i++) globalQueue._queues[i].push(...mounted[i].splice(0));
-  // With no frame by the seam to be optimistic over, the write never happened (D-33).
-  written.clear();
-  // A different truth beneath a guess that has not shown: the guess is void (D-34).
-  for (const [n, c] of covers) {
-    // (A base this flush's pass was to stage is what it staged, if anything.)
-    if (Array.isArray(c[2]) && !c[2].length)
-      c[2] = n._pendingValue !== NOT_PENDING ? [n._pendingValue] : 1;
-    if (
-      c[2] &&
-      !(n._config & CONFIG_AHEAD) &&
-      n._pendingValue !== NOT_PENDING &&
-      (Array.isArray(c[2]) ? c[2][0] !== n._pendingValue : !isSame(n, n._pendingValue, c[0]))
-    ) {
-      covers.delete(n);
-      guessed.delete(n);
-      n._config &= ~CONFIG_COVERED;
-      for (let s = n._subs; s !== null; s = s._nextSub) follow(s._sub);
-    }
-  }
+  voided && voided();
   for (const el of deferred) {
     const h = laneOf(el);
     if (!h || el._flags & REACTIVE_DISPOSED) deferred.delete(el);
@@ -1357,29 +1283,7 @@ function waits(t: Transaction): unknown {
   const l = tied.has(t) && !free.has(t) && liveTx(tied.get(t)!);
   if (l && asking(l)) return true;
   for (const [, a] of asks) if (a[2] && liveTx(a[1]) === t) return true;
-  // A guess reverts when its hold lands, so the landing shows: the hold waits
-  // for the request beneath the guess (D-7). (A store key's is its derive's.)
-  for (const n of guessed) {
-    const s = ((n as any)._host?._fam?.node || n) as Computed<any>;
-    if (
-      holdOf(n) === t &&
-      // (A store's request still out, whoever asked: the family's flight has
-      // not landed, nor failed.)
-      (((n as any)._host?._fam?._woke && s._statusFlags & STATUS_PENDING) ||
-        (s._statusFlags & STATUS_PENDING && s._config & CONFIG_HELD && txOf(s) === t))
-    )
-      return true;
-  }
-  // A hold a guess opened over a first load ends with that load (S-56).
-  for (const [x, n] of firsts)
-    if (
-      !liveTx(x) ||
-      !(n._statusFlags & STATUS_PENDING) ||
-      n._flags & REACTIVE_DISPOSED ||
-      n._subs === null
-    )
-      firsts.delete(x);
-    else if (liveTx(x) === t) return true;
+  return guessHeld && guessHeld(t);
 }
 
 if (__OBSERVE__) {
