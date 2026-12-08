@@ -34,6 +34,18 @@ describe("store key order", () => {
     expect(JSON.stringify(s)).toBe('{"0":"x","a":1}');
   });
 
+  it("lists an added 2^32 - 1 key as a named key, not an index", () => {
+    const write = (d: any) => {
+      d[4294967295] = "max";
+      d[5] = "i";
+    };
+    const [s, set] = createStore<any>({ b: 1 });
+    set(write);
+    flush();
+    expect(Reflect.ownKeys(s)).toEqual(plainKeys({ b: 1 }, write));
+    expect(Object.keys(s)).toEqual(["5", "b", "4294967295"]);
+  });
+
   it("lists added index keys in ascending order", () => {
     const write = (d: any) => {
       d.byId[3] = "c";

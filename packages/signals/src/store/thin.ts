@@ -1054,12 +1054,14 @@ const ownOf = (o: object): (string | symbol)[] => {
   return s.length ? k.concat(s) : k;
 };
 const NONE = Object.create(null);
-const rank = (k: any): number => (typeof k === "symbol" ? 2 : "" + (+k >>> 0) === k ? 0 : 1);
+/** 0 for an array index (`2^32 - 1` is not one), 1 for another string, 2 for a symbol. */
+const rank = (k: any): number =>
+  typeof k === "symbol" ? 2 : k !== "4294967295" && "" + (+k >>> 0) === k ? 0 : 1;
 const byRank = (a: any, b: any): number => rank(a) - rank(b) || (rank(a) ? 0 : a - b);
 /** Keys appended at `at` past the raw's own (already in `Reflect.ownKeys`
  * order) can land out of it: an index after names, a name after symbols. */
 function ordered(keys: (string | symbol)[], at: number): (string | symbol)[] {
-  for (let i = at; i < keys.length; i++)
+  for (let i = Math.max(at, 1); i < keys.length; i++)
     if (byRank(keys[i - 1], keys[i]) > 0) {
       const by: any[][] = [[], [], []];
       for (const k of keys) by[rank(k)].push(k);
