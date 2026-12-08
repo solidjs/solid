@@ -1,4 +1,4 @@
-import { aheadHook, newer, probe, probed, probeHook } from "./lane-hook.js";
+import { aheadHook, probe, probed, probeHook } from "./lane-hook.js";
 import { checkForeignRead, enterCopy, exitCopy } from "./copies.js";
 import {
   clearInFlight,
@@ -54,7 +54,6 @@ import {
   REACTIVE_MANUAL_WRITE,
   REACTIVE_MISSED_WAKE,
   REACTIVE_REASK,
-  REACTIVE_PROBING,
   REACTIVE_STAGED_READ,
   REACTIVE_NONE,
   REACTIVE_JOINED,
@@ -326,6 +325,11 @@ let passing: Computed<any> | null = null;
 /** A pass over the screen reads `n`'s staging: it is that pass's own hold's,
  * which the lane never sees (F-11). */
 export const aheadOwn = (n: Signal<any>): boolean => ahead && GlobalQueue._mine(n, passing!);
+/** This pass read a newer (staged) value ahead (on its link, verdict.ts). */
+function readNewer(c: Computed<any>): boolean {
+  for (let d: any = c._deps; d !== null; d = d._nextDep) if (d._newer === c._depGen) return true;
+  return false;
+}
 /** A read in a pass over the screen: what the screen shows — or is about to. */
 function screenRead(el: any, c: Owner | null): unknown {
   // A node that has not run yet, or sleeps, runs on its first read — here,
@@ -669,10 +673,6 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // flight in the air keeps its pending, so a boundary keeps its fallback
     // (F-4, #4862).
     if (el._statusFlags !== 0 || el._x !== null) clearStatus(el, create);
-    // A pass that ran to its end opening no tracked window is no verdict
-    // reader any more: a status reaching it re-derives it no longer (D-23).
-    // (A pass that threw keeps its reads, A30.)
-    if (probed && !(el._flags & REACTIVE_PROBING)) probed.delete(el);
   } catch (e) {
     const notReady = e instanceof NotReadyError;
 
@@ -1910,7 +1910,7 @@ export function read<T>(el: any): T {
           tracking &&
           !(c as any)._type &&
           probed.has(c) &&
-          newer!.get(c) === (c as Computed<any>)._depGen &&
+          readNewer(c as Computed<any>) &&
           !(el._statusFlags & STATUS_UNINITIALIZED) &&
           !(el._config & CONFIG_HELD)
         ) {

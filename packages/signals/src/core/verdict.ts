@@ -22,7 +22,6 @@ import {
   REACTIVE_JOINED,
   REACTIVE_MANUAL_WRITE,
   REACTIVE_MISSED_WAKE,
-  REACTIVE_PROBING,
   STATUS_PENDING,
   STATUS_UNINITIALIZED
 } from "./constants.js";
@@ -41,7 +40,7 @@ import { installStageMark } from "./async.js";
 import { link } from "./graph.js";
 import { corrected, erredOn, guessOn, readAhead, waiting } from "./guesses.js";
 import { deleteFromHeap } from "./heap.js";
-import { installProbe, newer, probe, probed, setProbe } from "./lane-hook.js";
+import { installProbe, probe, probed, setProbe } from "./lane-hook.js";
 import {
   actionDepth,
   adopter,
@@ -172,10 +171,15 @@ const state = (el: any, how: number): unknown[] =>
       ]
     : [how, !!unanswered(el)];
 installStageMark();
-/** `c`'s link to `el` read ahead (zz spike). */
-function mark(el: any, c: any): void {
+/** `c`'s link to `el`, just made or kept by this pass. */
+export const linkOf = (el: any, c: any): any => {
   const l: any = c._depsTail && c._depsTail._dep === el ? c._depsTail : el._subsTail;
-  if (l && l._sub === c) l._ahead = l._gen;
+  return l && l._sub === c ? l : null;
+};
+/** `c` read `el` ahead in this pass: recorded on its link (lane-hook `readsAhead`). */
+function mark(el: any, c: any): void {
+  const l = linkOf(el, c);
+  if (l) l._ahead = l._gen;
 }
 installProbe(
   (el, c, screen) => {
@@ -194,13 +198,12 @@ installProbe(
         !(c._x && c._x._inFlight)
       ) {
         dropFlushTx();
-        probed!.add(c), mark(el, c);
+        mark(el, c);
         readAhead(c, el);
         c._flags = (c._flags & ~REACTIVE_JOINED) | REACTIVE_MISSED_WAKE;
         c._loading = true;
         throw new NotReadyError(null);
       }
-      c._flags |= REACTIVE_PROBING;
       mark(el, c);
     }
     // Observe tier: the windows entered (1 `isPending`, 2 `latest`; attribution.ts).
@@ -223,7 +226,6 @@ installProbe(
     if (probe === 1 && inside && flying(el)) ((found = true), c && tracking && readAhead(c, el));
     if (screen) {
       // A pass over the screen: the newest value, where a plain read is served the screen's.
-      if (c) probed!.add(c);
       // What a lane has of it is its value here; the question is whether that lane can show it (S-54).
       if (el._config & (CONFIG_COVERED | CONFIG_AHEAD)) {
         // `latest` of a value its lane has not shown: read ahead of that lane (D-22, S-33).
@@ -280,11 +282,10 @@ installProbe(
       return u !== NOT_PENDING ? u : staged(el) ? el._pendingValue : NOT_PENDING;
     }
     // Its reads' requests are not its own wait: a status reaching it re-derives it (D-23).
-    if (tracking) probed!.add(c);
     if (probe === 2 && unanswered(el, own)) found = true;
     // Something of it may show ahead of its hold: a pass over the screen follows.
     if (tracking && (staged(el) || el._statusFlags & STATUS_PENDING))
-      (readAhead(c, el), staged(el) && newer!.set(c, c._depGen));
+      (readAhead(c, el), staged(el) && ((linkOf(el, c) || {})._newer = c._depGen));
     // (A node with no answer at all is read as any read: it waits, D-22.)
     if (!own && (staged(el) || !(el._statusFlags & STATUS_UNINITIALIZED))) {
       // Another hold's: read, not joined (D-25). Its landing re-derives the reader (D-9).

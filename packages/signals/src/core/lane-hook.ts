@@ -1,4 +1,10 @@
 import type { Transaction } from "./scheduler.js";
+import {
+  CONFIG_STAGED_ERROR,
+  REACTIVE_RECOMPUTING_DEPS,
+  STATUS_ERROR,
+  STATUS_PENDING
+} from "./constants.js";
 
 /** The lane's seam (guesses.ts): guesses are covered, their readers run over
  * the screen, and a lane whose requests have answered is revealed.
@@ -42,11 +48,11 @@ export function setProbe(p: number): number {
   probe = p;
   return was;
 }
-/** Passes that have read inside either: a status reaching one re-derives it,
- * for what its reads wait on is not its own wait (D-23). */
-export let probed: WeakSet<object> | null = null;
-/** Passes that read ahead a newer value, with the pass (`_depGen`) that did. */
-export let newer: WeakMap<object, number> | null = null;
+/** A pass read ahead (`latest`/`isPending`): a status reaching it re-derives it,
+ * for what its reads wait on is not its own wait (D-23). Recorded on the link
+ * it read through (`_ahead`, its pass's `_depGen`); a pass that threw, or is
+ * running, keeps its last pass's marks (A30). Null until verdicts install. */
+export let probed: { has(c: any): boolean } | null = null;
 /** A pass that reads ahead would be served what its last pass over the screen was (verdict.ts). */
 export let stillHook: ((c: any) => unknown) | null = null;
 export function installProbe(
@@ -55,21 +61,7 @@ export function installProbe(
 ): void {
   probeHook = hook;
   stillHook = still;
-  const real = new WeakSet<object>();
-  probed = {
-    add(c: any) { real.add(c); addSite.set(c, (new Error().stack || "").split("\n")[2]?.trim().replace(/.*\/src\//, "").replace(/\)$/, "")); return this; },
-    delete(c: any) { return real.delete(c); },
-    has(c: any) {
-      const a = real.has(c), b = edgeAhead(c);
-      if (a !== b) {
-        let any = "none";
-        for (let d = c && c._deps; d; d = d._nextDep) if (d._ahead !== undefined) any = "stale" + (d._gen - d._ahead);
-        zzLog((a ? "pass-only" : "edge-only") + ":" + any + ":" + (addSite.get(c) || "-"));
-      }
-      return process.env.ZZ_EDGE ? b : a;
-    }
-  } as any;
-  newer = new WeakMap();
+  probed = { has: readsAhead };
 }
 
 /** A node stopped showing a lane's value: its hold landed, or its guess went
@@ -77,21 +69,16 @@ export function installProbe(
 export let leftHook: ((n: any) => void) | null = null;
 export const installLeftHook = (fn: NonNullable<typeof leftHook>): void => void (leftHook = fn);
 
-/** ZZ spike: the pass's current links read ahead. */
-export const edgeAheadLink = (c: any, d: any): unknown =>
-  d._ahead === d._gen || ((c._flags & 1 << 2 || c._statusFlags & 3 || c._x?._error != null || c._config & 1 << 21) && d._ahead >= d._gen - 1);
-export function edgeAhead(c: any): boolean {
-  for (let d = c && c._deps; d; d = d._nextDep) if (d._ahead === d._gen || ((c._flags & 1 << 2 || c._statusFlags & 3 || c._x?._error != null || c._config & 1 << 21) && d._ahead >= d._gen - 1)) return true;
+/** `c`'s link `d` was read ahead in its last pass, or the one before when that
+ * one is still running or threw (A30: a pass that threw keeps its reads). */
+export const aheadLink = (c: any, d: any, g: number): unknown =>
+  g === d._gen ||
+  ((c._flags & REACTIVE_RECOMPUTING_DEPS ||
+    c._statusFlags & (STATUS_PENDING | STATUS_ERROR) ||
+    c._x?._error != null ||
+    c._config & CONFIG_STAGED_ERROR) &&
+    g >= d._gen - 1);
+export function readsAhead(c: any): boolean {
+  for (let d = c && c._deps; d; d = d._nextDep) if (d._ahead !== undefined && aheadLink(c, d, d._ahead)) return true;
   return false;
-}
-const addSite = new WeakMap<object, string>();
-const zzSeen = new Set<string>();
-export function zzLog(kind: string): void {
-  const st = (new Error().stack || "").split("\n")[3]?.trim().replace(/.*\/src\//, "").replace(/\)$/, "") || "?";
-  let t = "?";
-  try { t = (globalThis as any).expect?.getState().currentTestPath?.replace(/.*\//, "") + " > " + (globalThis as any).expect?.getState().currentTestName; } catch {}
-  const k = kind + " " + st + " " + t;
-  if (zzSeen.has(k)) return;
-  zzSeen.add(k);
-  (globalThis as any).process.getBuiltinModule("fs").appendFileSync("/tmp/claude-0/edge.log", k + "\n");
 }
