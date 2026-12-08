@@ -521,6 +521,10 @@ export function screenPass(
   el._childCount = count;
   if (!failed) return GlobalQueue._show(el, value, saw, kids);
   dropKids(kids);
+  // (A wait shows nothing new: what the shown pass read ahead, it still reads, F-9.)
+  if (value instanceof NotReadyError)
+    for (let d: any = el._deps, g = el._depGen; d !== null; d = d._nextDep)
+      d._ahead === g - 1 && (d._ahead = g), d._pend === g - 1 && (d._pend = g);
   // A wait shows nothing new; an error is the pass's answer (F-12).
   return value instanceof NotReadyError ? undefined : GlobalQueue._show(el, value, saw | 8, null);
 }
