@@ -249,6 +249,12 @@ function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown, own?: un
   return any;
 }
 
+/** Guesses written after a flush's seam, with the frame they were written in. */
+const late = new Map<Node, Transaction | null>();
+GlobalQueue._late = () => {
+  for (const n of written.keys()) late.has(n) || late.set(n, flushTransaction);
+  return written.size;
+};
 /** `n` as its newest guess has it: what a guess written now composes on. */
 export const standing = (n: Signal<any>): unknown =>
   written.has(n) ? written.get(n) : covers.has(n) ? covers.get(n)![0] : n._value;
@@ -834,7 +840,10 @@ function seam(early?: number): void {
     // A slot already ahead of a hold: the write is over that hold too, and
     // a frame of its own entangles with it (D-33).
     const o = holdOf(n);
-    let h = frame || o;
+    // (Written after an earlier seam, by an action a cleanup or an effect
+    // started: judged in that action's frame, not this flush's, #5239.)
+    let h = late.has(n) ? (late.get(n) && liveTx(late.get(n)!)) || o : frame || o;
+    late.delete(n);
     // A guess over its own request in flight is over that request: it shows
     // until the answer judges it (RUL-4, #2951). Before the first answer (S-56).
     // (A store's key: over its derive's request.)
