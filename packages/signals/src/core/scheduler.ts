@@ -236,6 +236,8 @@ export let flushTransaction: Transaction | null = null;
  * Cleared by the flush the join schedules, and at the end of a flush that
  * set it. */
 export let passTx: Transaction | null = null;
+/** A guess written after the seam waits for a round of its own (#5239). */
+let lateRound = false;
 /** The cleanups of effects torn down by the running flush, until its seam is done. */
 export let late: (() => void)[] | null = null;
 export function joinPassTx(t: Transaction, own?: unknown): void {
@@ -802,6 +804,8 @@ export class GlobalQueue implements IQueue {
    * whether `el` holds a written guess (guesses.ts). */
   declare static _laneGuesses: ((t: Transaction) => (Signal<any> | Computed<any>)[]) | undefined;
   declare static _guess: ((el: Signal<any> | Computed<any>) => boolean) | undefined;
+  /** Guesses written after the seam keep the frame they were written in (guesses.ts, #5239). */
+  declare static _late: (() => number) | undefined;
 
   flush() {
     if (this._running) return;
@@ -826,6 +830,8 @@ export class GlobalQueue implements IQueue {
       const cleanups = late!;
       late = null;
       cleanups.forEach(__DEV__ ? runEffectCleanup : runCleanup);
+      // (A guess one wrote is judged by the next round's seam, in its frame.)
+      if (GlobalQueue._late?.()) lateRound = true;
       clock++;
       if (__DEV__ && _unhandledAsync !== null) {
         for (let i = 0; i < _unhandledAsync.length; i++) {
@@ -844,9 +850,17 @@ export class GlobalQueue implements IQueue {
       }
       // A write the commit sweep staged with no subscriber to dirty is work
       // too — the next round commits it.
-      scheduled = dirtyQueue._max >= dirtyQueue._min || pendingNodes.length !== 0;
+      // A join after the seam (an action a cleanup or an effect started) that
+      // left no work for another round: the window was this flush's (D-7). Its
+      // later slices rejoin its transaction; a later action does not (#5251),
+      // nor does this flush's effect phase: an effect's write reacting to the
+      // landing is not the action's (#5257). Again after it, for an action an
+      // effect starts.
+      if (!(scheduled = dirtyQueue._max >= dirtyQueue._min || pendingNodes.length !== 0))
+        flushTransaction = null;
       this.run(EFFECT_RENDER);
       this.run(EFFECT_USER);
+      if (!scheduled) flushTransaction = null;
       if (__OBSERVE__ && holding) {
         holding = false;
         attrHooks!.holdEnd();
@@ -860,6 +874,7 @@ export class GlobalQueue implements IQueue {
     } finally {
       this._running = false;
       late = passTx = null;
+      if (lateRound) (lateRound = false), schedule();
     }
   }
   /** L2 — the seam: end of the pure phase. Commit this flush's staged nodes,
