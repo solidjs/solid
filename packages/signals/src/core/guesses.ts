@@ -43,6 +43,7 @@ import { StatusError } from "./error.js";
 import { attrHooks } from "./attribution-hooks.js";
 import { installRows } from "./rows.js";
 import {
+  context,
   creatorReads,
   dropKids,
   followers,
@@ -56,6 +57,7 @@ import {
 import { deleteFromHeap, enqueueSub } from "./heap.js";
 import { installAheadHook, leftHook, probed, setProbe, stillHook } from "./lane-hook.js";
 import {
+  actionDepth,
   blocked,
   clock,
   deferredZombies,
@@ -69,6 +71,7 @@ import {
   liveTx,
   merge,
   pendingNodes,
+  question,
   schedule,
   staleReader,
   transactions,
@@ -261,6 +264,7 @@ export const standing = (n: Signal<any>): unknown =>
 export function optimisticWrite<T>(n: Signal<T>, v: T | ((prev: T) => T)): T {
   if (typeof v === "function") v = (v as (prev: T) => T)(standing(n) as T);
   written.set(n, v);
+  entangle();
   // Observe tier: the guess carries the origin it was written under.
   if (__OBSERVE__ && attrHooks !== null) attrHooks.staged(n);
   schedule();
@@ -467,7 +471,22 @@ function cover(
 function follow(c: Computed<any>): void {
   if (!(c._config & CONFIG_AUTHORITATIVE)) (queue.add(c), (c._config |= CONFIG_FOLLOWS));
 }
+/** Holds whose guesses an action read imperatively (its body, a setter), with
+ * the question it asks: a guess it writes next derives from them (#4788, D-33). */
+let reads: [Transaction, number][] = [];
+/** An action's read of a live guess outside any pass is noted (#4788). */
+const noteGuess = (n: Node): void => {
+  const h = actionDepth && guessed.has(n) && (!context || (context as any)._root) && holdOf(n);
+  if (h) (reads = reads.filter(r => liveTx(r[0]))).push([h, question]);
+};
+/** A guess this action writes derives from the guesses it read: their holds
+ * are its own, as a setter's draft read of a held write is (D-33, #4788). */
+export const entangle = (): void => {
+  for (const r of reads) r[1] === question && liveTx(r[0]) && joinFuture(r[0]);
+};
+GlobalQueue._entangle = entangle;
 GlobalQueue._covered = n => {
+  noteGuess(n);
   const c = covers.get(n);
   if (c && (c[3] as number) & 32) early = 32;
   // Its lane pass threw: its readers meet the error (F-12).

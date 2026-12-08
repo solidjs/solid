@@ -1681,6 +1681,8 @@ export function thinSetter<T>(proxy: T, fn: (draft: T) => T | void, guard = true
     // The writes made stand, as a record's do when the setter throws.
     if (L !== null) L.close(open);
     if (!--writing && draftRead !== null) (joinFuture(draftRead), (draftRead = null));
+    // (A guess derives from the guesses its action read before, #4788.)
+    if (!writing && userWrite && t0._fam?.opt) GlobalQueue._entangle?.();
     scopes.pop();
     session = ps;
     t0.ws = pw;

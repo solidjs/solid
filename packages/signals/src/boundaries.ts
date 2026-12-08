@@ -388,7 +388,7 @@ function shownOutside(b: Boundary, h: Computed<any>, seen: Set<object>, up?: Set
       !o &&
       r !== b._output &&
       seen.size !== seen.add(r).size &&
-      !(probeHook && passAhead(r)) &&
+      !(r._config & CONFIG_FOLLOWS) &&
       !hiddenBy(r)
     ) {
       if (!(r as any)._type) {
