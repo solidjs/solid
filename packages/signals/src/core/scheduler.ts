@@ -811,6 +811,8 @@ export class GlobalQueue implements IQueue {
   /** A guess an action writes joins the holds of the guesses it read (guesses.ts, #4788). */
   /** A store row's echo of a guess (thinOptimistic.ts, #3898). */
   declare static _echoes: ((guess: unknown, truth: unknown) => boolean) | undefined;
+  /** A node whose staging is still the truth its guess was written over (guess.ts, F-9). */
+  declare static _base: ((el: Signal<any> | Computed<any>) => boolean) | undefined;
   declare static _entangle: (() => void) | undefined;
   /** Guesses written after the seam keep the frame they were written in (guesses.ts, #5239). */
   declare static _late: (() => number) | undefined;

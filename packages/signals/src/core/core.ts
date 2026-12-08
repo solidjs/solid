@@ -613,7 +613,10 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       (el._statusFlags & STATUS_PENDING ||
         (el._pendingValue !== NOT_PENDING &&
           !(el._config & CONFIG_KEPT) &&
-          !(el._flags & REACTIVE_MANUAL_WRITE)))
+          !(el._flags & REACTIVE_MANUAL_WRITE) &&
+          // (A staging still the truth a guess was written over is no new
+          // question: a refresh of it re-asks, F-9.)
+          !(aheadHook && GlobalQueue._base?.(el))))
     );
 
   const oldcontext = context;

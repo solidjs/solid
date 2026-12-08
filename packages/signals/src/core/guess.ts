@@ -50,7 +50,8 @@ export function optimisticWrite<T>(n: Signal<T>, v: T | ((prev: T) => T)): T {
       for (const n of written.keys()) late.has(n) || late.set(n, flushTransaction);
       return written.size;
     }),
-    (GlobalQueue._entangle = entangle));
+    (GlobalQueue._base = n => over.has(n) && over.get(n) === n._pendingValue),
+      (GlobalQueue._entangle = entangle));
   if (typeof v === "function") v = (v as (prev: T) => T)(standing(n) as T);
   written.set(n, v);
   entangle();
@@ -77,7 +78,8 @@ export const entangle = (): void => {
 const over = new WeakMap<Node, unknown>();
 /** A truth other than the one its guess was written over waits beneath the guess `n` shows. */
 function corrected(n: Node): Transaction | null | undefined | false {
-  if (!over.has(n) || !guessed.has(n)) return false;
+  // (A re-ask's answer is quiet: the same question, answered again, F-9.)
+  if (!over.has(n) || !guessed.has(n) || ((n as any)._host?._fam?.node || n)._x?._reask) return false;
   // (A chained store's comparator reads through its chain: not as the probe.)
   const p = setProbe(0),
     r =
@@ -93,6 +95,8 @@ function revealed(n: Node, h: Transaction): void {
   if (n._pendingValue === NOT_PENDING && !((n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED))
     n._pendingValue = n._value;
   over.has(n) || n._pendingValue === NOT_PENDING || over.set(n, n._pendingValue);
+  // (Held for what its hold commits beneath the guess, not as that hold's
+  // question: a refresh of it re-asks the same one, F-9.)
   if (!(n._config & CONFIG_HELD)) holdNode(n, h);
   // Another hold has the slot: the two entangle (D-33).
   // (Not a record's key set: each key is its own slot, D-33.)
