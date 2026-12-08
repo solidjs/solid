@@ -155,14 +155,20 @@ let frame: Transaction | null = null;
 let placed: ((f: Transaction | null, early?: number) => Transaction | null) | undefined,
   voided: (() => void) | undefined,
   guessHeld: ((t: Transaction) => unknown) | undefined,
-  noted: ((n: Node) => void) | undefined;
+  noted: ((n: Node) => void) | undefined,
+  revealed: ((n: Node, h: Transaction) => void) | undefined,
+  fixed: ((n: Node) => Transaction | null | undefined | false) | undefined,
+  over: WeakMap<Node, unknown> | undefined;
 export function installGuesses(
   p: typeof placed,
   v: typeof voided,
   h: typeof guessHeld,
-  n: typeof noted
+  n: typeof noted,
+  r: typeof revealed,
+  f: typeof fixed,
+  o: WeakMap<Node, unknown>
 ): void {
-  (placed = p), (voided = v), (guessHeld = h), (noted = n);
+  (placed = p), (voided = v), (guessHeld = h), (noted = n), (revealed = r), (fixed = f), (over = o);
 }
 /** The running pass over the screen is its hold's too. */
 let owning: unknown;
@@ -279,20 +285,9 @@ function awaits(el: Computed<any>): unknown {
     )
       return true;
 }
-/** The truth a shown guess was written over (D-23: a different one waiting beneath it is an answer not shown). */
-const over = new WeakMap<Node, unknown>();
 /** A truth other than the one its guess was written over waits beneath the guess `n` shows. */
-export function corrected(n: Node): Transaction | null | undefined | false {
-  if (!over.has(n) || !guessed.has(n)) return false;
-  // (A chained store's comparator reads through its chain: not as the probe.)
-  const p = setProbe(0),
-    r =
-      !isSame(n, over.get(n), n._pendingValue) &&
-      // (The guess itself, confirmed: what shows is what its hold commits.)
-      !isSame(n, n._value, n._pendingValue);
-  setProbe(p);
-  return r && holdOf(n);
-}
+export const corrected = (n: Node): Transaction | null | undefined | false =>
+  !!fixed && fixed(n);
 /** `n` shows, or is about to show, a written guess of a live hold. */
 export const guessOn = (n: Node): unknown => guessed.has(n) && holdOf(n);
 /** The hold `n` shows, or is about to show, ahead of. */
@@ -673,17 +668,8 @@ function reveal(
     // The landing re-derives it (D-9).
     return landing ? undefined : staleReader(n as Computed<any>, h);
   }
-  if (guess) {
-    // What the hold commits: the value the guess reverts to, until a truth is
-    // staged. A node with no answer yet reverts to having none (S-56).
-    if (n._pendingValue === NOT_PENDING && !(c._statusFlags & STATUS_UNINITIALIZED))
-      n._pendingValue = n._value;
-    over.has(n) || n._pendingValue === NOT_PENDING || over.set(n, n._pendingValue);
-    if (!(n._config & CONFIG_HELD)) holdNode(n, h);
-    // Another hold has the slot: the two entangle (D-33).
-    // (Not a record's key set: each key is its own slot, D-33.)
-    else if (!keySet(n)) merge(txOf(n), h);
-  } else if (own) {
+  if (guess) revealed!(n, h);
+  else if (own) {
     // Its hold commits this pass.
     if (landing) return;
   } else {
@@ -945,7 +931,7 @@ function seam(early?: number): void {
   for (const [n, h] of shown)
     (liveTx(h) && n._config & CONFIG_AHEAD && !((n as any)._flags & REACTIVE_DISPOSED)) ||
       (shown.delete(n),
-      over.delete(n),
+      over && over.delete(n),
       guessed.delete(n),
       under.delete(n),
       failed.delete(n),

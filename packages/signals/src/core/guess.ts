@@ -14,11 +14,13 @@ import {
 } from "./constants.js";
 import { attrHooks } from "./attribution-hooks.js";
 import { context, isSame } from "./core.js";
+import { setProbe } from "./lane-hook.js";
 import { cover, covers, follow, guessed, holdOf, installGuesses, keySet, under } from "./guesses.js";
 import {
   actionDepth,
   flushTransaction,
   GlobalQueue,
+  holdNode,
   joinFuture,
   liveTx,
   merge,
@@ -43,7 +45,7 @@ export const standing = (n: Signal<any>): unknown =>
 export function optimisticWrite<T>(n: Signal<T>, v: T | ((prev: T) => T)): T {
   // (Every guess comes through here: the engine learns of written guesses with the first.)
   GlobalQueue._entangle ||
-    (installGuesses(placed, voided, held, noteGuess),
+    (installGuesses(placed, voided, held, noteGuess, revealed, corrected, over),
     (GlobalQueue._late = () => {
       for (const n of written.keys()) late.has(n) || late.set(n, flushTransaction);
       return written.size;
@@ -71,6 +73,31 @@ export const entangle = (): void => {
   for (const r of reads) r[1] === question && liveTx(r[0]) && joinFuture(r[0]);
 };
 
+/** The truth a shown guess was written over (D-23: a different one waiting beneath it is an answer not shown). */
+const over = new WeakMap<Node, unknown>();
+/** A truth other than the one its guess was written over waits beneath the guess `n` shows. */
+function corrected(n: Node): Transaction | null | undefined | false {
+  if (!over.has(n) || !guessed.has(n)) return false;
+  // (A chained store's comparator reads through its chain: not as the probe.)
+  const p = setProbe(0),
+    r =
+      !isSame(n, over.get(n), n._pendingValue) &&
+      // (The guess itself, confirmed: what shows is what its hold commits.)
+      !isSame(n, n._value, n._pendingValue);
+  setProbe(p);
+  return r && holdOf(n);
+}
+/** A guess shows: what its hold commits is the value it reverts to, until a
+ * truth is staged. A node with no answer yet reverts to having none (S-56). */
+function revealed(n: Node, h: Transaction): void {
+  if (n._pendingValue === NOT_PENDING && !((n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED))
+    n._pendingValue = n._value;
+  over.has(n) || n._pendingValue === NOT_PENDING || over.set(n, n._pendingValue);
+  if (!(n._config & CONFIG_HELD)) holdNode(n, h);
+  // Another hold has the slot: the two entangle (D-33).
+  // (Not a record's key set: each key is its own slot, D-33.)
+  else if (!keySet(n)) merge(txOf(n), h);
+}
 /** Placed before its hold's passes, so they find a confirmed guess (F-11). */
 function placed(frame: Transaction | null, early?: number): Transaction | null {
   for (const [n, v] of written) {
