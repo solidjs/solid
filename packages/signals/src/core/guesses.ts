@@ -340,7 +340,7 @@ const bornIn = (el: Computed<any>): Transaction | null | undefined => {
 /** The hold `c` reads ahead of (`latest`, `isPending`), as recorded on the links
  * it read through (`_led` beside its pass's `_ahead` mark; the first hold a pass read ahead of; false:
  * a pass with no screen to show ahead on; null: this flush's frame, if it gets
- * one), or as a boundary led it (`seamLed`). */
+ * one), or as a boundary leads its output (`_lead` on the node, B2). */
 function ledIn(c: Computed<any>): Transaction | null | undefined {
   let t: Transaction | null | false | undefined, nul = 0;
   for (let d: any = c._deps; d !== null; d = d._nextDep)
@@ -351,11 +351,11 @@ function ledIn(c: Computed<any>): Transaction | null | undefined {
     }
   if (t) return liveTx(t);
   if (nul) return frame;
-  const q = seamLed.get(c);
-  return q && (q[1] === c._depGen || q[1] === -1) && q[0] !== false ? (q[0] ? liveTx(q[0]) : frame) : null;
+  const q = (c as any)._lead;
+  return q ? liveTx(q) : q === null ? frame : null;
 }
 GlobalQueue._lead = el => {
-  seamLed.set(el, [flushTransaction, -1]);
+  (el as any)._lead = flushTransaction;
   el._config |= CONFIG_FOLLOWS;
   // (Listed with the passes of this flush: the seam names its frame and queues it.)
   followers.push(el);
@@ -406,14 +406,11 @@ function wake(el: Node, seen: Set<Node> = new Set()): void {
 const ledSet = (c: any, el: any, v: Transaction | null | false): void => {
   let k: any = c._deps;
   while (k !== null && k._dep !== el) k = k._nextDep;
-  if (!k) return void seamLed.set(c, [v, c._depGen]);
+  if (!k) return;
   // (One hold a pass: the first it read ahead of; false sticks.)
   k._ahead !== k._gen && ((k._ahead = k._gen), (k._newer = undefined));
   k._led = v;
 };
-/** Leads with no link to hold them: a boundary's output (`_lead`), an untracked
- * read ahead, a pass that stopped at a wait before it read ahead (D-25). */
-const seamLed = new WeakMap<Computed<any>, [Transaction | null | false, number]>();
 let early = 0;
 export function readAhead(c: Computed<any>, el: Node, lane?: unknown): void {
   // A pass made by one that read a hold's values, or born into a hold, has no
@@ -1013,19 +1010,20 @@ function seam(early?: number): void {
     let l: unknown;
     for (let d: any = c._deps; d !== null; d = d._nextDep)
       d._led !== undefined && d._ahead === c._depGen && ((l = 1), d._led === null && (d._led = frame || undefined));
-    const q = seamLed.get(c);
-    if (q && q[0] === null) frame ? (q[0] = frame) : seamLed.delete(c);
+    const q = (c as any)._lead;
+    if (q === null) (c as any)._lead = frame || undefined;
     // A pass that reads ahead and stopped at a wait before it did follows this frame (D-25).
     else if (
       frame &&
       probed &&
       probed.has(c) &&
       !l &&
-      !(q && q[1] === c._depGen) &&
       !(c._statusFlags & STATUS_UNINITIALIZED) &&
       !unshown(c)
     )
-      seamLed.set(c, [frame, c._depGen]);
+      // (On the links it read ahead through last time: they still lead it, A30.)
+      for (let d: any = c._deps; d !== null; d = d._nextDep)
+        d._ahead !== undefined && d._ahead >= d._gen - 1 && ((d._ahead = c._depGen), (d._led = frame));
     owed.delete(c);
     if (!confirmed(c)) {
       // The lane has its value of it, and only a guess sets it apart from its hold's: no second pass (F-9).
