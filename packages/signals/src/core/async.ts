@@ -1,4 +1,4 @@
-import { probeHook, readsAhead } from "./lane-hook.js";
+import { aheadHook, probeHook, readsAhead } from "./lane-hook.js";
 import {
   CONFIG_AHEAD,
   CONFIG_AUTO_DISPOSE,
@@ -852,7 +852,8 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
         sub._config & CONFIG_HELD &&
         globalQueue._running &&
         !freshHook?.(sub, pendingSource._time === clock) &&
-        readsHold(sub)
+        // (A guess only the guess layer makes: nothing to read past without it.)
+        (!aheadHook || readsHold(sub))
       )
         joinFuture(txOf(sub));
       return;
