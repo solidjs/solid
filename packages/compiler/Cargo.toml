@@ -50,3 +50,7 @@ napi = { version = "3.12", default-features = false, features = ["napi4", "noop"
 
 [build-dependencies]
 napi-build = "2.4"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

@@ -61,6 +61,18 @@ pub fn transform_lazy(
         });
     };
 
+    if !code.contains("import(")
+        || (!code.contains("lazy") && !code.contains("clientOnly"))
+        || (!code.contains("solid-js") && !code.contains("@solidjs/web"))
+    {
+        return Ok(TransformResult {
+            code,
+            map: None,
+            css: None,
+            css_hash: None,
+        });
+    }
+
     let source_type = secondary_source_type(Some(filename));
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, &code, source_type)
@@ -136,6 +148,28 @@ struct Target {
 ///   appended as the second. More arguments mean the call is already
 ///   annotated and is left untouched.
 fn collect_targets(program: &Program<'_>) -> Vec<Target> {
+    let has_candidate_import = program.body.iter().any(|statement| {
+        let Statement::ImportDeclaration(import) = statement else {
+            return false;
+        };
+        let source = import.source.value.as_str();
+        if !matches!(source, "solid-js" | "@solidjs/web") {
+            return false;
+        }
+        import.specifiers.iter().flatten().any(|specifier| {
+            matches!(
+                specifier,
+                ImportDeclarationSpecifier::ImportSpecifier(named)
+                    if (source == "solid-js"
+                        && matches!(named.local.name.as_str(), "lazy" | "lazyModule"))
+                        || (source == "@solidjs/web" && named.local.name.as_str() == "clientOnly")
+            )
+        })
+    });
+    if !has_candidate_import {
+        return Vec::new();
+    }
+
     let semantic = SemanticBuilder::new().build(program).semantic;
     let scoping = semantic.scoping();
 

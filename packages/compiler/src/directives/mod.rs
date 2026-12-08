@@ -21,6 +21,7 @@ use napi_derive::napi;
 use oxc_allocator::Allocator;
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_parser::{ParseOptions, Parser};
+use oxc_semantic::SemanticBuilder;
 
 use crate::error::{Error, Result};
 use crate::pass::secondary_source_type;
@@ -142,10 +143,7 @@ pub fn transform_directives(
         .directives
         .iter()
         .any(|entry| entry.expression.value == directive);
-    if !is_module_level {
-        validate::validate_captures(&program, &code, filename, &directive)
-            .map_err(Error::from_reason)?;
-    }
+    let needs_capture_validation = !is_module_level && code.contains(&directive);
     // A broadcast render is shared by every caller, so it must not read the
     // per-caller outer body; this holds for module-level directives too.
     // Only the runtime's own `broadcast` counts: the default entry, or the
@@ -154,8 +152,29 @@ pub fn transform_directives(
         .chain(options.register.iter().map(|option| option.source.as_str()))
         .chain(options.create.iter().map(|option| option.source.as_str()))
         .collect();
-    broadcast::validate_broadcast_captures(&program, &code, filename, &runtime_sources)
-        .map_err(Error::from_reason)?;
+    let needs_broadcast_validation =
+        broadcast::has_broadcast_import(&program, &code, &runtime_sources);
+
+    if needs_capture_validation || needs_broadcast_validation {
+        let semantic = SemanticBuilder::new()
+            .with_build_nodes(needs_broadcast_validation)
+            .build(&program)
+            .semantic;
+        if needs_capture_validation {
+            validate::validate_captures(&program, semantic.scoping(), &code, filename, &directive)
+                .map_err(Error::from_reason)?;
+        }
+        if needs_broadcast_validation {
+            broadcast::validate_broadcast_captures(
+                &program,
+                &semantic,
+                &code,
+                filename,
+                &runtime_sources,
+            )
+            .map_err(Error::from_reason)?;
+        }
+    }
 
     let mut pass = DirectivesTransform::new(
         &allocator,
@@ -190,7 +209,13 @@ pub fn transform_directives(
     drop(pass);
 
     if needs_dce {
-        dce::remove_unused_variables(&mut program, &allocator, orphans, env == Env::Development);
+        dce::remove_unused_variables(
+            &mut program,
+            &allocator,
+            orphans,
+            env == Env::Development,
+            code.contains("eval"),
+        );
     }
     let build = Codegen::new()
         .with_options(CodegenOptions {

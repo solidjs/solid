@@ -14,7 +14,7 @@ use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, 
 use tsrx_syntax::ControlContext;
 
 use super::{
-    leaf::LeafProgram,
+    leaf::{LeafIndex, LeafProgram},
     semantic::{
         AuthoredSpan, CodeBlock, ControlFlow, ForLoop, IfChain, SolidTsrxModule, TemplateBlock,
         TemplateSite, Try as SemanticTry,
@@ -72,67 +72,74 @@ pub(super) fn lower<'a>(
         semantic,
         source,
     );
-    templates.visit_program(&mut leaves.program);
-    if !templates.complete() {
-        return Err(direct_invariant(
-            "a template scaffold could not be replaced",
-        ));
+    if !templates.is_empty() {
+        templates.visit_program(&mut leaves.program);
+        if !templates.complete() {
+            return Err(direct_invariant(
+                "a template scaffold could not be replaced",
+            ));
+        }
     }
-    let mut style_lowerer =
-        StyleScaffoldLowerer::new(AstBuilder::new(allocator), &leaves.map, styles);
-    style_lowerer.visit_program(&mut leaves.program);
-    if !style_lowerer.complete() {
-        return Err(direct_invariant(
-            "a scoped style action could not be applied",
-        ));
+    if !styles.actions.is_empty() || !styles.element_hashes.is_empty() {
+        let mut style_lowerer =
+            StyleScaffoldLowerer::new(AstBuilder::new(allocator), &leaves.map, styles);
+        style_lowerer.visit_program(&mut leaves.program);
+        if !style_lowerer.complete() {
+            return Err(direct_invariant(
+                "a scoped style action could not be applied",
+            ));
+        }
     }
 
-    let mut lowerer = Lowerer {
-        allocator,
-        ast: AstBuilder::new(allocator),
-        semantic,
-        leaves: &leaves,
-    };
     let parenthesized_starts = leaves.parenthesized_starts();
     let mut expression_replacements = HashMap::new();
     let mut statement_replacements = HashMap::new();
-    for (index, (control, context)) in controls
-        .into_iter()
-        .zip(leaves.control_contexts())
-        .enumerate()
-    {
-        let expression = lowerer.control(control)?;
-        if *context == ControlContext::Statement {
-            let Some(anchor) = control_anchor(control) else {
-                return Err(direct_invariant(
-                    "a statement control-flow construct is missing its anchor",
-                ));
-            };
-            let anchor = parenthesized_starts.get(&anchor).copied().unwrap_or(anchor);
-            statement_replacements.insert(anchor, expression);
-        } else {
-            expression_replacements.insert(leaves.wrapper_name(index), expression);
-        }
-    }
     let mut code_block_replacements = HashMap::new();
     let mut code_block_origins = HashMap::new();
-    for control in &semantic.control_flow {
-        let ControlFlow::CodeBlock(block) = control else {
-            continue;
+    if !semantic.control_flow.is_empty() {
+        let leaf_index = leaves.index();
+        let mut lowerer = Lowerer {
+            allocator,
+            ast: AstBuilder::new(allocator),
+            semantic,
+            leaves: &leaf_index,
         };
-        let Some(render) = block.render else {
-            return Err(direct_invariant(
-                "a code block is missing its render expression",
-            ));
-        };
-        let Some((start, _)) = render.span() else {
-            return Err(direct_invariant(
-                "a code block render expression is missing its authored span",
-            ));
-        };
-        let start = parenthesized_starts.get(&start).copied().unwrap_or(start);
-        code_block_replacements.insert(start, lowerer.code_block(block)?);
-        code_block_origins.insert(start, ast_span(block.origin.span));
+        for (index, (control, context)) in controls
+            .into_iter()
+            .zip(leaves.control_contexts())
+            .enumerate()
+        {
+            let expression = lowerer.control(control)?;
+            if *context == ControlContext::Statement {
+                let Some(anchor) = control_anchor(control) else {
+                    return Err(direct_invariant(
+                        "a statement control-flow construct is missing its anchor",
+                    ));
+                };
+                let anchor = parenthesized_starts.get(&anchor).copied().unwrap_or(anchor);
+                statement_replacements.insert(anchor, expression);
+            } else {
+                expression_replacements.insert(leaves.wrapper_name(index), expression);
+            }
+        }
+        for control in &semantic.control_flow {
+            let ControlFlow::CodeBlock(block) = control else {
+                continue;
+            };
+            let Some(render) = block.render else {
+                return Err(direct_invariant(
+                    "a code block is missing its render expression",
+                ));
+            };
+            let Some((start, _)) = render.span() else {
+                return Err(direct_invariant(
+                    "a code block render expression is missing its authored span",
+                ));
+            };
+            let start = parenthesized_starts.get(&start).copied().unwrap_or(start);
+            code_block_replacements.insert(start, lowerer.code_block(block)?);
+            code_block_origins.insert(start, ast_span(block.origin.span));
+        }
     }
     let function_style_owners = code_block_origins
         .iter()
@@ -147,7 +154,9 @@ pub(super) fn lower<'a>(
         statement_replacements,
         code_block_replacements,
     };
-    replacer.visit_program(&mut leaves.program);
+    if !replacer.is_empty() {
+        replacer.visit_program(&mut leaves.program);
+    }
     let mut scaffold_finder = ParserScaffoldFinder {
         prefix: &marker_prefix,
         found: false,
@@ -168,10 +177,12 @@ pub(super) fn lower<'a>(
             _ => None,
         })
         .collect::<Vec<_>>();
-    DynamicElementAnchorer {
-        origins: &dynamic_origins,
+    if !dynamic_origins.is_empty() {
+        DynamicElementAnchorer {
+            origins: &dynamic_origins,
+        }
+        .visit_program(&mut leaves.program);
     }
-    .visit_program(&mut leaves.program);
 
     let mut code_blocks = replacer
         .code_block_replacements
@@ -183,29 +194,33 @@ pub(super) fn lower<'a>(
                 .map(|origin| (*render, origin))
         })
         .collect::<HashMap<_, _>>();
-    FunctionCodeBlockFinalizer {
-        ast: AstBuilder::new(allocator),
-        code_blocks: &mut code_blocks,
-        parenthesized_starts: &parenthesized_starts,
-    }
-    .visit_program(&mut leaves.program);
     if !code_blocks.is_empty() {
-        return Err(direct_invariant(
-            "a function code block could not be finalized",
-        ));
+        FunctionCodeBlockFinalizer {
+            ast: AstBuilder::new(allocator),
+            code_blocks: &mut code_blocks,
+            parenthesized_starts: &parenthesized_starts,
+        }
+        .visit_program(&mut leaves.program);
+        if !code_blocks.is_empty() {
+            return Err(direct_invariant(
+                "a function code block could not be finalized",
+            ));
+        }
     }
-    let mut style_owners = StyleOwnerLowerer::new(
-        AstBuilder::new(allocator),
-        style_owner_setups,
-        function_style_owners,
-    );
-    style_owners.visit_program(&mut leaves.program);
-    if !style_owners.complete() {
-        return Err(direct_invariant(&format!(
-            "scoped style owners could not be located; missing {:?}, observed {:?}",
-            style_owners.setups.keys().collect::<Vec<_>>(),
-            style_owners.observed
-        )));
+    if !style_owner_setups.is_empty() {
+        let mut style_owners = StyleOwnerLowerer::new(
+            AstBuilder::new(allocator),
+            style_owner_setups,
+            function_style_owners,
+        );
+        style_owners.visit_program(&mut leaves.program);
+        if !style_owners.complete() {
+            return Err(direct_invariant(&format!(
+                "scoped style owners could not be located; missing {:?}, observed {:?}",
+                style_owners.setups.keys().collect::<Vec<_>>(),
+                style_owners.observed
+            )));
+        }
     }
     AuthoredJsxTextSanitizer { source }.visit_program(&mut leaves.program);
     let authored = allocator.alloc_str(source);
@@ -255,7 +270,7 @@ struct Lowerer<'a, 's, 't> {
     allocator: &'a Allocator,
     ast: AstBuilder<'a>,
     semantic: &'s SolidTsrxModule<'t>,
-    leaves: &'s LeafProgram<'a>,
+    leaves: &'s LeafIndex<'s, 'a>,
 }
 
 impl<'a> Lowerer<'a, '_, '_> {
@@ -802,11 +817,15 @@ fn build_style_owner_setups<'a>(
     leaves: &LeafProgram<'a>,
     styles: &StyleProjection<'_>,
 ) -> Option<HashMap<u32, Vec<Statement<'a>>>> {
+    if styles.owner_setups.is_empty() {
+        return Some(HashMap::new());
+    }
+    let index = leaves.index();
     let mut owners = HashMap::new();
     for (owner, setups) in &styles.owner_setups {
         let mut statements = Vec::new();
         for setup in setups {
-            statements.extend(build_ref_setup(allocator, ast, leaves, setup)?);
+            statements.extend(build_ref_setup(allocator, ast, &index, setup)?);
         }
         owners.insert(*owner, statements);
     }
@@ -816,7 +835,7 @@ fn build_style_owner_setups<'a>(
 fn build_ref_setup<'a>(
     allocator: &'a Allocator,
     ast: AstBuilder<'a>,
-    leaves: &LeafProgram<'a>,
+    leaves: &LeafIndex<'_, 'a>,
     setup: &RefSetup<'_>,
 ) -> Option<Vec<Statement<'a>>> {
     let (start, end) = setup.target.span()?;
@@ -1398,6 +1417,12 @@ impl<'a, 'm, 's> TemplateScaffoldReplacer<'a, 'm, 's> {
         }
     }
 
+    fn is_empty(&self) -> bool {
+        self.dynamic_spans.is_empty()
+            && self.shorthand_names.is_empty()
+            && self.raw_scripts.is_empty()
+    }
+
     fn complete(&self) -> bool {
         self.seen_dynamic.len() == self.dynamic_spans.len()
             && self.seen_shorthand.len() == self.shorthand_names.len()
@@ -1541,6 +1566,12 @@ struct ScaffoldReplacer<'a, 's> {
 }
 
 impl<'a> ScaffoldReplacer<'a, '_> {
+    fn is_empty(&self) -> bool {
+        self.expression_replacements.is_empty()
+            && self.statement_replacements.is_empty()
+            && self.code_block_replacements.is_empty()
+    }
+
     fn take_expression_replacement(
         &mut self,
         expression: &Expression<'a>,
