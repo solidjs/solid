@@ -214,7 +214,7 @@ pub fn transform_directives(
             &allocator,
             orphans,
             env == Env::Development,
-            code.contains("eval"),
+            code.contains("eval") || code.contains('\\'),
         );
     }
     let build = Codegen::new()
@@ -279,3 +279,34 @@ fn import_def(option: Option<&DirectiveImportOption>, default_name: &str) -> Imp
 }
 
 pub(crate) use crate::shared::location::relative_id;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dce_preserves_bindings_when_direct_eval_is_unicode_escaped() {
+        let input = r#"import { secret } from "./server-only";
+ev\u0061l("secret");
+export async function load() {
+  "use server";
+  return secret;
+}
+"#;
+        let out = transform_directives(
+            input.to_string(),
+            Some(TransformDirectivesOptions {
+                filename: Some("/proj/src/api.ts".into()),
+                root: Some("/proj".into()),
+                mode: Some("client".into()),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        assert!(
+            out.code.contains("server-only"),
+            "escaped direct eval must inhibit DCE: {}",
+            out.code
+        );
+    }
+}

@@ -61,8 +61,9 @@ pub fn transform_lazy(
         });
     };
 
-    if (!code.contains("lazy") && !code.contains("clientOnly"))
-        || (!code.contains("solid-js") && !code.contains("@solidjs/web"))
+    if !code.contains('\\')
+        && ((!code.contains("lazy") && !code.contains("clientOnly"))
+            || (!code.contains("solid-js") && !code.contains("@solidjs/web")))
     {
         return Ok(TransformResult {
             code,
@@ -376,5 +377,27 @@ const Foo = lazy(() => import ('./Foo'));
             "unexpected output: {}",
             out.code
         );
+    }
+
+    #[test]
+    fn transforms_escaped_identifier_and_module_specifier() {
+        for input in [
+            "import { l\\u0061zy } from \"solid-js\";\nconst Foo = l\\u0061zy(() => import('./Foo'));\n",
+            "import { lazy } from \"solid\\x2djs\";\nconst Foo = lazy(() => import('./Foo'));\n",
+        ] {
+            let out = transform_lazy(
+                input.to_string(),
+                Some(TransformLazyOptions {
+                    filename: Some("src/App.tsx".into()),
+                    source_map: Some(false),
+                }),
+            )
+            .unwrap();
+            assert!(
+                out.code.contains("\"__SOLID_LAZY_MODULE__:./Foo\""),
+                "escaped lazy form missed by fast path: {}",
+                out.code
+            );
+        }
     }
 }
