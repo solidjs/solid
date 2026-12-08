@@ -119,6 +119,9 @@ interface Boundary {
    * child: instantiated once per show and kept across the output's
    * re-derives while it shows (#3991). */
   _fb: Computed<unknown> | null;
+  /** Held writes it waits on only while a render effect outside shows them
+   * (`shownOutside`): re-checked each seam (F-1, #5162). */
+  _outside?: Set<Computed<any>>;
 }
 
 /** Context key: the nearest boundary of a node, inherited at creation. */
@@ -375,6 +378,36 @@ function heldIn(b: Boundary): boolean {
   return h;
 }
 
+/** A render effect on screen outside `b` shows the frame before a held write
+ * that `h` is or (`up`) derives from (F-1, #5162). The output and what the
+ * fallback owns leave the screen with the reveal (F-3). */
+function shownOutside(b: Boundary, h: Computed<any>, seen: Set<object>, up?: Set<object>): unknown {
+  for (let s = h._subs, r: Computed<any>, o: any; s; s = s._nextSub) {
+    for (r = s._sub as Computed<any>, o = boundaryOf(r); o && o !== b; ) o = o._parent;
+    if (
+      !o &&
+      r !== b._output &&
+      seen.size !== seen.add(r).size &&
+      !(probeHook && passAhead(r)) &&
+      !hiddenBy(r)
+    ) {
+      if (!(r as any)._type) {
+        if (shownOutside(b, r, seen)) return 1;
+      } else if ((r as any)._type === EFFECT_RENDER) {
+        for (o = r._parent; o && o !== b._fb; ) o = o._parent;
+        if (!o) return 1;
+      }
+    }
+  }
+  for (let d = up && h._deps; d; d = d._nextDep)
+    if (
+      d._dep._config & CONFIG_HELD &&
+      up!.size !== up!.add(d._dep).size &&
+      shownOutside(b, d._dep as Computed<any>, seen, up)
+    )
+      return 1;
+}
+
 /** `boundarySeamHook` (scheduler.ts), end of the seam: readers that settled
  * or died are dropped; a fallback with none left reveals; a boundary whose
  * content is on screen disarms (B1). */
@@ -396,14 +429,23 @@ function boundarySeam(): void {
           if (!(n._config & CONFIG_HELD))
             for (let d = n._deps; d; d = d._nextDep) {
               const h = d._dep as Computed<any>;
-              if (
-                h._config & CONFIG_HELD &&
-                !(h._config & CONFIG_AHEAD) &&
-                (n === r || !txOf(h)._open)
-              )
-                record(b, h, n);
+              if (h._config & CONFIG_HELD && !(h._config & CONFIG_AHEAD))
+                if (n === r || !txOf(h)._open) (record(b, h, n), b._outside?.delete(h));
+                // (Not lane work: it read the screen's value, nothing to tear, #3851.)
+                else if (
+                  !(n._config & CONFIG_FOLLOWS) &&
+                  (b._outside?.has(h) || shownOutside(b, h, new Set(), new Set()))
+                )
+                  (record(b, h, n), (b._outside ||= new Set()).add(h));
             }
     const had = b._readers.size;
+    // Under an open action it still reveals at its landing (#2937), unless the
+    // screen shows that write outside the boundary (F-1, #5162).
+    const out = b._outside;
+    if (out)
+      for (const h of out)
+        if (!b._readers.has(h) || !shownOutside(b, h, new Set(), new Set()))
+          (out.delete(h), b._readers.delete(h));
     prune(b);
     if (__DEV__ && b._onArmed && b._fallback && !(o._config & CONFIG_AHEAD)) reportOutsideHold(b);
     b._onArmed = false;
@@ -429,7 +471,7 @@ function boundarySeam(): void {
       !(o._statusFlags & STATUS_UNINITIALIZED)
     )
       b._armed = false;
-    if (!b._armed && b._readers.size === 0) active.delete(b);
+    if (!b._armed && b._readers.size === 0) (active.delete(b), (b._outside &&= undefined));
   }
 }
 
