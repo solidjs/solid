@@ -8,8 +8,11 @@ import {
   effectCallbackEvent,
   effectCallbackOwner,
   enterAction,
+  dropFlushTx,
   exitAction,
   flush,
+  GlobalQueue,
+  installAfterSeam,
   inEffectCallback,
   joinFuture,
   newTransaction,
@@ -121,6 +124,17 @@ function inTransaction<T>(t: Transaction, q: number, fn: () => T): T {
  * await addTodo("buy milk");
  * ```
  */
+// A join after the seam (an action a cleanup or an effect started) that left
+// no work for another round: the window was this flush's (D-7). Its later
+// slices rejoin its transaction; a later action does not (#5251), nor does the
+// flush's effect phase: an effect's write reacting to the landing is not the
+// action's (#5257). A guess it wrote keeps its frame first (#5239).
+// (A guess one wrote is judged by a round of its own, in its frame.)
+installAfterSeam(scheduled => {
+  GlobalQueue._late?.() && queueMicrotask(schedule);
+  scheduled || dropFlushTx();
+});
+
 export function action<Args extends any[], Y, R>(
   genFn: (...args: Args) => Generator<Y, R, any> | AsyncGenerator<Y, R, any>
 ) {
