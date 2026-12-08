@@ -56,7 +56,7 @@ import {
   showKids
 } from "./core.js";
 import { deleteFromHeap, enqueueSub } from "./heap.js";
-import { installAheadHook, leftHook, probed, setProbe, stillHook } from "./lane-hook.js";
+import { installAheadHook, leftHook, probeHook, readsAhead, setProbe, stillHook } from "./lane-hook.js";
 import {
   blocked,
   clock,
@@ -302,7 +302,7 @@ function laneOf(el: Computed<any>): Transaction | null | undefined {
   let h;
   for (let d = el._deps; d !== null && !h; d = d._nextDep) h = holdOf(d._dep);
   // (A lane's request it asks about, by a pass that reads ahead: D-23.)
-  if (!h && probed && probed.has(el))
+  if (!h && probeHook && readsAhead(el))
     for (let d = el._deps; d !== null && !h; d = d._nextDep) h = askOf(d._dep);
   return h || (el._config & CONFIG_AHEAD ? holdOf(el) : null) || bornIn(el) || ledIn(el);
 }
@@ -318,10 +318,10 @@ const displays = new Set<Computed<any>>();
 /** A reader of a pass that reads ahead is that pass's display work (seat). */
 function displayOf(el: Computed<any>): Transaction | null | undefined {
   let h;
-  if (probed && !probed.has(el))
+  if (probeHook && !readsAhead(el))
     for (let d = el._deps; d !== null && !h; d = d._nextDep)
       // (A sync one: an async pass that reads ahead asks its own question, F-6.)
-      if (probed.has(d._dep as any) && !(d._dep as any)._x?._inFlight && !((d._dep as any)._statusFlags & (STATUS_PENDING | STATUS_ERROR)))
+      if (readsAhead(d._dep as any) && !(d._dep as any)._x?._inFlight && !((d._dep as any)._statusFlags & (STATUS_PENDING | STATUS_ERROR)))
         h = ledIn(d._dep as any);
   return h;
 }
@@ -396,9 +396,9 @@ export const waiting = (el: Node, seen?: Set<Node>): unknown => {
 };
 /** Probing readers of `el` run again over the screen: what they asked about changed. */
 function wake(el: Node, seen: Set<Node> = new Set()): void {
-  if (probed && seen.size < seen.add(el).size)
+  if (probeHook && seen.size < seen.add(el).size)
     for (let s = el._subs; s !== null; s = s._nextSub)
-      probed.has(s._sub) ? follow(s._sub) : (s._sub as any)._type || wake(s._sub, seen);
+      readsAhead(s._sub) ? follow(s._sub) : (s._sub as any)._type || wake(s._sub, seen);
 }
 /** The running pass over the screen asked about a request of the lane it is in,
  * or read a value that did: what it shows does not wait for that lane (D-23). */
@@ -555,7 +555,7 @@ const asker = new WeakSet<Computed<any>>();
 GlobalQueue._unmoved = el => {
   failed.delete(el);
   // What a pass that reads ahead showed ends with the hold, whatever the hold commits.
-  if (+asker.delete(el) | +!!(probed && probed.has(el))) return false;
+  if (+asker.delete(el) | +!!(probeHook && readsAhead(el))) return false;
   if (owed.delete(el)) return false;
   for (let d = el._deps; d !== null; d = d._nextDep) {
     const n = d._dep;
@@ -576,7 +576,7 @@ GlobalQueue._outside = (el, c, tracked) => {
     (flushTransaction && liveTx(flushTransaction) === h) ||
     (c._config & CONFIG_HELD && txOf(c) === h) ||
     // (A pass that reads ahead reads a request its lane asks as the lane does, X5.)
-    (probed && probed.has(c) && asks.has(el as any))
+    (probeHook && readsAhead(c) && asks.has(el as any))
   ) {
     // (Before a pass of a hold about to land reads it: as at the seam.)
     const ow = owed.get(el as Computed<any>);
@@ -640,7 +640,7 @@ function reveal(
         if (!(n as any)._modified && !((saw as number) & 64))
           return landing ? undefined : staleReader(n as Computed<any>, h);
         // Its hold's pass staged a run; the lane still shows what the effect last ran with.
-        if (ran.has(n as Computed<any>) && !(probed && probed.has(n))) {
+        if (ran.has(n as Computed<any>) && !(probeHook && readsAhead(n))) {
           n._value = v;
           (n as any)._modified = false;
           return landing ? undefined : staleReader(n as Computed<any>, h);
@@ -1000,7 +1000,7 @@ function seam(early?: number): void {
   }
   // A reader its hold is about to remove is on the screen until then: what
   // it reads ahead it shows (D-25).
-  if (probed) for (const z of deferredZombies) probed.has(z) && followers.push(z);
+  if (probeHook) for (const z of deferredZombies) readsAhead(z) && followers.push(z);
   ran.clear();
   for (const c of followers.splice(0)) {
     ran.add(c);
@@ -1015,8 +1015,8 @@ function seam(early?: number): void {
     // A pass that reads ahead and stopped at a wait before it did follows this frame (D-25).
     else if (
       frame &&
-      probed &&
-      probed.has(c) &&
+      probeHook &&
+      readsAhead(c) &&
       !l &&
       !(c._statusFlags & STATUS_UNINITIALIZED) &&
       !unshown(c)
@@ -1038,11 +1038,11 @@ function seam(early?: number): void {
             // that carries a guess is settled by its own rules.)
             laneErr(c) === undefined &&
             !guessed.has(c) &&
-            probed &&
+            probeHook &&
             // (One that reads ahead of nothing itself is served lane values
             // alone, and a change of one of those queues it. Only where the
             // pass asks: a store's rows change beneath their readers.)
-            (probed.has(c) ? stillHook!(c) : c._x && c._x._inFlight))
+            (readsAhead(c) ? stillHook!(c) : c._x && c._x._inFlight))
         )
       )
         queue.add(c);
@@ -1071,8 +1071,8 @@ function seam(early?: number): void {
     }
     if (
       el._flags & REACTIVE_DISPOSED ||
-      (probed &&
-        probed.has(el) &&
+      (probeHook &&
+        readsAhead(el) &&
         !covers.has(el) &&
         !(el._config & CONFIG_AHEAD) &&
         unshown(el)) ||
@@ -1169,7 +1169,7 @@ function seam(early?: number): void {
             ran.has(el) &&
             guessing(h) &&
             !(el as any)._type &&
-            !(probed && probed.has(el))) &&
+            !(probeHook && readsAhead(el))) &&
         !blocked(h)
       )
         continue;

@@ -1,4 +1,4 @@
-import { probed } from "./lane-hook.js";
+import { probeHook, readsAhead } from "./lane-hook.js";
 import {
   CONFIG_AHEAD,
   CONFIG_AUTO_DISPOSE,
@@ -224,7 +224,7 @@ export const installStageMark = (): void => void (stageMarkHook = stageMark);
 function stageMark(node: Computed<any>, el: Computed<any>): void {
   if (
     el._config & CONFIG_STAGED_ERROR &&
-    !(probed && probed.has(node)) &&
+    !(probeHook && readsAhead(node)) &&
     !(node._config & (CONFIG_REDERIVE | CONFIG_STAGED_ERROR | (EFFECT_TRACKED << 23)))
   ) {
     // Only a direct reader of the staged error carries it (#4640).
@@ -287,7 +287,7 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
       // A derivation of a staged error carries it (D-41) — but a pass that
       // reads ahead re-runs for it: it may not read the error at all (F-9).
       return (
-        probed && probed.has(node) && el._config & CONFIG_STAGED_ERROR
+        probeHook && readsAhead(node) && el._config & CONFIG_STAGED_ERROR
           ? enqueueSub(node)
           : stageMarkHook?.(node, el),
         false
@@ -300,7 +300,7 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
       if (!errored) setPendingError(node, remaining);
     } else {
       node._statusFlags &= ~STATUS_PENDING;
-      if (probed) waited(node);
+      if (probeHook) waited(node);
       if (!errored) setPendingError(node);
       // A held reader's re-pass over the landing is its hold's work (D-1); never a
       // lane's (#4440). A source still in flight has not landed: a reader that
@@ -741,13 +741,13 @@ export function handleAsync<T>(
  * is a change for it, even when the answer is the value already shown (D-23). */
 function waited(el: Computed<any>): void {
   for (let s = el._subs; s !== null; s = s._nextSub)
-    probed!.has(s._sub) && (enqueueSub(s._sub), schedule());
+    readsAhead(s._sub) && (enqueueSub(s._sub), schedule());
 }
 
 export function clearStatus(el: Computed<any>, clearUninitialized: boolean = false): void {
   if (el._x?._pendingSources) clearPendingSources(el);
   if (el._x?._blocked) el._x._blocked = false;
-  if (probed && el._statusFlags & STATUS_PENDING) waited(el);
+  if (probeHook && el._statusFlags & STATUS_PENDING) waited(el);
   el._statusFlags = clearUninitialized ? 0 : el._statusFlags & STATUS_UNINITIALIZED;
   if (el._x?._error) setPendingError(el);
   const notify = statusNotifierOf(el);
@@ -833,7 +833,7 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
     // - it carries a staged error: the source asks again (#4109).
     if (
       sub._config & CONFIG_REDERIVE ||
-      (probed && probed.has(sub)) ||
+      (probeHook && readsAhead(sub)) ||
       (pendingSource && sub._config & CONFIG_STAGED_ERROR) ||
       (link._gen !== sub._depGen && status)
     ) {

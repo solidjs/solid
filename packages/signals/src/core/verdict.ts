@@ -40,7 +40,7 @@ import { installStageMark } from "./async.js";
 import { link } from "./graph.js";
 import { corrected, erredOn, guessOn, readAhead, waiting } from "./guesses.js";
 import { deleteFromHeap } from "./heap.js";
-import { installProbe, probe, probed, setProbe } from "./lane-hook.js";
+import { installProbe, probe, readsAhead, setProbe } from "./lane-hook.js";
 import {
   actionDepth,
   adopter,
@@ -194,7 +194,7 @@ installProbe(
         !screen &&
         c === adopter &&
         c._flags & REACTIVE_JOINED &&
-        !probed!.has(c) &&
+        !readsAhead(c) &&
         !(c._statusFlags & STATUS_UNINITIALIZED) &&
         !(c._x && c._x._inFlight)
       ) {

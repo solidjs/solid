@@ -1,4 +1,4 @@
-import { aheadHook, probe, probed, probeHook } from "./lane-hook.js";
+import { aheadHook, probe, probeHook, readsAhead } from "./lane-hook.js";
 import { checkForeignRead, enterCopy, exitCopy } from "./copies.js";
 import {
   clearInFlight,
@@ -909,7 +909,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   }
 
   // (A pass a pass over the screen made is not its hold's.)
-  if (aheadHook && !ahead && (el._config & CONFIG_FOLLOWS || (probed && probed.has(el))))
+  if (aheadHook && !ahead && (el._config & CONFIG_FOLLOWS || (probeHook && readsAhead(el))))
     followers.push(el);
   // Missed wake: values read before the nested commit are stale, so run again.
   // Equality gates keep it convergent.
@@ -1906,10 +1906,10 @@ export function read<T>(el: any): T {
         // that read a newer value ahead reads the screen here and re-derives
         // at the landing (G2). One that read ahead only of flights holds (#4661).
         if (
-          probed &&
+          probeHook &&
           tracking &&
           !(c as any)._type &&
-          probed.has(c) &&
+          readsAhead(c) &&
           readNewer(c as Computed<any>) &&
           !(el._statusFlags & STATUS_UNINITIALIZED) &&
           !(el._config & CONFIG_HELD)

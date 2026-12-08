@@ -60,7 +60,7 @@ import { NotReadyError, unwrapStatusError } from "./core/error.js";
 import { installStageMark, isThenable } from "./core/async.js";
 import { reportClientError } from "./core/error-hooks.js";
 import { link } from "./core/graph.js";
-import { aheadHook, probed } from "./core/lane-hook.js";
+import { aheadHook, probeHook, readsAhead as passAhead } from "./core/lane-hook.js";
 import { enqueueSub } from "./core/heap.js";
 import { cleanup, createOwner, dispose, getOwner } from "./core/owner.js";
 import {
@@ -340,7 +340,7 @@ function readsAhead(c: Computed<any>): unknown {
   for (let d = c._deps; d !== null; d = d._nextDep) {
     const n = d._dep as Computed<any>;
     // (A guess is read ahead as `latest` is: 11-26.)
-    if ((probed!.has(n) || n._config & (CONFIG_COVERED | CONFIG_AHEAD)) && !(n._statusFlags & STATUS_PENDING)) a = 1;
+    if ((passAhead(n) || n._config & (CONFIG_COVERED | CONFIG_AHEAD)) && !(n._statusFlags & STATUS_PENDING)) a = 1;
     else if (n._config & CONFIG_HELD || n._pendingValue !== NOT_PENDING) return;
   }
   return a;
@@ -639,8 +639,8 @@ function createBoundary<T>(
           // that plainly read what a hold has waits with it (S-49).
           const self = getOwner() as Computed<any>;
           if (
-            probed &&
-            ((probed.has(self) && !(self._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED))) ||
+            probeHook &&
+            ((passAhead(self) && !(self._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED))) ||
               readsAhead(self)) &&
             b._output !== null
           )
