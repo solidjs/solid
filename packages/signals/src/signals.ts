@@ -5,6 +5,7 @@ import {
 } from "./core/constants.js";
 import type { Computed, Disposable, Owner, Refreshable } from "./core/index.js";
 import { optimisticWrite } from "./core/guesses.js";
+import { installRows } from "./core/rows.js";
 import {
   $REFRESH,
   cleanup,
@@ -464,6 +465,8 @@ export function createOptimistic<T>(
   first?: T | ComputeFunction<T>,
   second?: SignalOptions<T> & MemoOptions<T>
 ): Signal<T | undefined> {
+  // A list's rows per world while a guess is out: only a page that guesses carries them.
+  installRows();
   if (typeof first === "function") {
     const node = computed<T>(first as any, second as any);
     node._config &= ~CONFIG_AUTO_DISPOSE;

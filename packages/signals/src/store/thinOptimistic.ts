@@ -6,6 +6,7 @@ import {
 } from "../core/constants.js";
 import { devGuardOptimisticBeforeLoad } from "../core/dev.js";
 import { holdOf, optimisticWrite, standing } from "../core/guesses.js";
+import { installRows } from "../core/rows.js";
 import {
   GlobalQueue,
   installStoreHooks,
@@ -80,6 +81,7 @@ function reasked(d: Computed<any>): boolean {
 let installed = false;
 function install(): void {
   installed = true;
+  installRows();
   GlobalQueue._echoes = echo;
   // A new question asked under a family's guesses, or a guess written
   // while it is open, waits for the guesses' actions: the frame

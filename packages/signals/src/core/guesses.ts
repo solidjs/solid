@@ -43,7 +43,6 @@ import {
 import { clearStatus, isThenable, notifyStatus, stageError } from "./async.js";
 import { StatusError } from "./error.js";
 import { attrHooks } from "./attribution-hooks.js";
-import { installRows } from "./rows.js";
 import {
   context,
   creatorReads,
@@ -1383,7 +1382,6 @@ function waits(t: Transaction): unknown {
     else if (liveTx(x) === t) return true;
 }
 
-installRows();
 if (__OBSERVE__) {
   GlobalQueue._guess = n => guessed.has(n);
   GlobalQueue._laneGuesses = t => {
