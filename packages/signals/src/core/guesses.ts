@@ -56,7 +56,7 @@ import {
   showKids
 } from "./core.js";
 import { deleteFromHeap, enqueueSub } from "./heap.js";
-import { installAheadHook, leftHook, probed, setProbe, stillHook } from "./lane-hook.js";
+import { installAheadHook, leftHook, probed, setProbe, stillHook, edgeAhead, edgeAheadLink, zzLog } from "./lane-hook.js";
 import {
   blocked,
   clock,
@@ -340,7 +340,7 @@ const bornIn = (el: Computed<any>): Transaction | null | undefined => {
 /** Readers of a hold's newest values (`latest`, `isPending`), with that hold —
  * null: this flush's frame, if it gets one — and the pass that read. */
 const led = new WeakMap<Computed<any>, [Transaction | null | false, number]>();
-const ledIn = (el: Computed<any>): Transaction | null | undefined => {
+const ledOld = (el: Computed<any>): Transaction | null | undefined => {
   const l = led.get(el);
   // (false: a pass with no screen to show ahead on. Pass -1: led whatever it reads.)
   return l && (l[1] === el._depGen || l[1] === -1) && l[0] !== false
@@ -349,8 +349,28 @@ const ledIn = (el: Computed<any>): Transaction | null | undefined => {
       : frame
     : null;
 };
+/** zz spike: the hold `c` reads ahead of, from its links. */
+function ledEdge(c: Computed<any>): Transaction | null | undefined {
+  let t: Transaction | null | false | undefined, nul = 0;
+  for (let d: any = c._deps; d !== null; d = d._nextDep)
+    if (d._led !== undefined && d._ledGen === c._depGen) {
+      if (d._led === false) return null;
+      if (d._led === null) nul = 1;
+      else if (!t) t = d._led;
+    }
+  if (t) return liveTx(t);
+  if (nul) return frame;
+  const q = seamLed.get(c);
+  return q && (q[1] === c._depGen || q[1] === -1) && q[0] !== false ? (q[0] ? liveTx(q[0]) : frame) : null;
+}
+const ledIn = (el: Computed<any>): Transaction | null | undefined => {
+  const a = ledOld(el), b = ledEdge(el);
+  if (a !== b) zzLog("led " + (a ? (b ? "diff" : "old-only") : "edge-only"));
+  return process.env.ZZ_LED ? b : a;
+};
 GlobalQueue._lead = el => {
   led.set(el, [flushTransaction, -1]);
+  seamLed.set(el, [flushTransaction, -1]);
   el._config |= CONFIG_FOLLOWS;
   // (Listed with the passes of this flush: the seam names its frame and queues it.)
   followers.push(el);
@@ -397,6 +417,18 @@ function wake(el: Node, seen: Set<Node> = new Set()): void {
 }
 /** The running pass over the screen asked about a request of the lane it is in,
  * or read a value that did: what it shows does not wait for that lane (D-23). */
+const linkOf = (c: any, el: any): any => {
+  for (let d = c._deps; d !== null; d = d._nextDep) if (d._dep === el) return d;
+};
+const ledSet = (c: any, el: any, v: Transaction | null | false): void => {
+  const k = linkOf(c, el);
+  if (!k) return void seamLed.set(c, [v, c._depGen]);
+  // (One hold a pass: the first it read ahead of; false sticks.)
+  k._led = v;
+  k._ledGen = k._gen;
+};
+/** zz: pass-level leads with no link (boundary `_lead`, a pass stopped at a wait). */
+const seamLed = new WeakMap<Computed<any>, [Transaction | null | false, number]>();
 let early = 0;
 export function readAhead(c: Computed<any>, el: Node, lane?: unknown): void {
   // A pass made by one that read a hold's values, or born into a hold, has no
@@ -408,7 +440,7 @@ export function readAhead(c: Computed<any>, el: Node, lane?: unknown): void {
     (c._statusFlags & STATUS_UNINITIALIZED && !(c as any)._type) ||
     (c._config & CONFIG_HELD && c._config & CONFIG_HELD_FRAME)
   )
-    return void led.set(c, [false, c._depGen]);
+    return void (led.set(c, [false, c._depGen]), ledSet(c, el, false));
   const l = led.get(c),
     // The hold that has its value, or waits on its request.
     a = asks.get(el as Computed<any>),
@@ -418,6 +450,7 @@ export function readAhead(c: Computed<any>, el: Node, lane?: unknown): void {
       (el._x && el._x._transaction && liveTx(el._x._transaction));
   // (One hold a pass: the first it read ahead of.)
   if (!l || l[1] !== c._depGen || l[0] === null) led.set(c, [t || flushTransaction, c._depGen]);
+  ledSet(c, el, t || flushTransaction);
   c._config |= CONFIG_FOLLOWS;
   // Its readers are display work too (seat): they follow.
   if (!(c as any)._type) for (let s = c._subs; s !== null; s = s._nextSub) s._sub._config |= CONFIG_FOLLOWS;
@@ -994,6 +1027,8 @@ function seam(early?: number): void {
     c._config & CONFIG_KEPT && (c._config ^= CONFIG_HELD);
     // What it read ahead of was this flush's: it follows this flush's frame, if there is one.
     const l = led.get(c);
+    for (let d: any = c._deps; d !== null; d = d._nextDep) if (d._led === null) d._led = frame || undefined;
+    { const q = seamLed.get(c); if (q && q[0] === null) frame ? (q[0] = frame) : seamLed.delete(c); }
     if (l && l[0] === null) frame ? (l[0] = frame) : led.delete(c);
     // A pass that reads ahead and stopped at a wait before it did follows this frame (D-25).
     else if (
@@ -1004,7 +1039,7 @@ function seam(early?: number): void {
       !(c._statusFlags & STATUS_UNINITIALIZED) &&
       !unshown(c)
     )
-      led.set(c, [frame, c._depGen]);
+      (led.set(c, [frame, c._depGen]), seamLed.set(c, [frame, c._depGen]));
     owed.delete(c);
     if (!confirmed(c)) {
       // The lane has its value of it, and only a guess sets it apart from its hold's: no second pass (F-9).

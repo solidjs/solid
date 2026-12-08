@@ -55,7 +55,20 @@ export function installProbe(
 ): void {
   probeHook = hook;
   stillHook = still;
-  probed = new WeakSet();
+  const real = new WeakSet<object>();
+  probed = {
+    add(c: any) { real.add(c); addSite.set(c, (new Error().stack || "").split("\n")[2]?.trim().replace(/.*\/src\//, "").replace(/\)$/, "")); return this; },
+    delete(c: any) { return real.delete(c); },
+    has(c: any) {
+      const a = real.has(c), b = edgeAhead(c);
+      if (a !== b) {
+        let any = "none";
+        for (let d = c && c._deps; d; d = d._nextDep) if (d._ahead !== undefined) any = "stale" + (d._gen - d._ahead);
+        zzLog((a ? "pass-only" : "edge-only") + ":" + any + ":" + (addSite.get(c) || "-"));
+      }
+      return process.env.ZZ_EDGE ? b : a;
+    }
+  } as any;
   newer = new WeakMap();
 }
 
@@ -63,3 +76,22 @@ export function installProbe(
  * (rows.ts). Null without optimistic writes. */
 export let leftHook: ((n: any) => void) | null = null;
 export const installLeftHook = (fn: NonNullable<typeof leftHook>): void => void (leftHook = fn);
+
+/** ZZ spike: the pass's current links read ahead. */
+export const edgeAheadLink = (c: any, d: any): unknown =>
+  d._ahead === d._gen || ((c._flags & 1 << 2 || c._statusFlags & 3 || c._x?._error != null || c._config & 1 << 21) && d._ahead >= d._gen - 1);
+export function edgeAhead(c: any): boolean {
+  for (let d = c && c._deps; d; d = d._nextDep) if (d._ahead === d._gen || ((c._flags & 1 << 2 || c._statusFlags & 3 || c._x?._error != null || c._config & 1 << 21) && d._ahead >= d._gen - 1)) return true;
+  return false;
+}
+const addSite = new WeakMap<object, string>();
+const zzSeen = new Set<string>();
+export function zzLog(kind: string): void {
+  const st = (new Error().stack || "").split("\n")[3]?.trim().replace(/.*\/src\//, "").replace(/\)$/, "") || "?";
+  let t = "?";
+  try { t = (globalThis as any).expect?.getState().currentTestPath?.replace(/.*\//, "") + " > " + (globalThis as any).expect?.getState().currentTestName; } catch {}
+  const k = kind + " " + st + " " + t;
+  if (zzSeen.has(k)) return;
+  zzSeen.add(k);
+  (globalThis as any).process.getBuiltinModule("fs").appendFileSync("/tmp/claude-0/edge.log", k + "\n");
+}

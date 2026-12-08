@@ -172,9 +172,15 @@ const state = (el: any, how: number): unknown[] =>
       ]
     : [how, !!unanswered(el)];
 installStageMark();
+/** `c`'s link to `el` read ahead (zz spike). */
+function mark(el: any, c: any): void {
+  const l: any = c._depsTail && c._depsTail._dep === el ? c._depsTail : el._subsTail;
+  if (l && l._sub === c) l._ahead = l._gen;
+}
 installProbe(
   (el, c, screen) => {
     if (c !== scope) return NOT_PENDING;
+    if (c && tracking) link(el, c);
     if (c && tracking) {
       // A first probing pass that already adopted a hold by a plain read
       // starts over as the reader ahead it is: its plain reads are the
@@ -188,13 +194,14 @@ installProbe(
         !(c._x && c._x._inFlight)
       ) {
         dropFlushTx();
-        probed!.add(c);
+        probed!.add(c), mark(el, c);
         readAhead(c, el);
         c._flags = (c._flags & ~REACTIVE_JOINED) | REACTIVE_MISSED_WAKE;
         c._loading = true;
         throw new NotReadyError(null);
       }
       c._flags |= REACTIVE_PROBING;
+      mark(el, c);
     }
     // Observe tier: the windows entered (1 `isPending`, 2 `latest`; attribution.ts).
     if (__OBSERVE__ && c && tracking) (c as any)._devWindows |= probe === 2 ? 1 : 2;
