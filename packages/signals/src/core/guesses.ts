@@ -16,6 +16,7 @@ import {
   CONFIG_AHEAD,
   CONFIG_AUTHORITATIVE,
   CONFIG_COVERED,
+  CONFIG_SLOT_NODE,
   CONFIG_FOLLOWS,
   CONFIG_FRAME,
   CONFIG_HELD,
@@ -533,8 +534,19 @@ GlobalQueue._unmoved = el => {
   return true;
 };
 GlobalQueue._outside = (el, c, tracked) => {
-  const h = holdOf(el);
-  if (!h || c._config & CONFIG_AUTHORITATIVE) return false;
+  let h = holdOf(el),
+    g;
+  // A truth reader reads the truth beneath a guess, held: its hold's, unless it
+  // confirms the guess, then it is the truth already (#3898, D-34).
+  if (!h || c._config & CONFIG_AUTHORITATIVE)
+    return !!(
+      h &&
+      guessed.has(el) &&
+      el._pendingValue !== NOT_PENDING &&
+      (isSame(el, (g = (covers.get(el) || [el._value])[0]), el._pendingValue) ||
+        // (A store row's echo: reconcile would write nothing into it.)
+        (el._config & CONFIG_SLOT_NODE && GlobalQueue._echoes?.(g, el._pendingValue)))
+    );
   // Its hold's pass: the truth beneath, and a pass over the screen follows.
   if (
     (flushTransaction && liveTx(flushTransaction) === h) ||
