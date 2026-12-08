@@ -61,8 +61,7 @@ pub fn transform_lazy(
         });
     };
 
-    if !code.contains("import(")
-        || (!code.contains("lazy") && !code.contains("clientOnly"))
+    if (!code.contains("lazy") && !code.contains("clientOnly"))
         || (!code.contains("solid-js") && !code.contains("@solidjs/web"))
     {
         return Ok(TransformResult {
@@ -352,5 +351,30 @@ impl<'a> VisitMut<'a> for Rewriter<'a> {
                 )));
         }
         walk_mut::walk_call_expression(self, call);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transforms_dynamic_import_with_whitespace_before_paren() {
+        let input = r#"import { lazy } from "solid-js";
+const Foo = lazy(() => import ('./Foo'));
+"#;
+        let out = transform_lazy(
+            input.to_string(),
+            Some(TransformLazyOptions {
+                filename: Some("src/App.tsx".into()),
+                source_map: Some(false),
+            }),
+        )
+        .unwrap();
+        assert!(
+            out.code.contains("\"__SOLID_LAZY_MODULE__:./Foo\""),
+            "unexpected output: {}",
+            out.code
+        );
     }
 }
