@@ -5,7 +5,7 @@
  * its own field nodes. Installed by thinOptimistic.ts, so a bundle without
  * optimistic stores carries none of this.
  */
-import { CONFIG_HELD, NOT_PENDING } from "../core/constants.js";
+import { CONFIG_HELD, NOT_PENDING, REACTIVE_RECOMPUTING_DEPS } from "../core/constants.js";
 import { forEachDependent } from "../core/async.js";
 import { context, read, untrack } from "../core/core.js";
 import { attrHooks } from "../core/attribution-hooks.js";
@@ -19,6 +19,8 @@ import {
   CHAINED,
   DELEGATE,
   carries,
+  chainEq,
+  chainRaws,
   frameRead,
   inDraft,
   isThin,
@@ -27,6 +29,7 @@ import {
   placed,
   stageRow,
   subChain,
+  thinChain,
   thinChild as child,
   thinEcho as echo,
   thinGuess as guess,
@@ -303,6 +306,50 @@ function made(t: Target, byKey: Map<any, any>, keyOf: (row: any) => any): Set<an
 /** The hold a list's guess shows ahead of; of a list held without one, its transaction. */
 const hold = (t: Target): any => guessHold!(t.k!) || txOf(t.k!);
 
+/** A chained list's source row answers the row a guess made of its key:
+ * the guessed row becomes the source row's view, keeping its proxy and
+ * readers (D-34, #5136). A reader of a key the chain leaves unchanged is not
+ * re-run, so it hears the source's key from here on. */
+function pair(t: Target, row: any, rows: WeakMap<object, Target>): Target | undefined {
+  const fam = t._fam!;
+  const kf = fam.key;
+  const shown = kf ? screen(t) : null;
+  if (shown === null) return;
+  const k = untrack(() => kf!(row));
+  if (k === undefined) return;
+  const raw = unwrapThin(row);
+  for (const g of shown) {
+    if (!isObj(g) || isThin(g) || chainRaws.has(g) || protoOf(g) !== protoOf(raw)) continue;
+    if (keyOf(fam.map as any, kf!, g) !== k) continue;
+    const e: Target = wrap(g, fam, t)[$THIN];
+    if (e.c !== null || e._fam !== fam) continue;
+    chainRaws.add(g);
+    rows.set(row, e);
+    // A key the source says the same of reads through the chain unheard;
+    // its readers hear the source's key from here on.
+    const n = e.n;
+    if (n !== null)
+      for (const key of Reflect.ownKeys(n)) {
+        const c = n[key as any];
+        const sv = untrack(() => row[key]);
+        if (
+          c._pendingValue !== NOT_PENDING ||
+          c._config & CONFIG_HELD ||
+          isGuess(c) ||
+          !Object.is(c._value, isThin(sv) ? unwrapThin(sv) : sv)
+        )
+          continue;
+        c._value = DELEGATE;
+        c._equals = chainEq(e, key);
+        for (let s = c._subs; s !== null; s = s._nextSub)
+          if (!(s._sub._flags & REACTIVE_RECOMPUTING_DEPS))
+            for (let p = row; isThin(p); p = p[$THIN].c) link(nodeOf(p[$THIN], key), s._sub);
+      }
+    thinChain(e.p, row);
+    return e;
+  }
+}
+
 export const thinList: ThinList = {
   ix,
   eq,
@@ -316,5 +363,6 @@ export const thinList: ThinList = {
   write,
   mark: () => drafts.length,
   close,
-  screen
+  screen,
+  pair
 };
