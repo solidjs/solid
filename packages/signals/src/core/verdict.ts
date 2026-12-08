@@ -38,7 +38,7 @@ import {
 import { NotReadyError } from "./error.js";
 import { installStageMark } from "./async.js";
 import { link } from "./graph.js";
-import { corrected, erredOn, guessOn, readAhead, waiting } from "./guesses.js";
+import { corrected, erredOn, readAhead, waiting } from "./guesses.js";
 import { deleteFromHeap } from "./heap.js";
 import { installProbe, probe, readsAhead, setProbe } from "./lane-hook.js";
 import {
@@ -226,7 +226,9 @@ installProbe(
       if (GlobalQueue._marked?.(el)) ((found = true), c && tracking && readAhead(c, el));
     }
     // `isPending(() => latest(x))`: the newest answer is read, and the question is x's request alone.
-    if (probe === 1 && inside && flying(el)) ((found = true), c && tracking && readAhead(c, el));
+    // (A declared mark is its request too, F-9.)
+    if (probe === 1 && inside && (flying(el) || GlobalQueue._marked?.(el)))
+      ((found = true), c && tracking && readAhead(c, el));
     if (screen) {
       // A pass over the screen: the newest value, where a plain read is served the screen's.
       // What a lane has of it is its value here; the question is whether that lane can show it (S-54).
@@ -261,7 +263,8 @@ installProbe(
       // Not to that hold's own pass: its frame's staging is no question to it.)
       if (
         probe === 2 &&
-        ((guessOn(el) && flying(el)) ||
+        // (A derivation's new question under a guess is one too: only the guessed slot is inert.)
+        (flying(el) ||
           (corrected(el) && !(flushTransaction && liveTx(flushTransaction) === corrected(el))))
       )
         ((found = true), c && tracking && readAhead(c, el, 1));
