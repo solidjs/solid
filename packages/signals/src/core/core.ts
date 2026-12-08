@@ -473,6 +473,7 @@ export function screenPass(
     disposal = el._disposal,
     count = el._childCount,
     joined = el._flags & REACTIVE_JOINED,
+    tail = el._depsTail,
     min = dirtyQueue._min;
   // What the pass creates or wakes runs as under the heap at this height:
   // nothing below it is pulled again (F-9: a first read is not a retry).
@@ -500,6 +501,8 @@ export function screenPass(
     value = e;
   }
   el._flags = (el._flags & ~REACTIVE_RECOMPUTING_DEPS) | joined;
+  // (A pass that read nothing keeps the other pass's links: an empty tail is a disposal's.)
+  el._depsTail ??= tail;
   context = prevContext;
   tracking = prevTracking;
   ahead = owning = false;
