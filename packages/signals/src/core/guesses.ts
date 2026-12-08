@@ -785,8 +785,11 @@ GlobalQueue._show = (el, value, saw, kids) => {
     const done = (v?: unknown, ok?: unknown) => {
       if (asks.get(el) !== a) return;
       asks.delete(el);
-      // What the lane could not show while it waited may show now.
+      // What the lane could not show while it waited may show now. (Not the
+      // pass that asked: its answer is this, over what it read, G2.)
+      const q = queue.has(el);
       for (const [n, c] of covers) liveTx(c[1]) === liveTx(h) && wake(n);
+      q || queue.delete(el);
       wake(el);
       const live = liveTx(h);
       // A failed request leaves the lane as it was.
