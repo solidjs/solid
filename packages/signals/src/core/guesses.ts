@@ -282,7 +282,13 @@ export function guessCompanion(c: Computed<any>, n: Node): void {
         : (lags.set((g = newTransaction()), l), g))
     : !(n._config & (CONFIG_COVERED | CONFIG_AHEAD)) &&
       v !== NOT_PENDING &&
-      (n._config & CONFIG_HELD ? liveTx(txOf(n)) : frame);
+      (n._config & CONFIG_HELD
+        ? liveTx(txOf(n))
+        : // (With no frame, an answer staged while a new question is out is
+          // the flush's frame's, as the pending guess beside it is: D-22.)
+          frame ||
+          ((n as Computed<any>)._statusFlags & STATUS_PENDING &&
+            (joinFuture(null), (frame = flushTransaction))));
   if (!h) return;
   // (An error a hold has staged is its newest answer too: D-41.)
   const e = (k ? (k[3] as number) & 8 : n._config & CONFIG_STAGED_ERROR) ? 8 : 0;
