@@ -27,6 +27,7 @@ import {
 } from "./constants.js";
 import {
   computed,
+  prepareComputed,
   context,
   isSame,
   read,
@@ -217,6 +218,7 @@ function pendingCompanion(n: any): Signal<boolean> {
   return p;
 }
 GlobalQueue._pc = n => pcomps.get(n);
+GlobalQueue._flying = n => flying(n);
 GlobalQueue._question = n => {
   const was = framed;
   framed = false;
@@ -253,7 +255,11 @@ installProbe((el, c) => {
     // `isPending` reads its pending companion; `isPending(() => latest(x))` asks
     // only whether x's own request is out (S-27). A mark is a declared question (F-9).
     // (Read either way: its readers hear the request go out and come back.)
-    const g = read(pendingCompanion(el));
+    // (The node is brought up to date, as an optimistic node over it would
+    // read it: a question it has is asked, F-9.)
+    if (el._fn) prepareComputed(el, false);
+    const pc = pendingCompanion(el),
+      g = read(pc) && !GlobalQueue._over!(pc);
     // (A lane's request is the screen's question, not a frame's own pass's.)
     framed = !screening() && !!c;
     if ((p === 2 && g) || flying(el) || (p === 2 && GlobalQueue._marked?.(el))) found = true;

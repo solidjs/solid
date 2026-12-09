@@ -105,8 +105,9 @@ type Cover = [
 /** Guesses written since the last flush: nothing shows them before it (F-10). */
 const written = new Map<Signal<any>, unknown>();
 const covers = new Map<Node, Cover>();
-/** Companion holds, with the lane each lands with (`guessCompanion`). */
-const lags = new Map<Transaction, Transaction>();
+/** Companion holds, with the lane each lands with (`guessCompanion`), or the
+ * node whose request it waits on (`guessPending`). */
+const lags = new Map<Transaction, Transaction | Node>();
 /** The hold each node showing a lane's value shows ahead of (CONFIG_AHEAD). */
 const shown = new Map<Node, Transaction>();
 /** Lane nodes whose value for their hold is not known: another frame changed
@@ -307,14 +308,25 @@ export function guessPending(p: Signal<boolean>, n: Node, atSeam?: unknown): voi
     : null;
   // A question no hold answers is over its own request, as a guess over a
   // request in flight is (RUL-4): the request opens the hold.
-  if (q && !h && atSeam && (n as Computed<any>)._statusFlags & STATUS_PENDING) {
-    joinFuture(null);
-    h = frame = flushTransaction;
-  }
+  // A request of its own is a hold of its own: the flush that asked it is not
+  // that request's (A29). Its readers already see it in flight: the guess
+  // tells them nothing new. (A question over a source's request is the flush's.)
+  let o: unknown;
+  if (q && !h && atSeam && (n as Computed<any>)._statusFlags & STATUS_PENDING)
+    n._x && (n._x as any)._inFlight
+      ? (lags.set((h = newTransaction()), n), (o = GlobalQueue._flying!(n) && 128))
+      : (joinFuture(null), (h = frame = flushTransaction));
   const c = covers.get(p),
     now = c ? c[0] : p._value;
-  if (h ? !now || (c && liveTx(c[1]) !== h) : now && c) cover(p, !!h, h || c![1], 1);
+  if (h ? !now || (c && liveTx(c[1]) !== h) : now && c) cover(p, !!h, h || c![1], 1, o);
 }
+/** A pending guess over a request that has ended is over, before its hold's seam. */
+GlobalQueue._over = p => {
+  const c = covers.get(p),
+    h = c ? c[1] : shown.get(p),
+    n = h && lags.get(liveTx(h)!);
+  return n && !("_nodes" in n) && !((n as Computed<any>)._statusFlags & STATUS_PENDING);
+};
 /** Guesses written after a flush's seam, with the frame they were written in. */
 const late = new Map<Node, Transaction | null>();
 GlobalQueue._late = () => {
@@ -486,7 +498,8 @@ function cover(
   if (guess) guessed.add(n);
   n._config |= CONFIG_COVERED;
   if (own && !(n as any)._type) stage(n, v, h);
-  if (!same || guess) for (let s = n._subs; s !== null; s = s._nextSub) follow(s._sub);
+  if ((!same || guess) && !((saw as number) & 128))
+    for (let s = n._subs; s !== null; s = s._nextSub) follow(s._sub);
 }
 /** `c` read a lane value: it runs over the screen. Not a reader of the truth (`until`, `refresh`). */
 function follow(c: Computed<any>): void {
@@ -786,7 +799,7 @@ GlobalQueue._show = (el, value, saw, kids) => {
     // A guess written in this lane, or landing with it, stays its slot's value:
     // a lane pass of it does not take its place before its hold lands (F-11).
     const g = covers.get(el),
-      o = g && g[2] && liveTx(g[1]);
+      o = g && g[2] ? liveTx(g[1]) : null;
     if (o && (o === h || lags.get(o) === h) && !((saw as number) & 8))
       return (dropKids(kids), true);
     cover(el, value, h, 0, saw, kids, own);
@@ -1238,7 +1251,7 @@ function waits(t: Transaction): unknown {
   // A companion's hold lands with the lane whose answer it shows.
   const s = lags.get(t);
   if (s) {
-    if (liveTx(s)) return true;
+    if ("_nodes" in s ? liveTx(s) : (s as Computed<any>)._statusFlags & STATUS_PENDING) return true;
     lags.delete(t);
   }
   const l = tied.has(t) && !free.has(t) && liveTx(tied.get(t)!);
