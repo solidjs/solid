@@ -82,7 +82,8 @@ import {
   staleReader,
   transactions,
   txOf,
-  type Transaction
+  type Transaction,
+  newTransaction
 } from "./scheduler.js";
 import type { Computed, Signal } from "./types.js";
 
@@ -104,6 +105,8 @@ type Cover = [
 /** Guesses written since the last flush: nothing shows them before it (F-10). */
 const written = new Map<Signal<any>, unknown>();
 const covers = new Map<Node, Cover>();
+/** Companion holds, with the lane each lands with (`guessCompanion`). */
+const lags = new Map<Transaction, Transaction>();
 /** The hold each node showing a lane's value shows ahead of (CONFIG_AHEAD). */
 const shown = new Map<Node, Transaction>();
 /** Lane nodes whose value for their hold is not known: another frame changed
@@ -262,22 +265,31 @@ export const companions = new Map<Computed<any>, Node>();
 /** `c`'s guess is `n`'s newest value, ahead of the hold that has it (F-6, 11-26). */
 export function guessCompanion(c: Computed<any>, n: Node): void {
   if (c._flags & REACTIVE_DISPOSED) return void companions.delete(c);
-  // (Staged in this flush: its frame's, if the flush has one.)
-  const h =
-    !(n._config & (CONFIG_COVERED | CONFIG_AHEAD)) &&
-    n._pendingValue !== NOT_PENDING &&
-    (n._config & CONFIG_HELD ? liveTx(txOf(n)) : frame);
+  const cv = covers.get(c),
+    // An answer a lane has not shown is its newest too (D-22, S-33).
+    k = !(n._config & CONFIG_AHEAD) && covers.get(n),
+    l = k && liveTx(k[1]),
+    v = k ? k[0] : n._pendingValue;
+  // (Staged in this flush: its frame's, if the flush has one.) Of a lane: a
+  // hold of its own that lands with the lane, so the lane's requests do not
+  // hold it (F-6).
+  let g: Transaction;
+  const h = k
+    ? l &&
+      (cv && lags.get(liveTx(cv[1])!) === l
+        ? liveTx(cv[1])
+        : (lags.set((g = newTransaction()), l), g))
+    : !(n._config & (CONFIG_COVERED | CONFIG_AHEAD)) &&
+      v !== NOT_PENDING &&
+      (n._config & CONFIG_HELD ? liveTx(txOf(n)) : frame);
   if (!h) return;
   // (An error a hold has staged is its newest answer too: D-41.)
-  const cv = covers.get(c),
-    e = n._config & CONFIG_STAGED_ERROR ? 8 : 0;
+  const e = (k ? (k[3] as number) & 8 : n._config & CONFIG_STAGED_ERROR) ? 8 : 0;
   if (
     (cv && liveTx(cv[1]) !== h) ||
-    (e
-      ? laneErr(c) !== n._pendingValue
-      : laneErr(c) !== undefined || !isSame(c, cv ? cv[0] : c._value, n._pendingValue))
+    (e ? laneErr(c) !== v : laneErr(c) !== undefined || !isSame(c, cv ? cv[0] : c._value, v))
   )
-    cover(c, n._pendingValue, h, 1, e);
+    cover(c, v, h, 1, e);
 }
 /** Pending companions (verdict.ts), with the node each stands for. */
 export const pendings = new Map<Signal<boolean>, Node>();
@@ -771,10 +783,12 @@ GlobalQueue._show = (el, value, saw, kids) => {
       () => done()
     );
   } else {
-    // A guess written in this lane stays its slot's value: a lane pass of it
-    // does not take its place before its hold lands (F-11).
-    const g = covers.get(el);
-    if (g && g[2] && liveTx(g[1]) === h && !((saw as number) & 8)) return (dropKids(kids), true);
+    // A guess written in this lane, or landing with it, stays its slot's value:
+    // a lane pass of it does not take its place before its hold lands (F-11).
+    const g = covers.get(el),
+      o = g && g[2] && liveTx(g[1]);
+    if (o && (o === h || lags.get(o) === h) && !((saw as number) & 8))
+      return (dropKids(kids), true);
     cover(el, value, h, 0, saw, kids, own);
   }
   return true;
@@ -1221,6 +1235,12 @@ function show(): void {
 // A frame a lane read waits for that lane's requests: they show together (S-57).
 // A hold waits for the lane requests that are its own (F-2, F-11).
 function waits(t: Transaction): unknown {
+  // A companion's hold lands with the lane whose answer it shows.
+  const s = lags.get(t);
+  if (s) {
+    if (liveTx(s)) return true;
+    lags.delete(t);
+  }
   const l = tied.has(t) && !free.has(t) && liveTx(tied.get(t)!);
   if (l && asking(l)) return true;
   for (const [, a] of asks) if (a[2] && liveTx(a[1]) === t) return true;

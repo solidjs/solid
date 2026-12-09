@@ -234,7 +234,7 @@ installProbe((el, c) => {
   try {
     if (p === 1 && !inside) {
       // (A lane's node is its own newest value: read as any read.)
-      if (el._config & (CONFIG_COVERED | CONFIG_AHEAD)) return NOT_PENDING;
+      if (el._config & CONFIG_AHEAD) return NOT_PENDING;
       // A tracked `latest` reads the node's companion in its place (D-22).
       if (c && tracking) return read(companion(el));
       if (!c) {
