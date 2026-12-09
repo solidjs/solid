@@ -2836,9 +2836,7 @@ let holdLog: HoldEvent[] = [];
  * written guess — lanes.ts) is a lane pass's result, not a write anyone
  * made: not an acknowledgement. */
 function isCompanion(node: Signal<any> | Computed<any>): boolean {
-  return (
-    (node._config & (CONFIG_AHEAD | CONFIG_COVERED)) !== 0 && !GlobalQueue._guess?.(node)
-  );
+  return (node._config & (CONFIG_AHEAD | CONFIG_COVERED)) !== 0 && !GlobalQueue._guess?.(node);
 }
 
 const HOLD_CENSUS_CAP = 10_000;

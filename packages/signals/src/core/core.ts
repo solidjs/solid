@@ -481,7 +481,6 @@ export function screenPass(
   } catch (e) {
     failed = true;
     value = e;
-    if ((globalThis as any).__DBG) process.stderr.write("\nDBG screenPass threw " + e);
   }
   el._flags = (el._flags & ~REACTIVE_RECOMPUTING_DEPS) | joined;
   context = prevContext;
@@ -926,7 +925,6 @@ function updateIfNecessary(el: Computed<unknown>): void {
     el._flags & REACTIVE_DIRTY ||
     (el._statusFlags & STATUS_PENDING && el._x?._error && el._time < clock && !el._x?._inFlight)
   ) {
-    if ((globalThis as any).__DBG) process.stderr.write("\nDBG updateIfNecessary recompute cfg=" + el._config.toString(2));
     recompute(el);
   }
 
@@ -1760,7 +1758,10 @@ export function read<T>(el: any): T {
     if (!c) return GlobalQueue._covered(el) as T;
     // Only the guess's own hold reads the truth beneath it; any other pass reads the screen (S-57).
     if (GlobalQueue._outside(el, c as Computed<any>, tracking))
-      return (tracking && link(el, c as Computed<any>), (c._config & CONFIG_AUTHORITATIVE ? el._pendingValue : el._value) as T);
+      return (
+        tracking && link(el, c as Computed<any>),
+        (c._config & CONFIG_AUTHORITATIVE ? el._pendingValue : el._value) as T
+      );
   }
 
   if (typeof el._fn === "function") prepareComputed(el as Computed<unknown>, false);

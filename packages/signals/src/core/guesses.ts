@@ -425,7 +425,7 @@ export function readAhead(c: Computed<any>, el: Node, lane?: unknown): void {
   // (One hold a pass: the first it read ahead of.)
   if (!l || l[1] !== c._depGen || l[0] === null) led.set(c, [t || flushTransaction, c._depGen]);
   c._config |= CONFIG_FOLLOWS;
-  if (lane || waiting(el)) ((early = 32), (globalThis as any).__DBG && process.stderr.write("\nDBG early readAhead " + new Error().stack!.split("\n").slice(2, 6).join("|")));
+  if (lane || waiting(el)) early = 32;
 }
 /** A written guess is shown, or about to be, ahead of `h`. */
 const guessing = (h: Transaction): unknown => {
@@ -546,7 +546,6 @@ GlobalQueue._nested = (c, el) => {
 };
 const asker = new WeakSet<Computed<any>>();
 GlobalQueue._unmoved = el => {
-  if ((globalThis as any).__DBG) process.stderr.write("\nDBG unmoved asker=" + asker.has(el) + " probed=" + !!(probed && probed.has(el)) + " owed=" + owed.has(el) + " deps=" + (() => { let o = ""; for (let d = el._deps; d; d = d._nextDep) o += "[" + d._dep._value + "/" + String(d._dep._pendingValue) + " moves=" + !!moves(d._dep) + " uninit=" + ((d._dep as any)._statusFlags & STATUS_UNINITIALIZED) + "]"; return o; })());
   failed.delete(el);
   // What a pass that reads ahead showed ends with the hold, whatever the hold commits.
   if (+asker.delete(el) | +!!(probed && probed.has(el))) return false;
@@ -807,7 +806,6 @@ GlobalQueue._show = (el, value, saw, kids) => {
 // not that frame's work: it runs over the screen with that frame's values (S-57).
 GlobalQueue._lane = el => {
   const h = laneOf(el);
-  if ((globalThis as any).__DBG) process.stderr.write("\nDBG _lane h=" + !!h + " ft=" + !!flushTransaction + " ftIsH=" + (flushTransaction && liveTx(flushTransaction) === h) + " uninit=" + !!(el._statusFlags & STATUS_UNINITIALIZED));
   // (A store's derive the lane cannot run stays its frame's: see the queue.)
   if (
     !h ||
@@ -978,7 +976,6 @@ function seam(early?: number): void {
   // it reads ahead it shows (D-25).
   if (probed) for (const z of deferredZombies) probed.has(z) && followers.push(z);
   ran.clear();
-  if ((globalThis as any).__DBG) process.stderr.write("\nDBG seam followers=" + followers.length + " frame=" + !!frame);
   for (const c of followers.splice(0)) {
     ran.add(c);
     // A pass of its hold's ran.
@@ -997,7 +994,6 @@ function seam(early?: number): void {
     )
       led.set(c, [frame, c._depGen]);
     owed.delete(c);
-    if ((globalThis as any).__DBG) process.stderr.write("\nDBG follower confirmed=" + confirmed(c) + " cfg=" + c._config.toString(2));
     if (!confirmed(c)) {
       // The lane has its value of it, and only a guess sets it apart from its hold's: no second pass (F-9).
       // Nor a pass that reads ahead, served now what its pass over the screen
@@ -1060,7 +1056,6 @@ function seam(early?: number): void {
     )
       continue;
     const h = laneOf(el);
-    if ((globalThis as any).__DBG) process.stderr.write("\nDBG queue h=" + !!h + " frameIsH=" + (frame === h) + " ran=" + ran.has(el) + " guessing=" + !!(h && guessing(h)) + " blocked=" + !!(h && blocked(h)) + " maker=" + (h && maker(el) === h));
     // A reader a held pass made is not on the screen (D-1): not the lane's to
     // pass ahead of the very hold that made it, and the pass its frame owes
     // it is that frame's again. (What a pass over the screen made is the
@@ -1140,10 +1135,11 @@ function seam(early?: number): void {
       // (Not as a stale reader: served the committed answer of a request still
       // out, its pass would settle what its readers wait on, F-4.)
       if ((el as any)._fam) owed.set(el, h);
-      if ((globalThis as any).__DBG) process.stderr.write("\nDBG screenPass");
       screenPass(el, frame === h ? undefined : frame);
       // An effect whose commit computed what the lane already ran it with owes no run (D-8, F-11).
-      (el as any)._type && Object.is((el as any)._prevValue, el._value) && ((el as any)._modified = false);
+      (el as any)._type &&
+        Object.is((el as any)._prevValue, el._value) &&
+        ((el as any)._modified = false);
       known = 0;
       if (k) settled(el);
     }

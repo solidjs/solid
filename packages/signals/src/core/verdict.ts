@@ -195,7 +195,8 @@ function companion(n: any): Computed<any> {
           return read(n);
         } catch (e) {
           // The last answer stands while a question is out (D-22).
-          if (e instanceof NotReadyError && !(n._statusFlags & STATUS_UNINITIALIZED)) return n._value;
+          if (e instanceof NotReadyError && !(n._statusFlags & STATUS_UNINITIALIZED))
+            return n._value;
           throw e;
         }
       },
