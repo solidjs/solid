@@ -770,7 +770,13 @@ GlobalQueue._show = (el, value, saw, kids) => {
       v => done(v, 1),
       () => done()
     );
-  } else cover(el, value, h, 0, saw, kids, own);
+  } else {
+    // A guess written in this lane stays its slot's value: a lane pass of it
+    // does not take its place before its hold lands (F-11).
+    const g = covers.get(el);
+    if (g && g[2] && liveTx(g[1]) === h && !((saw as number) & 8)) return (dropKids(kids), true);
+    cover(el, value, h, 0, saw, kids, own);
+  }
   return true;
 };
 
