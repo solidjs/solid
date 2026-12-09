@@ -2,7 +2,6 @@ import { aheadHook } from "./lane-hook.js";
 import {
   CONFIG_FRAME,
   CONFIG_HELD,
-  CONFIG_VERDICT,
   CONFIG_HELD_OWN,
   CONFIG_HELD_FRAME,
   CONFIG_IN_SNAPSHOT_SCOPE,
@@ -776,8 +775,6 @@ export class GlobalQueue implements IQueue {
   declare static _outside: (el: Signal<any>, c: Computed<any>, tracked: boolean) => boolean;
   /** Nothing the lane effect `el` read changes at this landing. */
   declare static _unmoved: (el: Computed<any>) => boolean;
-  /** `el` shows ahead of this flush's frame, whatever it reads (guesses.ts; a boundary's re-arm). */
-  declare static _lead: (el: Computed<any>) => void;
   declare static _join: (c: Computed<any>) => void;
   declare static _question: ((n: any) => boolean) | undefined;
   /** A node's pending companion, if `isPending` made one (verdict.ts). */
@@ -1161,7 +1158,6 @@ export function reruns(u: Transaction): unknown {
       (aheadHook &&
         !(r as any)._type &&
         r._config & CONFIG_FOLLOWS &&
-        !(r._config & CONFIG_VERDICT) &&
         r._pendingValue !== NOT_PENDING &&
         r._x?._transaction != null &&
         resolveTx(r._x._transaction) === u) ||

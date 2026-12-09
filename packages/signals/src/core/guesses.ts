@@ -26,7 +26,6 @@ import {
   CONFIG_REDERIVE,
   CONFIG_STAGED,
   CONFIG_STAGED_ERROR,
-  CONFIG_VERDICT,
   EFFECT_RENDER,
   NOT_PENDING,
   REACTIVE_CHECK,
@@ -249,8 +248,7 @@ function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown, own?: un
         !own ||
         (n as Computed<any>)._fn ||
         n._config & CONFIG_HELD ||
-        el._flags & REACTIVE_STAGED_READ ||
-        el._config & CONFIG_VERDICT
+        el._flags & REACTIVE_STAGED_READ
       )
         return false;
       any = shared = true;
@@ -360,29 +358,11 @@ export const holdOf = (n: Node): Transaction | null | undefined =>
 function laneOf(el: Computed<any>): Transaction | null | undefined {
   let h;
   for (let d = el._deps; d !== null && !h; d = d._nextDep) h = holdOf(d._dep);
-  return h || (el._config & CONFIG_AHEAD ? holdOf(el) : null) || bornIn(el) || ledIn(el);
+  return h || (el._config & CONFIG_AHEAD ? holdOf(el) : null) || bornIn(el);
 }
 const bornIn = (el: Computed<any>): Transaction | null | undefined => {
   const b = born.get(el);
   return b && liveTx(b[0]);
-};
-/** Readers of a hold's newest values (`latest`, `isPending`), with that hold —
- * null: this flush's frame, if it gets one — and the pass that read. */
-const led = new WeakMap<Computed<any>, [Transaction | null | false, number]>();
-const ledIn = (el: Computed<any>): Transaction | null | undefined => {
-  const l = led.get(el);
-  // (false: a pass with no screen to show ahead on. Pass -1: led whatever it reads.)
-  return l && (l[1] === el._depGen || l[1] === -1) && l[0] !== false
-    ? l[0]
-      ? liveTx(l[0])
-      : frame
-    : null;
-};
-GlobalQueue._lead = el => {
-  led.set(el, [flushTransaction, -1]);
-  el._config |= CONFIG_FOLLOWS;
-  // (Listed with the passes of this flush: the seam names its frame and queues it.)
-  followers.push(el);
 };
 /** `c` read `el`'s newest value, not the screen's: it follows the hold that has it (F-6, D-25). */
 /** `c` was made by a pass its hold has not shown yet: it is not on the screen (D-1). */
@@ -414,9 +394,6 @@ export const waiting = (el: Node): unknown => {
     h = c && !c[2] && liveTx(c[1]);
   return h && asking(h);
 };
-/** The running pass over the screen asked about a request of the lane it is in,
- * or read a value that did: what it shows does not wait for that lane (D-23). */
-let early = 0;
 /** A lane's request for `el` went out or came back: `isPending` readers of it run again over the screen (D-23). */
 function wake(el: Node): void {
   const pc = GlobalQueue._pc?.(el);
@@ -520,7 +497,6 @@ GlobalQueue._entangle = entangle;
 GlobalQueue._covered = n => {
   noteGuess(n);
   const c = covers.get(n);
-  if (c && (c[3] as number) & 32) early = 32;
   // Its lane pass threw: its readers meet the error (F-12).
   if (c ? (c[3] as number) & 8 : failed.has(n)) throw c ? c[0] : errs.get(n);
   // A derivation the lane did not write meets the error its frame has (D-41, #4106).
@@ -547,11 +523,8 @@ GlobalQueue._nested = (c, el) => {
   // The landing re-derives it when what it read changes (D-9).
   if (h && !(c._config & CONFIG_AUTHORITATIVE)) ((c._config |= CONFIG_FOLLOWS), staleReader(c, h));
 };
-const asker = new WeakSet<Computed<any>>();
 GlobalQueue._unmoved = el => {
   failed.delete(el);
-  // What a pass that reads ahead showed ends with the hold, whatever the hold commits.
-  if (asker.delete(el)) return false;
   if (owed.delete(el)) return false;
   for (let d = el._deps; d !== null; d = d._nextDep) {
     const n = d._dep;
@@ -742,10 +715,7 @@ let known = 0;
 GlobalQueue._show = (el, value, saw, kids) => {
   const h = laneOf(el),
     own = owning;
-  saw = (saw as number) | known | early;
-  // What it asked about ends with the lane: the landing re-derives it (D-9).
-  if (early && (el as any)._type) asker.add(el);
-  early = 0;
+  saw = (saw as number) | known;
   // (Its frame's pass, if the lane took it, is owed again should the lane not show this one.)
   if (taken.delete(el)) lent.add(el);
   // A node that is an error in its hold's world is left as it shows. A pass
@@ -845,7 +815,6 @@ GlobalQueue._lane = el => {
         // What the pass mounts runs with the lane, not with the hold's stashed runs.
         globalQueue._queues = mounted;
         owning = true;
-        early = 0;
         const took = screenPass(el, h, true);
         owning = false;
         globalQueue._queues = q;
@@ -981,9 +950,6 @@ function seam(early?: number): void {
     ran.add(c);
     // A pass of its hold's ran.
     c._config & CONFIG_KEPT && (c._config ^= CONFIG_HELD);
-    // What it read ahead of was this flush's: it follows this flush's frame, if there is one.
-    const l = led.get(c);
-    if (l && l[0] === null) frame ? (l[0] = frame) : led.delete(c);
     owed.delete(c);
     if (!confirmed(c)) {
       // The lane has its value of it, and only a guess sets it apart from its hold's: no second pass (F-9).
@@ -1109,7 +1075,6 @@ function seam(early?: number): void {
       )
         continue;
       if (k) known = 16;
-      early = 0;
       // A store's derive run by the lane writes lane values: what the store is
       // without them is its hold's to ask before it lands (F-2).
       // (Not as a stale reader: served the committed answer of a request still
