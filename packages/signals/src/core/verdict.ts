@@ -300,11 +300,12 @@ installProbe(
     // (A node with no answer at all is read as any read: it waits, D-22.)
     if (!own && (staged(el) || !(el._statusFlags & STATUS_UNINITIALIZED))) {
       // Another hold's: read, not joined (D-25). Its landing re-derives the reader (D-9),
-      // unless this pass read it ahead: a display-ahead reader never holds it (F-6).
+      // unless this pass read its flight ahead: a display-ahead reader never holds it, and
+      // the answer reaches it (F-6).
       if (tracking) {
         link(el, c);
         const l = linkOf(el, c);
-        (l && l._ahead === l._gen && l._led) || staleReader(c, t!);
+        (l && l._ahead === l._gen && l._led && !staged(el)) || staleReader(c, t!);
       }
       if (failedIn(el)) throw el._pendingValue;
       return staged(el) ? el._pendingValue : el._value;

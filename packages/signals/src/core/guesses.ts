@@ -277,11 +277,6 @@ function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown, own?: un
 }
 
 
-/** `c`'s last pass read ahead a value a hold has staged. */
-const aheadStaged = (c: any): unknown => {
-  for (let d = c._deps; d !== null; d = d._nextDep)
-    if (d._ahead === c._depGen && d._dep._pendingValue !== NOT_PENDING) return 1;
-};
 /** `el` reads a derivation with a request out. */
 function awaits(el: Computed<any>): unknown {
   for (let d = el._deps; d !== null; d = d._nextDep)
@@ -998,11 +993,10 @@ function seam(early?: number): void {
       // The lane has its value of it, and only a guess sets it apart from its hold's: no second pass (F-9).
       // Nor a pass that reads ahead, served now what its pass over the screen
       // was: the question it would ask is the one it asked (F-9).
-      // (An effect's pass in a flush no hold owns ran over the screen: when it read ahead only
-      // of flights, whose answers reach it, it is the lane's pass, F-9.)
+      // (An effect's pass in a flush no hold owns ran over the screen: it is the lane's pass, F-9.)
       if (
         (c as any)._type
-          ? frame || aheadStaged(c)
+          ? frame
           : !(
           (c._config & (CONFIG_AHEAD | CONFIG_COVERED) && confirmed(c, false, 1)) ||
           ((c._config & (CONFIG_AHEAD | CONFIG_COVERED) || asks.has(c)) &&
