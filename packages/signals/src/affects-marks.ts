@@ -43,6 +43,10 @@ export function repoll(
   seen = new Set<Computed<any>>(),
   readers = CONFIG_VERDICT | CONFIG_AUTHORITATIVE
 ): void {
+  // `isPending` reads the node's pending companion in its place (verdict.ts).
+  // (Every reader of it is a verdict reader.)
+  const pc = GlobalQueue._pc?.(node);
+  if (pc) for (let s = pc._subs; s !== null; s = s._nextSub) enqueueSub(s._sub);
   for (let s = node._subs; s !== null; s = s._nextSub) {
     const sub = s._sub;
     if (seen.has(sub)) continue;

@@ -59,7 +59,7 @@ import {
 } from "./core.js";
 import { link } from "./graph.js";
 import { deleteFromHeap, enqueueSub } from "./heap.js";
-import { installAheadHook, leftHook, probed, setProbe, stillHook } from "./lane-hook.js";
+import { installAheadHook, leftHook, setProbe } from "./lane-hook.js";
 import {
   actionDepth,
   adopt,
@@ -360,12 +360,6 @@ export const holdOf = (n: Node): Transaction | null | undefined =>
 function laneOf(el: Computed<any>): Transaction | null | undefined {
   let h;
   for (let d = el._deps; d !== null && !h; d = d._nextDep) h = holdOf(d._dep);
-  // (A lane's request it asks about, by a pass that reads ahead: D-23.)
-  if (!h && probed && probed.has(el))
-    for (let d = el._deps; d !== null && !h; d = d._nextDep) {
-      const a = asks.get(d._dep as Computed<any>);
-      h = a && liveTx(a[1]);
-    }
   return h || (el._config & CONFIG_AHEAD ? holdOf(el) : null) || bornIn(el) || ledIn(el);
 }
 const bornIn = (el: Computed<any>): Transaction | null | undefined => {
@@ -420,36 +414,13 @@ export const waiting = (el: Node): unknown => {
     h = c && !c[2] && liveTx(c[1]);
   return h && asking(h);
 };
-/** Probing readers of `el` run again over the screen: what they asked about changed. */
-function wake(el: Node): void {
-  if (probed)
-    for (let s = el._subs; s !== null; s = s._nextSub) probed.has(s._sub) && follow(s._sub);
-}
 /** The running pass over the screen asked about a request of the lane it is in,
  * or read a value that did: what it shows does not wait for that lane (D-23). */
 let early = 0;
-export function readAhead(c: Computed<any>, el: Node, lane?: unknown): void {
-  // A pass made by one that read a hold's values, or born into a hold, has no
-  // screen to show ahead on: it shows with the frame that made it (D-1, #4341).
-  // (Nor has a derivation with no answer yet: its first one shows when it lands.)
-  if (
-    creatorReads(c, 0) ||
-    unshown(c) ||
-    (c._statusFlags & STATUS_UNINITIALIZED && !(c as any)._type) ||
-    (c._config & CONFIG_HELD && c._config & CONFIG_HELD_FRAME)
-  )
-    return void led.set(c, [false, c._depGen]);
-  const l = led.get(c),
-    // The hold that has its value, or waits on its request.
-    a = asks.get(el as Computed<any>),
-    t =
-      holdOf(el) ||
-      (a && liveTx(a[1])) ||
-      (el._x && el._x._transaction && liveTx(el._x._transaction));
-  // (One hold a pass: the first it read ahead of.)
-  if (!l || l[1] !== c._depGen || l[0] === null) led.set(c, [t || flushTransaction, c._depGen]);
-  c._config |= CONFIG_FOLLOWS;
-  if (lane || waiting(el)) early = 32;
+/** A lane's request for `el` went out or came back: `isPending` readers of it run again over the screen (D-23). */
+function wake(el: Node): void {
+  const pc = GlobalQueue._pc?.(el);
+  if (pc) for (let s = pc._subs; s !== null; s = s._nextSub) follow(s._sub);
 }
 /** A written guess is shown, or about to be, ahead of `h`. */
 const guessing = (h: Transaction): unknown => {
@@ -580,7 +551,7 @@ const asker = new WeakSet<Computed<any>>();
 GlobalQueue._unmoved = el => {
   failed.delete(el);
   // What a pass that reads ahead showed ends with the hold, whatever the hold commits.
-  if (+asker.delete(el) | +!!(probed && probed.has(el))) return false;
+  if (asker.delete(el)) return false;
   if (owed.delete(el)) return false;
   for (let d = el._deps; d !== null; d = d._nextDep) {
     const n = d._dep;
@@ -702,7 +673,7 @@ function reveal(
         if (!(n as any)._modified && !((saw as number) & 64))
           return landing ? undefined : staleReader(n as Computed<any>, h);
         // Its hold's pass staged a run; the lane still shows what the effect last ran with.
-        if (ran.has(n as Computed<any>) && !(probed && probed.has(n))) {
+        if (ran.has(n as Computed<any>)) {
           n._value = v;
           (n as any)._modified = false;
           return landing ? undefined : staleReader(n as Computed<any>, h);
@@ -1005,9 +976,6 @@ function seam(early?: number): void {
     if (!h || el._flags & REACTIVE_DISPOSED) deferred.delete(el);
     else if (!asking(h)) (deferred.delete(el), queue.add(el));
   }
-  // A reader its hold is about to remove is on the screen until then: what
-  // it reads ahead it shows (D-25).
-  if (probed) for (const z of deferredZombies) probed.has(z) && followers.push(z);
   ran.clear();
   for (const c of followers.splice(0)) {
     ran.add(c);
@@ -1016,16 +984,6 @@ function seam(early?: number): void {
     // What it read ahead of was this flush's: it follows this flush's frame, if there is one.
     const l = led.get(c);
     if (l && l[0] === null) frame ? (l[0] = frame) : led.delete(c);
-    // A pass that reads ahead and stopped at a wait before it did follows this frame (D-25).
-    else if (
-      frame &&
-      probed &&
-      probed.has(c) &&
-      !(l && l[1] === c._depGen) &&
-      !(c._statusFlags & STATUS_UNINITIALIZED) &&
-      !unshown(c)
-    )
-      led.set(c, [frame, c._depGen]);
     owed.delete(c);
     if (!confirmed(c)) {
       // The lane has its value of it, and only a guess sets it apart from its hold's: no second pass (F-9).
@@ -1040,11 +998,9 @@ function seam(early?: number): void {
             // that carries a guess is settled by its own rules.)
             laneErr(c) === undefined &&
             !guessed.has(c) &&
-            probed &&
-            // (One that reads ahead of nothing itself is served lane values
-            // alone, and a change of one of those queues it. Only where the
-            // pass asks: a store's rows change beneath their readers.)
-            (probed.has(c) ? stillHook!(c) : c._x && c._x._inFlight))
+            // (Only where the pass asks: a store's rows change beneath their readers.)
+            c._x &&
+            c._x._inFlight)
         )
       )
         queue.add(c);
@@ -1073,11 +1029,6 @@ function seam(early?: number): void {
     }
     if (
       el._flags & REACTIVE_DISPOSED ||
-      (probed &&
-        probed.has(el) &&
-        !covers.has(el) &&
-        !(el._config & CONFIG_AHEAD) &&
-        unshown(el)) ||
       // A boundary's `on` (nothing reads it; its pass arms the boundary) and a derived store's
       // derive (its pass writes the store) are not the lane's to run.
       (el._subs === null &&
@@ -1153,11 +1104,7 @@ function seam(early?: number): void {
       if (
         (k
           ? el._subs && !read(el)
-          : frame === h &&
-            ran.has(el) &&
-            guessing(h) &&
-            !(el as any)._type &&
-            !(probed && probed.has(el))) &&
+          : frame === h && ran.has(el) && guessing(h) && !(el as any)._type) &&
         !blocked(h)
       )
         continue;

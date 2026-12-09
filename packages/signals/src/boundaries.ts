@@ -60,7 +60,7 @@ import { NotReadyError, unwrapStatusError } from "./core/error.js";
 import { installStageMark, isThenable } from "./core/async.js";
 import { reportClientError } from "./core/error-hooks.js";
 import { link } from "./core/graph.js";
-import { aheadHook, probed } from "./core/lane-hook.js";
+import { aheadHook } from "./core/lane-hook.js";
 import { enqueueSub } from "./core/heap.js";
 import { cleanup, createOwner, dispose, getOwner } from "./core/owner.js";
 import {
@@ -659,17 +659,6 @@ function createBoundary<T>(
         }
         if (mounted) {
           arm(b);
-          // An `on` that read only ahead shows the swap now, beside the held
-          // frame: the output passes over the screen too (D-17, S-21). One
-          // that plainly read what a hold has waits with it (S-49).
-          const self = getOwner() as Computed<any>;
-          if (
-            probed &&
-            probed.has(self) &&
-            !(self._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED)) &&
-            b._output !== null
-          )
-            GlobalQueue._lead(b._output);
         } else mounted = true;
       })
     )._config |= CONFIG_REDERIVE;

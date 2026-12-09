@@ -14,16 +14,13 @@ import {
   CONFIG_COVERED,
   CONFIG_HELD,
   CONFIG_STAGED_ERROR,
-  CONFIG_VERDICT,
   NOT_PENDING,
   REACTIVE_CHECK,
   REACTIVE_DIRTY,
   REACTIVE_DISPOSED,
   REACTIVE_IN_HEAP,
-  REACTIVE_JOINED,
   REACTIVE_MANUAL_WRITE,
   REACTIVE_MISSED_WAKE,
-  REACTIVE_PROBING,
   STATUS_PENDING,
   STATUS_UNINITIALIZED
 } from "./constants.js";
@@ -36,7 +33,6 @@ import {
   frameWake,
   screening,
   signal,
-  snapshotCaptureActive,
   tickBase,
   tracking,
   unflushedValue
@@ -44,26 +40,14 @@ import {
 import { NotReadyError } from "./error.js";
 import { installStageMark } from "./async.js";
 import { link } from "./graph.js";
-import {
-  companions,
-  guessPending,
-  pendings,
-  corrected,
-  erredOn,
-  guessCompanion,
-  guessOn,
-  readAhead,
-  waiting
-} from "./guesses.js";
+import { companions, guessPending, pendings, guessCompanion, waiting } from "./guesses.js";
 import { deleteFromHeap } from "./heap.js";
-import { installProbe, installQuiet, probe, probed, quiet, setProbe } from "./lane-hook.js";
+import { installProbe, installQuiet, probe, quiet, setProbe } from "./lane-hook.js";
 import {
   actionDepth,
-  adopter,
   bumpNotifyEpoch,
   clock,
   dirtyQueue,
-  dropFlushTx,
   flushTransaction,
   GlobalQueue,
   globalQueue,
@@ -73,7 +57,6 @@ import {
   liveTx,
   pendingNodes,
   reasks,
-  staleReader,
   txOf
 } from "./scheduler.js";
 import type { Computed, Signal } from "./types.js";
@@ -82,7 +65,6 @@ import type { Computed, Signal } from "./types.js";
 let found = false;
 /** `isPending` is running: a `latest` inside it asks only whether the node's own request is out (S-27). */
 let inside = false;
-const inside2 = false;
 /** The read being served is a frame's own pass's: a lane's request is the screen's question, not that frame's. */
 let framed = false;
 
@@ -170,23 +152,6 @@ function asked(el: any, own: unknown): unknown {
   for (let d = el._deps; d !== null; d = d._nextDep) if (unanswered(d._dep, own)) return true;
 }
 
-/** What each read ahead of a pass over the screen was served: its newest
- * value, and whether it had a question. By the pass that read (F-9). */
-const served = new WeakMap<object, [pass: number, reads: Map<any, unknown[]>]>();
-/** What a read ahead of `el` is decided by. `isPending` (2): whether it has a
- * question. `latest` (1): its values and its status too (an error a hold has
- * staged is an answer, D-41). */
-const state = (el: any, how: number): unknown[] =>
-  how & 1
-    ? [
-        how,
-        !!unanswered(el),
-        el._value,
-        el._pendingValue,
-        el._statusFlags,
-        el._config & CONFIG_STAGED_ERROR
-      ]
-    : [how, !!unanswered(el)];
 /** Each node's companion: an optimistic node whose guess is the node's newest
  * value, read by `latest` in its place (F-6, 11-26). Lazy, unowned. */
 const comps = new WeakMap<object, Computed<any>>();
@@ -250,6 +215,7 @@ function pendingCompanion(n: any): Signal<boolean> {
   }
   return p;
 }
+GlobalQueue._pc = n => pcomps.get(n);
 GlobalQueue._question = n => {
   const was = framed;
   framed = false;
@@ -261,181 +227,49 @@ GlobalQueue._question = n => {
 };
 installStageMark();
 installQuiet();
-installProbe(
-  (el, c, screen, pre) => {
-    if (c !== scope) return NOT_PENDING;
-    if (probe === 1 && !inside && c) {
+installProbe((el, c) => {
+  if (c !== scope) return NOT_PENDING;
+  const p = setProbe(0);
+  try {
+    if (p === 1 && !inside) {
       // (A lane's node is its own newest value: read as any read.)
       if (el._config & (CONFIG_COVERED | CONFIG_AHEAD)) return NOT_PENDING;
-      const p = setProbe(0);
-      try {
-        return read(companion(el));
-      } finally {
-        setProbe(p);
+      // A tracked `latest` reads the node's companion in its place (D-22).
+      if (c && tracking) return read(companion(el));
+      if (!c) {
+        const t = el._config & CONFIG_HELD ? liveTx(txOf(el)) : null;
+        // An action body that reads a hold's value is tied to it (X4, A15).
+        if (t && actionDepth && !(flushTransaction && liveTx(flushTransaction) === t))
+          joinFuture(t);
+        // No pass: a write is visible from the flush that carries it (F-10, S-25).
+        if (!t) return NOT_PENDING;
+        const u = unflushedValue(el);
+        if (u !== NOT_PENDING) return u;
       }
-    }
-    if (probe === 2 && c && tracking && !inside2) {
-      const p = setProbe(0);
-      try {
-        const pc = pendingCompanion(el);
-        // (In the world of the hold that answers it, the question is out too.)
-        // (Its own request out is a question in every world, the hold's own included.)
-        if (read(pc) || flying(el)) found = true;
-      } finally {
-        setProbe(p);
-      }
-      // (A node with no answer at all is read as any read: it waits, D-22.)
-      if (!(el._statusFlags & STATUS_UNINITIALIZED) || staged(el))
-        return staged(el) && !(el._config & CONFIG_STAGED_ERROR) ? el._value : el._value;
-      if (pre) return NOT_PENDING;
-    }
-    if (pre) return NOT_PENDING;
-    if (c && tracking) {
-      // A first probing pass that already adopted a hold by a plain read
-      // starts over as the reader ahead it is: its plain reads are the
-      // screen's in either order (D-25, #4777). (Not an asker: S-51.)
-      if (
-        !screen &&
-        c === adopter &&
-        c._flags & REACTIVE_JOINED &&
-        !probed!.has(c) &&
-        !(c._statusFlags & STATUS_UNINITIALIZED) &&
-        !(c._x && c._x._inFlight)
-      ) {
-        dropFlushTx();
-        probed!.add(c);
-        readAhead(c, el);
-        c._flags = (c._flags & ~REACTIVE_JOINED) | REACTIVE_MISSED_WAKE;
-        c._loading = true;
-        throw new NotReadyError(null);
-      }
-      c._flags |= REACTIVE_PROBING;
-    }
-    // Observe tier: the windows entered (1 `isPending`, 2 `latest`; attribution.ts).
-    if (__OBSERVE__ && c && tracking) (c as any)._devWindows |= probe === 2 ? 1 : 2;
-    framed = !screen && !!c;
-    if (screen && c) {
-      let r = served.get(c);
-      if (!r || r[0] !== c._depGen) served.set(c, (r = [c._depGen, new Map()]));
-      const was = r[1].get(el);
-      r[1].set(el, state(el, probe | ((was ? was[0] : 0) as number)));
-    }
-    if (probe === 2) {
-      // A mark's start and end re-derive its verdict readers (affects-marks.ts `repoll`).
-      if (c && tracking) c._config |= CONFIG_VERDICT;
-      // An `affects()` mark is a declared new question (F-9). Its reader shows
-      // it now: a mark holds nothing.
-      if (GlobalQueue._marked?.(el)) ((found = true), c && tracking && readAhead(c, el));
-    }
-    // `isPending(() => latest(x))`: the newest answer is read, and the question is x's request alone.
-    if (probe === 1 && inside && flying(el)) ((found = true), c && tracking && readAhead(c, el));
-    if (screen) {
-      // A pass over the screen: the newest value, where a plain read is served the screen's.
-      if (c) probed!.add(c);
-      // What a lane has of it is its value here; the question is whether that lane can show it (S-54).
-      if (el._config & (CONFIG_COVERED | CONFIG_AHEAD)) {
-        // `latest` of a value its lane has not shown: read ahead of that lane (D-22, S-33).
-        if (probe === 1) el._config & CONFIG_COVERED && c && readAhead(c, el, 1);
-        else if (flying(el) || corrected(el)) ((found = true), c && readAhead(c, el, 1));
-        return NOT_PENDING;
-      }
-      if (probe === 2) {
-        if (unanswered(el)) {
-          found = true;
-          c && readAhead(c, el);
-          // The screen's value, read knowing a newer one is held: not a plain read of it.
-          // (An answer a hold has is an answer, shown or not: nothing to wait for, D-22.)
-          if (staged(el)) return el._value;
-        }
-        return NOT_PENDING;
-      }
-      if (failedIn(el)) throw (c && readAhead(c, el), el._pendingValue);
-      // Its hold asks again after the error this pass shows: nothing newer yet (D-41).
-      if (c && el._config & CONFIG_HELD && el._statusFlags & STATUS_PENDING && erredOn(c, el))
-        throw new NotReadyError(el);
-      if (!staged(el)) return NOT_PENDING;
-      c && readAhead(c, el);
-      return el._pendingValue;
-    }
-    // A guess is its slot's newest value, and no question (D-22, D-23): read as any read.
-    // (A new question asked beneath it is one, D-34.)
-    if (el._config & (CONFIG_COVERED | CONFIG_AHEAD)) {
-      // (What it found ends with the guess's hold: the landing re-derives it, D-9.
-      // Not to that hold's own pass: its frame's staging is no question to it.)
-      if (
-        probe === 2 &&
-        ((guessOn(el) && flying(el)) ||
-          (corrected(el) && !(flushTransaction && liveTx(flushTransaction) === corrected(el))))
-      )
-        ((found = true), c && tracking && readAhead(c, el, 1));
-      return NOT_PENDING;
-    }
-    const t = el._config & CONFIG_HELD ? liveTx(txOf(el)) : null,
-      // Its frame's own pass reads its frame's world, as any read does.
-      own = !t || (flushTransaction && liveTx(flushTransaction) === t);
-    if (!c) {
-      // An action body that reads a hold's value is tied to it: the two settle
-      // as one (X4, A15).
-      if (probe === 1 && t && !own && actionDepth) joinFuture(t);
-      // No pass: a write is visible from the flush that carries it (F-10, S-25).
-      if (!t) {
-        if (probe === 2 && el._fn && unanswered(el, true)) found = true;
-        return NOT_PENDING;
-      }
-      if (probe === 2 && unanswered(el)) found = true;
-      const u = unflushedValue(el);
-      if (u === NOT_PENDING && failedIn(el)) throw el._pendingValue;
-      return u !== NOT_PENDING ? u : staged(el) ? el._pendingValue : NOT_PENDING;
-    }
-    // Its reads' requests are not its own wait: a status reaching it re-derives it (D-23).
-    if (tracking) probed!.add(c);
-    if (probe === 2 && unanswered(el, own)) found = true;
-    // Something of it may show ahead of its hold: a pass over the screen follows.
-    if (tracking && (staged(el) || el._statusFlags & STATUS_PENDING)) readAhead(c, el);
-    // (A node with no answer at all is read as any read: it waits, D-22.)
-    if (!own && (staged(el) || !(el._statusFlags & STATUS_UNINITIALIZED))) {
-      // Another hold's: read, not joined (D-25). Its landing re-derives the reader (D-9).
-      if (tracking) (link(el, c), staleReader(c, t!));
       if (failedIn(el)) throw el._pendingValue;
-      return staged(el) ? el._pendingValue : el._value;
+      return staged(el) ? el._pendingValue : NOT_PENDING;
     }
-    // A signal's newest value in its own frame's pass, read as what it is: a
-    // read ahead, not a plain read of the frame's staging (S-49 tells them apart).
-    // (Inside a flush only: before it, a write is not visible and the plain read
-    // marks the reader for the flush that carries it, F-10.)
+    // `isPending` reads its pending companion; `isPending(() => latest(x))` asks
+    // only whether x's own request is out (S-27). A mark is a declared question (F-9).
     if (
-      !el._fn &&
-      globalQueue._running &&
-      !snapshotCaptureActive &&
-      el._x?._snapshotValue === undefined
-    ) {
-      if (tracking) link(el, c);
-      return staged(el) ? el._pendingValue : el._value;
-    }
-    const was = setProbe(0);
-    try {
-      return read(el);
-    } catch (e) {
-      // A request out for a node that has an answer: the answer (D-22).
-      if (
-        !(e instanceof NotReadyError) ||
-        (el._statusFlags & STATUS_UNINITIALIZED && !staged(el)) ||
-        !el._fn
-      )
-        throw e;
-      return staged(el) ? el._pendingValue : el._value;
-    } finally {
-      setProbe(was);
-    }
-  },
-  c => {
-    const r = served.get(c);
-    if (!r) return false;
-    for (const [el, was] of r[1])
-      if (state(el, was[0] as number).some((v, i) => v !== was[i])) return false;
-    return true;
+      (p === 2 && read(pendingCompanion(el))) ||
+      flying(el) ||
+      (p === 2 && GlobalQueue._marked?.(el))
+    )
+      found = true;
+  } finally {
+    setProbe(p);
   }
-);
+  // (A node with no answer at all is read as any read: it waits, D-22.)
+  if (el._statusFlags & STATUS_UNINITIALIZED && !staged(el)) return NOT_PENDING;
+  // The value of the world the pass sees, read for its question alone: no link (D-23).
+  const t = el._config & CONFIG_HELD ? liveTx(txOf(el)) : null;
+  return staged(el) &&
+    globalQueue._running &&
+    (!t || (flushTransaction && liveTx(flushTransaction) === t))
+    ? el._pendingValue
+    : el._value;
+});
 
 /** At the flush: writes that net to the tick's start made no change (D-8), so
  * readers with every source unchanged leave the heap and ask nothing (F-9).

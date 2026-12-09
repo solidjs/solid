@@ -35,25 +35,13 @@ export function installMapHooks(
  * inside it is served (verdict.ts); NOT_PENDING: as any read. Zero and null
  * without those two. */
 export let probe = 0;
-export let probeHook: ((el: any, c: any, screen: boolean, pre?: number) => unknown) | null = null;
+export let probeHook: ((el: any, c: any) => unknown) | null = null;
 export function setProbe(p: number): number {
   const was = probe;
   probe = p;
   return was;
 }
-/** Passes that have read inside either: a status reaching one re-derives it,
- * for what its reads wait on is not its own wait (D-23). */
-export let probed: WeakSet<object> | null = null;
-/** A pass that reads ahead would be served what its last pass over the screen was (verdict.ts). */
-export let stillHook: ((c: any) => unknown) | null = null;
-export function installProbe(
-  hook: NonNullable<typeof probeHook>,
-  still: NonNullable<typeof stillHook>
-): void {
-  probeHook = hook;
-  stillHook = still;
-  probed = new WeakSet();
-}
+export const installProbe = (hook: NonNullable<typeof probeHook>): void => void (probeHook = hook);
 
 /** A node stopped showing a lane's value: its hold landed, or its guess went
  * (rows.ts). Null without optimistic writes. */

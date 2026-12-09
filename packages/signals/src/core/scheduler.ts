@@ -780,6 +780,8 @@ export class GlobalQueue implements IQueue {
   declare static _lead: (el: Computed<any>) => void;
   declare static _join: (c: Computed<any>) => void;
   declare static _question: ((n: any) => boolean) | undefined;
+  /** A node's pending companion, if `isPending` made one (verdict.ts). */
+  declare static _pc: ((n: any) => any) | undefined;
   declare static _dispose: (el: Computed<unknown>, self: boolean, zombie?: boolean) => void;
   declare static _runEffect: (el: Computed<unknown>) => void;
   /** A slot node's truth is in flight (its family's derive — store/store.ts). */

@@ -1,4 +1,4 @@
-import { aheadHook, probe, probed, probeHook } from "./lane-hook.js";
+import { aheadHook, probe, probeHook } from "./lane-hook.js";
 import { checkForeignRead, enterCopy, exitCopy } from "./copies.js";
 import {
   clearInFlight,
@@ -328,16 +328,15 @@ function screenRead(el: any, c: Owner | null): unknown {
   // of this pass's reads came first, D-22.)
   if (el._fn && el._flags & (REACTIVE_LAZY | REACTIVE_DISPOSED))
     probe === 1 ? aheadHook!(4, el) : prepareComputed(el, false);
-  // (`latest` reads the node's companion in its place: verdict.ts.)
-  if (probe === 2 || (probe === 1 && !(el._config & (CONFIG_COVERED | CONFIG_AHEAD)))) {
-    const v = probeHook!(el, c, true, 1);
+  // (`latest` and `isPending` read the node's companions in its place: verdict.ts.)
+  if (probe) {
+    const v = probeHook!(el, c);
     if (v !== NOT_PENDING) return v;
   }
   if (c && tracking) link(el, c as Computed<any>);
   // A lane's value shows whatever its hold's pass of the node is doing —
   // before its first answer (S-56), over an error it is recovering from (D-41).
   if (el._config & (CONFIG_COVERED | CONFIG_AHEAD)) {
-    if (probe) probeHook!(el, c, true);
     const v = GlobalQueue._covered(el);
     // Its hold commits another value here: the pass is not the hold's (F-11).
     if (owning && (el._pendingValue === NOT_PENDING || !isSame(el, el._pendingValue, v))) saw |= 2;
@@ -346,10 +345,6 @@ function screenRead(el: any, c: Owner | null): unknown {
     // A reader the pass created follows the lane like the pass itself.
     if (c && c !== passing) GlobalQueue._nested(c as Computed<any>, el);
     return v;
-  }
-  if (probe) {
-    const v = probeHook!(el, c, true);
-    if (v !== NOT_PENDING) return v;
   }
   // What the frame it sees has staged — a first answer included — is its value here (S-57).
   if (
@@ -655,10 +650,6 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // flight in the air keeps its pending, so a boundary keeps its fallback
     // (F-4, #4862).
     if (el._statusFlags !== 0 || el._x !== null) clearStatus(el, create);
-    // A pass that ran to its end opening no tracked window is no verdict
-    // reader any more: a status reaching it re-derives it no longer (D-23).
-    // (A pass that threw keeps its reads, A30.)
-    if (probed && !(el._flags & REACTIVE_PROBING)) probed.delete(el);
   } catch (e) {
     const notReady = e instanceof NotReadyError;
 
@@ -892,8 +883,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   }
 
   // (A pass a pass over the screen made is not its hold's.)
-  if (aheadHook && !ahead && (el._config & CONFIG_FOLLOWS || (probed && probed.has(el))))
-    followers.push(el);
+  if (aheadHook && !ahead && el._config & CONFIG_FOLLOWS) followers.push(el);
   // Missed wake: values read before the nested commit are stale, so run again.
   // Equality gates keep it convergent.
   if (missedWake) {
@@ -1750,7 +1740,7 @@ export function read<T>(el: any): T {
   if ((c as Root)?._root) c = (c as Root)._parentComputed;
   if (ahead) return screenRead(el, c) as T;
   if (probe) {
-    const v = probeHook!(el, c, false);
+    const v = probeHook!(el, c);
     if (v !== NOT_PENDING) return v as T;
   }
   if (aheadHook && el._config & (CONFIG_COVERED | CONFIG_AHEAD)) {
