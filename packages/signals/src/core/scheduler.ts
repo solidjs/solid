@@ -2,6 +2,7 @@ import { aheadHook } from "./lane-hook.js";
 import {
   CONFIG_FRAME,
   CONFIG_HELD,
+  CONFIG_VERDICT,
   CONFIG_HELD_OWN,
   CONFIG_HELD_FRAME,
   CONFIG_IN_SNAPSHOT_SCOPE,
@@ -1156,6 +1157,15 @@ export function reruns(u: Transaction): unknown {
     if (
       lane ||
       r._flags & REACTIVE_DISPOSED ||
+      // (A memo whose own pass in this hold staged what lands here derives from
+      // the landed world already: its stale read was a pass over the screen, F-11, G2.)
+      (aheadHook &&
+        !(r as any)._type &&
+        r._config & CONFIG_FOLLOWS &&
+        !(r._config & CONFIG_VERDICT) &&
+        r._pendingValue !== NOT_PENDING &&
+        r._x?._transaction != null &&
+        resolveTx(r._x._transaction) === u) ||
       (lane === undefined &&
         r._statusFlags & STATUS_ERROR &&
         ((r as any)._type || !(r._config & CONFIG_FRAME)) &&
