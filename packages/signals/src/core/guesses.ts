@@ -429,7 +429,15 @@ export function readAhead(c: Computed<any>, el: Node, lane?: unknown): void {
 }
 /** A written guess is shown, or about to be, ahead of `h`. */
 const guessing = (h: Transaction): unknown => {
-  for (const n of guessed) if (holdOf(n) === h) return true;
+  // (A guess its hold's truth already equals is that truth: F-11.)
+  for (const n of guessed)
+    if (
+      holdOf(n) === h &&
+      (n._pendingValue === NOT_PENDING ||
+        n._config & CONFIG_STAGED_ERROR ||
+        !isSame(n, n._pendingValue, covers.has(n) ? covers.get(n)![0] : n._value))
+    )
+      return true;
 };
 /** A pass of something reads `n` now: its last pass's links, or the full list of
  * one that errored (A30: a kept tail is not a read; a pass that threw never got there). */

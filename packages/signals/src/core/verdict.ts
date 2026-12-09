@@ -194,13 +194,24 @@ function companion(n: any): Computed<any> {
         try {
           return read(n);
         } catch (e) {
-          // The last answer stands while a question is out (D-22).
-          if (e instanceof NotReadyError && !(n._statusFlags & STATUS_UNINITIALIZED))
-            return n._value;
+          if (!(e instanceof NotReadyError)) throw e;
+          // A derivation waiting on a question upstream: its newest answer
+          // derives from its sources' newest (D-22).
+          if (n._fn && e.source !== n)
+            try {
+              return latest(() => n._fn(n._value));
+            } catch (f) {
+              if (!(f instanceof NotReadyError)) throw f;
+            }
+          // The last answer stands while a question is out, a staged one
+          // included: it exists from when it resolved (D-22).
+          if (staged(n)) return n._pendingValue;
+          if (!(n._statusFlags & STATUS_UNINITIALIZED)) return n._value;
           throw e;
         }
       },
-      { lazy: true, equals: n._equals }
+      // (A mirror: the same value is no change.)
+      { lazy: true, equals: (a, b) => Object.is(a, b) || (n._equals !== false && n._equals(a, b)) }
     );
     setContextInternal(o);
     // Its last answer stands while a question is out (D-22).
