@@ -329,7 +329,7 @@ function screenRead(el: any, c: Owner | null): unknown {
   if (el._fn && el._flags & (REACTIVE_LAZY | REACTIVE_DISPOSED))
     probe === 1 ? aheadHook!(4, el) : prepareComputed(el, false);
   // (`latest` reads the node's companion in its place: verdict.ts.)
-  if (probe === 1 && !(el._config & (CONFIG_COVERED | CONFIG_AHEAD))) {
+  if (probe === 2 || (probe === 1 && !(el._config & (CONFIG_COVERED | CONFIG_AHEAD)))) {
     const v = probeHook!(el, c, true, 1);
     if (v !== NOT_PENDING) return v;
   }

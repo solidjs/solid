@@ -779,6 +779,7 @@ export class GlobalQueue implements IQueue {
   /** `el` shows ahead of this flush's frame, whatever it reads (guesses.ts; a boundary's re-arm). */
   declare static _lead: (el: Computed<any>) => void;
   declare static _join: (c: Computed<any>) => void;
+  declare static _question: ((n: any) => boolean) | undefined;
   declare static _dispose: (el: Computed<unknown>, self: boolean, zombie?: boolean) => void;
   declare static _runEffect: (el: Computed<unknown>) => void;
   /** A slot node's truth is in flight (its family's derive — store/store.ts). */

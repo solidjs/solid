@@ -281,6 +281,30 @@ export function guessCompanion(c: Computed<any>, n: Node): void {
   )
     cover(c, n._pendingValue, h, 1, e);
 }
+/** Pending companions (verdict.ts), with the node each stands for. */
+export const pendings = new Map<Signal<boolean>, Node>();
+/** `p` is guessed true ahead of the hold that answers a question `n` has out (D-23). */
+export function guessPending(p: Signal<boolean>, n: Node, atSeam?: unknown): void {
+  const q = GlobalQueue._question!(n);
+  const a = asks.get(n as Computed<any>),
+    cv = covers.get(n);
+  let h = q
+    ? (n._config & CONFIG_HELD && liveTx(txOf(n))) ||
+      (a && liveTx(a[1])) ||
+      (cv && liveTx(cv[1])) ||
+      (n._x && (n._x as any)._transaction && liveTx((n._x as any)._transaction)) ||
+      (flushTransaction && liveTx(flushTransaction))
+    : null;
+  // A question no hold answers is over its own request, as a guess over a
+  // request in flight is (RUL-4): the request opens the hold.
+  if (q && !h && atSeam && (n as Computed<any>)._statusFlags & STATUS_PENDING) {
+    joinFuture(null);
+    h = frame = flushTransaction;
+  }
+  const c = covers.get(p),
+    now = c ? c[0] : p._value;
+  if (h ? !now || (c && liveTx(c[1]) !== h) : now && c) cover(p, !!h, h || c![1], 1);
+}
 /** Guesses written after a flush's seam, with the frame they were written in. */
 const late = new Map<Node, Transaction | null>();
 GlobalQueue._late = () => {
@@ -931,6 +955,7 @@ function seam(early?: number): void {
       (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED && (n._value = undefined));
   frame = flushTransaction && liveTx(flushTransaction);
   for (const [c, n] of companions) guessCompanion(c, n);
+  for (const [p, n] of pendings) guessPending(p, n, 1);
   // Placed before its hold's passes, so they find a confirmed guess (F-11).
   for (const [n, v] of written) {
     // A slot already ahead of a hold: the write is over that hold too, and
@@ -1294,6 +1319,10 @@ function waits(t: Transaction): unknown {
     )
       return true;
   }
+  // A pending companion's guess is over its node's question: the hold waits for it (D-23).
+  for (const [p, n] of pendings)
+    if (holdOf(p) === t && ((n as Computed<any>)._statusFlags & STATUS_PENDING || waiting(n)))
+      return true;
   // A hold a guess opened over a first load ends with that load (S-56).
   for (const [x, n] of firsts)
     if (

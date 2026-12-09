@@ -33,6 +33,9 @@ import {
   isSame,
   read,
   setContextInternal,
+  frameWake,
+  screening,
+  signal,
   snapshotCaptureActive,
   tickBase,
   tracking,
@@ -43,6 +46,8 @@ import { installStageMark } from "./async.js";
 import { link } from "./graph.js";
 import {
   companions,
+  guessPending,
+  pendings,
   corrected,
   erredOn,
   guessCompanion,
@@ -77,6 +82,7 @@ import type { Computed, Signal } from "./types.js";
 let found = false;
 /** `isPending` is running: a `latest` inside it asks only whether the node's own request is out (S-27). */
 let inside = false;
+const inside2 = false;
 /** The read being served is a frame's own pass's: a lane's request is the screen's question, not that frame's. */
 let framed = false;
 
@@ -221,10 +227,38 @@ function companion(n: any): Computed<any> {
       ((c._value = n._value), (c._statusFlags &= ~STATUS_UNINITIALIZED));
     comps.set(n, c);
     companions.set(c, n);
+    // Its truth is its frame's, even made by a pass over the screen (D-22).
+    if (screening()) frameWake(c);
     guessCompanion(c, n);
   }
   return c;
 }
+/** Each node's pending companion: an optimistic node, false on the screen,
+ * that the engine guesses true ahead of the hold that answers a question the
+ * node has out. `isPending` reads it in the node's place (D-23, 11-26). */
+const pcomps = new WeakMap<object, Signal<boolean>>();
+function pendingCompanion(n: any): Signal<boolean> {
+  let p = pcomps.get(n);
+  if (!p) {
+    const o = context;
+    setContextInternal(null);
+    p = signal(false);
+    setContextInternal(o);
+    pcomps.set(n, p);
+    pendings.set(p, n);
+    guessPending(p, n);
+  }
+  return p;
+}
+GlobalQueue._question = n => {
+  const was = framed;
+  framed = false;
+  try {
+    return !!unanswered(n) || !!GlobalQueue._marked?.(n);
+  } finally {
+    framed = was;
+  }
+};
 installStageMark();
 installQuiet();
 installProbe(
@@ -239,6 +273,21 @@ installProbe(
       } finally {
         setProbe(p);
       }
+    }
+    if (probe === 2 && c && tracking && !inside2) {
+      const p = setProbe(0);
+      try {
+        const pc = pendingCompanion(el);
+        // (In the world of the hold that answers it, the question is out too.)
+        // (Its own request out is a question in every world, the hold's own included.)
+        if (read(pc) || flying(el)) found = true;
+      } finally {
+        setProbe(p);
+      }
+      // (A node with no answer at all is read as any read: it waits, D-22.)
+      if (!(el._statusFlags & STATUS_UNINITIALIZED) || staged(el))
+        return staged(el) && !(el._config & CONFIG_STAGED_ERROR) ? el._value : el._value;
+      if (pre) return NOT_PENDING;
     }
     if (pre) return NOT_PENDING;
     if (c && tracking) {
