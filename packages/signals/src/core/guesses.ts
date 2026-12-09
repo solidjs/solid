@@ -325,7 +325,11 @@ GlobalQueue._over = p => {
   const c = covers.get(p),
     h = c ? c[1] : shown.get(p),
     n = h && lags.get(liveTx(h)!);
-  return n && !("_nodes" in n) && !((n as Computed<any>)._statusFlags & STATUS_PENDING);
+  return (
+    n &&
+    !("_nodes" in n) &&
+    !((n as Computed<any>)._statusFlags & STATUS_PENDING || asks.has(n as Computed<any>))
+  );
 };
 /** Guesses written after a flush's seam, with the frame they were written in. */
 const late = new Map<Node, Transaction | null>();
@@ -426,7 +430,14 @@ export const waiting = (el: Node): unknown => {
 /** A lane's request for `el` went out or came back: `isPending` readers of it run again over the screen (D-23). */
 function wake(el: Node): void {
   const pc = GlobalQueue._pc?.(el);
-  if (pc) for (let s = pc._subs; s !== null; s = s._nextSub) follow(s._sub);
+  if (!pc) return;
+  // A lane's own request shows when the lane has answered (F-6); the guess
+  // that it is out shows now, in a hold of its own that lands when it is back.
+  if (!(el._config & CONFIG_HELD) && asks.has(el as Computed<any>) && !covers.has(pc)) {
+    const g = newTransaction();
+    lags.set(g, el);
+    cover(pc, true, g, 1);
+  } else for (let s = pc._subs; s !== null; s = s._nextSub) follow(s._sub);
 }
 /** A written guess is shown, or about to be, ahead of `h`. */
 const guessing = (h: Transaction): unknown => {
@@ -1264,7 +1275,12 @@ function waits(t: Transaction): unknown {
   // A companion's hold lands with the lane whose answer it shows.
   const s = lags.get(t);
   if (s) {
-    if ("_nodes" in s ? liveTx(s) : (s as Computed<any>)._statusFlags & STATUS_PENDING) return true;
+    if (
+      "_nodes" in s
+        ? liveTx(s)
+        : (s as Computed<any>)._statusFlags & STATUS_PENDING || asks.has(s as Computed<any>)
+    )
+      return true;
     lags.delete(t);
   }
   const l = tied.has(t) && !free.has(t) && liveTx(tied.get(t)!);
