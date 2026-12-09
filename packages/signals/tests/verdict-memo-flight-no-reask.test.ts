@@ -591,8 +591,10 @@ for (const later of [false, true])
     for (const reader of ["value", "pair", "split"] as const) {
       const { asks, out } = await remounted(reader, later);
       expect(new Set(asks).size).toBe(asks.length);
-      expect(asks.slice(0, 3)).toEqual(["m0:5", "m0:4", "m1:5"]);
-      expect(asks.at(-1)).toBe(`m1:${last}`);
+      // Both m0 flights land in one round: the hold's pass asks `m1:6`, then
+      // the seam's lane pass asks `m1:5`; a later write asks once more.
+      expect(asks.slice(0, 4)).toEqual(["m0:5", "m0:4", "m1:6", "m1:5"]);
+      expect(asks.slice(4)).toEqual(later ? [`m1:${last}`] : []);
       const values = out
         .map(x => x.slice(x.indexOf(",") + 1).replace(/^[vp]/, ""))
         .filter(x => !/^(true|false)$/.test(x));
