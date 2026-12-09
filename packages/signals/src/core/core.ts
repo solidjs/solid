@@ -1827,7 +1827,16 @@ export function read<T>(el: any): T {
     return verdict(el, c as Computed<any> | null) as T;
   }
 
-  if (typeof el._fn === "function") prepareComputed(el as Computed<unknown>, false);
+  // Dev: a read that wakes a settled dormant memo has a committed value to serve (#5307).
+  let woke = false;
+  if (typeof el._fn === "function") {
+    if (__DEV__)
+      woke =
+        (el._flags & REACTIVE_DISPOSED) !== 0 &&
+        (el._config & CONFIG_AUTO_DISPOSE) !== 0 &&
+        !(el._statusFlags & STATUS_UNINITIALIZED);
+    prepareComputed(el as Computed<unknown>, false);
+  }
 
   if (
     !el._fn &&
@@ -1878,6 +1887,7 @@ export function read<T>(el: any): T {
   if (
     __DEV__ &&
     el._statusFlags & STATUS_PENDING &&
+    !woke &&
     ((strictReadActive() && strictRead) || (strictPending && el._parent === context))
   )
     throwPendingUntrackedRead(((strictReadActive() && strictRead) || strictPending) as string, {
