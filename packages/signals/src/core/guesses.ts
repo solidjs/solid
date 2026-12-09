@@ -382,7 +382,12 @@ export const holdOf = (n: Node): Transaction | null | undefined =>
 function laneOf(el: Computed<any>): Transaction | null | undefined {
   let h;
   for (let d = el._deps; d !== null && !h; d = d._nextDep) h = holdOf(d._dep);
-  return h || (el._config & CONFIG_AHEAD ? holdOf(el) : null) || bornIn(el);
+  return (
+    h ||
+    (el._config & CONFIG_AHEAD ? holdOf(el) : null) ||
+    bornIn(el) ||
+    (led.has(el) && liveTx(led.get(el)!))
+  );
 }
 const bornIn = (el: Computed<any>): Transaction | null | undefined => {
   const b = born.get(el);
@@ -501,6 +506,14 @@ function cover(
   if ((!same || guess) && !((saw as number) & 128))
     for (let s = n._subs; s !== null; s = s._nextSub) follow(s._sub);
 }
+/** Boundary outputs an `on` pass over a lane's value armed, with that lane. */
+const led = new WeakMap<Computed<any>, Transaction>();
+/** A boundary's `on` that read a lane's value (a guess, `latest`) arms it in
+ * that lane: the swap shows now, beside the held frame (D-17, S-21). */
+GlobalQueue._lead = (on, out) => {
+  const h = laneOf(on);
+  if (h) (led.set(out, h), follow(out));
+};
 /** `c` read a lane value: it runs over the screen. Not a reader of the truth (`until`, `refresh`). */
 function follow(c: Computed<any>): void {
   if (!(c._config & CONFIG_AUTHORITATIVE)) (queue.add(c), (c._config |= CONFIG_FOLLOWS));
@@ -1031,7 +1044,7 @@ function seam(early?: number): void {
       // A boundary's `on` (nothing reads it; its pass arms the boundary) and a derived store's
       // derive (its pass writes the store) are not the lane's to run.
       (el._subs === null &&
-        (el._config & CONFIG_REDERIVE ||
+        ((el._config & CONFIG_REDERIVE && !laneOf(el)) ||
           // (A store's derive under a guess of its own store waits: `parked`. One still asking, or waiting, is its frame's.)
           ((el as any)._fam &&
             (parked.has(el) || el._x?._inFlight || el._statusFlags & STATUS_PENDING)))) ||

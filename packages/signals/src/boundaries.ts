@@ -659,6 +659,7 @@ function createBoundary<T>(
         }
         if (mounted) {
           arm(b);
+          if (aheadHook && b._output !== null) GlobalQueue._lead!(getOwner(), b._output);
         } else mounted = true;
       })
     )._config |= CONFIG_REDERIVE;
