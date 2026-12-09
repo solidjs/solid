@@ -328,7 +328,8 @@ let passing: Computed<any> | null = null;
 export const aheadOwn = (n: Signal<any>): boolean => ahead && GlobalQueue._mine(n, passing!);
 /** This pass read a newer (staged) value ahead (on its link, verdict.ts). */
 function readNewer(c: Computed<any>): boolean {
-  for (let d: any = c._deps; d !== null; d = d._nextDep) if (d._newer && d._ahead === c._depGen) return true;
+  for (let d: any = c._deps; d !== null; d = d._nextDep)
+    if (d._newer && d._ahead === c._depGen) return true;
   return false;
 }
 /** A read in a pass over the screen: what the screen shows — or is about to. */
@@ -524,7 +525,7 @@ export function screenPass(
   // (A wait shows nothing new: what the shown pass read ahead, it still reads, F-9.)
   if (value instanceof NotReadyError)
     for (let d: any = el._deps, g = el._depGen; d !== null; d = d._nextDep)
-      d._ahead === g - 1 && (d._ahead = g), d._pend === g - 1 && (d._pend = g);
+      (d._ahead === g - 1 && (d._ahead = g), d._pend === g - 1 && (d._pend = g));
   // A wait shows nothing new; an error is the pass's answer (F-12).
   return value instanceof NotReadyError ? undefined : GlobalQueue._show(el, value, saw | 8, null);
 }
@@ -564,11 +565,19 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // #4467). `EFFECT_RENDER << 23` is CONFIG_FRAME.
       // A held pass whose staging nets is no proposal (D-8): it publishes
       // mainline like a frame.
+      // Nor a memo that reads ahead, run in another hold's flush: it publishes like a
+      // frame, and only a plain read of that hold's values joins it (F-6).
       const pub =
         tx !== flushTransaction &&
         !(el._statusFlags & STATUS_UNINITIALIZED || el._config & CONFIG_HELD_FRAME);
       if (el._config & CONFIG_LAGS) {
-      } else if (!(el._config & (EFFECT_RENDER << 23)) && !(pub && nets(el)))
+      } else if (
+        !(
+          el._config &
+          ((EFFECT_RENDER << 23) | (aheadHook && pub && flushTransaction && CONFIG_FOLLOWS))
+        ) &&
+        !(pub && nets(el))
+      )
         joinPassTx(tx, freshHook?.(el, el._statusFlags & STATUS_UNINITIALIZED));
       else if (pub) {
         // Published mainline, the frame is replaced on the spot and the landing
@@ -802,7 +811,11 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       unstaged &&
       // Nor a landing's re-derive of a lane effect that computes what it last
       // ran with (D-8, F-11).
-      !(aheadHook && (el as any)._modified === 0 && (((el as any)._modified = false), Object.is((el as any)._prevValue, value)))
+      !(
+        aheadHook &&
+        (el as any)._modified === 0 &&
+        (((el as any)._modified = false), Object.is((el as any)._prevValue, value))
+      )
     ) {
       (el as any)._modified = !el._x?._error;
       // One bound runner per effect. Lane work's run is the lane's; a first pass's
@@ -1786,7 +1799,10 @@ export function read<T>(el: any): T {
     if (!c) return GlobalQueue._covered(el) as T;
     // Only the guess's own hold reads the truth beneath it; any other pass reads the screen (S-57).
     if (GlobalQueue._outside(el, c as Computed<any>, tracking))
-      return (tracking && link(el, c as Computed<any>), (c._config & CONFIG_AUTHORITATIVE ? el._pendingValue : el._value) as T);
+      return (
+        tracking && link(el, c as Computed<any>),
+        (c._config & CONFIG_AUTHORITATIVE ? el._pendingValue : el._value) as T
+      );
   }
 
   if (typeof el._fn === "function") prepareComputed(el as Computed<unknown>, false);

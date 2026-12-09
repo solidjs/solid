@@ -3,11 +3,13 @@ import {
   action,
   createMemo,
   createOptimistic,
+  createEffect,
   createRenderEffect,
   createRoot,
   createSignal,
   flush,
-  latest
+  latest,
+  refresh
 } from "../src/index.js";
 
 const settle = async () => {
@@ -71,5 +73,58 @@ it("a latest() reader re-run by one hold's landing does not hold another hold's 
   fetchY.resolve("y1");
   await settle();
   expect(bound.at(-1)).toBe("a/y1");
+  dispose();
+});
+
+// A memo over `latest()` of a guess that X keeps (an outside refresh landed a
+// different truth beneath it) is X's: X's pass read the truth. Y's write
+// re-runs it through `latest(y)` alone: that pass publishes like a frame
+// and joins nothing, so X and Y stay apart and Y's write shows when Y ends,
+// its flight still out (F-6).
+it("a memo over latest() of a kept guess does not tie another action to it (F-6)", async () => {
+  let server = "B";
+  const fetchY = Promise.withResolvers<string>();
+  const endX = Promise.withResolvers<void>(),
+    endY = Promise.withResolvers<void>();
+  const shown: boolean[] = [];
+  const seen: string[] = [];
+  let setQuery!: (v: boolean) => void;
+  let x!: () => string;
+  let setX!: (v: string) => void;
+  const dispose = createRoot(d => {
+    [x, setX] = createOptimistic(async () => server);
+    const [query, set] = createSignal(false);
+    setQuery = set;
+    const y = createMemo(() => (query() ? fetchY.promise : "y0"));
+    createRenderEffect(x, () => {});
+    createRenderEffect(query, v => void shown.push(v));
+    const both = createMemo(() => latest(x) + "/" + latest(y));
+    createEffect(both, v => void seen.push(v));
+    return d;
+  });
+  await settle();
+  const saveX = action(function* () {
+    setX("G");
+    yield endX.promise;
+  })();
+  await settle();
+  server = "S";
+  refresh(x);
+  await settle();
+  const saveY = action(function* () {
+    setQuery(true);
+    yield endY.promise;
+  })();
+  await settle();
+  endX.resolve();
+  await saveX;
+  await settle();
+  endY.resolve();
+  await saveY;
+  await settle();
+  expect(shown).toEqual([false, true]);
+  fetchY.resolve("y1");
+  await settle();
+  expect(seen.at(-1)).toBe("S/y1");
   dispose();
 });
