@@ -844,8 +844,10 @@ GlobalQueue._lane = el => {
   const type = (el as any)._type;
   // Its hold has a pass of its own for it — an answer or a request, not a
   // wait it only inherited: the frames overlap (D-33).
+  // (A request is one still out: a landed flight stays `_inFlight` until the next pass.)
   const pass =
-    el._config & CONFIG_HELD_OWN && (type || el._pendingValue !== NOT_PENDING || el._x!._inFlight);
+    el._config & CONFIG_HELD_OWN &&
+    (type || el._pendingValue !== NOT_PENDING || (el._x!._inFlight && el._statusFlags & STATUS_PENDING));
   const b = born.get(el),
     // Created by a pass that was the lane's alone: its hold has no such node.
     lanes = b && liveTx(b[0]) === h && !b[1];
