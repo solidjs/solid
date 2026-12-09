@@ -58,7 +58,14 @@ import {
 } from "./core.js";
 import { deleteFromHeap, enqueueSub } from "./heap.js";
 import { unlinkSubs } from "./graph.js";
-import { installAheadHook, leftHook, probeHook, readsAhead, setProbe, stillHook } from "./lane-hook.js";
+import {
+  installAheadHook,
+  leftHook,
+  probeHook,
+  readsAhead,
+  setProbe,
+  stillHook
+} from "./lane-hook.js";
 import {
   actionDepth,
   blocked,
@@ -169,7 +176,13 @@ export function installGuesses(
   f: typeof fixed,
   o: WeakMap<Node, unknown>
 ): void {
-  (placed = p), (voided = v), (guessHeld = h), (noted = n), (revealed = r), (fixed = f), (over = o);
+  ((placed = p),
+    (voided = v),
+    (guessHeld = h),
+    (noted = n),
+    (revealed = r),
+    (fixed = f),
+    (over = o));
 }
 /** The running pass over the screen is its hold's too. */
 let owning: unknown;
@@ -276,7 +289,6 @@ function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown, own?: un
   return any;
 }
 
-
 /** `el` reads a derivation with a request out. */
 function awaits(el: Computed<any>): unknown {
   for (let d = el._deps; d !== null; d = d._nextDep)
@@ -287,8 +299,7 @@ function awaits(el: Computed<any>): unknown {
       return true;
 }
 /** A truth other than the one its guess was written over waits beneath the guess `n` shows. */
-export const corrected = (n: Node): Transaction | null | undefined | false =>
-  !!fixed && fixed(n);
+export const corrected = (n: Node): Transaction | null | undefined | false => !!fixed && fixed(n);
 /** `n` shows, or is about to show, a written guess of a live hold. */
 export const guessOn = (n: Node): unknown => guessed.has(n) && holdOf(n);
 /** The hold `n` shows, or is about to show, ahead of. */
@@ -322,7 +333,11 @@ function displayOf(el: Computed<any>): Transaction | null | undefined {
   if (probeHook && !readsAhead(el))
     for (let d = el._deps; d !== null && !h; d = d._nextDep)
       // (A sync one: an async pass that reads ahead asks its own question, F-6.)
-      if (readsAhead(d._dep as any) && !(d._dep as any)._x?._inFlight && !((d._dep as any)._statusFlags & (STATUS_PENDING | STATUS_ERROR)))
+      if (
+        readsAhead(d._dep as any) &&
+        !(d._dep as any)._x?._inFlight &&
+        !((d._dep as any)._statusFlags & (STATUS_PENDING | STATUS_ERROR))
+      )
         h = ledIn(d._dep as any);
   return h;
 }
@@ -343,7 +358,8 @@ const bornIn = (el: Computed<any>): Transaction | null | undefined => {
  * a pass with no screen to show ahead on; null: this flush's frame, if it gets
  * one), or as a boundary leads its output (`_lead` on the node, B2). */
 function ledIn(c: Computed<any>): Transaction | null | undefined {
-  let t: Transaction | null | false | undefined, nul = 0;
+  let t: Transaction | null | false | undefined,
+    nul = 0;
   for (let d: any = c._deps; d !== null; d = d._nextDep)
     if (d._led !== undefined && d._ahead === c._depGen) {
       if (d._led === false) return null;
@@ -424,8 +440,7 @@ export function readAhead(c: Computed<any>, el: Node, lane?: unknown): void {
     (c._config & CONFIG_HELD && c._config & CONFIG_HELD_FRAME)
   )
     return void ledSet(c, el, false);
-  const
-    // The hold that has its value, or waits on its request.
+  const // The hold that has its value, or waits on its request.
     a = asks.get(el as Computed<any>),
     t =
       holdOf(el) ||
@@ -435,7 +450,8 @@ export function readAhead(c: Computed<any>, el: Node, lane?: unknown): void {
   ledSet(c, el, t || flushTransaction);
   c._config |= CONFIG_FOLLOWS;
   // Its readers are display work too (seat): they follow.
-  if (!(c as any)._type) for (let s = c._subs; s !== null; s = s._nextSub) s._sub._config |= CONFIG_FOLLOWS;
+  if (!(c as any)._type)
+    for (let s = c._subs; s !== null; s = s._nextSub) s._sub._config |= CONFIG_FOLLOWS;
   if (lane || waiting(el)) early = 32;
 }
 /** A written guess is shown, or about to be, ahead of `h`. */
@@ -684,17 +700,16 @@ function reveal(
     // Display work: what it shows is the screen's, and its hold has no pass of it (seat).
     // (Its landing re-derives it, D-9.)
     if ((saw as number) & 256) staleReader(c, h);
-    else
-    // Computed against values its hold does not commit, or with children its
-    // hold's pass has not made: what it is without the guess is not known (S-57).
-    // (A pass of its hold's own is that answer — but not for the children it
-    // shows: with the lane's in their place, its hold makes its own again.)
-    if (
+    else if (
       (had && !parked) ||
       ((saw as number) & 3 &&
         !((saw as number) & 16) &&
         !(n._config & CONFIG_HELD_OWN && (n._pendingValue !== NOT_PENDING || n._x!._inFlight)))
     )
+      // Computed against values its hold does not commit, or with children its
+      // hold's pass has not made: what it is without the guess is not known (S-57).
+      // (A pass of its hold's own is that answer — but not for the children it
+      // shows: with the lane's in their place, its hold makes its own again.)
       owe(c, h);
     // A derivation its hold has no value for keeps what it showed as what the
     // hold commits: an answered request outright (no second request, F-9);
@@ -733,7 +748,11 @@ GlobalQueue._show = (el, value, saw, kids) => {
   if (taken.delete(el)) lent.add(el);
   // A node that is an error in its hold's world is left as it shows. A pass
   // that read what its hold does not commit is not the hold's (F-11).
-  if (!h || (el._statusFlags & STATUS_ERROR && !failed.has(el)) || (own && (saw as number) & ~192)) {
+  if (
+    !h ||
+    (el._statusFlags & STATUS_ERROR && !failed.has(el)) ||
+    (own && (saw as number) & ~192)
+  ) {
     if (!h && !((saw as number) & 8)) back(el);
     // A request of a pass that is not kept is nobody's to wait on.
     if (isThenable(value)) value.then(undefined, () => {});
@@ -830,7 +849,7 @@ GlobalQueue._lane = el => {
     !(el._statusFlags & (STATUS_PENDING | STATUS_ERROR))
   ) {
     const d = displayOf(el);
-    if (d && liveTx(flushTransaction) === d && blocked(d)) (h = d), (disp = displays.add(el));
+    if (d && liveTx(flushTransaction) === d && blocked(d)) ((h = d), (disp = displays.add(el)));
   }
   // (A store's derive the lane cannot run stays its frame's: see the queue.)
   if (
@@ -847,7 +866,9 @@ GlobalQueue._lane = el => {
   // (A request is one still out: a landed flight stays `_inFlight` until the next pass.)
   const pass =
     el._config & CONFIG_HELD_OWN &&
-    (type || el._pendingValue !== NOT_PENDING || (el._x!._inFlight && el._statusFlags & STATUS_PENDING));
+    (type ||
+      el._pendingValue !== NOT_PENDING ||
+      (el._x!._inFlight && el._statusFlags & STATUS_PENDING));
   const b = born.get(el),
     // Created by a pass that was the lane's alone: its hold has no such node.
     lanes = b && liveTx(b[0]) === h && !b[1];
@@ -973,7 +994,9 @@ function seam(early?: number): void {
     // What it read ahead of was this flush's: it follows this flush's frame, if there is one.
     let l: unknown;
     for (let d: any = c._deps; d !== null; d = d._nextDep)
-      d._led !== undefined && d._ahead === c._depGen && ((l = 1), d._led === null && (d._led = frame || undefined));
+      d._led !== undefined &&
+        d._ahead === c._depGen &&
+        ((l = 1), d._led === null && (d._led = frame || undefined));
     const q = (c as any)._lead;
     if (q === null) (c as any)._lead = frame || undefined;
     // A pass that reads ahead and stopped at a wait before it did follows this frame (D-25).
@@ -987,7 +1010,9 @@ function seam(early?: number): void {
     )
       // (On the links it read ahead through last time: they still lead it, A30.)
       for (let d: any = c._deps; d !== null; d = d._nextDep)
-        d._ahead !== undefined && d._ahead >= d._gen - 1 && ((d._ahead = c._depGen), (d._led = frame));
+        d._ahead !== undefined &&
+          d._ahead >= d._gen - 1 &&
+          ((d._ahead = c._depGen), (d._led = frame));
     owed.delete(c);
     if (!confirmed(c)) {
       // The lane has its value of it, and only a guess sets it apart from its hold's: no second pass (F-9).
@@ -998,18 +1023,18 @@ function seam(early?: number): void {
         (c as any)._type
           ? frame
           : !(
-          (c._config & (CONFIG_AHEAD | CONFIG_COVERED) && confirmed(c, false, 1)) ||
-          ((c._config & (CONFIG_AHEAD | CONFIG_COVERED) || asks.has(c)) &&
-            // (An error its lane pass threw is re-judged by a pass, F-12; a slot
-            // that carries a guess is settled by its own rules.)
-            laneErr(c) === undefined &&
-            !guessed.has(c) &&
-            probeHook &&
-            // (One that reads ahead of nothing itself is served lane values
-            // alone, and a change of one of those queues it. Only where the
-            // pass asks: a store's rows change beneath their readers.)
-            (readsAhead(c) ? stillHook!(c) : c._x && c._x._inFlight))
-        )
+              (c._config & (CONFIG_AHEAD | CONFIG_COVERED) && confirmed(c, false, 1)) ||
+              ((c._config & (CONFIG_AHEAD | CONFIG_COVERED) || asks.has(c)) &&
+                // (An error its lane pass threw is re-judged by a pass, F-12; a slot
+                // that carries a guess is settled by its own rules.)
+                laneErr(c) === undefined &&
+                !guessed.has(c) &&
+                probeHook &&
+                // (One that reads ahead of nothing itself is served lane values
+                // alone, and a change of one of those queues it. Only where the
+                // pass asks: a store's rows change beneath their readers.)
+                (readsAhead(c) ? stillHook!(c) : c._x && c._x._inFlight))
+            )
       )
         queue.add(c);
     }
@@ -1150,7 +1175,9 @@ function seam(early?: number): void {
       if ((el as any)._fam) owed.set(el, h);
       screenPass(el, frame === h ? undefined : frame);
       // An effect whose commit computed what the lane already ran it with owes no run (D-8, F-11).
-      (el as any)._type && Object.is((el as any)._prevValue, el._value) && ((el as any)._modified = false);
+      (el as any)._type &&
+        Object.is((el as any)._prevValue, el._value) &&
+        ((el as any)._modified = false);
       known = 0;
       if (k) settled(el);
     }
@@ -1251,6 +1278,8 @@ function show(): void {
           o !== l &&
           !(s._sub as any)._fam &&
           !(s._sub._config & CONFIG_HELD && s._sub._statusFlags & STATUS_UNINITIALIZED) &&
+          // (Not a link its last pass dropped: it no longer shows the guess.)
+          s._gen === s._sub._depGen &&
           (enqueueSub(s._sub), schedule());
       }
   }

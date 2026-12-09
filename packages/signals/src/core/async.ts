@@ -56,6 +56,7 @@ import {
   queuePendingNode,
   schedule,
   txOf,
+  staleReader,
   freshHook,
   storeParkHook,
   pendingNodes
@@ -855,6 +856,17 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
       schedule();
       return;
     }
+    // A `latest` reader of a slot showing a lane's value is not marked: it is
+    // re-derived at the landing of the hold beneath it, and holds nothing (X4, F-6).
+    if (
+      pendingSource &&
+      probeHook &&
+      readsAhead(sub) &&
+      el._config & (CONFIG_AHEAD | CONFIG_COVERED) &&
+      (link as any)._pend !== sub._depGen &&
+      el._config & CONFIG_HELD
+    )
+      return staleReader(sub, txOf(el));
     // Already pending on this source: nothing re-notifies, but the re-asking
     // write is held with the flight the observer waits on (D-9).
     if (pendingSource && sub._x?._pendingSources?.has(pendingSource)) {
