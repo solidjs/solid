@@ -1070,10 +1070,10 @@ function seam(early?: number): void {
       continue;
     const h = laneOf(el);
     // A reader a held pass made is not on the screen (D-1): not the lane's to
-    // pass ahead of the very hold that made it, and the pass its frame owes
+    // pass ahead of the hold that made it, nor of any other, and the pass its frame owes
     // it is that frame's again. (What a pass over the screen made is the
     // lane's content.)
-    if (h && !born.has(el) && !covers.has(el) && !(el._config & CONFIG_AHEAD) && maker(el) === h) {
+    if (h && !born.has(el) && !covers.has(el) && !(el._config & CONFIG_AHEAD) && maker(el)) {
       el._config &= ~CONFIG_FOLLOWS;
       if (+owed.delete(el) | +taken.delete(el)) enqueueSub(el);
       continue;
