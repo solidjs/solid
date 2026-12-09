@@ -706,7 +706,7 @@ export function createFrameSink(write, frame, have, hooks) {
         scheduleSweep();
         // An errored re-render stands behind the content the client keeps;
         // the failure still surfaces as the keyed diagnostic it always was.
-        if (meta.error) {
+        if (meta.failed) {
           putError(fid, key, {
             message: String((meta.error && meta.error.message) || meta.error)
           });
@@ -742,7 +742,7 @@ export function createFrameSink(write, frame, have, hooks) {
       // A fragment that ERRORED still reveals (its html is the fallback /
       // error template), but the failure is surfaced as a keyed error record
       // — the frame protocol has no `<key>_fr` rejection to ride.
-      if (meta.error)
+      if (meta.failed)
         r[`seg:${key}:error`] = {
           message: String((meta.error && meta.error.message) || meta.error)
         };

@@ -95,6 +95,8 @@ export function createLoadingBoundary<T, U>(
 // is shared, so only the latest registration may settle it. Keyed by the
 // render's `registerFragment`, which every context clone of a render shares.
 const fragmentOwners = /* @__PURE__ */ new WeakMap<Function, Record<string, Function>>();
+// No render error routed yet; a falsy reason is a routed error too.
+const UNHANDLED = {};
 
 /**
  * Dev: one boundary's waits as the waterfall check judges them, by the
@@ -175,7 +177,7 @@ function ssrLoadingBoundary(
     err: any;
   }[] = [];
   let discarded = false;
-  let handledRenderError: any;
+  let handledRenderError: any = UNHANDLED;
   let retryPromise: Promise<any> | undefined;
 
   // Render passes over the content: discovery, plus one per wait. Doubles as
@@ -442,7 +444,7 @@ function ssrLoadingBoundary(
       // fragment parks before the enclosing one settles; the boundary that
       // meets it reports it.
       if (!outcome && parentHandler && fragmentContainer(parent, true)) {
-        done!(undefined, err);
+        done!(undefined, err, undefined, true);
         parentHandler(err, ESCALATE);
         outcomeRendered = true;
         return true;
@@ -455,7 +457,7 @@ function ssrLoadingBoundary(
       // as above. Not met: the paths below, where settling again changes
       // nothing.
       if (!outcome && parentHandler && ctx.shell && ctx.shell.open) {
-        done!(undefined, err);
+        done!(undefined, err, undefined, true);
         // Met only by a boundary that contained it: one that absorbs it
         // (its subtree already discarded) leaves it reported as before.
         const contained = ctx.shell.contained;
@@ -473,14 +475,14 @@ function ssrLoadingBoundary(
           ctx._errorScope
         );
       }
-      return done!(outcome && outcome.value, err, outcome && outcome.escaped);
+      return done!(outcome && outcome.value, err, outcome && outcome.escaped, true);
     };
     const outcome = errorOutcome(err, wait);
     return outcome instanceof Promise ? outcome.then(settle) : settle(outcome);
   }
 
   function runLoadingPhase<T>(render: () => T): T {
-    handledRenderError = undefined;
+    handledRenderError = UNHANDLED;
     return runWithBoundaryErrorContext(
       o,
       render,
@@ -573,15 +575,15 @@ function ssrLoadingBoundary(
   // pass propagates unhandled errors directly out of runLoadingPhase to the
   // renderToStream caller; by resume time that caller is gone, and a throw
   // would escape the un-awaited async function as an unhandled rejection and
-  // take the host process down. `done(undefined, err)` handles the streamed
+  // take the host process down. A failed `done()` handles the streamed
   // case (the fragment template swaps in and `<key>_fr` rejects, so the
   // client error path takes over) but answers false before the shell has
   // flushed — for that pre-shell case, and for a parent handler that itself
   // throws, route through the renderer's containment channel instead: the
   // request fails (onError + wind-down), the process survives.
   function finalizeError(err: any): void | Promise<void> {
-    if (handledRenderError === err) {
-      handledRenderError = undefined;
+    if (Object.is(handledRenderError, err)) {
+      handledRenderError = UNHANDLED;
       const settling = streamedOnError;
       if (settling instanceof Promise)
         return settling.then(streamed => {
@@ -683,7 +685,7 @@ function ssrLoadingBoundary(
         // Already routed: a template hole ran `ssrHandleError` on its way
         // here (the handler rethrows after routing) — propagate as before,
         // or the enclosing Errored would render its fallback twice.
-        if (handledRenderError === err) throw err;
+        if (Object.is(handledRenderError, err)) throw err;
         // A bare child — `<Loading>{data()}</Loading>`, or a component whose
         // return IS the read — throws straight out of `fn()`: no template
         // hole sits between it and this boundary, so nothing ran
@@ -778,7 +780,10 @@ function ssrLoadingBoundary(
   if (ctx.async) {
     const regOpts = revealGroup ? { revealGroup: revealGroup.id } : undefined;
     const settle = ctx.registerFragment(id, regOpts);
-    done = (value, error, escaped) => ((container.open = false), settle(value, error, escaped));
+    done = (value, error, escaped, failed) => (
+      (container.open = false),
+      settle(value, error, escaped, failed)
+    );
     container.open = true;
     setFragmentContainer(o, container);
     let owners = fragmentOwners.get(ctx.registerFragment);
@@ -824,7 +829,9 @@ function ssrLoadingBoundary(
       }
       const streamed = done!(
         undefined,
-        new Error(`client-only content (bare ssrSource: "client")`)
+        new Error(`client-only content (bare ssrSource: "client")`),
+        undefined,
+        true
       );
       record("client", streamed);
     };
@@ -882,7 +889,7 @@ function ssrLoadingBoundary(
         const settling = finalizeError(err);
         if (settling) await settling;
       } finally {
-        // The slot settles either way: on error, `done(undefined, err)` wrote
+        // The slot settles either way: on error, a failed `done()` wrote
         // the fragment template and rejects `key_fr`, so the client error path
         // takes over. Releasing after done() keeps activation behind the
         // template write. Skipping release on error parks a sequential

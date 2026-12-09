@@ -2580,7 +2580,7 @@ export function renderToStream(code, options = {}) {
         return pushTask(
           `(e=>{let o=document.getElementById(e),n=o;for(;n&&(8!==n.nodeType||n.nodeValue!==e);)n=n.nextSibling;n&&n.remove(),o&&o.remove()})("pl-${key}")`
         );
-      const tpl = `<template id="${key}"${meta.error ? " e" : ""}>${value}</template>`;
+      const tpl = `<template id="${key}"${meta.failed ? " e" : ""}>${value}</template>`;
       for (let i = 0; i < styles.inline.length; i++) {
         buffer.write(renderInlineStyle(styles.inline[i], nonce));
       }
@@ -3223,7 +3223,7 @@ export function renderToStream(code, options = {}) {
         // subscribes when the batch is flushed — which waits on the shell's
         // blockers (a pending root hole) or a no-progress timer. A boundary
         // whose content throws on a retry pass in that window rejects it via
-        // `item.resolve(err)` below with nothing attached, and Node exits on
+        // `item.resolve(failed, err)` below with nothing attached, and Node exits on
         // the unhandled rejection. Own it here; seroval still meets the
         // rejection when it subscribes, and the error was already routed
         // through the server error hook by the boundary that settled it.
@@ -3234,10 +3234,10 @@ export function renderToStream(code, options = {}) {
           // on the error, read at delivery: a pre-flush failure is met by
           // the parent boundary (or fails the request) after the settle,
           // and the verdict the hook decides there is the one this carries.
-          resolve: err =>
+          resolve: (failed, err) =>
             queue(() =>
               queue(() => {
-                err
+                failed
                   ? reject(ssrSanitizeError(err, null, undefined, undefined, errorScope))
                   : resolve(true);
                 queue(flushEnd);
@@ -3248,7 +3248,7 @@ export function renderToStream(code, options = {}) {
           (stubBatch ||= new Map()).set(key + "_fr", p);
         else write(key + "_fr", p);
       }
-      return (value, error, escaped) => {
+      return (value, error, escaped, failed = !!error) => {
         if (registry.has(key)) {
           const item = registry.get(key);
           registry.delete(key);
@@ -3257,7 +3257,7 @@ export function renderToStream(code, options = {}) {
           // ledger and its finding keep the original; the client — the
           // `<key>_fr` rejection, a transport sink's error chunk — gets what
           // the wire policy allows (#3468).
-          if (error) abandonSubtree(key, error);
+          if (failed) abandonSubtree(key, error);
           // A failure that ESCAPED a server component (frames-rulings 3.3:
           // no server <Errored> rendered an outcome for it; `value` is the
           // boundary's own markup) is the frame's — one async value errored,
@@ -3265,7 +3265,7 @@ export function renderToStream(code, options = {}) {
           // (`:error`), or the document face's `sc:live` error op addressed
           // to the component's frame. The fragment still settles below (its
           // position never blanks; `_fr` still rejects — the diagnostic).
-          if (error && escaped) {
+          if (failed && escaped) {
             const wire = ssrSanitizeError(error, null, undefined, undefined, errorScope);
             const message = wire instanceof Error ? wire.message : String(wire);
             if (sink.error) sink.error("", message);
@@ -3277,7 +3277,7 @@ export function renderToStream(code, options = {}) {
           // content (`value` is undefined): the client re-renders the whole
           // subtree, so the parked children are dropped, not spliced (#3478).
           let splices = item.splices;
-          if (item.children && !error) {
+          if (item.children && !failed) {
             for (const k in item.children) {
               const child = item.children[k];
               const splice = s => replacePlaceholder(s, k, child);
@@ -3291,7 +3291,7 @@ export function renderToStream(code, options = {}) {
             const parent = registry.get(parentKey);
             parent.children ||= {};
             parent.children[key] = value !== undefined ? value : "";
-            if (splices && !error) (parent.splices ||= []).push(...splices);
+            if (splices && !failed) (parent.splices ||= []).push(...splices);
             serializeFragmentAssets(key, tracking.boundaryModules, context);
             propagateBoundaryStyles(key, parentKey, tracking);
             // The parent is the boundary that actually flushes; head
@@ -3301,16 +3301,16 @@ export function renderToStream(code, options = {}) {
             return;
           }
           if (!completed) {
-            if (error) dropHeadBoundary(headRegistry, key);
+            if (failed) dropHeadBoundary(headRegistry, key);
             if (!firstFlushed) {
               // Head registrations stay pending: a boundary that inlines into
               // the shell commits with the shell flush (its key is no longer
               // a pending fragment, so renderShellHead picks them up).
               queue(() =>
-                inlineFragment(key, value !== undefined ? value : "", error ? undefined : splices)
+                inlineFragment(key, value !== undefined ? value : "", failed ? undefined : splices)
               );
               serializeFragmentAssets(key, tracking.boundaryModules, context);
-              item.resolve(error);
+              item.resolve(failed, error);
             } else {
               serializeFragmentAssets(key, tracking.boundaryModules, context);
               const styles = collectStreamStyles(key, tracking, headStyles);
@@ -3319,7 +3319,7 @@ export function renderToStream(code, options = {}) {
               // fragment's $df so head update and reveal stay atomic. Must
               // precede sink.fragment so the ops land in the same task batch
               // as (and before) the activation call.
-              const headOps = error ? null : flushHeadFragment(headRegistry, key, nonce);
+              const headOps = failed ? null : flushHeadFragment(headRegistry, key, nonce);
               if (headOps) emitHeadOps(key, headOps);
               // The error rides the sink call: the document sink ignores it
               // (its protocol rejects `<key>_fr` via item.resolve below), but
@@ -3333,15 +3333,16 @@ export function renderToStream(code, options = {}) {
               // boundary's fallback and the client twin renders the failure
               // fresh over it (#5223). A listed outcome is the server's
               // answer for the failure (#4287).
-              sink.fragment(key, value !== undefined ? value : error ? "" : " ", {
+              sink.fragment(key, value !== undefined ? value : failed ? "" : " ", {
                 styles,
                 revealGroup,
-                blank: error && value === undefined,
-                error: error
+                blank: failed && value === undefined,
+                failed,
+                error: failed
                   ? ssrSanitizeError(error, null, undefined, undefined, errorScope)
-                  : error
+                  : undefined
               });
-              item.resolve(error);
+              item.resolve(failed, error);
             }
           }
         }
