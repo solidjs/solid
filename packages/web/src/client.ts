@@ -701,9 +701,13 @@ export function getDelegatedRoot(node) {
   }
 }
 
+// Only a shadow root's `host` is its host: a form's `host` can be a control
+// named "host", and an anchor's `host` is a string (#5365).
+const shadowHost = node => (node.nodeType === 11 ? node.host : undefined);
+
 // The delegated walk's next hop: a portal's mount host, the DOM parent, or a
 // shadow root's host.
-const parentOf = node => node._$host || node.parentNode || node.host;
+const parentOf = node => node._$host || node.parentNode || shadowHost(node);
 
 function findOwner(node, state) {
   let distance = 0;
@@ -3179,11 +3183,8 @@ function eventHandler(e, container, state) {
           : handler.handleEvent(e);
       if (e.cancelBubble) return;
     }
-    node.host &&
-      typeof node.host !== "string" &&
-      !node.host._$host &&
-      node.contains(e.target) &&
-      define("target", node.host);
+    const host = shadowHost(node);
+    host && !host._$host && node.contains(e.target) && define("target", host);
     return true;
   };
   // The walk ends at the owner, the boundary of event delegation.
