@@ -15,11 +15,6 @@ function unownedAsync() {
   return { a, runs: () => runs };
 }
 
-/**
- * An unowned async memo nobody observes is released once it settles, and the
- * next read wakes it with a new flight. A strict read that wakes it is served
- * the committed value, as an owned memo's is; a first load still throws.
- */
 describe("#5307 strict read of a settled unowned async memo", () => {
   it("a first load still throws the dev error", async () => {
     const { a } = unownedAsync();
@@ -68,6 +63,29 @@ describe("#5307 strict read of a settled unowned async memo", () => {
     await wait(20);
     flush();
     expect(strict(() => untrack(() => a(), false))).toBe(2);
+    await wait(20);
+    flush();
+  });
+
+  it("control: an owned lazy memo stays awake after settling and reads its value", async () => {
+    let runs = 0;
+    let a!: () => number;
+    createRoot(() => {
+      a = createMemo(
+        async () => {
+          runs++;
+          await wait(5);
+          return 2;
+        },
+        undefined,
+        { lazy: true }
+      );
+    });
+    expect(() => strict(() => a())).toThrow("[PENDING_ASYNC_UNTRACKED_READ]");
+    await wait(20);
+    flush();
+    expect(strict(() => a())).toBe(2);
+    expect(runs).toBe(1);
     await wait(20);
     flush();
   });
