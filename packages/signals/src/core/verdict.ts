@@ -22,6 +22,7 @@ import {
   REACTIVE_MANUAL_WRITE,
   REACTIVE_MISSED_WAKE,
   STATUS_ERROR,
+  CONFIG_IN_SNAPSHOT_SCOPE,
   STATUS_PENDING,
   STATUS_UNINITIALIZED
 } from "./constants.js";
@@ -35,6 +36,7 @@ import {
   frameWake,
   screening,
   signal,
+  snapshotCaptureActive,
   tickBase,
   tracking,
   unflushedValue
@@ -239,7 +241,13 @@ installProbe((el, c) => {
       // (A lane's node is its own newest value: read as any read.)
       if (el._config & CONFIG_AHEAD) return NOT_PENDING;
       // A tracked `latest` reads the node's companion in its place (D-22).
-      if (c && tracking) return read(companion(el));
+      // (A hydration claim reads the server's value either way, D-22 at release.)
+      if (c && tracking)
+        return snapshotCaptureActive &&
+          c._config & CONFIG_IN_SNAPSHOT_SCOPE &&
+          el._x?._snapshotValue !== undefined
+          ? NOT_PENDING
+          : read(companion(el));
       if (!c) {
         const t = el._config & CONFIG_HELD ? liveTx(txOf(el)) : null;
         // An action body that reads a hold's value is tied to it (X4, A15).
@@ -276,7 +284,7 @@ installProbe((el, c) => {
     return el._statusFlags & STATUS_ERROR
       ? el._value
       : el._statusFlags & STATUS_PENDING
-        ? c
+        ? context
           ? (() => {
               throw new NotReadyError(el);
             })()
