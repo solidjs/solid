@@ -2912,6 +2912,13 @@ function censusCompanions(roots: Iterable<Signal<any> | Computed<any>>, state: H
     const node = stack.pop()!;
     if (visited.has(node)) continue;
     visited.add(node);
+    // `isPending`/`latest` read the node's companions in its place (verdict.ts).
+    const pc = GlobalQueue._pc?.(node),
+      lc = GlobalQueue._lc?.(node);
+    const pr = pc && reachesEffect(pc, budget),
+      lr = lc && reachesEffect(lc, budget);
+    if (pr) acknowledge(state, "isPending", nodeName(node), pr);
+    if (lr) acknowledge(state, "latest", nodeName(node), lr);
     for (let s = node._subs; s !== null; s = s._nextSub) {
       const sub = s._sub;
       const windows = (sub as { _devWindows?: number })._devWindows ?? 0;

@@ -219,6 +219,7 @@ function pendingCompanion(n: any): Signal<boolean> {
 }
 GlobalQueue._pc = n => pcomps.get(n);
 GlobalQueue._flying = n => flying(n);
+if (__OBSERVE__) GlobalQueue._lc = n => comps.get(n);
 GlobalQueue._question = n => {
   const was = framed;
   framed = false;

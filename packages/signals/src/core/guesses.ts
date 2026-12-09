@@ -1288,10 +1288,13 @@ function waits(t: Transaction): unknown {
 
 installRows();
 if (__OBSERVE__) {
-  GlobalQueue._guess = n => guessed.has(n);
+  // (A companion's guess is the engine's: no one wrote it.)
+  GlobalQueue._guess = n => guessed.has(n) && !companions.has(n as any) && !pendings.has(n as any);
   GlobalQueue._laneGuesses = t => {
     const out: Node[] = [];
     for (const n of guessed) {
+      // (A companion's guess is the engine's, read as `latest`/`isPending`.)
+      if (companions.has(n as any) || pendings.has(n as any)) continue;
       const h = holdOf(n);
       if (h && liveTx(h) === liveTx(t)) out.push(n);
     }

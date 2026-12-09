@@ -781,6 +781,7 @@ export class GlobalQueue implements IQueue {
   declare static _pc: ((n: any) => any) | undefined;
   declare static _flying: ((n: any) => unknown) | undefined;
   declare static _over: ((p: any) => unknown) | undefined;
+  declare static _lc: ((n: any) => any) | undefined;
   declare static _dispose: (el: Computed<unknown>, self: boolean, zombie?: boolean) => void;
   declare static _runEffect: (el: Computed<unknown>) => void;
   /** A slot node's truth is in flight (its family's derive — store/store.ts). */
