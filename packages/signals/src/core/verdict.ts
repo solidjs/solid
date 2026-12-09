@@ -254,7 +254,10 @@ installProbe((el, c) => {
     // only whether x's own request is out (S-27). A mark is a declared question (F-9).
     // (Read either way: its readers hear the request go out and come back.)
     const g = read(pendingCompanion(el));
+    // (A lane's request is the screen's question, not a frame's own pass's.)
+    framed = !screening() && !!c;
     if ((p === 2 && g) || flying(el) || (p === 2 && GlobalQueue._marked?.(el))) found = true;
+    framed = false;
   } finally {
     setProbe(p);
   }
