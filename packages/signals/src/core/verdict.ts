@@ -124,7 +124,7 @@ const staged = (el: any): boolean =>
   el._pendingValue !== NOT_PENDING && !(el._config & CONFIG_STAGED_ERROR);
 /** An error a hold has staged is its newest answer (D-22, D-41). */
 const failedIn = (el: any): boolean =>
-  probe === 1 && el._pendingValue !== NOT_PENDING && !!(el._config & CONFIG_STAGED_ERROR);
+  el._pendingValue !== NOT_PENDING && !!(el._config & CONFIG_STAGED_ERROR);
 /** `el` has a question the screen has no answer to: a value a hold has not
  * shown, or a request of its own for a new question (a re-ask is quiet). A
  * guess is not a question. `own`: asked by a pass of the frame that staged it. */
