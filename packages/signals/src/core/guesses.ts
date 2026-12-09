@@ -295,6 +295,11 @@ export function guessCompanion(c: Computed<any>, n: Node): void {
 /** Pending companions (verdict.ts), with the node each stands for. */
 export const pendings = new Map<Signal<boolean>, Node>();
 /** `p` is guessed true ahead of the hold that answers a question `n` has out (D-23). */
+/** A source of `n`'s question asked it in this flush. */
+const asksNow = (n: Computed<any>): unknown => {
+  const s = n._x && n._x._pendingSources;
+  if (s) for (const p of s) if (p._time === clock) return true;
+};
 export function guessPending(p: Signal<boolean>, n: Node, atSeam?: unknown): void {
   const q = GlobalQueue._question!(n);
   const a = asks.get(n as Computed<any>),
@@ -313,7 +318,8 @@ export function guessPending(p: Signal<boolean>, n: Node, atSeam?: unknown): voi
   // tells them nothing new. (A question over a source's request is the flush's.)
   let o: unknown;
   if (q && !h && atSeam && (n as Computed<any>)._statusFlags & STATUS_PENDING)
-    n._x && (n._x as any)._inFlight
+    // (So is one over a source's request an earlier flush asked: this flush did not ask it.)
+    (n._x && (n._x as any)._inFlight) || !asksNow(n as Computed<any>)
       ? (lags.set((h = newTransaction()), n), (o = GlobalQueue._flying!(n) && 128))
       : (joinFuture(null), (h = frame = flushTransaction));
   const c = covers.get(p),
