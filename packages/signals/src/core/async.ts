@@ -777,6 +777,7 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
   } else clearPendingSources(el);
   // An error answering a node with no value keeps it uninitialized; a re-ask
   // is uninitialized again; a write gives it a value.
+  const was = el._statusFlags & STATUS_PENDING;
   el._statusFlags =
     status |
     (status === STATUS_ERROR
@@ -786,6 +787,9 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
       : status === STATUS_PENDING && el._statusFlags & STATUS_NO_VALUE
         ? STATUS_UNINITIALIZED
         : el._statusFlags & STATUS_UNINITIALIZED);
+  // Its request going out, or ending in an error, is a change for its `isPending` readers (D-23).
+  if (quiet && (status === STATUS_PENDING ? !pendingSource || pendingSource === el : was))
+    waited(el);
   // Readers park on the propagated source.
   if (pendingSource) setPendingError(el, pendingSource, error);
   else ext(el)._error = error;

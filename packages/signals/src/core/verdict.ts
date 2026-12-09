@@ -21,6 +21,7 @@ import {
   REACTIVE_IN_HEAP,
   REACTIVE_MANUAL_WRITE,
   REACTIVE_MISSED_WAKE,
+  STATUS_ERROR,
   STATUS_PENDING,
   STATUS_UNINITIALIZED
 } from "./constants.js";
@@ -251,17 +252,26 @@ installProbe((el, c) => {
     }
     // `isPending` reads its pending companion; `isPending(() => latest(x))` asks
     // only whether x's own request is out (S-27). A mark is a declared question (F-9).
-    if (
-      (p === 2 && read(pendingCompanion(el))) ||
-      flying(el) ||
-      (p === 2 && GlobalQueue._marked?.(el))
-    )
-      found = true;
+    // (Read either way: its readers hear the request go out and come back.)
+    const g = read(pendingCompanion(el));
+    if ((p === 2 && g) || flying(el) || (p === 2 && GlobalQueue._marked?.(el))) found = true;
   } finally {
     setProbe(p);
   }
   // (A node with no answer at all is read as any read: it waits, D-22.)
-  if (el._statusFlags & STATUS_UNINITIALIZED && !staged(el)) return NOT_PENDING;
+  // (An error is an answer, and no question: nothing to wait for or link, D-23.)
+  // (A first load out is waited on through the companion, not a link to the
+  // node: its error is an answer, not the reader's, D-23.)
+  if (el._statusFlags & STATUS_UNINITIALIZED && !staged(el))
+    return el._statusFlags & STATUS_ERROR
+      ? el._value
+      : el._statusFlags & STATUS_PENDING
+        ? c
+          ? (() => {
+              throw new NotReadyError(el);
+            })()
+          : el._value
+        : NOT_PENDING;
   // The value of the world the pass sees, read for its question alone: no link (D-23).
   const t = el._config & CONFIG_HELD ? liveTx(txOf(el)) : null;
   return staged(el) &&
