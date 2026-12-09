@@ -35,7 +35,7 @@ export function installMapHooks(
  * inside it is served (verdict.ts); NOT_PENDING: as any read. Zero and null
  * without those two. */
 export let probe = 0;
-export let probeHook: ((el: any, c: any, screen: boolean) => unknown) | null = null;
+export let probeHook: ((el: any, c: any, screen: boolean, pre?: number) => unknown) | null = null;
 export function setProbe(p: number): number {
   const was = probe;
   probe = p;
@@ -59,3 +59,8 @@ export function installProbe(
  * (rows.ts). Null without optimistic writes. */
 export let leftHook: ((n: any) => void) | null = null;
 export const installLeftHook = (fn: NonNullable<typeof leftHook>): void => void (leftHook = fn);
+
+/** Companions (verdict.ts): a question out for what one stands for leaves its
+ * last answer standing, so a pending status does not reach it. Null without `latest`. */
+export let quiet: WeakSet<object> | null = null;
+export const installQuiet = (): void => void (quiet = new WeakSet());

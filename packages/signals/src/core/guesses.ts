@@ -33,6 +33,8 @@ import {
   REACTIVE_DIRTY,
   REACTIVE_DISPOSED,
   REACTIVE_FRAME_READ,
+  REACTIVE_JOINED,
+  REACTIVE_MISSED_WAKE,
   REACTIVE_STAGED_READ,
   REACTIVE_ZOMBIE,
   STATUS_ERROR,
@@ -40,7 +42,7 @@ import {
   STATUS_UNINITIALIZED
 } from "./constants.js";
 import { clearStatus, isThenable, notifyStatus, stageError } from "./async.js";
-import { StatusError } from "./error.js";
+import { NotReadyError, StatusError } from "./error.js";
 import { attrHooks } from "./attribution-hooks.js";
 import { installRows } from "./rows.js";
 import {
@@ -55,14 +57,18 @@ import {
   screenPass,
   showKids
 } from "./core.js";
+import { link } from "./graph.js";
 import { deleteFromHeap, enqueueSub } from "./heap.js";
 import { installAheadHook, leftHook, probed, setProbe, stillHook } from "./lane-hook.js";
 import {
   actionDepth,
+  adopt,
+  adopter,
   blocked,
   clock,
   deferredZombies,
   dirtyQueue,
+  dropFlushTx,
   flushTransaction,
   GlobalQueue,
   globalQueue,
@@ -253,6 +259,28 @@ function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown, own?: un
   return any;
 }
 
+/** Companions (verdict.ts), with the node each stands for: the engine writes each one's guess. */
+export const companions = new Map<Computed<any>, Node>();
+/** `c`'s guess is `n`'s newest value, ahead of the hold that has it (F-6, 11-26). */
+export function guessCompanion(c: Computed<any>, n: Node): void {
+  if (c._flags & REACTIVE_DISPOSED) return void companions.delete(c);
+  // (Staged in this flush: its frame's, if the flush has one.)
+  const h =
+    !(n._config & (CONFIG_COVERED | CONFIG_AHEAD)) &&
+    n._pendingValue !== NOT_PENDING &&
+    (n._config & CONFIG_HELD ? liveTx(txOf(n)) : frame);
+  if (!h) return;
+  // (An error a hold has staged is its newest answer too: D-41.)
+  const cv = covers.get(c),
+    e = n._config & CONFIG_STAGED_ERROR ? 8 : 0;
+  if (
+    (cv && liveTx(cv[1]) !== h) ||
+    (e
+      ? laneErr(c) !== n._pendingValue
+      : laneErr(c) !== undefined || !isSame(c, cv ? cv[0] : c._value, n._pendingValue))
+  )
+    cover(c, n._pendingValue, h, 1, e);
+}
 /** Guesses written after a flush's seam, with the frame they were written in. */
 const late = new Map<Node, Transaction | null>();
 GlobalQueue._late = () => {
@@ -397,7 +425,7 @@ export function readAhead(c: Computed<any>, el: Node, lane?: unknown): void {
   // (One hold a pass: the first it read ahead of.)
   if (!l || l[1] !== c._depGen || l[0] === null) led.set(c, [t || flushTransaction, c._depGen]);
   c._config |= CONFIG_FOLLOWS;
-  if (lane || waiting(el)) early = 32;
+  if (lane || waiting(el)) ((early = 32), (globalThis as any).__DBG && process.stderr.write("\nDBG early readAhead " + new Error().stack!.split("\n").slice(2, 6).join("|")));
 }
 /** A written guess is shown, or about to be, ahead of `h`. */
 const guessing = (h: Transaction): unknown => {
@@ -518,6 +546,7 @@ GlobalQueue._nested = (c, el) => {
 };
 const asker = new WeakSet<Computed<any>>();
 GlobalQueue._unmoved = el => {
+  if ((globalThis as any).__DBG) process.stderr.write("\nDBG unmoved asker=" + asker.has(el) + " probed=" + !!(probed && probed.has(el)) + " owed=" + owed.has(el) + " deps=" + (() => { let o = ""; for (let d = el._deps; d; d = d._nextDep) o += "[" + d._dep._value + "/" + String(d._dep._pendingValue) + " moves=" + !!moves(d._dep) + " uninit=" + ((d._dep as any)._statusFlags & STATUS_UNINITIALIZED) + "]"; return o; })());
   failed.delete(el);
   // What a pass that reads ahead showed ends with the hold, whatever the hold commits.
   if (+asker.delete(el) | +!!(probed && probed.has(el))) return false;
@@ -536,6 +565,9 @@ GlobalQueue._unmoved = el => {
 GlobalQueue._outside = (el, c, tracked) => {
   let h = holdOf(el),
     g;
+  // A pass that joined this flush's hold by a plain read, then reads a guess,
+  // starts over as the guess's reader (11-26, D-25).
+  if (h && tracked && c === adopter && c._flags & REACTIVE_JOINED) restart(c, el);
   // A truth reader reads the truth beneath a guess, held: its hold's, unless it
   // confirms the guess, then it is the truth already (#3898, D-34).
   if (!h || c._config & CONFIG_AUTHORITATIVE)
@@ -571,7 +603,32 @@ GlobalQueue._outside = (el, c, tracked) => {
     // A node the screen has no value for — no answer yet, or an error — reads as any other.
     if ((el as any)._statusFlags & (STATUS_UNINITIALIZED | STATUS_ERROR)) return false;
   }
+  if (tracked) ((laneRead = c), (laneGen = c._depGen));
   return true;
+};
+/** The pass that read a guess as the screen's, and which of its passes. */
+let laneRead: Computed<any> | null = null,
+  laneGen = 0;
+/** A pass that reads a guess and a held value reads the screen's: it does not
+ * join the hold, in either order. One that joined starts over as the guess's
+ * reader, and the flush it would have held is its own again (11-26, D-25). */
+function restart(c: Computed<any>, el?: Node): void {
+  if (
+    c._config & (CONFIG_FOLLOWS | CONFIG_AUTHORITATIVE) ||
+    c._statusFlags & STATUS_UNINITIALIZED ||
+    (c._x && c._x._inFlight)
+  )
+    return;
+  dropFlushTx();
+  el && link(el, c);
+  follow(c);
+  c._flags = (c._flags & ~REACTIVE_JOINED) | REACTIVE_MISSED_WAKE;
+  c._loading = true;
+  throw new NotReadyError(null);
+}
+GlobalQueue._join = c => {
+  if (laneRead === c && laneGen === c._depGen) restart(c);
+  adopt(c);
 };
 
 /** A record's key-set node: it only says the keys changed. Each key is its own
@@ -750,6 +807,7 @@ GlobalQueue._show = (el, value, saw, kids) => {
 // not that frame's work: it runs over the screen with that frame's values (S-57).
 GlobalQueue._lane = el => {
   const h = laneOf(el);
+  if ((globalThis as any).__DBG) process.stderr.write("\nDBG _lane h=" + !!h + " ft=" + !!flushTransaction + " ftIsH=" + (flushTransaction && liveTx(flushTransaction) === h) + " uninit=" + !!(el._statusFlags & STATUS_UNINITIALIZED));
   // (A store's derive the lane cannot run stays its frame's: see the queue.)
   if (
     !h ||
@@ -866,6 +924,7 @@ function seam(early?: number): void {
       // Nothing was ever produced: the guess leaves no value behind.
       (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED && (n._value = undefined));
   frame = flushTransaction && liveTx(flushTransaction);
+  for (const [c, n] of companions) guessCompanion(c, n);
   // Placed before its hold's passes, so they find a confirmed guess (F-11).
   for (const [n, v] of written) {
     // A slot already ahead of a hold: the write is over that hold too, and
@@ -919,6 +978,7 @@ function seam(early?: number): void {
   // it reads ahead it shows (D-25).
   if (probed) for (const z of deferredZombies) probed.has(z) && followers.push(z);
   ran.clear();
+  if ((globalThis as any).__DBG) process.stderr.write("\nDBG seam followers=" + followers.length + " frame=" + !!frame);
   for (const c of followers.splice(0)) {
     ran.add(c);
     // A pass of its hold's ran.
@@ -937,6 +997,7 @@ function seam(early?: number): void {
     )
       led.set(c, [frame, c._depGen]);
     owed.delete(c);
+    if ((globalThis as any).__DBG) process.stderr.write("\nDBG follower confirmed=" + confirmed(c) + " cfg=" + c._config.toString(2));
     if (!confirmed(c)) {
       // The lane has its value of it, and only a guess sets it apart from its hold's: no second pass (F-9).
       // Nor a pass that reads ahead, served now what its pass over the screen
@@ -999,6 +1060,7 @@ function seam(early?: number): void {
     )
       continue;
     const h = laneOf(el);
+    if ((globalThis as any).__DBG) process.stderr.write("\nDBG queue h=" + !!h + " frameIsH=" + (frame === h) + " ran=" + ran.has(el) + " guessing=" + !!(h && guessing(h)) + " blocked=" + !!(h && blocked(h)) + " maker=" + (h && maker(el) === h));
     // A reader a held pass made is not on the screen (D-1): not the lane's to
     // pass ahead of the very hold that made it, and the pass its frame owes
     // it is that frame's again. (What a pass over the screen made is the
@@ -1078,6 +1140,7 @@ function seam(early?: number): void {
       // (Not as a stale reader: served the committed answer of a request still
       // out, its pass would settle what its readers wait on, F-4.)
       if ((el as any)._fam) owed.set(el, h);
+      if ((globalThis as any).__DBG) process.stderr.write("\nDBG screenPass");
       screenPass(el, frame === h ? undefined : frame);
       // An effect whose commit computed what the lane already ran it with owes no run (D-8, F-11).
       (el as any)._type && Object.is((el as any)._prevValue, el._value) && ((el as any)._modified = false);

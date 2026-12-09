@@ -2,6 +2,7 @@ import { aheadHook } from "./lane-hook.js";
 import {
   CONFIG_FRAME,
   CONFIG_HELD,
+  CONFIG_VERDICT,
   CONFIG_HELD_OWN,
   CONFIG_HELD_FRAME,
   CONFIG_IN_SNAPSHOT_SCOPE,
@@ -777,6 +778,7 @@ export class GlobalQueue implements IQueue {
   declare static _unmoved: (el: Computed<any>) => boolean;
   /** `el` shows ahead of this flush's frame, whatever it reads (guesses.ts; a boundary's re-arm). */
   declare static _lead: (el: Computed<any>) => void;
+  declare static _join: (c: Computed<any>) => void;
   declare static _dispose: (el: Computed<unknown>, self: boolean, zombie?: boolean) => void;
   declare static _runEffect: (el: Computed<unknown>) => void;
   /** A slot node's truth is in flight (its family's derive — store/store.ts). */
@@ -1151,6 +1153,15 @@ export function reruns(u: Transaction): unknown {
     if (
       lane ||
       r._flags & REACTIVE_DISPOSED ||
+      // (A memo whose own pass in this hold staged what lands here derives from
+      // the landed world already: its stale read was a pass over the screen, F-11, G2.)
+      (aheadHook &&
+        !(r as any)._type &&
+        r._config & CONFIG_FOLLOWS &&
+        !(r._config & CONFIG_VERDICT) &&
+        r._pendingValue !== NOT_PENDING &&
+        r._x?._transaction != null &&
+        resolveTx(r._x._transaction) === u) ||
       (lane === undefined &&
         r._statusFlags & STATUS_ERROR &&
         ((r as any)._type || !(r._config & CONFIG_FRAME)) &&

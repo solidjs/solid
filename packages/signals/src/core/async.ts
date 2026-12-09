@@ -1,4 +1,4 @@
-import { probed } from "./lane-hook.js";
+import { probed, quiet } from "./lane-hook.js";
 import {
   CONFIG_AUTO_DISPOSE,
   CONFIG_REDERIVE,
@@ -809,6 +809,7 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
 export function propagateStatus(el: Computed<any>, status: number, error: any): void {
   const pendingSource = status === STATUS_PENDING && error instanceof NotReadyError && error.source;
   forEachDependent(el, (sub, link) => {
+    if (status === STATUS_PENDING && quiet && quiet.has(sub)) return;
     sub._time = clock;
     // Re-derive instead of marking when:
     // - a mark (pending, or an error) arrives on a kept-tail link: it is a question for the next

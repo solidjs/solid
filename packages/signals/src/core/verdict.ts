@@ -18,6 +18,7 @@ import {
   NOT_PENDING,
   REACTIVE_CHECK,
   REACTIVE_DIRTY,
+  REACTIVE_DISPOSED,
   REACTIVE_IN_HEAP,
   REACTIVE_JOINED,
   REACTIVE_MANUAL_WRITE,
@@ -27,9 +28,11 @@ import {
   STATUS_UNINITIALIZED
 } from "./constants.js";
 import {
+  computed,
   context,
   isSame,
   read,
+  setContextInternal,
   snapshotCaptureActive,
   tickBase,
   tracking,
@@ -38,9 +41,17 @@ import {
 import { NotReadyError } from "./error.js";
 import { installStageMark } from "./async.js";
 import { link } from "./graph.js";
-import { corrected, erredOn, guessOn, readAhead, waiting } from "./guesses.js";
+import {
+  companions,
+  corrected,
+  erredOn,
+  guessCompanion,
+  guessOn,
+  readAhead,
+  waiting
+} from "./guesses.js";
 import { deleteFromHeap } from "./heap.js";
-import { installProbe, probe, probed, setProbe } from "./lane-hook.js";
+import { installProbe, installQuiet, probe, probed, quiet, setProbe } from "./lane-hook.js";
 import {
   actionDepth,
   adopter,
@@ -170,10 +181,54 @@ const state = (el: any, how: number): unknown[] =>
         el._config & CONFIG_STAGED_ERROR
       ]
     : [how, !!unanswered(el)];
+/** Each node's companion: an optimistic node whose guess is the node's newest
+ * value, read by `latest` in its place (F-6, 11-26). Lazy, unowned. */
+const comps = new WeakMap<object, Computed<any>>();
+function companion(n: any): Computed<any> {
+  let c = comps.get(n);
+  if (!c || c._flags & REACTIVE_DISPOSED) {
+    const o = context;
+    setContextInternal(null);
+    c = computed(
+      () => {
+        try {
+          return read(n);
+        } catch (e) {
+          // The last answer stands while a question is out (D-22).
+          if (e instanceof NotReadyError && !(n._statusFlags & STATUS_UNINITIALIZED)) return n._value;
+          throw e;
+        }
+      },
+      { lazy: true, equals: n._equals }
+    );
+    setContextInternal(o);
+    // Its last answer stands while a question is out (D-22).
+    quiet!.add(c);
+    // It answers as if it had always been there (#3041).
+    if (!(n._statusFlags & STATUS_UNINITIALIZED))
+      ((c._value = n._value), (c._statusFlags &= ~STATUS_UNINITIALIZED));
+    comps.set(n, c);
+    companions.set(c, n);
+    guessCompanion(c, n);
+  }
+  return c;
+}
 installStageMark();
+installQuiet();
 installProbe(
-  (el, c, screen) => {
+  (el, c, screen, pre) => {
     if (c !== scope) return NOT_PENDING;
+    if (probe === 1 && !inside && c) {
+      // (A lane's node is its own newest value: read as any read.)
+      if (el._config & (CONFIG_COVERED | CONFIG_AHEAD)) return NOT_PENDING;
+      const p = setProbe(0);
+      try {
+        return read(companion(el));
+      } finally {
+        setProbe(p);
+      }
+    }
+    if (pre) return NOT_PENDING;
     if (c && tracking) {
       // A first probing pass that already adopted a hold by a plain read
       // starts over as the reader ahead it is: its plain reads are the
