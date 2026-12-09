@@ -70,6 +70,7 @@ import {
   NewSet,
   CONFIG_AHEAD,
   CONFIG_FOLLOWS,
+  CONFIG_VERDICT,
   CONFIG_COVERED,
   CONFIG_AUTHORITATIVE
 } from "./constants.js";
@@ -1945,6 +1946,19 @@ export function read<T>(el: any): T {
           staleReader(c as Computed<any>, flushTransaction!);
           return el._value as T;
         }
+        // A user effect that asks `isPending` beside a flight no hold has shows the
+        // screen with its verdict: no render effect waits, so nothing holds it (F-2, D-23).
+        if (
+          probeHook &&
+          tracking &&
+          (c as any)._type === EFFECT_USER &&
+          c._config & CONFIG_VERDICT &&
+          !(c._statusFlags & (STATUS_ERROR | STATUS_PENDING)) &&
+          !flushTransaction &&
+          !(el._statusFlags & STATUS_UNINITIALIZED) &&
+          !(el._config & CONFIG_HELD)
+        )
+          return el._value as T;
         // An untracked read of a pending node still re-runs its reader when it
         // settles, unless nobody reads (`spectating`, #3528) or it reads itself.
         if (!tracking && !spectating && el !== c) link(el, c as Computed<any>);
