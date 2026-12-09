@@ -34,6 +34,7 @@ import {
   EFFECT_TRACKED,
   EFFECT_USER,
   REACTIVE_DISPOSED,
+  REACTIVE_IN_HEAP,
   REACTIVE_JOINED,
   REACTIVE_STAGED_READ,
   REACTIVE_ZOMBIE,
@@ -337,6 +338,9 @@ export function prune(b: Boundary, any?: 1 | 0, pass?: 1): number {
       (r._flags | s._flags) & REACTIVE_DISPOSED ||
       !(
         (r._statusFlags & STATUS_PENDING && !caughtBelow(b, r, s)) ||
+        // A reader the batch still owes a pass has not settled: no swap
+        // decision runs ahead of it (#4568).
+        (b._type & STATUS_PENDING && r._flags & REACTIVE_IN_HEAP) ||
         // A held node the seam found under a loading source (keyed by it,
         // mapped to the source): waited on until its hold commits (F-7).
         (b._type & STATUS_PENDING &&
