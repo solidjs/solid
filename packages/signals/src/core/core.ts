@@ -792,10 +792,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
         create
           ? !(
               tx !== null &&
-              (joined ||
-                // (Or read the staging of the flush that holds: its world, D-1, F-1.)
-                el._flags & REACTIVE_STAGED_READ ||
-                (creatorPass(oldcontext)?._flags as number) & REACTIVE_JOINED)
+              (joined || (creatorPass(oldcontext)?._flags as number) & REACTIVE_JOINED)
             )
           : isEffect && el._pendingValue === NOT_PENDING
       ) {
