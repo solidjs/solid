@@ -2117,8 +2117,13 @@ export function isSame(el: Signal<any>, a: unknown, b: unknown): unknown {
   } catch (e) {
     // A comparator's throw is `el`'s, not a catch in the running pass (D-42).
     if (__DEV__) forgetThrownRead();
+    // (On a held node it is the staged answer, shown at the reveal, D-41.)
     if (!(e instanceof NotReadyError))
-      return (notifyStatus(el as Computed<any>, STATUS_ERROR, e), true);
+      return (
+        (aheadHook && (el as Computed<any>)._fn && stageError(el as Computed<any>, e)) ||
+          notifyStatus(el as Computed<any>, STATUS_ERROR, e),
+        true
+      );
   }
 }
 
