@@ -344,7 +344,11 @@ function readsAhead(c: Computed<any>): unknown {
   for (let d = c._deps; d !== null; d = d._nextDep) {
     const n = d._dep as Computed<any>;
     // (A guess is read ahead as `latest` is: 11-26.)
-    if ((passAhead(n) || n._config & (CONFIG_COVERED | CONFIG_AHEAD)) && !(n._statusFlags & STATUS_PENDING)) a = 1;
+    if (
+      (passAhead(n) || n._config & (CONFIG_COVERED | CONFIG_AHEAD)) &&
+      !(n._statusFlags & STATUS_PENDING)
+    )
+      a = 1;
     else if (n._config & CONFIG_HELD || n._pendingValue !== NOT_PENDING) return;
   }
   return a;
@@ -703,9 +707,29 @@ function createBoundary<T>(
   owner._context = context;
   const tree = runWithOwner(owner, () => {
     const c = __OBSERVE__ ? computed(fn, { name: "children" }) : computed(fn);
-    return __OBSERVE__
-      ? computed(() => flatten(read(c)), { name: "boundary" })
-      : computed(() => flatten(read(c)));
+    const f = () => {
+      const v = flatten(read(c));
+      // Content ready outside the hold that staged a new render of the
+      // fallback the screen shows: that render is never shown, the content
+      // reveals now and the output's pass is the screen's (F-3, #5162). (Not
+      // a re-arm's swap to it: that is the change's work, D-12.)
+      const o = b._output,
+        fb = b._fb;
+      if (
+        o &&
+        fb &&
+        o._config & CONFIG_HELD &&
+        o._value === fb._value &&
+        !((getOwner() as Computed<any>)._config & CONFIG_HELD) &&
+        txOf(o) !== flushTransaction &&
+        o._pendingValue === (fb._pendingValue !== NOT_PENDING ? fb._pendingValue : fb._value)
+      ) {
+        o._pendingValue = NOT_PENDING;
+        o._config &= ~CONFIG_HELD;
+      }
+      return v;
+    };
+    return __OBSERVE__ ? computed(f, { name: "boundary" }) : computed(f);
   });
   b._tree = tree;
   // A slot of the reveal order in its context (reveal.ts): gated until the
@@ -745,10 +769,15 @@ function createBoundary<T>(
       // B3: an armed boundary answers for its subtree: what under it waits
       // shows the fallback. B1/A29: so does content a hold other than this
       // pass's is changing — unless a pass that read ahead mounted it (11-26).
-      // (A pass over the screen does not see an arm a hold keeps, B1.)
+      // (A pass over the screen does not see an arm a hold keeps, B1, nor
+      // one its lane has content for: that content shows ahead, 11-26, #5162.)
       const on =
         armed(b) &&
-        !(screening() && type & STATUS_PENDING && b._heldArm && liveTx(b._heldArm));
+        !(
+          screening() &&
+          type & STATUS_PENDING &&
+          ((b._heldArm && liveTx(b._heldArm)) || tree._config & (CONFIG_COVERED | CONFIG_AHEAD))
+        );
       // (An error boundary: an error under it not yet answered, B5.)
       // (Linked: the tree settling or failing again re-derives this pass.)
       if (type === STATUS_ERROR && tree._statusFlags & STATUS_ERROR) {
