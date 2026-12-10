@@ -398,7 +398,7 @@ function place(): void {
 export function optimisticWrite<T>(n: Signal<T>, v: T | ((prev: T) => T)): T {
   if (typeof v === "function") v = (v as (prev: T) => T)(standing(n) as T);
   written.set(n, v);
-  places || ((places = place), (opens = open), (GlobalQueue._late = lates));
+  places || ((places = place), (opens = open), (GlobalQueue._late = lates), installRows());
   entangle();
   // Observe tier: the guess carries the origin it was written under.
   if (__OBSERVE__ && attrHooks !== null) attrHooks.staged(n);
@@ -1379,7 +1379,6 @@ function open(t: Transaction): unknown {
     else if (liveTx(x) === t) return true;
 }
 
-installRows();
 if (__OBSERVE__) {
   // (A companion's guess is the engine's: no one wrote it.)
   GlobalQueue._guess = n => guessed.has(n) && !companions.has(n as any) && !pendings.has(n as any);
