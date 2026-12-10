@@ -328,6 +328,9 @@ export function guessPending(p: Signal<boolean>, n: Node, atSeam?: unknown): voi
         isSame(n, n._value, (n as Computed<any>)._pendingValue)) &&
       liveTx(txOf(n));
   if (h ? !now || (c && liveTx(c[1]) !== h) : now && w) cover(p, !!h, h || w!, 1, o);
+  // (Born over a hold's question: isPending shows it from the start, as latest does.)
+  if (atSeam === 0 && h && n._config & CONFIG_HELD && h === liveTx(txOf(n)))
+    reveal(p, covers.get(p)!, h);
 }
 /** A pending guess over a request that has ended is over, before its hold's seam. */
 GlobalQueue._over = p => {

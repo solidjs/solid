@@ -251,7 +251,7 @@ function pendingCompanion(n: any): Signal<boolean> {
     setContextInternal(o);
     pcomps.set(n, p);
     pendings.set(p, n);
-    guessPending(p, n);
+    guessPending(p, n, 0);
   }
   return p;
 }
