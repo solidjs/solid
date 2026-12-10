@@ -330,7 +330,15 @@ export function guessPending(p: Signal<boolean>, n: Node, atSeam?: unknown): voi
       : (joinFuture(null), (h = frame = flushTransaction));
   const c = covers.get(p),
     now = c ? c[0] : p._value;
-  if (h ? !now || (c && liveTx(c[1]) !== h) : now && c) cover(p, !!h, h || c![1], 1, o);
+  // (A hold that showed it pending and now stages no change: the question is over, D-41.)
+  const w = c
+    ? c[1]
+    : n._config & CONFIG_HELD &&
+      shown.get(p) === txOf(n) &&
+      ((n as Computed<any>)._pendingValue === NOT_PENDING ||
+        isSame(n, n._value, (n as Computed<any>)._pendingValue)) &&
+      liveTx(txOf(n));
+  if (h ? !now || (c && liveTx(c[1]) !== h) : now && w) cover(p, !!h, h || w!, 1, o);
 }
 /** A pending guess over a request that has ended is over, before its hold's seam. */
 GlobalQueue._over = p => {
