@@ -65,6 +65,7 @@ import {
   adopter,
   blocked,
   removalStagedBy,
+  freshHook,
   clock,
   deferredZombies,
   dirtyQueue,
@@ -1334,9 +1335,7 @@ function waits(t: Transaction): unknown {
   // landing re-derives it, D-9.)
   for (const [e, a] of asks)
     if (a[2] && liveTx(a[1]) === t) {
-      let s = e._subs;
-      while (s && s._sub._flags & REACTIVE_ZOMBIE && removalStagedBy(s._sub, t)) s = s._nextSub;
-      if (s || !e._subs) return true;
+      if (!e._subs || shows(e, t)) return true;
       (unask(e), staleReader(e, t));
     }
   // A guess reverts when its hold lands, so the landing shows: the hold waits
@@ -1362,6 +1361,18 @@ function waits(t: Transaction): unknown {
     )
       return true;
   return opens && opens(t);
+}
+/** A reader on screen reads `e` for `t`: not a zombie `t` removes, nor under a
+ * boundary the hold re-armed (it answers for its subtree, B3, F-4); a memo
+ * through its own readers. */
+function shows(e: Computed<any>, t: Transaction): unknown {
+  for (let s = e._subs, r; s !== null; s = s._nextSub)
+    if (
+      !((r = s._sub)._flags & REACTIVE_ZOMBIE && removalStagedBy(r, t)) &&
+      !(!(r._statusFlags & STATUS_UNINITIALIZED) && freshHook?.(r)) &&
+      ((r as any)._type || r._config & CONFIG_REDERIVE || shows(r, t))
+    )
+      return true;
 }
 /** A hold a guess opened over a first load ends with that load (S-56). */
 function open(t: Transaction): unknown {
