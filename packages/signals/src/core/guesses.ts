@@ -649,10 +649,7 @@ GlobalQueue._outside = (el, c, tracked) => {
   }
   if (el._config & CONFIG_AHEAD) {
     // The landing re-derives it (D-9).
-    if (tracked) {
-      staleReader(c, h);
-      mix(c, h!, el, 1);
-    }
+    if (tracked) staleReader(c, h);
     // The error its lane pass threw is what the screen has of it (F-12).
     if (failed.has(el)) throw errs.get(el);
   } else {
@@ -672,15 +669,10 @@ GlobalQueue._outside = (el, c, tracked) => {
  * born held, and the landing re-derives it (D-1, F-6). A reader already on
  * screen keeps its tear: that is what a guess shows. (One node is one value.)
  * A first pass's links are its reads so far: either order. */
-function mix(c: Computed<any>, h: Transaction, el: Node, ahead?: unknown): void {
+function mix(c: Computed<any>, h: Transaction, el: Node): void {
   if (c._statusFlags & STATUS_UNINITIALIZED)
-    for (let d = c._deps, n, a; d !== null; d = d._nextDep)
-      if (
-        (n = d._dep) !== el &&
-        (ahead
-          ? (a = asks.get(n as Computed<any>)) && a[2] && liveTx(a[1]) === h
-          : n._config & CONFIG_AHEAD && holdOf(n) === h)
-      )
+    for (let d = c._deps, n; d !== null; d = d._nextDep)
+      if ((n = d._dep) !== el && n._config & CONFIG_AHEAD && holdOf(n) === h)
         throw (link(el, c), staleReader(c, h), joinFuture(h), new NotReadyError(el));
 }
 /** The pass that read a guess as the screen's, and which of its passes. */
