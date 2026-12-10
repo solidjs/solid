@@ -825,6 +825,8 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
     // - it carries a staged error: the source asks again (#4109).
     if (
       sub._config & CONFIG_REDERIVE ||
+      // (A companion's error no hold stages is its reader's to meet at its read, D-23.)
+      (quiet && quiet.has(el) && !(error?.source?._config & CONFIG_HELD)) ||
       (pendingSource && sub._config & CONFIG_STAGED_ERROR) ||
       (link._gen !== sub._depGen && status)
     ) {
