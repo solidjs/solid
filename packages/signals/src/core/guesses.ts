@@ -452,11 +452,13 @@ function wake(el: Node): void {
   } else for (let s = pc._subs; s !== null; s = s._nextSub) follow(s._sub);
 }
 /** A written guess is shown, or about to be, ahead of `h`. */
-const guessing = (h: Transaction): unknown => {
-  // (A guess its hold's truth already equals is that truth: F-11.)
+const guessing = (h: Transaction, values?: unknown): unknown => {
+  // (A guess its hold's truth already equals is that truth: F-11. `values`:
+  // a pending guess is no value a pass reads, D-23.)
   for (const n of guessed)
     if (
       holdOf(n) === h &&
+      !(values && pendings.has(n as Signal<boolean>)) &&
       (n._pendingValue === NOT_PENDING ||
         n._config & CONFIG_STAGED_ERROR ||
         !isSame(n, n._pendingValue, covers.has(n) ? covers.get(n)![0] : n._value))
@@ -1099,16 +1101,19 @@ function seam(early?: number): void {
       // Its hold's pass ran in this flush: what its hold commits is known, and
       // the landing has nothing to re-derive (F-9).
       // (In a lane no guess was written in: a guess's readers settle by its own rules.)
-      const k =
-        frame === h &&
-        !(el as any)._type &&
-        !guessing(h) &&
-        (ran.has(el) ||
-          (el._time === clock && (el._pendingValue !== NOT_PENDING || (el._x && el._x._inFlight))));
+      const r =
+          frame === h &&
+          !(el as any)._type &&
+          (ran.has(el) ||
+            (el._time === clock &&
+              (el._pendingValue !== NOT_PENDING || (el._x && el._x._inFlight)))),
+        k = r && !guessing(h);
       // Run over what the lane shows, that pass is the lane's too: it runs once (F-11, F-9).
-      // (Not a pass that made children: what they read is each world's own.)
+      // (Not a pass that made children: what they read is each world's own. A
+      // pending guess beside it changes no value it reads.)
       if (
-        k &&
+        r &&
+        !guessing(h, 1) &&
         // (A staged error is an answer the lane shows by its own pass: F-12.)
         !(el._config & CONFIG_STAGED_ERROR) &&
         el._firstChild === null &&
