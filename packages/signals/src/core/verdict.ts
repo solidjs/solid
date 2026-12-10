@@ -206,7 +206,7 @@ function companion(n: any): Computed<any> {
     // It is born as the node is now, as if it had always been there: the
     // value the screen shows, and what a hold or this flush has staged, in
     // that hold (#3041). Only a node with no answer computes: it waits.
-    if (n._fn) prepareComputed(n, true);
+    if (n._fn) prepareComputed(n, false);
     if (!(n._statusFlags & (STATUS_UNINITIALIZED | STATUS_ERROR))) {
       c._flags &= ~REACTIVE_LAZY;
       link(n, c);
