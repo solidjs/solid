@@ -64,6 +64,7 @@ import {
   adopt,
   adopter,
   blocked,
+  removalStagedBy,
   clock,
   deferredZombies,
   dirtyQueue,
@@ -1270,7 +1271,16 @@ function waits(t: Transaction): unknown {
   }
   const l = tied.has(t) && !free.has(t) && liveTx(tied.get(t)!);
   if (l && asking(l)) return true;
-  for (const [, a] of asks) if (a[2] && liveTx(a[1]) === t) return true;
+  // (The hold's own pass asks: it waits as for any held flight, on a reader on screen, A15.)
+  // (Its readers all removals the hold stages: it lands without it, and its
+  // landing re-derives it, D-9.)
+  for (const [e, a] of asks)
+    if (a[2] && liveTx(a[1]) === t) {
+      let s = e._subs;
+      while (s && s._sub._flags & REACTIVE_ZOMBIE && removalStagedBy(s._sub, t)) s = s._nextSub;
+      if (s || !e._subs) return true;
+      (unask(e), staleReader(e, t));
+    }
   // A guess reverts when its hold lands, so the landing shows: the hold waits
   // for the request beneath the guess (D-7). (A store key's is its derive's.)
   for (const n of guessed) {
