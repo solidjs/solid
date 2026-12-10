@@ -345,6 +345,18 @@ export function guessPending(p: Signal<boolean>, n: Node, atSeam?: unknown): voi
   if (atSeam === 0 && h && n._config & CONFIG_HELD && h === liveTx(txOf(n)))
     reveal(p, covers.get(p)!, h);
 }
+/** All `sub` reads of its own hold is a guess the screen shows: a re-ask
+ * through it is the lane's value, not a question the hold asks (X3, X4). */
+GlobalQueue._shownOnly = sub => {
+  const t = txOf(sub);
+  let guess;
+  for (let d = sub._deps; d !== null; d = d._nextDep)
+    if (d._dep._config & CONFIG_HELD && txOf(d._dep) === t) {
+      if (!(d._dep._config & CONFIG_AHEAD)) return;
+      guess = 1;
+    }
+  return guess;
+};
 /** A pending guess over a request that has ended is over, before its hold's seam. */
 GlobalQueue._over = p => {
   const c = covers.get(p),

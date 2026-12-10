@@ -844,7 +844,8 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
       if (
         sub._config & CONFIG_HELD &&
         globalQueue._running &&
-        !freshHook?.(sub, pendingSource._time === clock)
+        !freshHook?.(sub, pendingSource._time === clock) &&
+        !GlobalQueue._shownOnly?.(sub)
       )
         joinFuture(txOf(sub));
       return;
