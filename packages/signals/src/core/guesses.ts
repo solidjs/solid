@@ -379,22 +379,6 @@ function awaits(el: Computed<any>): unknown {
     )
       return true;
 }
-/** The truth a shown guess was written over (D-23: a different one waiting beneath it is an answer not shown). */
-const over = new WeakMap<Node, unknown>();
-/** A truth other than the one its guess was written over waits beneath the guess `n` shows. */
-export function corrected(n: Node): Transaction | null | undefined | false {
-  if (!over.has(n) || !guessed.has(n)) return false;
-  // (A chained store's comparator reads through its chain: not as the probe.)
-  const p = setProbe(0),
-    r =
-      !isSame(n, over.get(n), n._pendingValue) &&
-      // (The guess itself, confirmed: what shows is what its hold commits.)
-      !isSame(n, n._value, n._pendingValue);
-  setProbe(p);
-  return r && holdOf(n);
-}
-/** `n` shows, or is about to show, a written guess of a live hold. */
-export const guessOn = (n: Node): unknown => guessed.has(n) && holdOf(n);
 /** The hold `n` shows, or is about to show, ahead of. */
 export const holdOf = (n: Node): Transaction | null | undefined =>
   n._config & CONFIG_COVERED
@@ -417,17 +401,6 @@ const bornIn = (el: Computed<any>): Transaction | null | undefined => {
   const b = born.get(el);
   return b && liveTx(b[0]);
 };
-/** `c` read `el`'s newest value, not the screen's: it follows the hold that has it (F-6, D-25). */
-/** `c` was made by a pass its hold has not shown yet: it is not on the screen (D-1). */
-function unshown(c: Computed<any>): unknown {
-  for (let k: any = c, p: any = c._parent; p; k = p, p = p._parent)
-    if (
-      !(k._flags & REACTIVE_ZOMBIE) &&
-      (p._config & CONFIG_STAGED ||
-        (p._x && (p._x._pendingFirstChild !== null || p._x._pendingDisposal !== null)))
-    )
-      return true;
-}
 /** The hold whose pass made `c` and has not shown it yet (D-1). */
 function maker(c: Computed<any>): Transaction | null | undefined {
   for (let k: any = c, p: any = c._parent; p; k = p, p = p._parent)
@@ -738,7 +711,6 @@ function reveal(
     // staged. A node with no answer yet reverts to having none (S-56).
     if (n._pendingValue === NOT_PENDING && !(c._statusFlags & STATUS_UNINITIALIZED))
       n._pendingValue = n._value;
-    over.has(n) || n._pendingValue === NOT_PENDING || over.set(n, n._pendingValue);
     if (!(n._config & CONFIG_HELD)) holdNode(n, h);
     // Another hold has the slot: the two entangle (D-33).
     // (Not a record's key set: each key is its own slot, D-33.)
@@ -964,7 +936,6 @@ function seam(early?: number): void {
   for (const [n, h] of shown)
     (liveTx(h) && n._config & CONFIG_AHEAD && !((n as any)._flags & REACTIVE_DISPOSED)) ||
       (shown.delete(n),
-      over.delete(n),
       guessed.delete(n),
       under.delete(n),
       failed.delete(n),
