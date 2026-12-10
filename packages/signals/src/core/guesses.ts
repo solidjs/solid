@@ -571,6 +571,9 @@ GlobalQueue._unmoved = el => {
 GlobalQueue._outside = (el, c, tracked) => {
   let h = holdOf(el),
     g;
+  const a = tracked && asks.get(el as Computed<any>),
+    t = a && a[2] && liveTx(a[1]);
+  if (t) mix(c, t, el, 2);
   // A pass that joined this flush's hold by a plain read, then reads a guess,
   // starts over as the guess's reader (11-26, D-25).
   if (h && tracked && c === adopter && c._flags & REACTIVE_JOINED) restart(c, el);
@@ -597,7 +600,10 @@ GlobalQueue._outside = (el, c, tracked) => {
   }
   if (el._config & CONFIG_AHEAD) {
     // The landing re-derives it (D-9).
-    if (tracked) staleReader(c, h);
+    if (tracked) {
+      staleReader(c, h);
+      mix(c, h!, el, 1);
+    }
     // The error its lane pass threw is what the screen has of it (F-12).
     if (failed.has(el)) throw errs.get(el);
   } else {
@@ -612,6 +618,20 @@ GlobalQueue._outside = (el, c, tracked) => {
   if (tracked) ((laneRead = c), (laneGen = c._depGen));
   return true;
 };
+/** A first pass's last read of a hold's lane: the pass, which pass, the hold,
+ * the node, and whether it showed ahead (1) or is in flight there (2). */
+let lane1: [Computed<any>, number, Transaction, Node, number] | undefined;
+/** A mount that reads a value shown ahead of a hold and one that hold's lane
+ * still has in flight would show before it is ready: it waits with the hold,
+ * born held, and the landing re-derives it (D-1, F-6). A reader already on
+ * screen keeps its tear: that is what a guess shows. (One node is one value.) */
+function mix(c: Computed<any>, h: Transaction, el: Node, k: number): void {
+  if (!(c._statusFlags & STATUS_UNINITIALIZED)) return;
+  const r = lane1;
+  if (r && r[0] === c && r[1] === c._depGen && r[2] === h && r[4] !== k && r[3] !== el)
+    throw (link(el, c), staleReader(c, h), joinFuture(h), new NotReadyError(el));
+  lane1 = [c, c._depGen, h, el, k];
+}
 /** The pass that read a guess as the screen's, and which of its passes. */
 let laneRead: Computed<any> | null = null,
   laneGen = 0;

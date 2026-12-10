@@ -1742,11 +1742,14 @@ export function read<T>(el: any): T {
     const v = probeHook!(el, c);
     if (v !== NOT_PENDING) return v as T;
   }
-  if (aheadHook && el._config & (CONFIG_COVERED | CONFIG_AHEAD)) {
+  if (aheadHook && el._config & (CONFIG_COVERED | CONFIG_AHEAD | CONFIG_FOLLOWS)) {
     // A read outside any pass sees a guess from its flush, shown or not (F-11).
-    if (!c) return GlobalQueue._covered(el) as T;
+    // (A lane's reader is read as any node there.)
+    if (!c) {
+      if (el._config & (CONFIG_COVERED | CONFIG_AHEAD)) return GlobalQueue._covered(el) as T;
+    }
     // Only the guess's own hold reads the truth beneath it; any other pass reads the screen (S-57).
-    if (GlobalQueue._outside(el, c as Computed<any>, tracking))
+    else if (GlobalQueue._outside(el, c as Computed<any>, tracking))
       return (
         tracking && link(el, c as Computed<any>),
         (c._config & CONFIG_AUTHORITATIVE ? el._pendingValue : el._value) as T
