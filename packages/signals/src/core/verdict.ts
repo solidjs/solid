@@ -231,7 +231,7 @@ function companion(n: any): Computed<any> {
     }
     comps.set(n, c);
     companions.set(c, n);
-    guessCompanion(c, n);
+    guessCompanion(c, n, 1);
   }
   return c;
 }

@@ -246,7 +246,7 @@ function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown): boolean
 /** Companions (verdict.ts), with the node each stands for: the engine writes each one's guess. */
 export const companions = new Map<Computed<any>, Node>();
 /** `c`'s guess is `n`'s newest value, ahead of the hold that has it (F-6, 11-26). */
-export function guessCompanion(c: Computed<any>, n: Node): void {
+export function guessCompanion(c: Computed<any>, n: Node, born?: unknown): void {
   if (c._flags & REACTIVE_DISPOSED) return void companions.delete(c);
   const cv = covers.get(c),
     // An answer a lane has not shown is its newest too (D-22, S-33).
@@ -283,7 +283,9 @@ export function guessCompanion(c: Computed<any>, n: Node): void {
         (!cv && c._x?._shownError) ||
         !isSame(c, cv ? cv[0] : c._value, v))
   )
-    cover(c, v, h, 1, e);
+    (cover(c, v, h, 1, e),
+      // (Born over a hold's answer: `latest` shows it from the start, a guess shown, F-6.)
+      born && c._config & CONFIG_HELD && reveal(c, covers.get(c)!, h));
 }
 /** Pending companions (verdict.ts), with the node each stands for. */
 export const pendings = new Map<Signal<boolean>, Node>();
