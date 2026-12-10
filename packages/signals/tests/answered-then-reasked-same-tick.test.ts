@@ -136,5 +136,7 @@ it("a derivation reading the answer twice, or beside a source still loading, set
   next.resolve(next.v);
   await task();
   flush();
-  expect(seen).toEqual(["twice 4 true", "twice 6 false", "beside 13 false"]);
+  // (The two leaves land in one commit from different holds: their order is not pinned.)
+  expect(seen.slice(0, 1)).toEqual(["twice 4 true"]);
+  expect(seen.slice(1).sort()).toEqual(["beside 13 false", "twice 6 false"]);
 });

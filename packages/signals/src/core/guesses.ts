@@ -264,6 +264,8 @@ export function guessCompanion(c: Computed<any>, n: Node, born?: unknown): void 
         : (lags.set((g = newTransaction()), l), g))
     : !(n._config & (CONFIG_COVERED | CONFIG_AHEAD)) &&
       v !== NOT_PENDING &&
+      // (A re-asked first answer is its newest: the companion derives it, no guess.)
+      !reasked(n) &&
       (n._config & CONFIG_HELD
         ? liveTx(txOf(n))
         : // (With no frame, an answer staged while a new question is out is
@@ -287,6 +289,12 @@ export function guessCompanion(c: Computed<any>, n: Node, born?: unknown): void 
       // (Born over a hold's answer: `latest` shows it from the start, a guess shown, F-6.)
       born && c._config & CONFIG_HELD && reveal(c, covers.get(c)!, h));
 }
+/** A first answer this flush staged, re-asked over a source's request (D-22). */
+const reasked = (n: any): unknown =>
+  (n._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) ===
+    (STATUS_PENDING | STATUS_UNINITIALIZED) &&
+  n._pendingValue !== NOT_PENDING &&
+  !(n._config & CONFIG_HELD);
 /** Pending companions (verdict.ts), with the node each stands for. */
 export const pendings = new Map<Signal<boolean>, Node>();
 /** `p` is guessed true ahead of the hold that answers a question `n` has out (D-23). */
@@ -299,13 +307,17 @@ export function guessPending(p: Signal<boolean>, n: Node, atSeam?: unknown): voi
   const q = GlobalQueue._question!(n);
   const a = asks.get(n as Computed<any>),
     cv = covers.get(n);
-  let h = q
-    ? (n._config & CONFIG_HELD && liveTx(txOf(n))) ||
-      (a && liveTx(a[1])) ||
-      (cv && liveTx(cv[1])) ||
-      (n._x && (n._x as any)._transaction && liveTx((n._x as any)._transaction)) ||
-      (flushTransaction && liveTx(flushTransaction))
-    : null;
+  // (Over a re-asked first answer, the request is the question: a hold of its
+  // own, as for its own request, D-22.)
+  const f = atSeam && reasked(n);
+  let h =
+    q && !f
+      ? (n._config & CONFIG_HELD && liveTx(txOf(n))) ||
+        (a && liveTx(a[1])) ||
+        (cv && liveTx(cv[1])) ||
+        (n._x && (n._x as any)._transaction && liveTx((n._x as any)._transaction)) ||
+        (flushTransaction && liveTx(flushTransaction))
+      : null;
   // A question no hold answers is over its own request, as a guess over a
   // request in flight is (RUL-4): the request opens the hold.
   // A request of its own is a hold of its own: the flush that asked it is not
@@ -314,7 +326,7 @@ export function guessPending(p: Signal<boolean>, n: Node, atSeam?: unknown): voi
   let o: unknown;
   if (q && !h && atSeam && (n as Computed<any>)._statusFlags & STATUS_PENDING)
     // (So is one over a source's request an earlier flush asked: this flush did not ask it.)
-    (n._x && (n._x as any)._inFlight) || !asksNow(n as Computed<any>)
+    f || (n._x && (n._x as any)._inFlight) || !asksNow(n as Computed<any>)
       ? (lags.set((h = newTransaction()), n), (o = GlobalQueue._flying!(n) && 128))
       : (joinFuture(null), (h = frame = flushTransaction));
   const c = covers.get(p),
