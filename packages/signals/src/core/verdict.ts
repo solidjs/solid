@@ -45,7 +45,7 @@ import {
 import { NotReadyError } from "./error.js";
 import { installStageMark } from "./async.js";
 import { dormantNodes, link } from "./graph.js";
-import { companions, guessPending, pendings, guessCompanion, waiting } from "./guesses.js";
+import { companions, guessed, guessPending, pendings, guessCompanion, waiting } from "./guesses.js";
 import { deleteFromHeap } from "./heap.js";
 import { installProbe, installQuiet, probe, quiet, setProbe } from "./lane-hook.js";
 import {
@@ -150,12 +150,18 @@ const unanswered = (el: any, own?: unknown): unknown =>
     // (An error a hold has staged is an answer it has not shown, D-41.)
     (el._config & CONFIG_STAGED_ERROR || !isSame(el, el._value, el._pendingValue))) ||
   (!framed && !(el._statusFlags & STATUS_UNINITIALIZED) && waiting(el)) ||
+  // (A store's derive stages its answer in its keys: held beneath a guess of
+  // its store, its new answer is not shown, A18.)
+  (el._fam && el._config & CONFIG_HELD && !(el._x && reasks(el)) && beneath(el._fam)) ||
   (el._fn &&
     // (A first answer this flush staged, out of any hold, and re-asked in it
     // is an answer: the re-ask is a new question, D-22, #4495.)
     el._statusFlags & STATUS_PENDING &&
     (!(el._statusFlags & STATUS_UNINITIALIZED) || (staged(el) && !(el._config & CONFIG_HELD))) &&
     (!(el._x && reasks(el)) || asked(el, own)));
+const beneath = (f: unknown): unknown => {
+  for (const n of guessed) if ((n as any)._host?._fam === f) return true;
+};
 /** A request for `el` is out: its own for a new question, or a lane's. */
 const flying = (el: any): unknown =>
   (!framed && !(el._statusFlags & STATUS_UNINITIALIZED) && waiting(el)) ||

@@ -145,7 +145,7 @@ const taken = new Set<Computed<any>>();
 /** Readers whose frame's pass the lane took and answered with a value it has not shown yet. */
 const lent = new WeakSet<Computed<any>>();
 /** Slots holding a written guess, covered or shown. */
-const guessed = new Set<Node>();
+export const guessed = new Set<Node>();
 /** Slots showing a guess that another hold's lane reached (D-33). */
 const under = new WeakSet<Node>();
 /** Store derives a lane reached under a shown guess, with the lane's hold. */
