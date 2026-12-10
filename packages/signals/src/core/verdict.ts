@@ -10,6 +10,8 @@
 // The module also installs D-8 netting, as it did: a bundle without these two
 // does not pay for it.
 import {
+  CONFIG_STAGED,
+  REACTIVE_LAZY,
   CONFIG_AHEAD,
   CONFIG_COVERED,
   CONFIG_HELD,
@@ -56,6 +58,8 @@ import {
   GlobalQueue,
   globalQueue,
   heldRewrites,
+  holdNode,
+  queuePendingNode,
   installNetHook,
   joinFuture,
   liveTx,
@@ -199,9 +203,22 @@ function companion(n: any): Computed<any> {
     setContextInternal(o);
     // Its last answer stands while a question is out (D-22).
     quiet!.add(c);
-    // It answers as if it had always been there (#3041).
-    if (!(n._statusFlags & STATUS_UNINITIALIZED))
-      ((c._value = n._value), (c._statusFlags &= ~STATUS_UNINITIALIZED));
+    // It is born as the node is now, as if it had always been there: the
+    // value the screen shows, and what a hold or this flush has staged, in
+    // that hold (#3041). Only a node with no answer computes: it waits.
+    if (n._fn) prepareComputed(n, true);
+    if (!(n._statusFlags & (STATUS_UNINITIALIZED | STATUS_ERROR))) {
+      c._flags &= ~REACTIVE_LAZY;
+      link(n, c);
+      c._height = (n._height ?? 0) + 1;
+      c._value = n._value;
+      c._statusFlags = 0;
+      if (staged(n)) {
+        c._pendingValue = n._pendingValue;
+        c._config |= CONFIG_STAGED;
+        n._config & CONFIG_HELD ? holdNode(c as any, txOf(n)!) : queuePendingNode(c as any);
+      }
+    }
     comps.set(n, c);
     companions.set(c, n);
     // Its truth is its frame's, even made by a pass over the screen (D-22).
