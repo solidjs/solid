@@ -746,7 +746,8 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
       v === ABSENT ? undefined : v,
       prev === ABSENT ? undefined : prev
     );
-  if (__OBSERVE__ && attrHooks !== null && userWrite) noteWrite(t, key, prev, v);
+  if (__OBSERVE__ && attrHooks !== null && userWrite && obsReconciling === 0)
+    noteWrite(t, key, prev, v);
   // A function value is set as itself, not run as an updater.
   put(t, node, typeof v === "function" ? () => v : v);
   t.w = true;
@@ -1622,6 +1623,8 @@ function warnOutside(
 /** A setter's written keys per target and their prior values, for the
  * attribution engine's spread-copy census (`storeWrite`, observe only). */
 let obsWrites: Map<Target, Map<PropertyKey, any>> | null = null;
+/** Reconcile writes are excluded from the spread-copy census (observe only). */
+let obsReconciling = 0;
 function noteWrite(t: Target, key: PropertyKey, prev: any, v: any): void {
   const m = (obsWrites ??= new Map());
   let w = m.get(t);
@@ -1747,7 +1750,13 @@ export function thinReconcile(
   keyFn: ((v: any) => any) | null,
   root: 0 | 1 | 2 = 1 // nested | root (a different entity swaps) | user root (throws)
 ): void {
-  reconcileTarget(proxy[$THIN], next, keyFn, root);
+  if (!__OBSERVE__) return reconcileTarget(proxy[$THIN], next, keyFn, root);
+  obsReconciling++;
+  try {
+    reconcileTarget(proxy[$THIN], next, keyFn, root);
+  } finally {
+    obsReconciling--;
+  }
 }
 // Descend only where a proxy exists below: a subtree nobody read has no
 // identity or readers to keep, so the new value just takes the slot.
