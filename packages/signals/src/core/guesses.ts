@@ -347,7 +347,7 @@ export function guessPending(p: Signal<boolean>, n: Node, atSeam?: unknown): voi
 }
 /** All `sub` reads of its own hold is a guess the screen shows: a re-ask
  * through it is the lane's value, not a question the hold asks (X3, X4). */
-GlobalQueue._shownOnly = sub => {
+const shownOnly = (sub: Computed<any>): unknown => {
   const t = txOf(sub);
   let guess;
   for (let d = sub._deps; d !== null; d = d._nextDep)
@@ -914,7 +914,9 @@ GlobalQueue._lane = el => {
   // (A request is one still out: a landed flight stays `_inFlight` until the next pass.)
   const pass =
     el._config & CONFIG_HELD_OWN &&
-    (type || el._pendingValue !== NOT_PENDING || (el._x!._inFlight && el._statusFlags & STATUS_PENDING));
+    (type ||
+      el._pendingValue !== NOT_PENDING ||
+      (el._x!._inFlight && el._statusFlags & STATUS_PENDING));
   const b = born.get(el),
     // Created by a pass that was the lane's alone: its hold has no such node.
     lanes = b && liveTx(b[0]) === h && !b[1];
@@ -990,16 +992,19 @@ GlobalQueue._lane = el => {
 };
 
 installAheadHook((phase, t) =>
-  // (5: `t`'s lane has it in the error its pass threw, shown or about to be.)
-  phase === 5
-    ? erring(t as any)
-    : phase === 4
-      ? frameWake(t as any)
-      : phase === 3
-        ? waits(t!)
-        : phase === 2
-          ? show()
-          : seam(phase)
+  // (6: `t` is a pass whose reads of its own hold are all shown guesses.)
+  phase === 6
+    ? shownOnly(t as any)
+    : // (5: `t`'s lane has it in the error its pass threw, shown or about to be.)
+      phase === 5
+      ? erring(t as any)
+      : phase === 4
+        ? frameWake(t as any)
+        : phase === 3
+          ? waits(t!)
+          : phase === 2
+            ? show()
+            : seam(phase)
 );
 /** Before a seam: a store re-bases its lists' guesses over what landed. */
 function seam(early?: number): void {

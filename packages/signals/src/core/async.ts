@@ -1,4 +1,4 @@
-import { quiet } from "./lane-hook.js";
+import { aheadHook, quiet } from "./lane-hook.js";
 import {
   CONFIG_AUTO_DISPOSE,
   CONFIG_REDERIVE,
@@ -845,7 +845,7 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
         sub._config & CONFIG_HELD &&
         globalQueue._running &&
         !freshHook?.(sub, pendingSource._time === clock) &&
-        !GlobalQueue._shownOnly?.(sub)
+        !aheadHook?.(6, sub as any)
       )
         joinFuture(txOf(sub));
       return;

@@ -782,7 +782,6 @@ export class GlobalQueue implements IQueue {
   declare static _pc: ((n: any) => any) | undefined;
   declare static _flying: ((n: any) => unknown) | undefined;
   declare static _over: ((p: any) => unknown) | undefined;
-  declare static _shownOnly: ((sub: any) => unknown) | undefined;
   declare static _lc: ((n: any) => any) | undefined;
   declare static _lead: ((on: any, out: any) => void) | undefined;
   declare static _dispose: (el: Computed<unknown>, self: boolean, zombie?: boolean) => void;
