@@ -199,11 +199,6 @@ function replaced(el: Computed<any>): unknown {
  * left to show its recovery, re-derives on the screen (F-12). */
 const back = (el: Computed<any>): unknown =>
   (el as any)._type && failed.delete(el) && (clearStatus(el), enqueueSub(el), schedule());
-/** The error the lane shows of `c` is `el`'s. */
-export const erredOn = (c: Computed<any>, el: Node): unknown => {
-  const e: any = laneErr(c);
-  return e && e.source === el;
-};
 /** `n`'s lane has it in the error its pass threw, and that lane is still
  * there: about to show it, or showing it ahead of a hold that has not landed. */
 const erring = (n: Computed<any>): boolean =>
@@ -224,11 +219,8 @@ function moves(n: Node): unknown {
 }
 /** Every lane value `el` reads is what its hold commits there, and its hold
  * changed nothing else it reads: the hold's pass of `el` is the lane's (F-11). */
-/** The last `confirmed` shared a write read only through `latest`: not its hold's wait. */
-let shared: unknown;
-function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown, own?: unknown): boolean {
+function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown): boolean {
   let any = !!lax;
-  shared = 0;
   for (let d = el._deps; d !== null; d = d._nextDep) {
     const n = d._dep,
       c = covers.get(n);
@@ -245,18 +237,7 @@ function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown, own?: un
       )
         return false;
       any = true;
-    } else if (n._pendingValue !== NOT_PENDING) {
-      // (`own`: in its frame's own flush, a write it read only through
-      // `latest` is the lane's value too: one question, G2.)
-      if (
-        !own ||
-        (n as Computed<any>)._fn ||
-        n._config & CONFIG_HELD ||
-        el._flags & REACTIVE_STAGED_READ
-      )
-        return false;
-      any = shared = true;
-    }
+    } else if (n._pendingValue !== NOT_PENDING) return false;
   }
   return any;
 }
@@ -1106,23 +1087,22 @@ function seam(early?: number): void {
         !(el._config & CONFIG_STAGED_ERROR) &&
         el._firstChild === null &&
         !(el._x && el._x._pendingFirstChild) &&
-        confirmed(el, false, 0, 1)
+        confirmed(el)
       ) {
-        const o = !shared,
-          f = el._x && el._x._inFlight,
-          a: [PromiseLike<unknown>, Transaction, unknown, any] = [f as any, h, o, null],
+        const f = el._x && el._x._inFlight,
+          a: [PromiseLike<unknown>, Transaction, unknown, any] = [f as any, h, 1, null],
           done = () => {
             if (asks.get(el) !== a) return;
             asks.delete(el);
             const live = liveTx(h);
             if (live && el._pendingValue !== NOT_PENDING && !(el._config & CONFIG_STAGED_ERROR))
-              cover(el, el._pendingValue, live, 0, 4, null, o);
+              cover(el, el._pendingValue, live, 0, 4, null, 1);
             schedule();
           };
         unask(el);
         if (isThenable(f)) (asks.set(el, a), f.then(done, done));
         else if (el._pendingValue !== NOT_PENDING && !(el._config & CONFIG_STAGED_ERROR))
-          cover(el, el._pendingValue, h, 0, 0, null, o);
+          cover(el, el._pendingValue, h, 0, 0, null, 1);
         continue;
       }
       // Its hold's pass ran and the hold lands this flush: a lane pass of it is never
