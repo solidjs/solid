@@ -310,7 +310,7 @@ installProbe((el, c) => {
     if (c && heard && !tracking) link(pc, c as Computed<any>);
     // (A lane's request is the screen's question, not a frame's own pass's.)
     framed = !screening() && !!c;
-    if ((p === 2 && g) || flying(el) || (p === 2 && GlobalQueue._marked?.(el))) found = true;
+    if ((p === 2 && g) || flying(el) || GlobalQueue._marked?.(el)) found = true;
     framed = false;
   } finally {
     setProbe(p);
