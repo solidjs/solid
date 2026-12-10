@@ -1081,7 +1081,16 @@ function seam(early?: number): void {
     // pass ahead of the hold that made it, nor of any other, and the pass its frame owes
     // it is that frame's again. (What a pass over the screen made is the
     // lane's content.)
-    if (h && !born.has(el) && !covers.has(el) && !(el._config & CONFIG_AHEAD) && maker(el)) {
+    if (
+      h &&
+      !born.has(el) &&
+      !covers.has(el) &&
+      !(el._config & CONFIG_AHEAD) &&
+      (maker(el) ||
+        (el._statusFlags & STATUS_UNINITIALIZED &&
+          el._config & CONFIG_HELD &&
+          liveTx(txOf(el)) === h))
+    ) {
       el._config &= ~CONFIG_FOLLOWS;
       if (+owed.delete(el) | +taken.delete(el)) enqueueSub(el);
       continue;
