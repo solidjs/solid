@@ -135,6 +135,8 @@ const unanswered = (el: any, own?: unknown): unknown =>
   (!own &&
     !(el._config & (CONFIG_COVERED | CONFIG_AHEAD)) &&
     el._pendingValue !== NOT_PENDING &&
+    // (A write no flush has carried asks nothing yet: F-10, A28.)
+    (el._config & CONFIG_HELD || unflushedValue(el) === NOT_PENDING) &&
     // (A first answer still held is a load, not a new question: A19.)
     !(el._statusFlags & STATUS_UNINITIALIZED) &&
     // (An error a hold has staged is an answer it has not shown, D-41.)
