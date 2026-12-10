@@ -110,6 +110,7 @@ Also:
 
 - Full reference: `node_modules/solid-js/CHEATSHEET.md`; the same text is
   the `solid-2.0-cheatsheet` skill in `node_modules/solid-js/skills/`.
+- For `"use server"`, `GET`, `live`, and `broadcast`, see [Server functions in the cheatsheet](../../CHEATSHEET.md#server-functions) and the [server functions guide](https://docs.solidjs.com/building-apps/server-functions/).
 - Diagnostics: dev builds print `[CODE] message` plus an `in <App> › …`
   owner line and, when the build wrote source locations, an
   `at src/App.tsx:18:3` line. The first report of each code ends with a
