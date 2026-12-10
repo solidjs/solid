@@ -97,14 +97,18 @@ export function latest<T>(fn: () => T): T {
   }
 }
 /** Whether anything `fn` reads has a new question the screen has no answer to (D-23). */
+/** The probe was called tracked: what it consults is its reader's to hear from. */
+let heard = false;
 export function isPending(fn: () => any): boolean {
   const was = setProbe(2),
     outer = found,
     wasIn = inside,
-    wasScope = scope;
+    wasScope = scope,
+    wasHeard = heard;
   found = false;
   inside = true;
   scope = here();
+  heard = tracking;
   let wait: unknown;
   try {
     fn();
@@ -116,6 +120,7 @@ export function isPending(fn: () => any): boolean {
   setProbe(was);
   inside = wasIn;
   scope = wasScope;
+  heard = wasHeard;
   const f = found;
   found = outer;
   // (Once a question is found the verdict is in: a later wait in the thunk does not unsay it.)
@@ -275,6 +280,9 @@ installProbe((el, c) => {
     if (el._fn) prepareComputed(el, false);
     const pc = pendingCompanion(el),
       g = read(pc) && !GlobalQueue._over!(pc);
+    // (A tracked probe hears from every node it consults, one a store's pull
+    // reads untracked included: D-23.)
+    if (c && heard && !tracking) link(pc, c as Computed<any>);
     // (A lane's request is the screen's question, not a frame's own pass's.)
     framed = !screening() && !!c;
     if ((p === 2 && g) || flying(el) || (p === 2 && GlobalQueue._marked?.(el))) found = true;
