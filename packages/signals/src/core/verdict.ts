@@ -207,7 +207,14 @@ function companion(n: any): Computed<any> {
     // value the screen shows, and what a hold or this flush has staged, in
     // that hold (#3041). Only a node with no answer computes: it waits.
     if (n._fn) prepareComputed(n, false);
-    if (!(n._statusFlags & (STATUS_UNINITIALIZED | STATUS_ERROR))) {
+    // (A node with no answer but one a hold staged: that answer is its newest, D-22.)
+    if (n._statusFlags & STATUS_UNINITIALIZED && !(n._statusFlags & STATUS_ERROR) && staged(n)) {
+      c._flags &= ~REACTIVE_LAZY;
+      link(n, c);
+      c._height = (n._height ?? 0) + 1;
+      c._value = n._pendingValue;
+      c._statusFlags = 0;
+    } else if (!(n._statusFlags & (STATUS_UNINITIALIZED | STATUS_ERROR))) {
       c._flags &= ~REACTIVE_LAZY;
       link(n, c);
       c._height = (n._height ?? 0) + 1;
