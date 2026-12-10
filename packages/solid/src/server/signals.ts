@@ -4375,7 +4375,7 @@ export function createErrorBoundary<T, U>(
   // `defer`: the outcome path serializes only once it has finished markup to
   // send (`deferredWire`) — a record with no fallback behind it would have
   // the client claim nodes that are not there.
-  let deferredWire: any;
+  let deferredWire: { wire: any } | undefined;
   const handleError = (err: any, defer?: boolean) => {
     if (fallbackSettled) return fallbackResult;
     reportContained(err);
@@ -4387,7 +4387,7 @@ export function createErrorBoundary<T, U>(
       ctx && ctx._errorScope
     );
     if (ctx && ctx.contained) ctx.contained(err, wire);
-    if (defer) deferredWire = wire;
+    if (defer) deferredWire = { wire };
     else serializeError(wire);
     fallbackResult = renderFallback(wire);
     fallbackSettled = true;
@@ -4627,7 +4627,7 @@ export function createErrorBoundary<T, U>(
     const inCtxHere = (run: () => any) => inCtx(run, e => (failed = { e }));
     const finish = (resolved: any) => {
       if (!resolved || (resolved.h && resolved.h.length)) return;
-      if (deferredWire) (serializeError(deferredWire), (deferredWire = undefined));
+      if (deferredWire) (serializeError(deferredWire.wire), (deferredWire = undefined));
       const t = resolved.t;
       return Array.isArray(t) ? t[0] : t;
     };
