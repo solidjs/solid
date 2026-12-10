@@ -1296,7 +1296,12 @@ function waits(t: Transaction): unknown {
   }
   // A pending companion's guess is over its node's question: the hold waits for it (D-23).
   for (const [p, n] of pendings)
-    if (holdOf(p) === t && ((n as Computed<any>)._statusFlags & STATUS_PENDING || waiting(n)))
+    // (One no reader reads holds nothing: a probe is no observer.)
+    if (
+      p._subs &&
+      holdOf(p) === t &&
+      ((n as Computed<any>)._statusFlags & STATUS_PENDING || waiting(n))
+    )
       return true;
   // A hold a guess opened over a first load ends with that load (S-56).
   for (const [x, n] of firsts)
