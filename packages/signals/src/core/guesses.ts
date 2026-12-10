@@ -276,7 +276,12 @@ export function guessCompanion(c: Computed<any>, n: Node): void {
   const e = (k ? (k[3] as number) & 8 : n._config & CONFIG_STAGED_ERROR) ? 8 : 0;
   if (
     (cv && liveTx(cv[1]) !== h) ||
-    (e ? laneErr(c) !== v : laneErr(c) !== undefined || !isSame(c, cv ? cv[0] : c._value, v))
+    (e
+      ? laneErr(c) !== v
+      : laneErr(c) !== undefined ||
+        // (An error the screen still shows of it: an equal value is a recovery, D-41.)
+        (!cv && c._x?._shownError) ||
+        !isSame(c, cv ? cv[0] : c._value, v))
   )
     cover(c, v, h, 1, e);
 }
