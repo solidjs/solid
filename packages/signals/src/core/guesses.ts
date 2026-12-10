@@ -342,16 +342,47 @@ GlobalQueue._over = p => {
 };
 /** Guesses written after a flush's seam, with the frame they were written in. */
 const late = new Map<Node, Transaction | null>();
-GlobalQueue._late = () => {
+const lates = (): number => {
   for (const n of written.keys()) late.has(n) || late.set(n, flushTransaction);
   return written.size;
 };
 /** `n` as its newest guess has it: what a guess written now composes on. */
 export const standing = (n: Signal<any>): unknown =>
   written.has(n) ? written.get(n) : covers.has(n) ? covers.get(n)![0] : n._value;
+/** A flush's written guesses take their holds (installed by the first write). */
+let places: (() => void) | undefined, opens: ((t: Transaction) => unknown) | undefined;
+function place(): void {
+  for (const [n, v] of written) {
+    // A slot already ahead of a hold: the write is over that hold too, and
+    // a frame of its own entangles with it (D-33).
+    const o = holdOf(n);
+    // (Written after an earlier seam, by an action a cleanup or an effect
+    // started: judged in that action's frame, not this flush's, #5239.)
+    let h = late.has(n) ? (late.get(n) && liveTx(late.get(n)!)) || o : frame || o;
+    late.delete(n);
+    // A guess over its own request in flight is over that request: it shows
+    // until the answer judges it (RUL-4, #2951). Before the first answer (S-56).
+    // (A store's key: over its derive's request.)
+    if (
+      !h &&
+      (n._subs !== null || (n as any)._host) &&
+      ((n as any)._host?._fam?.node || n)._statusFlags & STATUS_PENDING
+    ) {
+      joinFuture(null);
+      h = frame = flushTransaction!;
+      (n as any)._statusFlags & STATUS_UNINITIALIZED && firsts.set(h, n as any);
+    }
+    if (h) {
+      if (o && o !== h && !keySet(n)) (merge(o, h), guessed.has(n) && under.add(n));
+      cover(n, v, h, 1);
+      written.delete(n);
+    }
+  }
+}
 export function optimisticWrite<T>(n: Signal<T>, v: T | ((prev: T) => T)): T {
   if (typeof v === "function") v = (v as (prev: T) => T)(standing(n) as T);
   written.set(n, v);
+  places || ((places = place), (opens = open), (GlobalQueue._late = lates));
   entangle();
   // Observe tier: the guess carries the origin it was written under.
   if (__OBSERVE__ && attrHooks !== null) attrHooks.staged(n);
@@ -575,7 +606,7 @@ GlobalQueue._outside = (el, c, tracked) => {
     g;
   const a = tracked && asks.get(el as Computed<any>),
     t = a && a[2] && liveTx(a[1]);
-  if (t) mix(c, t, el);
+  if (t) mix(c, t as Transaction, el);
   // A pass that joined this flush's hold by a plain read, then reads a guess,
   // starts over as the guess's reader (11-26, D-25).
   if (h && tracked && c === adopter && c._flags & REACTIVE_JOINED) restart(c, el);
@@ -959,32 +990,8 @@ function seam(early?: number): void {
   for (const [c, n] of companions) guessCompanion(c, n);
   for (const [p, n] of pendings) guessPending(p, n, 1);
   // Placed before its hold's passes, so they find a confirmed guess (F-11).
-  for (const [n, v] of written) {
-    // A slot already ahead of a hold: the write is over that hold too, and
-    // a frame of its own entangles with it (D-33).
-    const o = holdOf(n);
-    // (Written after an earlier seam, by an action a cleanup or an effect
-    // started: judged in that action's frame, not this flush's, #5239.)
-    let h = late.has(n) ? (late.get(n) && liveTx(late.get(n)!)) || o : frame || o;
-    late.delete(n);
-    // A guess over its own request in flight is over that request: it shows
-    // until the answer judges it (RUL-4, #2951). Before the first answer (S-56).
-    // (A store's key: over its derive's request.)
-    if (
-      !h &&
-      (n._subs !== null || (n as any)._host) &&
-      ((n as any)._host?._fam?.node || n)._statusFlags & STATUS_PENDING
-    ) {
-      joinFuture(null);
-      h = frame = flushTransaction!;
-      (n as any)._statusFlags & STATUS_UNINITIALIZED && firsts.set(h, n as any);
-    }
-    if (h) {
-      if (o && o !== h && !keySet(n)) (merge(o, h), guessed.has(n) && under.add(n));
-      cover(n, v, h, 1);
-      written.delete(n);
-    }
-  }
+  // (Only an app that writes guesses carries it: optimisticWrite installs it.)
+  places && places();
   if (early) return;
   for (let i = 0; i < 2; i++) globalQueue._queues[i].push(...mounted[i].splice(0));
   // With no frame by the seam to be optimistic over, the write never happened (D-33).
@@ -1333,7 +1340,10 @@ function waits(t: Transaction): unknown {
       ((n as Computed<any>)._statusFlags & STATUS_PENDING || waiting(n))
     )
       return true;
-  // A hold a guess opened over a first load ends with that load (S-56).
+  return opens && opens(t);
+}
+/** A hold a guess opened over a first load ends with that load (S-56). */
+function open(t: Transaction): unknown {
   for (const [x, n] of firsts)
     if (
       !liveTx(x) ||
