@@ -35,7 +35,6 @@ import {
   isSame,
   read,
   setContextInternal,
-  frameWake,
   screening,
   signal,
   snapshotCaptureActive,
@@ -226,8 +225,6 @@ function companion(n: any): Computed<any> {
     }
     comps.set(n, c);
     companions.set(c, n);
-    // Its truth is its frame's, even made by a pass over the screen (D-22).
-    if (screening()) frameWake(c);
     guessCompanion(c, n);
   }
   return c;
