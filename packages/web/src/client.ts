@@ -2923,8 +2923,10 @@ export function runHydrationEvents() {
       events.queued = false;
       while (events.length) {
         const [el, e, origin] = events[0];
-        if (!completed.has(el)) return;
+        const claimed = completed.has(el);
+        if (!claimed && el.isConnected) return;
         events.shift();
+        if (!claimed) continue;
         // Once native dispatch ends, a shadow event's target is retargeted to
         // its host and composedPath() is empty. The bootstrap captured the
         // original target while the event was still in flight.
