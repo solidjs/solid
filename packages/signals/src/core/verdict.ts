@@ -207,29 +207,21 @@ function companion(n: any): Computed<any> {
     // value the screen shows, and what a hold or this flush has staged, in
     // that hold (#3041). Only a node with no answer computes: it waits.
     if (n._fn) prepareComputed(n, false);
-    // (A node with no answer but one a hold staged: that answer is its newest, D-22.)
-    if (n._statusFlags & STATUS_UNINITIALIZED && !(n._statusFlags & STATUS_ERROR) && staged(n)) {
+    // (A node with no answer but one a hold staged: that answer is its newest,
+    // D-22. A rewrite no flush carried yet is not its newest, F-10.)
+    const s = staged(n),
+      u = n._config & CONFIG_HELD ? unflushedValue(n) : NOT_PENDING,
+      none = n._statusFlags & STATUS_UNINITIALIZED;
+    if (!(n._statusFlags & STATUS_ERROR) && (s || !none)) {
       c._flags &= ~REACTIVE_LAZY;
       link(n, c);
       c._height = (n._height ?? 0) + 1;
-      c._value = n._pendingValue;
       c._statusFlags = 0;
-    } else if (!(n._statusFlags & (STATUS_UNINITIALIZED | STATUS_ERROR))) {
-      c._flags &= ~REACTIVE_LAZY;
-      link(n, c);
-      c._height = (n._height ?? 0) + 1;
-      c._value = n._value;
-      c._statusFlags = 0;
-      if (staged(n)) {
-        // (What a hold staged is its newest, shown as the companion's own; a
-        // rewrite no flush carried yet is not, F-10.)
-        const u = n._config & CONFIG_HELD ? unflushedValue(n) : NOT_PENDING;
-        if (u !== NOT_PENDING) c._value = u;
-        else {
-          c._pendingValue = n._pendingValue;
-          c._config |= CONFIG_STAGED;
-          n._config & CONFIG_HELD ? holdNode(c as any, txOf(n)!) : queuePendingNode(c as any);
-        }
+      c._value = none ? n._pendingValue : u !== NOT_PENDING ? u : n._value;
+      if (s && !none && u === NOT_PENDING) {
+        c._pendingValue = n._pendingValue;
+        c._config |= CONFIG_STAGED;
+        n._config & CONFIG_HELD ? holdNode(c as any, txOf(n)!) : queuePendingNode(c as any);
       }
     }
     comps.set(n, c);
