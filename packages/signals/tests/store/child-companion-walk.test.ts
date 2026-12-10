@@ -86,9 +86,10 @@ it("a verdict reader below the derive costs nothing extra, and verdicts still sn
   const probesBefore = probes;
   setSource(10);
   flush();
-  // One derive; the probe re-runs once for the leaf it reads.
+  // One derive; the probe reads its pending companion, not the leaf: a sync
+  // derive changes no verdict, so the probe does not re-run (D-23).
   expect(derives()).toBe(before + 1);
-  expect(probes).toBe(probesBefore + 1);
+  expect(probes).toBe(probesBefore);
   // The verdict machinery still answers: a sync derive is final.
   expect(pending).toBe(false);
   expect(state.rows[0].count).toBe(10);
