@@ -796,9 +796,10 @@ GlobalQueue._show = (el, value, saw, kids) => {
       () => done()
     );
   } else {
-    // A guess written in this lane, or landing with it, stays its slot's value:
+    // The engine's guess in this lane, or landing with it, stays its slot's value:
     // a lane pass of it does not take its place before its hold lands (F-11).
-    const g = covers.get(el),
+    // (A user's guess meets the truth the lane derives: D-34.)
+    const g = companions.has(el) && covers.get(el),
       o = g && g[2] ? liveTx(g[1]) : null;
     if (o && (o === h || lags.get(o) === h) && !((saw as number) & 8))
       return (dropKids(kids), true);
