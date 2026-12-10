@@ -221,9 +221,15 @@ function companion(n: any): Computed<any> {
       c._value = n._value;
       c._statusFlags = 0;
       if (staged(n)) {
-        c._pendingValue = n._pendingValue;
-        c._config |= CONFIG_STAGED;
-        n._config & CONFIG_HELD ? holdNode(c as any, txOf(n)!) : queuePendingNode(c as any);
+        // (What a hold staged is its newest, shown as the companion's own; a
+        // rewrite no flush carried yet is not, F-10.)
+        const u = n._config & CONFIG_HELD ? unflushedValue(n) : NOT_PENDING;
+        if (u !== NOT_PENDING) c._value = u;
+        else {
+          c._pendingValue = n._pendingValue;
+          c._config |= CONFIG_STAGED;
+          n._config & CONFIG_HELD ? holdNode(c as any, txOf(n)!) : queuePendingNode(c as any);
+        }
       }
     }
     comps.set(n, c);
