@@ -40,7 +40,7 @@ import {
   STATUS_PENDING,
   STATUS_UNINITIALIZED
 } from "./constants.js";
-import { clearStatus, isThenable, notifyStatus, stageError } from "./async.js";
+import { clearStatus, isThenable, notifyStatus, settlePendingSource, stageError } from "./async.js";
 import { NotReadyError, StatusError } from "./error.js";
 import { attrHooks } from "./attribution-hooks.js";
 import { installRows } from "./rows.js";
@@ -850,9 +850,15 @@ GlobalQueue._show = (el, value, saw, kids) => {
     const a: [PromiseLike<unknown>, Transaction, unknown, any] = [value, h, own, kids];
     asks.set(el, a);
     wake(el);
+    // (A request of its hold's own pass is the hold's: to that hold's passes the
+    // node waits on it, as on a request of its own, F-2.)
+    if (own && !(el as any)._type)
+      (holdNode(el, h), notifyStatus(el as Computed<any>, STATUS_PENDING, new NotReadyError(el)));
     const done = (v?: unknown, ok?: unknown) => {
       if (asks.get(el) !== a) return;
       asks.delete(el);
+      if (own && !(el as any)._type && el._statusFlags & STATUS_PENDING)
+        (clearStatus(el as Computed<any>), settlePendingSource(el as Computed<any>));
       // What the lane could not show while it waited may show now.
       for (const [n, c] of covers) liveTx(c[1]) === liveTx(h) && wake(n);
       wake(el);
