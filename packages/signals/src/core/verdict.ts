@@ -329,6 +329,8 @@ installProbe((el, c) => {
             })()
           : el._value
         : NOT_PENDING;
+  // (An error it settled on is what it is: read as any read.)
+  if ((el._statusFlags & (STATUS_ERROR | STATUS_PENDING)) === STATUS_ERROR) throw el._x._error;
   // The value of the world the pass sees, read for its question alone: no link (D-23).
   const t = el._config & CONFIG_HELD ? liveTx(txOf(el)) : null;
   return staged(el) &&
