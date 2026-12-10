@@ -1,12 +1,17 @@
+import { CONFIG_VERDICT, NewSet, REACTIVE_DISPOSED, STATUS_PENDING } from "./constants.js";
 import { isThenable } from "./async.js";
 import { enterCallback, exitCallback, ownedScope } from "./core.js";
-import type { Owner } from "./types.js";
+import type { Computed, Owner } from "./types.js";
 import { emitDiagnostic } from "./dev.js";
 import { attrHooks } from "./attribution-hooks.js";
 import {
   actionDepth,
   effectCallbackEvent,
   effectCallbackOwner,
+  firstAnswerHook,
+  GlobalQueue,
+  installFirstAnswerHooks,
+  liveTx,
   enterAction,
   exitAction,
   flush,
@@ -21,6 +26,65 @@ import {
   setQuestion,
   type Transaction
 } from "./scheduler.js";
+
+type FirstAnswer = {
+  hold: Transaction | null;
+  flight?: object;
+  waiting?: WeakSet<Computed<any>>;
+};
+let heldFirstAnswers: WeakMap<Computed<any>, FirstAnswer> | undefined;
+let activeFirstAnswers = 0;
+
+function clearFirstAnswer(first: FirstAnswer): void {
+  if (first.flight) activeFirstAnswers--;
+  first.hold = null;
+  first.flight = undefined;
+  first.waiting = undefined;
+}
+
+function rememberFirstAnswer(el: Computed<any>, flight: object, tx: Transaction): () => void {
+  const first: FirstAnswer = { hold: tx };
+  // The flight can outlive the transaction and must not retain its frame.
+  tx._queues[1].push(clearFirstAnswer.bind(null, first));
+  return () => {
+    if (first.hold && !first.flight && liveTx(first.hold)) {
+      first.flight = flight;
+      activeFirstAnswers++;
+      (heldFirstAnswers ??= new WeakMap()).set(el, first);
+    }
+  };
+}
+
+/** The loading rail can reveal independently; only the user's callback
+ * waits for the hold whose values its first async answer used (D-6, D-25). */
+function deferFirstAnswerEffect(el: Computed<any>): boolean {
+  if (!activeFirstAnswers || el._config & CONFIG_VERDICT) return false;
+  const seen = new NewSet<Computed<any>>();
+  const readers = [el];
+  while (readers.length) {
+    const reader = readers.pop()!;
+    for (let d = reader._deps; d; d = d._nextDep) {
+      if (d._gen !== reader._depGen && !reader._x?._error) continue;
+      const source = d._dep as Computed<any>;
+      if (!source._fn || source._flags & REACTIVE_DISPOSED || seen.has(source)) continue;
+      seen.add(source);
+      const first = heldFirstAnswers!.get(source);
+      const tx = first?.hold && first.flight === source._x?._inFlight && liveTx(first.hold);
+      if (tx) {
+        const waiting = (first.waiting ??= new WeakSet());
+        if (!waiting.has(el)) {
+          waiting.add(el);
+          tx._queues[1].push(
+            ((el as any)._boundRunEffect ??= GlobalQueue._runEffect.bind(null, el))
+          );
+        }
+        return true;
+      }
+      if (!(source._statusFlags & STATUS_PENDING)) readers.push(source);
+    }
+  }
+  return false;
+}
 
 const ACTION_CALLED_IN_OWNED_SCOPE_MESSAGE =
   "[ACTION_CALLED_IN_OWNED_SCOPE] Calling an action inside an owned scope (component, computation) is not allowed. " +
@@ -147,6 +211,7 @@ export function action<Args extends any[], Y, R>(
         throw new Error(ACTION_CALLED_IN_OWNED_SCOPE_MESSAGE);
       }
     }
+    if (!firstAnswerHook) installFirstAnswerHooks(rememberFirstAnswer, deferFirstAnswerEffect);
     return new Promise((resolve, reject) => {
       const it = genFn(...args);
       // The action's transaction, held open until the body returns. The
