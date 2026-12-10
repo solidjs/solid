@@ -145,7 +145,9 @@ describe("latest/isPending consistency (#2831)", () => {
     // old value with pending=true — and re-derive at the landing. (Under
     // `next` a user effect was a "fresh" reader and saw `[false, data-2]`
     // here.) The invariant is the pairing: [true, data-2] never appears.
-    expect(renderLog).toEqual(["[true, data-1]"]);
+    // (The screen already shows [true, data-1]: nothing it reads changed on
+    // the screen, so the reader does not re-run. Re-pinned for companions.)
+    expect(renderLog).toEqual([]);
     for (const entry of userLog) expect(entry).not.toBe("[true, data-2]");
     renderLog.length = 0;
     userLog.length = 0;

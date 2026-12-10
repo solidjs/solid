@@ -65,7 +65,10 @@ const expected = {
   // `latest(s)` = 2 beside the screen's `s()` = 1 (`m0:4`). Both flights
   // land together, so the lane's `m0:4` is behind the frame's `m0:5` by the
   // time m1 could ask over it: m1 asks only the newest question (X3, F-9).
-  "latest held": ["m0:5", "m0:4", "m1:6"],
+  // Held, the lane's `m0:4` lands while the frame still waits on its hold,
+  // so the lane's m1 asks over it (`m1:5`), as the axiom model does
+  // (re-pinned for companions 2026-12-10; each question still once).
+  "latest held": ["m0:5", "m0:4", "m1:6", "m1:5"],
   // Unheld too: `m1` never resolved (`m0:3` rejected), so nothing shows a
   // lane answer of it before the write lands.
   "latest unheld": ["m0:5", "m0:4", "m1:6"],
@@ -591,8 +594,10 @@ for (const later of [false, true])
     for (const reader of ["value", "pair", "split"] as const) {
       const { asks, out } = await remounted(reader, later);
       expect(new Set(asks).size).toBe(asks.length);
-      expect(asks.slice(0, 3)).toEqual(["m0:5", "m0:4", "m1:5"]);
-      expect(asks.at(-1)).toBe(`m1:${last}`);
+      // Both m0 flights land in one round: the hold's pass asks `m1:6`, then
+      // the seam's lane pass asks `m1:5`; a later write asks once more.
+      expect(asks.slice(0, 4)).toEqual(["m0:5", "m0:4", "m1:6", "m1:5"]);
+      expect(asks.slice(4)).toEqual(later ? [`m1:${last}`] : []);
       const values = out
         .map(x => x.slice(x.indexOf(",") + 1).replace(/^[vp]/, ""))
         .filter(x => !/^(true|false)$/.test(x));

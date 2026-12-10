@@ -10,9 +10,9 @@
 //
 // A verdict reader (`pending`, `both`) runs while the error is staged and
 // again at the recovery, both right, then a third time when the hold
-// commits, though nothing it read changed. The landing's re-derivation
-// (`reruns`) re-runs every stale and verdict reader of the hold (A15). That
-// is a known deviation under D-23's Status, pinned it.fails here.
+// commits, though nothing it read changed. With companions it does not:
+// the verdict is read from the pending companion, whose guess ends with no
+// change when the hold stages none (D-23).
 import { describe, expect, it } from "vitest";
 import {
   action,
@@ -77,13 +77,10 @@ describe("#4469: a hold that recovers to the committed value", () => {
     expect(runs).toEqual([]);
   });
 
-  it.fails.each(["pending", "both"] as const)(
-    "re-runs no reader at the landing (%s)",
-    async read => {
-      const { recovered, committed } = await recover(read);
-      expect(committed).toBe(recovered);
-    }
-  );
+  it.each(["pending", "both"] as const)("re-runs no reader at the landing (%s)", async read => {
+    const { recovered, committed } = await recover(read);
+    expect(committed).toBe(recovered);
+  });
 
   it("runs the reader while staged and at the recovery (both)", async () => {
     const { runs } = await recover("both");

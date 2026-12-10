@@ -739,9 +739,13 @@ describe("S9 — a verdict memo only the screen reads is display: an inherited p
         leaf: source === "store, tracked" || source === "store, untracked, leaf node only"
       });
       // The screens, and the pass the screen is served mid-hold. (How many
-      // passes run, and in what order, is not pinned.)
+      // passes run, and in what order, is not pinned.) `latest(data)` with
+      // no newer answer reads `data` as a plain read does (its companion
+      // mirrors it), so the hold's own pass reads the hold's count; the
+      // screen keeps the pass it was served (re-pinned for companions).
       expect(screens(r.trace)).toBe(screens(own));
-      expect(r.trace).toContain("pass 0/0 ; |");
+      expect(r.trace).toContain("pass 0/0 ; screen 0 0/0 ;");
+      expect(r.trace).toContain("pass 0/1 ; |");
     });
   for (const [memo, inline] of pairs)
     for (const source of S9_SOURCES)
