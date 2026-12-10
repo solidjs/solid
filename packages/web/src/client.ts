@@ -2594,7 +2594,8 @@ export function hydrate(code, element, options = {}) {
       disposer && disposer();
     };
   }
-  if (hy.done) return render(code, element, [...element.childNodes], options);
+  const mount = () => render(code, element, [...element.childNodes], options);
+  if (hy.done) return mount();
   // #3081: the server splices useHead's charset/base prelude immediately
   // after the <head> open tag — a byte-placement constraint (charset within
   // the first 1024 bytes, base before URL-bearing tags) the parser has
@@ -2615,10 +2616,10 @@ export function hydrate(code, element, options = {}) {
     }
   }
   options.renderId ||= "";
-  if (!globalThis._$HY.modules) globalThis._$HY.modules = {};
-  if (!globalThis._$HY.loading) globalThis._$HY.loading = {};
-  sharedConfig.completed = globalThis._$HY.completed;
-  sharedConfig.events = globalThis._$HY.events;
+  hy.modules ||= {};
+  hy.loading ||= {};
+  sharedConfig.completed = hy.completed;
+  sharedConfig.events = hy.events;
   sharedConfig.load = id => globalThis._$HY.r[id];
   sharedConfig.has = id => id in globalThis._$HY.r;
   sharedConfig.gather = root => gatherHydratable(element, root);
@@ -2677,7 +2678,7 @@ export function hydrate(code, element, options = {}) {
   // single document render (renderId "") whose islands re-enter through
   // Hydration ids — every island's modules live in that one root map, and
   // each hydrate() root preloads it (loadModuleAssets dedupes the fetches).
-  const hyr = globalThis._$HY.r;
+  const hyr = hy.r;
   const rootMapping = hyr && (hyr[options.renderId + "_assets"] || hyr["_assets"]);
   if (rootMapping && typeof rootMapping === "object") {
     const p = loadModuleAssets(rootMapping);
@@ -2696,20 +2697,27 @@ export function hydrate(code, element, options = {}) {
       // This root has claimed nothing yet; another root finishing must not
       // end hydration for the page (preload-hold.spec.tsx).
       const release = sharedConfig.holdHydration?.();
-      let disposer;
+      let disposer, disposed, settled;
       p.then(
         () => {
+          if (disposed) return;
+          settled = 1;
           sharedConfig.registry = registry;
           sharedConfig.gather = gather;
           sharedConfig.hydrating = true;
+          let d;
           try {
-            disposer = render(code, element, [...element.childNodes], options);
+            d = mount();
           } finally {
             sharedConfig.hydrating = false;
             release?.();
           }
+          if (disposed) d();
+          else disposer = d;
         },
         err => {
+          if (disposed) return;
+          settled = 1;
           // A chunk failed to preload; hydration can't claim the server DOM
           // (lazy components have no module). Fall back to a fresh client
           // render replacing the server markup — lazy's own import() gets to
@@ -2736,15 +2744,29 @@ export function hydrate(code, element, options = {}) {
             return;
           }
           console.error("Hydration module preload failed, falling back to client render:", err);
-          disposer = render(code, element, [...element.childNodes], options);
+          if (disposed) return;
+          const d = mount();
+          if (disposed) d();
+          else disposer = d;
         }
       );
-      return () => disposer && disposer();
+      // A root disposed while it waits must not render later (preload-hold.spec.tsx).
+      return () => {
+        if (disposed) return;
+        disposed = 1;
+        if (disposer) return disposer();
+        if (settled) return;
+        // Only dev's unclaimed-node check reads the registry after this.
+        if ("_SOLID_DEV_") registry.clear();
+        // Leave another root's running pass hydrating.
+        if (sharedConfig.registry === registry) sharedConfig.hydrating = false;
+        release?.();
+      };
     }
   }
   try {
     gatherHydratable(element, options.renderId);
-    return render(code, element, [...element.childNodes], options);
+    return mount();
   } finally {
     sharedConfig.hydrating = false;
   }
