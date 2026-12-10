@@ -43,7 +43,7 @@ import {
 } from "./core.js";
 import { NotReadyError } from "./error.js";
 import { installStageMark } from "./async.js";
-import { link } from "./graph.js";
+import { dormantNodes, link } from "./graph.js";
 import { companions, guessPending, pendings, guessCompanion, waiting } from "./guesses.js";
 import { deleteFromHeap } from "./heap.js";
 import { installProbe, installQuiet, probe, quiet, setProbe } from "./lane-hook.js";
@@ -61,6 +61,7 @@ import {
   liveTx,
   pendingNodes,
   reasks,
+  schedule,
   txOf
 } from "./scheduler.js";
 import type { Computed, Signal } from "./types.js";
@@ -211,7 +212,10 @@ function pendingCompanion(n: any): Signal<boolean> {
   if (!p) {
     const o = context;
     setContextInternal(null);
-    p = signal(false);
+    // (Its last reader gone, the node may sleep again.)
+    p = signal(false, {
+      unobserved: () => n._fn && (dormantNodes.add(n), schedule())
+    });
     setContextInternal(o);
     pcomps.set(n, p);
     pendings.set(p, n);

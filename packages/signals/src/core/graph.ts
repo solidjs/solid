@@ -1,4 +1,4 @@
-import { aheadHook } from "./lane-hook.js";
+import { aheadHook, quiet } from "./lane-hook.js";
 import {
   CONFIG_AUTO_DISPOSE,
   CONFIG_SLOT_NODE,
@@ -11,7 +11,7 @@ import {
 } from "./constants.js";
 import { deleteFromHeap } from "./heap.js";
 import { disposeChildren, runCleanup } from "./owner.js";
-import { bumpNotifyEpoch, dirtyQueue } from "./scheduler.js";
+import { bumpNotifyEpoch, dirtyQueue, GlobalQueue } from "./scheduler.js";
 import type { Computed, Link, Signal } from "./types.js";
 
 /** The store's shared slot-node release handler (store/store.ts installs it
@@ -102,6 +102,8 @@ export let deferredReleases: Computed<any>[] | null = null;
 export const deferReleases = (list: Computed<any>[] | null) => (deferredReleases = list);
 
 export function unobserved(el: Computed<unknown>) {
+  // An `isPending` reader of it observes it: its questions are still asked (D-23).
+  if (quiet && GlobalQueue._pc!(el)?._subs) return;
   deleteFromHeap(el, dirtyQueue);
   clearDeps(el);
   disposeChildren(el, true);
