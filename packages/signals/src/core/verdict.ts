@@ -45,7 +45,15 @@ import {
 import { NotReadyError } from "./error.js";
 import { installStageMark } from "./async.js";
 import { dormantNodes, link } from "./graph.js";
-import { companions, guessed, guessPending, pendings, guessCompanion, waiting } from "./guesses.js";
+import {
+  companions,
+  guessed,
+  guessPending,
+  pendings,
+  guessCompanion,
+  standing,
+  waiting
+} from "./guesses.js";
 import { deleteFromHeap } from "./heap.js";
 import { installProbe, installQuiet, probe, quiet, setProbe } from "./lane-hook.js";
 import {
@@ -150,6 +158,15 @@ const unanswered = (el: any, own?: unknown): unknown =>
     // (An error a hold has staged is an answer it has not shown, D-41.)
     (el._config & CONFIG_STAGED_ERROR || !isSame(el, el._value, el._pendingValue))) ||
   (!framed && !(el._statusFlags & STATUS_UNINITIALIZED) && waiting(el)) ||
+  // (A different truth a hold stages beneath a guess is a question the guess
+  // does not answer: D-34.)
+  (el._config & (CONFIG_COVERED | CONFIG_AHEAD) &&
+    el._config & CONFIG_HELD &&
+    staged(el) &&
+    !(el._statusFlags & (STATUS_UNINITIALIZED | STATUS_PENDING)) &&
+    el._fn &&
+    !el._x?._inFlight &&
+    !isSame(el, standing(el), el._pendingValue)) ||
   // (A store's derive stages its answer in its keys: held beneath a guess of
   // its store, its new answer is not shown, A18.)
   (el._fam && el._config & CONFIG_HELD && !(el._x && reasks(el)) && beneath(el._fam)) ||
