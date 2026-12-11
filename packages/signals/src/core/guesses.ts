@@ -1019,10 +1019,11 @@ GlobalQueue._lane = el => {
   return true;
 };
 
-/** `t`, or a node it reads, reads a `latest()` shown ahead of a hold. */
-const readsLatest = (t: any, deep?: unknown): unknown => {
+/** A node `t` reads reads a `latest()` shown ahead of a hold. */
+const readsLatest = (t: any): unknown => {
   for (let d = t._deps; d; d = d._nextDep)
-    if ((companions.has(d._dep) && holdOf(d._dep)) || (!deep && readsLatest(d._dep, 1))) return 1;
+    for (let e = d._dep._deps; e; e = e._nextDep)
+      if (companions.has(e._dep) && holdOf(e._dep)) return 1;
 };
 installAheadHook((phase, t) =>
   phase === 8
