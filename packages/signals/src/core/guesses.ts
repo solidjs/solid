@@ -384,6 +384,7 @@ export const standing = (n: Signal<any>): unknown =>
 let places: (() => void) | undefined, opens: ((t: Transaction) => unknown) | undefined;
 /** Guesses placed at this seam: what their batch staged beneath is not newer. */
 const fresh = new Set<Node>();
+const over = new WeakMap<Node, unknown>();
 function place(): void {
   for (const [n, v] of written) {
     // A slot already ahead of a hold: the write is over that hold too, and
@@ -410,6 +411,8 @@ function place(): void {
       cover(n, v, h, 1);
       written.delete(n);
       fresh.add(n);
+      // (The truth it was written over is not newer than it.)
+      over.set(n, n._pendingValue);
     }
   }
 }
@@ -1090,6 +1093,7 @@ function seam(early?: number): void {
       !fresh.has(n) &&
       !(n._config & CONFIG_AHEAD) &&
       n._pendingValue !== NOT_PENDING &&
+      n._pendingValue !== over.get(n) &&
       (Array.isArray(c[2]) ? c[2][0] !== n._pendingValue : !isSame(n, n._pendingValue, c[0]))
     ) {
       covers.delete(n);
@@ -1212,8 +1216,10 @@ function seam(early?: number): void {
       // (Not a pass that made children: what they read is each world's own. A
       // pending guess beside it changes no value it reads.)
       if (
-        r &&
-        !guessing(h, 1) &&
+        // (Its frame's pass in another hold of this flush, over what the lane
+        // shows, asked the same question: no second request, F-9. Not a store's
+        // derive: its pass writes its own world's keys.)
+        (r ? !guessing(h, 1) : ran.has(el) && !(el as any)._type && !(el as any)._fam) &&
         // (A staged error is an answer the lane shows by its own pass: F-12.)
         !(el._config & CONFIG_STAGED_ERROR) &&
         el._firstChild === null &&
