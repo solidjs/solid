@@ -148,7 +148,8 @@ const taken = new Set<Computed<any>>();
 const lent = new WeakSet<Computed<any>>();
 /** Slots holding a written guess, covered or shown. */
 export const guessed = new Set<Node>();
-/** What a revealed node's hold commits without a pass of its own: the value it reverts to. */
+/** What a guessed or revealed node's hold has beneath it that is not newer than
+ * the guess: the truth it was written over, or the value it reverts to (D-34). */
 export const reverts = new WeakMap<Node, unknown>();
 /** Slots showing a guess that another hold's lane reached (D-33). */
 const under = new WeakSet<Node>();
@@ -384,7 +385,6 @@ export const standing = (n: Signal<any>): unknown =>
 let places: (() => void) | undefined, opens: ((t: Transaction) => unknown) | undefined;
 /** Guesses placed at this seam: what their batch staged beneath is not newer. */
 const fresh = new Set<Node>();
-const over = new WeakMap<Node, unknown>();
 function place(): void {
   for (const [n, v] of written) {
     // A slot already ahead of a hold: the write is over that hold too, and
@@ -412,7 +412,7 @@ function place(): void {
       written.delete(n);
       fresh.add(n);
       // (The truth it was written over is not newer than it.)
-      over.set(n, n._pendingValue);
+      reverts.set(n, n._pendingValue);
     }
   }
 }
@@ -1098,7 +1098,7 @@ function seam(early?: number): void {
       !fresh.has(n) &&
       !(n._config & CONFIG_AHEAD) &&
       n._pendingValue !== NOT_PENDING &&
-      n._pendingValue !== over.get(n) &&
+      n._pendingValue !== reverts.get(n) &&
       (Array.isArray(c[2]) ? c[2][0] !== n._pendingValue : !isSame(n, n._pendingValue, c[0]))
     ) {
       covers.delete(n);
