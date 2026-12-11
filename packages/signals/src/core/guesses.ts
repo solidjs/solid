@@ -931,8 +931,7 @@ GlobalQueue._lane = el => {
   let h = laneOf(el),
     disp = displayOf(el);
   // (In its hold's own flush.)
-  if (disp && flushTransaction && liveTx(flushTransaction) === disp && (!h || h === disp))
-    displays.set(el, (h = disp));
+  if (disp && flushTransaction && liveTx(flushTransaction) === disp) displays.set(el, (h = disp));
   else disp = null;
   // (A store's derive the lane cannot run stays its frame's: see the queue.)
   if (
