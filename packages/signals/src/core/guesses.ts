@@ -1241,7 +1241,8 @@ function seam(early?: number): void {
 }
 function show(): void {
   // A lane waits for its own requests (F-6) and for the frames it read (S-57).
-  const wait = new Set<Transaction>();
+  const wait = new Set<Transaction>(),
+    rev: Node[] = [];
   stuck.clear();
   for (const [x, hold] of tied) {
     const lx = liveTx(x),
@@ -1271,7 +1272,8 @@ function show(): void {
       continue;
     }
     covers.delete(n);
-    if (h && (held || c[5]) && !((n as any)._flags & REACTIVE_DISPOSED)) reveal(n, c, h, !held);
+    if (h && (held || c[5]) && !((n as any)._flags & REACTIVE_DISPOSED))
+      (reveal(n, c, h, !held), c[2] && companions.has(n as any) && rev.push(n));
     else {
       (guessed.delete(n), (n._config &= ~CONFIG_COVERED), dropKids(c[4]));
       // Never shown: the pass the lane took from its frame is that frame's again (F-11).
@@ -1279,6 +1281,10 @@ function show(): void {
         (enqueueSub(n as Computed<any>), schedule());
     }
   }
+  // A companion shown ahead: a reader whose lane waits shows it now (F-6).
+  for (const n of rev)
+    for (let s = n._subs, o; s !== null; s = s._nextSub)
+      (o = laneOf(s._sub)) && stuck.has(o) && (enqueueSub(s._sub), schedule());
   for (const [n, h] of shown) {
     const l = liveTx(h);
     // A guess its landing hold reverts changes the screen: a reader another
