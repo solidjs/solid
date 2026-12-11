@@ -374,9 +374,9 @@ export function ready(b: Boundary): boolean {
 
 /** A29/B1: a node under `b`'s content whose value a hold other than this
  * pass's is changing. */
-function heldIn(b: Boundary): boolean {
+function heldIn(b: Boundary, t = flushTransaction): boolean {
   let h = false;
-  heldUnder(b._owner, flushTransaction, n => {
+  heldUnder(b._owner, t, n => {
     if (!(n._config & CONFIG_AHEAD)) h = true;
   });
   return h;
@@ -726,7 +726,7 @@ function createBoundary<T>(
         return fallback(b);
       }
       if (type & STATUS_PENDING && on) {
-        if (!(self._config & CONFIG_AHEAD) && heldIn(b)) {
+        if (screening() ? heldIn(b, null) : !(self._config & CONFIG_AHEAD) && heldIn(b)) {
           b._held = true;
           active.add(b);
           return fallback(b);
