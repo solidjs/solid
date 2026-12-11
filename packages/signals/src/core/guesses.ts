@@ -496,7 +496,11 @@ function wake(el: Node, n: Node = el): void {
   if (!pc) return;
   // A lane's own request shows when the lane has answered (F-6); the guess
   // that it is out shows now, in a hold of its own that lands when it is back.
-  if (!(el._config & CONFIG_HELD) && asks.has(n as Computed<any>) && !covers.has(pc)) {
+  if (
+    (!(el._config & CONFIG_HELD) || !((el as any)._statusFlags & STATUS_PENDING)) &&
+    asks.has(n as Computed<any>) &&
+    !covers.has(pc)
+  ) {
     const g = newTransaction();
     lags.set(g, n);
     cover(pc, true, g, 1);
