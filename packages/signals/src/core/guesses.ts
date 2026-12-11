@@ -612,8 +612,14 @@ export const entangle = (): void => {
 /** A store's derive a lane reached while one of its keys shows a guess asks a
  * new question under that guess: the holds entangle and the lane waits (D-33,
  * D-34). Installed by the first written guess: before one, no key shows one. */
-let parks: ((el: Computed<any>) => void) | undefined;
-const park = (el: Computed<any>): void => {
+let parks: ((el: Computed<any>, h?: Transaction) => void) | undefined;
+const park = (el: Computed<any>, l?: Transaction): void => {
+  // A slot showing a guess, reached by a lane: the two holds entangle (D-33).
+  if (l) {
+    const o = guessed.has(el) && el._config & CONFIG_AHEAD && liveTx(shown.get(el)!);
+    if (o && o !== l) (merge(o, l), under.add(el));
+    return;
+  }
   const h = (el as any)._fam && !(el._flags & REACTIVE_DISPOSED) && laneOf(el);
   if (h)
     for (const n of guessed)
@@ -1214,9 +1220,7 @@ function seam(early?: number): void {
     if (h && under.has(el) && covers.has(el) && covers.get(el)![2]) continue;
     // A lane never sees its own hold's stagings (F-11); it sees another frame's (S-57).
     if (h) {
-      // A slot showing a guess, reached by a lane: the two holds entangle (D-33).
-      const o = guessed.has(el) && el._config & CONFIG_AHEAD && liveTx(shown.get(el)!);
-      if (o && o !== h) (merge(o, h), under.add(el));
+      parks && parks(el, h);
       // Its hold's pass ran in this flush: what its hold commits is known, and
       // the landing has nothing to re-derive (F-9).
       // (In a lane no guess was written in: a guess's readers settle by its own rules.)
