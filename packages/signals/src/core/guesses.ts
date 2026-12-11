@@ -1273,7 +1273,7 @@ function show(): void {
     }
     covers.delete(n);
     if (h && (held || c[5]) && !((n as any)._flags & REACTIVE_DISPOSED))
-      (reveal(n, c, h, !held), c[2] && companions.has(n as any) && rev.push(n));
+      (reveal(n, c, h, !held), rev.push(n));
     else {
       (guessed.delete(n), (n._config &= ~CONFIG_COVERED), dropKids(c[4]));
       // Never shown: the pass the lane took from its frame is that frame's again (F-11).
@@ -1281,7 +1281,7 @@ function show(): void {
         (enqueueSub(n as Computed<any>), schedule());
     }
   }
-  // A companion shown ahead: a reader whose lane waits shows it now (F-6).
+  // A value shown ahead: a reader whose lane waits shows it now (F-6).
   for (const n of rev)
     for (let s = n._subs, o; s !== null; s = s._nextSub)
       (o = laneOf(s._sub)) && stuck.has(o) && (enqueueSub(s._sub), schedule());
