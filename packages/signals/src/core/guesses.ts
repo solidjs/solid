@@ -791,7 +791,16 @@ function reveal(
       c._config & CONFIG_STAGED ||
       (c._x && (c._x._pendingFirstChild !== null || c._x._pendingDisposal !== null)),
     had = !guess && (kids || c._firstChild != null || c._disposal != null);
-  if (had) showKids(c, kids, own);
+  if (had) {
+    showKids(c, kids, own);
+    // A held node waiting on children the lane's replaced waits on nothing
+    // now: its hold asks it again before it lands (F-2).
+    if (!own && c._statusFlags & STATUS_PENDING && c._config & CONFIG_HELD) {
+      for (const s of c._x?._pendingSources || []) settlePendingSource(c, s);
+      clearStatus(c);
+      owe(c, h);
+    }
+  }
   const err = (saw as number) & 8;
   if (type) {
     if (err) {
