@@ -16,8 +16,9 @@
  *
  * A back-reference to an ancestor has no copy-on-write answer (the copy's
  * back-reference would point at the original, unrewritten), and tracking
- * ancestors at every node would tax every walk. So ancestors are tracked
- * only from a depth ordinary payloads never reach (`TRACK`): a cycle is
+ * ancestors at every node would tax every walk. The root is always an
+ * ancestor below depth zero. Other ancestors are tracked only from a
+ * depth ordinary payloads never reach (`TRACK`): a cycle is
  * caught within one cycle-length past it, the pass aborts and the tree is
  * rewritten again as a memoized clone — one copy per container, a back-
  * reference resolving to the ancestor's copy. Only cyclic (or unusually
@@ -49,12 +50,12 @@ const TRACK = 16;
 
 type Visit = (value: object, path: string | undefined) => any;
 
-type State = { memo: Map<any, any> | undefined; ancestors: Set<any> | undefined };
+type State = { root: object; memo: Map<any, any> | undefined; ancestors: Set<any> | undefined };
 
 export function rewriteTree(value: any, visit: Visit, withPath: boolean): any {
   if (value === null || typeof value !== "object") return value;
   const path = withPath ? "" : undefined;
-  const state: State = { memo: undefined, ancestors: undefined };
+  const state: State = { root: value, memo: undefined, ancestors: undefined };
   try {
     return cow(value, visit, path, 0, state);
   } catch (err) {
@@ -81,6 +82,8 @@ function cow(value: any, visit: Visit, path: string | undefined, depth: number, 
   }
   const s = shape(value);
   if (s === 0) return value;
+  // A root back-reference would replay every preceding subtree down to TRACK.
+  if (value === state.root && depth !== 0) throw CYCLE;
   // Deep enough to suspect a cycle: this container joins the ancestors for
   // the walk of its leaves. No try/finally — an abort discards the set, a
   // visitor's error propagates past it.
