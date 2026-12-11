@@ -790,13 +790,7 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
         ? STATUS_UNINITIALIZED
         : el._statusFlags & STATUS_UNINITIALIZED);
   // Its request going out, or ending in an error, is a change for its `isPending` readers (D-23).
-  if (
-    quiet &&
-    (status === STATUS_PENDING
-      ? !pendingSource || pendingSource === el || el._statusFlags & STATUS_UNINITIALIZED
-      : was)
-  )
-    waited(el);
+  if (quiet && (status === STATUS_PENDING ? 1 : was)) waited(el);
   // Readers park on the propagated source.
   if (pendingSource) setPendingError(el, pendingSource, error);
   else ext(el)._error = error;

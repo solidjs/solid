@@ -1885,6 +1885,9 @@ export function read<T>(el: any): T {
         el._statusFlags & STATUS_UNINITIALIZED
       ) {
         if (netHook && servesStaged(c as Computed<any>, el)) return el._pendingValue as T;
+        // A user effect that asks `isPending` of it beside a flight no hold has
+        // shows the screen with its verdict: nothing holds it (F-2, D-23).
+        if (tracking && GlobalQueue._sees?.(c, el)) return el._value as T;
         // An untracked read of a pending node still re-runs its reader when it
         // settles, unless nobody reads (`spectating`, #3528) or it reads itself.
         if (!tracking && !spectating && el !== c) link(el, c as Computed<any>);

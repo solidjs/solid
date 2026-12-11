@@ -26,7 +26,8 @@ import {
   STATUS_ERROR,
   CONFIG_IN_SNAPSHOT_SCOPE,
   STATUS_PENDING,
-  STATUS_UNINITIALIZED
+  STATUS_UNINITIALIZED,
+  EFFECT_USER
 } from "./constants.js";
 import {
   computed,
@@ -252,6 +253,19 @@ function pendingCompanion(n: any): Signal<boolean> {
 }
 GlobalQueue._pc = n => pcomps.get(n);
 GlobalQueue._flying = n => flying(n);
+GlobalQueue._sees = (c, n) => {
+  if (
+    c._type !== EFFECT_USER ||
+    c._statusFlags & STATUS_ERROR ||
+    // (A node whose screen shows an error has no value to show beside it.)
+    n._x?._shownError ||
+    flushTransaction ||
+    n._statusFlags & STATUS_UNINITIALIZED ||
+    n._config & CONFIG_HELD
+  )
+    return;
+  for (let s = pcomps.get(n)?._subs; s; s = s._nextSub) if (s._sub === c) return 1;
+};
 if (__OBSERVE__) GlobalQueue._lc = n => comps.get(n);
 GlobalQueue._question = n => {
   const was = framed;

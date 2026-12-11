@@ -778,6 +778,7 @@ export class GlobalQueue implements IQueue {
   declare static _unmoved: (el: Computed<any>) => boolean;
   declare static _join: (c: Computed<any>) => void;
   declare static _question: ((n: any) => boolean) | undefined;
+  declare static _sees: ((c: any, n: any) => unknown) | undefined;
   /** A node's pending companion, if `isPending` made one (verdict.ts). */
   declare static _pc: ((n: any) => any) | undefined;
   declare static _flying: ((n: any) => unknown) | undefined;
