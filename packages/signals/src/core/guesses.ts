@@ -419,7 +419,13 @@ function place(): void {
 export function optimisticWrite<T>(n: Signal<T>, v: T | ((prev: T) => T)): T {
   if (typeof v === "function") v = (v as (prev: T) => T)(standing(n) as T);
   written.set(n, v);
-  places || ((places = place), (opens = open), (GlobalQueue._late = lates), installRows());
+  places ||
+    ((places = place),
+    (opens = open),
+    (GlobalQueue._late = lates),
+    (note = noteGuess),
+    (GlobalQueue._entangle = entangle),
+    installRows());
   entangle();
   // Observe tier: the guess carries the origin it was written under.
   if (__OBSERVE__ && attrHooks !== null) attrHooks.staged(n);
@@ -602,9 +608,10 @@ const noteGuess = (n: Node): void => {
 export const entangle = (): void => {
   for (const r of reads) r[1] === question && liveTx(r[0]) && joinFuture(r[0]);
 };
-GlobalQueue._entangle = entangle;
+/** Installed by the first written guess: before one, no action has a guess to derive from. */
+let note: ((n: Node) => void) | undefined;
 GlobalQueue._covered = n => {
-  noteGuess(n);
+  note && note(n);
   const c = covers.get(n);
   // Its lane pass threw: its readers meet the error (F-12).
   if (c ? (c[3] as number) & 8 : failed.has(n)) throw c ? c[0] : errs.get(n);
