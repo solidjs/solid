@@ -1954,6 +1954,24 @@ export function read<T>(el: any): T {
               ? c._config
               : -1);
       }
+    } else if (
+      typeof el._fn === "function" &&
+      !el._type &&
+      !spectating &&
+      refOwner === 0 &&
+      globalQueue._running &&
+      passLane === null &&
+      flushTransaction === null &&
+      c._flags & REACTIVE_RECOMPUTING_DEPS &&
+      !(c._config & CONFIG_CHILDREN_FORBIDDEN) &&
+      !(el._config & (CONFIG_ASYNC | CONFIG_HELD | CONFIG_OVERRIDE)) &&
+      !(el._statusFlags & STATUS_PENDING) &&
+      (el._height >= dirtyQueue._min || el._flags & REACTIVE_CHECK)
+    ) {
+      // A flush can reach this reader before a longer memo chain. Pull that
+      // chain's queued work without linking it or lifting the reader.
+      markHeap(dirtyQueue);
+      if (el._flags & (REACTIVE_CHECK | REACTIVE_DIRTY)) updateIfNecessary(el);
     }
     if (__TEST__)
       shadowExpect(
