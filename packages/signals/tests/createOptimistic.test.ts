@@ -4630,7 +4630,9 @@ describe("createOptimistic", () => {
       expect(taxTexts.at(-1)).toBe("US_TAX_REAL");
       expect(shippingTexts.at(-1)).toBe("FEDEX");
       expect(totalValues.at(-1)).toBe(123); // 100 + 8 + 15
-      expect(taxPendingComputes.at(-1)).toBe(false);
+      // The screen: a lane pass the landing drops in the same flush may compute
+      // last, so the pin reads what the effect showed (D-9).
+      expect(taxPending.at(-1)).toBe(false);
     });
 
     it("rapid action: unchanged override value should still dirty downstream to invalidate stale _inFlight", async () => {

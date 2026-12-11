@@ -486,14 +486,17 @@ export const waiting = (el: Node): unknown => {
   return h && asking(h);
 };
 /** A lane's request for `el` went out or came back: `isPending` readers of it run again over the screen (D-23). */
-function wake(el: Node): void {
+function wake(el: Node, n: Node = el): void {
   const pc = GlobalQueue._pc?.(el);
+  // (A sync derivation of it waits on that request too: D-23.)
+  for (let s = el._subs; s !== null; s = s._nextSub)
+    (s._sub as any)._x?._inFlight || wake(s._sub, n);
   if (!pc) return;
   // A lane's own request shows when the lane has answered (F-6); the guess
   // that it is out shows now, in a hold of its own that lands when it is back.
-  if (!(el._config & CONFIG_HELD) && asks.has(el as Computed<any>) && !covers.has(pc)) {
+  if (!(el._config & CONFIG_HELD) && asks.has(n as Computed<any>) && !covers.has(pc)) {
     const g = newTransaction();
-    lags.set(g, el);
+    lags.set(g, n);
     cover(pc, true, g, 1);
   } else for (let s = pc._subs; s !== null; s = s._nextSub) follow(s._sub);
 }
@@ -518,7 +521,11 @@ const read = (n: Node): boolean => {
       // (Behind a fallback a reader is not on screen: it holds nothing, B3.)
       !isHidden(s._sub) &&
       // (Nor under a boundary a change re-armed: its fallback answers for it.)
-      !(!(s._sub._statusFlags & STATUS_UNINITIALIZED) && freshHook?.(s._sub as any))
+      !(!(s._sub._statusFlags & STATUS_UNINITIALIZED) && freshHook?.(s._sub as any)) &&
+      // (Nor a guess, nor a companion, which is its node's guess: the guess is
+      // what the screen has of the reader, D-34.)
+      !guessed.has(s._sub) &&
+      !companions.has(s._sub as Computed<any>)
     )
       return true;
   return false;
@@ -921,8 +928,6 @@ GlobalQueue._show = (el, value, saw, kids) => {
       asks.delete(el);
       if (own && !(el as any)._type && el._statusFlags & STATUS_PENDING)
         (clearStatus(el as Computed<any>), settlePendingSource(el as Computed<any>));
-      // What the lane could not show while it waited may show now.
-      for (const [n, c] of covers) liveTx(c[1]) === liveTx(h) && wake(n);
       wake(el);
       const live = liveTx(h);
       // A failed request leaves the lane as it was.
@@ -1421,7 +1426,8 @@ function waits(t: Transaction): unknown {
   if (s) {
     if (
       "_nodes" in s
-        ? liveTx(s)
+        ? // (A lane merged into it is its own work: it waits on nothing more.)
+          t !== liveTx(s) && liveTx(s)
         : (s as Computed<any>)._statusFlags & STATUS_PENDING || asks.has(s as Computed<any>)
     )
       return true;
