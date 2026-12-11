@@ -380,6 +380,8 @@ export const standing = (n: Signal<any>): unknown =>
   written.has(n) ? written.get(n) : covers.has(n) ? covers.get(n)![0] : n._value;
 /** A flush's written guesses take their holds (installed by the first write). */
 let places: (() => void) | undefined, opens: ((t: Transaction) => unknown) | undefined;
+/** Guesses placed at this seam: what their batch staged beneath is not newer. */
+const fresh = new Set<Node>();
 function place(): void {
   for (const [n, v] of written) {
     // A slot already ahead of a hold: the write is over that hold too, and
@@ -405,6 +407,7 @@ function place(): void {
       if (o && o !== h && !keySet(n)) (merge(o, h), guessed.has(n) && under.add(n));
       cover(n, v, h, 1);
       written.delete(n);
+      fresh.add(n);
     }
   }
 }
@@ -1077,12 +1080,12 @@ function seam(early?: number): void {
   places && places();
   if (early) return;
   for (let i = 0; i < 2; i++) globalQueue._queues[i].push(...mounted[i].splice(0));
-  // With no frame by the seam to be optimistic over, the write never happened (D-33).
-  written.clear();
   // A different truth beneath a guess that has not shown: the guess is void (D-34).
+  // (Not a truth of the guess's own batch: the guess was written over it, the newer intent.)
   for (const [n, c] of covers)
     if (
       c[2] &&
+      !fresh.has(n) &&
       !(n._config & CONFIG_AHEAD) &&
       n._pendingValue !== NOT_PENDING &&
       (Array.isArray(c[2]) ? c[2][0] !== n._pendingValue : !isSame(n, n._pendingValue, c[0]))
@@ -1092,6 +1095,9 @@ function seam(early?: number): void {
       n._config &= ~CONFIG_COVERED;
       for (let s = n._subs; s !== null; s = s._nextSub) follow(s._sub);
     }
+  // With no frame by the seam to be optimistic over, the write never happened (D-33).
+  written.clear();
+  fresh.clear();
   for (const el of deferred) {
     const h = laneOf(el);
     if (!h || el._flags & REACTIVE_DISPOSED) deferred.delete(el);
