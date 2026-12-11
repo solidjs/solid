@@ -129,8 +129,8 @@ const free = new Set<Transaction>();
 const sawFlush = new Set<Transaction>();
 /** The readers to run over the screen at the next seam. */
 const queue = new Set<Computed<any>>();
-/** Lanes that could not show at the last seam: a request of theirs is out, or a frame they read is. */
-const stuck = new Set<Transaction>();
+/** Lanes that could not show at the last seam, with whether a request of theirs held them (else a frame they read did). */
+const stuck = new Map<Transaction, unknown>();
 /** Readers given their frame's pass as well as the lane's: their frame does not wait for the lane. */
 const loose = new Set<Computed<any>>();
 /** Nodes a lane pass created, with that lane's hold and whether the pass was its hold's too. */
@@ -374,8 +374,10 @@ GlobalQueue._over = p => {
 };
 /** Guesses written after a flush's seam, with the frame they were written in. */
 const late = new Map<Node, Transaction | null>();
-const lates = (): number => {
+const lates = (): unknown => {
   for (const n of written.keys()) late.has(n) || late.set(n, flushTransaction);
+  // (A lane whose last request reader the effects unmounted shows now: F-2.)
+  for (const [h, a] of stuck) if (a && liveTx(h) && !asking(h)) return 1;
   return written.size;
 };
 /** `n` as its newest guess has it: what a guess written now composes on. */
@@ -1372,9 +1374,10 @@ function show(): void {
     const h = liveTx(c[1]);
     // A hold that lands at this seam leaves nothing to show ahead of (D-33):
     // only the passes that are its own land with it.
-    const held = h && blocked(h);
-    if (held && (asking(h) || wait.has(h)) && !((c[3] as number) & 32)) {
-      stuck.add(h);
+    const held = h && blocked(h),
+      a = held && asking(h);
+    if (held && (a || wait.has(h)) && !((c[3] as number) & 32)) {
+      stuck.set(h, a);
       continue;
     }
     covers.delete(n);
