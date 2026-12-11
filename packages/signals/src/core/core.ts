@@ -533,7 +533,12 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // (D-40). A verdict reader born into the hold is its own work (D-25, D-12,
       // #4467). `EFFECT_RENDER << 23` is CONFIG_FRAME.
       if (el._config & CONFIG_LAGS) {
-      } else if (!(el._config & (EFFECT_RENDER << 23)))
+      } else if (
+        !(el._config & (EFFECT_RENDER << 23)) &&
+        // A held pass whose staging nets is no proposal (D-8): it publishes
+        // mainline like a frame.
+        !(aheadHook && aheadHook(7, el as any))
+      )
         joinPassTx(tx, freshHook?.(el, el._statusFlags & STATUS_UNINITIALIZED));
       else if (
         tx !== flushTransaction &&
