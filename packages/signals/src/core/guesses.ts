@@ -436,8 +436,10 @@ export const holdOf = (n: Node): Transaction | null | undefined =>
       : null;
 /** The lane `el` reads: that of a value it read, or the one it shows. */
 function laneOf(el: Computed<any>): Transaction | null | undefined {
-  let h;
-  for (let d = el._deps; d !== null && !h; d = d._nextDep) h = holdOf(d._dep);
+  let h, o;
+  // (A lag hold waits on another: a read of that one's is the pass's lane.)
+  for (let d = el._deps; d !== null && (!h || lags.has(h)); d = d._nextDep)
+    (o = holdOf(d._dep)) && (!h || !lags.has(o)) && (h = o);
   return (
     h ||
     (el._config & CONFIG_AHEAD ? holdOf(el) : null) ||
