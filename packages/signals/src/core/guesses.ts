@@ -66,6 +66,7 @@ import {
   blocked,
   removalStagedBy,
   freshHook,
+  isHidden,
   clock,
   deferredZombies,
   dirtyQueue,
@@ -499,7 +500,14 @@ const guessing = (h: Transaction, values?: unknown): unknown => {
  * one that errored (A30: a kept tail is not a read; a pass that threw never got there). */
 const read = (n: Node): boolean => {
   for (let s = n._subs; s !== null; s = s._nextSub)
-    if (s._gen === s._sub._depGen || (s._sub as Computed<any>)._x?._error != null) return true;
+    if (
+      (s._gen === s._sub._depGen || (s._sub as Computed<any>)._x?._error != null) &&
+      // (Behind a fallback a reader is not on screen: it holds nothing, B3.)
+      !isHidden(s._sub) &&
+      // (Nor under a boundary a change re-armed: its fallback answers for it.)
+      !(!(s._sub._statusFlags & STATUS_UNINITIALIZED) && freshHook?.(s._sub as any))
+    )
+      return true;
   return false;
 };
 
