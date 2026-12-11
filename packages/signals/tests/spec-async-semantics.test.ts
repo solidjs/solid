@@ -1231,15 +1231,14 @@ describe("A18 (was B4): an override's lifetime is bound to its own async source,
       expect(log.at(-1)).toBe(5);
     });
 
-    // Provenance: "the source" means the override's own question or a newer
-    // one. Two rapid actions on one node merge into one transaction, and the
-    // OLDER action's refetch can land after the newer override — a slow
-    // source leaking back in over the user's latest intent. That answer is
-    // stale: it is staged for the commit like any landing, but it does not
-    // move the graph (no downstream refetch, no pending flip on downstream
-    // readers). The newer action's own answer supersedes as usual. Mainline
-    // (no action) is always the current question.
-    it("provenance: an older action's answer arriving over a newer action's override holds silently — no leak-back", async () => {
+    // Holds, not actions (re-pinned 2026-12-11, Ryan: actions don't matter).
+    // Two rapid actions on one node merge into one hold, and the OLDER
+    // action's refetch can land after the newer override. Its answer is the
+    // hold's truth like any landing: it is staged beneath the guess and its
+    // downstream asks (D-34), so isPending is true. Nothing leaks back: the
+    // screen and latest() keep the guess until the merged commit, and the
+    // newer answer replaces it in the hold, so the commit shows it once.
+    it("holds only: an older action's answer beneath a newer action's guess stays off screen until the merged commit — no leak-back", async () => {
       const resolveUp: Array<(v: number) => void> = [];
       const flights: Array<{ n: number; resolve: () => void }> = [];
       const log: string[] = [];
@@ -1296,24 +1295,27 @@ describe("A18 (was B4): an override's lifetime is bound to its own async source,
       expect(resolveUp).toHaveLength(1);
       resolveUp.shift()!(2);
       await settle();
-      // Stale question: held for the commit, nothing moves.
-      expect(flights).toEqual([]); // no downstream refetch for 2
-      expect(latest(double)).toBe(5); // not superseded
+      // The hold's truth: its downstream asks, the screen does not move.
+      expect(flights.map(f => f.n)).toEqual([2]);
+      expect(latest(double)).toBe(5); // the displayed guess, until the commit
       expect(double()).toBe(5);
-      expect(isPending(double)).toBe(true); // ...though the held 2 differs (A24)
+      expect(isPending(double)).toBe(true); // the held 2 differs (A24)
       expect(log).toEqual([]);
 
-      // Action B (the override's own) completes: its answer 6 ≠ 5 supersedes.
+      // Action B completes: its answer 6 replaces 2 in the hold.
       releases[1]();
       await settle();
       expect(resolveUp).toHaveLength(1);
       resolveUp.shift()!(6);
       await settle();
-      expect(flights.map(f => f.n)).toEqual([6]);
+      expect(flights.map(f => f.n)).toEqual([2, 6]);
       expect(latest(double)).toBe(5); // the displayed guess, until the commit (D-34, #4689)
       expect(double()).toBe(5);
       expect(log).toEqual([]);
 
+      flights.shift()!.resolve(); // superseded by 6's request: no frame
+      await settle();
+      expect(log).toEqual([]);
       flights.shift()!.resolve();
       await a;
       await b;
@@ -1325,13 +1327,11 @@ describe("A18 (was B4): an override's lifetime is bound to its own async source,
 
     // Same-value twin (review on #3347): the newer action predicts the SAME
     // value as the older one. The write takes the same-value fast path — no
-    // new override, the transaction entangles — and must still renew the
-    // override's provenance: the user re-asked the question, so the older
-    // action's answer is stale to it exactly as with a differing guess. It
-    // used to keep the older stamp, and A's slow source then superseded a
-    // 5 the user had just re-confirmed: a corrective downstream refetch and a
-    // pending flip for nothing.
-    it("provenance: a same-value re-prediction by a newer action renews the override's provenance", async () => {
+    // new override, the holds merge — and asks nothing new downstream. Holds,
+    // not actions (re-pinned 2026-12-11): the older action's answer is the
+    // merged hold's truth like any landing, so its downstream asks and reads
+    // pending, while the screen keeps the guess until the merged commit.
+    it("holds only: a same-value re-prediction asks nothing new; an older action's answer beneath it is the hold's truth", async () => {
       const resolveUp: Array<(v: number) => void> = [];
       const flights: Array<{ n: number; resolve: () => void }> = [];
       const pendingLog: boolean[] = [];
@@ -1381,17 +1381,17 @@ describe("A18 (was B4): an override's lifetime is bound to its own async source,
       expect([double(), isPending(asyncMemo)]).toEqual([5, false]);
       pendingLog.length = 0;
 
-      // Action A (older) completes: its refetch answers 2 ≠ the displayed 5.
-      // B re-asked for 5 — A's answer is a stale question: held silently.
+      // Action A (older) completes: its refetch answers 2 ≠ the displayed 5,
+      // the hold's truth beneath the guess (D-34): its downstream asks.
       releases[0]();
       await settle();
       expect(resolveUp).toHaveLength(1);
       resolveUp.shift()!(2);
       await settle();
-      expect(flights).toEqual([]); // no downstream refetch for 2
-      expect(latest(double)).toBe(5); // not superseded
-      expect(isPending(asyncMemo)).toBe(false);
-      expect(pendingLog).toEqual([]);
+      expect(flights.map(f => f.n)).toEqual([2]);
+      expect(latest(double)).toBe(5); // the displayed guess, until the commit
+      expect(isPending(asyncMemo)).toBe(true);
+      expect(pendingLog).toEqual([true]);
 
       // Action B (the override's own) completes: its answer supersedes.
       releases[1]();
@@ -1399,8 +1399,9 @@ describe("A18 (was B4): an override's lifetime is bound to its own async source,
       expect(resolveUp).toHaveLength(1);
       resolveUp.shift()!(6);
       await settle();
-      expect(flights.map(f => f.n)).toEqual([6]);
+      expect(flights.map(f => f.n)).toEqual([2, 6]);
       expect(latest(double)).toBe(5); // the displayed guess, until the commit (D-34, #4689)
+      flights.shift()!.resolve(); // superseded by 6's request
       flights.shift()!.resolve();
       await a;
       await b;

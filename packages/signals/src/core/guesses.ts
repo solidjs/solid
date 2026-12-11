@@ -572,7 +572,8 @@ function cover(
   if (guess) guessed.add(n);
   n._config |= CONFIG_COVERED;
   if (own && !(n as any)._type) stage(n, v, h);
-  if ((!same || guess) && !((saw as number) & 128))
+  // (A guess equal to what shows changes nothing its readers read: F-9.)
+  if (!same && !((saw as number) & 128))
     for (let s = n._subs; s !== null; s = s._nextSub) follow(s._sub);
 }
 /** Boundary outputs an `on` pass over a lane's value armed, with that lane. */
