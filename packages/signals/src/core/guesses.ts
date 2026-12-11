@@ -424,6 +424,7 @@ export function optimisticWrite<T>(n: Signal<T>, v: T | ((prev: T) => T)): T {
     (opens = open),
     (GlobalQueue._late = lates),
     (note = noteGuess),
+    (parks = park),
     (GlobalQueue._entangle = entangle),
     installRows());
   entangle();
@@ -607,6 +608,21 @@ const noteGuess = (n: Node): void => {
  * are its own, as a setter's draft read of a held write is (D-33, #4788). */
 export const entangle = (): void => {
   for (const r of reads) r[1] === question && liveTx(r[0]) && joinFuture(r[0]);
+};
+/** A store's derive a lane reached while one of its keys shows a guess asks a
+ * new question under that guess: the holds entangle and the lane waits (D-33,
+ * D-34). Installed by the first written guess: before one, no key shows one. */
+let parks: ((el: Computed<any>) => void) | undefined;
+const park = (el: Computed<any>): void => {
+  const h = (el as any)._fam && !(el._flags & REACTIVE_DISPOSED) && laneOf(el);
+  if (h)
+    for (const n of guessed)
+      if ((n as any)._host?._fam === (el as any)._fam && n._config & CONFIG_AHEAD) {
+        const o = liveTx(shown.get(n)!);
+        // (A lane that guessed the store itself is already that hold's: it shows.)
+        if (o && o !== h) (merge(o, h), parked.set(el, h));
+        break;
+      }
 };
 /** Installed by the first written guess: before one, no action has a guess to derive from. */
 let note: ((n: Node) => void) | undefined;
@@ -1155,19 +1171,7 @@ function seam(early?: number): void {
     let el!: Computed<any>;
     for (const c of queue) if (!el || c._height < el._height) el = c;
     queue.delete(el);
-    // A store's derive a lane reached while one of its keys shows a guess asks a
-    // new question under that guess: the holds entangle and the lane waits (D-33, D-34).
-    if ((el as any)._fam && !(el._flags & REACTIVE_DISPOSED)) {
-      const h = laneOf(el);
-      if (h)
-        for (const n of guessed)
-          if ((n as any)._host?._fam === (el as any)._fam && n._config & CONFIG_AHEAD) {
-            const o = liveTx(shown.get(n)!);
-            // (A lane that guessed the store itself is already that hold's: it shows.)
-            if (o && o !== h) (merge(o, h), parked.set(el, h));
-            break;
-          }
-    }
+    parks && parks(el);
     if (
       el._flags & REACTIVE_DISPOSED ||
       // A boundary's `on` (nothing reads it; its pass arms the boundary) and a derived store's
