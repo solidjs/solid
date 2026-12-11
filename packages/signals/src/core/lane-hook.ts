@@ -5,7 +5,7 @@ import type { Transaction } from "./scheduler.js";
  * Phase 1: before the flush's passes; none: the seam, before the hold
  * decision; 2: after it; 3: whether hold `t` waits on a lane's request (S-57).
  * Null without optimistic writes. */
-export let aheadHook: ((phase?: number, t?: Transaction) => unknown) | null = null;
+export let aheadHook: ((phase?: number, t?: Transaction, s?: any) => unknown) | null = null;
 export function installAheadHook(hook: NonNullable<typeof aheadHook>): void {
   aheadHook = hook;
 }

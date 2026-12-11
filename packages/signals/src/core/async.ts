@@ -299,9 +299,11 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
       // lane's (#4440). A source still in flight has not landed: a reader that
       // stopped carrying it joins nothing (F-2).
       // (Not one kept for a lane, for a source no hold has: that answer is the screen's.)
+      // (Not an effect another hold has: a binding ties no holds, #3407.)
       if (
         node._config & (source._config & CONFIG_HELD ? CONFIG_HELD : CONFIG_HELD_OWN) &&
-        !(source._statusFlags & STATUS_PENDING)
+        !(source._statusFlags & STATUS_PENDING) &&
+        !aheadHook?.(10, node as any, source)
       )
         joinFuture(txOf(node));
       // (So does one whose error a re-ask set aside: the answer is in, D-41.)
