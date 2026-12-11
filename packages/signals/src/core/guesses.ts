@@ -436,10 +436,9 @@ export const holdOf = (n: Node): Transaction | null | undefined =>
       : null;
 /** The lane `el` reads: that of a value it read, or the one it shows. */
 function laneOf(el: Computed<any>): Transaction | null | undefined {
-  let h, o;
+  let h;
   // (A lag hold waits on another: a read of that one's is the pass's lane.)
-  for (let d = el._deps; d !== null && (!h || lags.has(h)); d = d._nextDep)
-    (o = holdOf(d._dep)) && (!h || !lags.has(o)) && (h = o);
+  for (let d = el._deps; d !== null && (!h || lags.has(h)); d = d._nextDep) h = holdOf(d._dep) || h;
   return (
     h ||
     (el._config & CONFIG_AHEAD ? holdOf(el) : null) ||
@@ -816,6 +815,9 @@ function reveal(
   }
   n._config |= CONFIG_AHEAD;
   shown.set(n, h);
+  // A value shown ahead: a reader whose lane waits shows it now (F-6).
+  for (let s = n._subs, o; s !== null; s = s._nextSub)
+    (o = laneOf(s._sub)) && stuck.has(o) && (enqueueSub(s._sub), schedule());
   // An error its lane pass threw is what the screen has of it until its hold commits (F-12).
   if (err) (failed.add(n), errs.set(n, v));
   else (failed.delete(n), (n._value = v));
@@ -1284,8 +1286,7 @@ function seam(early?: number): void {
 }
 function show(): void {
   // A lane waits for its own requests (F-6) and for the frames it read (S-57).
-  const wait = new Set<Transaction>(),
-    rev: Node[] = [];
+  const wait = new Set<Transaction>();
   stuck.clear();
   for (const [x, hold] of tied) {
     const lx = liveTx(x),
@@ -1315,8 +1316,7 @@ function show(): void {
       continue;
     }
     covers.delete(n);
-    if (h && (held || c[5]) && !((n as any)._flags & REACTIVE_DISPOSED))
-      (reveal(n, c, h, !held), rev.push(n));
+    if (h && (held || c[5]) && !((n as any)._flags & REACTIVE_DISPOSED)) reveal(n, c, h, !held);
     else {
       (guessed.delete(n), (n._config &= ~CONFIG_COVERED), dropKids(c[4]));
       // Never shown: the pass the lane took from its frame is that frame's again (F-11).
@@ -1324,10 +1324,6 @@ function show(): void {
         (enqueueSub(n as Computed<any>), schedule());
     }
   }
-  // A value shown ahead: a reader whose lane waits shows it now (F-6).
-  for (const n of rev)
-    for (let s = n._subs, o; s !== null; s = s._nextSub)
-      (o = laneOf(s._sub)) && stuck.has(o) && (enqueueSub(s._sub), schedule());
   for (const [n, h] of shown) {
     const l = liveTx(h);
     // A guess its landing hold reverts changes the screen: a reader another
