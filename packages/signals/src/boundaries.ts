@@ -727,9 +727,9 @@ function createBoundary<T>(
         !(
           screening() &&
           type & STATUS_PENDING &&
-          b._heldArm &&
-          liveTx(b._heldArm) &&
-          !aheadHook!(8, tree as any)
+          ((b._heldArm && liveTx(b._heldArm) && !aheadHook!(8, tree as any)) ||
+            // (Nor one its lane has the content for: it shows ahead, 11-26, #5162.)
+            (tree._config & (CONFIG_COVERED | CONFIG_AHEAD) && aheadHook!(9, tree as any)))
         );
       // (An error boundary: an error under it not yet answered, B5.)
       // (Linked: the tree settling or failing again re-derives this pass.)

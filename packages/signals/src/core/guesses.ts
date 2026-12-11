@@ -1080,27 +1080,32 @@ const readsLatest = (t: any): unknown => {
       if (companions.has(e._dep) && holdOf(e._dep)) return 1;
 };
 installAheadHook((phase, t) =>
-  phase === 8
-    ? readsLatest(t as any)
-    : // (7: `t`'s held pass outside its hold's flush stages what it committed:
-      // no proposal, D-8.)
-      phase === 7
-      ? (t as any)._pendingValue === (t as any)._value &&
-        txOf(t as any) !== flushTransaction &&
-        !((t as any)._statusFlags & STATUS_UNINITIALIZED || (t as any)._config & CONFIG_HELD_FRAME)
-      : // (6: `t` is a pass whose reads of its own hold are all shown guesses.)
-        phase === 6
-        ? shownOnly(t as any)
-        : // (5: `t`'s lane has it in the error its pass threw, shown or about to be.)
-          phase === 5
-          ? erring(t as any)
-          : phase === 4
-            ? frameWake(t as any)
-            : phase === 3
-              ? waits(t!)
-              : phase === 2
-                ? show()
-                : seam(phase)
+  phase === 9
+    ? // (9: what `t`'s lane shows ahead has no request of that lane still out.)
+      !asking(holdOf(t as any)!)
+    : phase === 8
+      ? readsLatest(t as any)
+      : // (7: `t`'s held pass outside its hold's flush stages what it committed:
+        // no proposal, D-8.)
+        phase === 7
+        ? (t as any)._pendingValue === (t as any)._value &&
+          txOf(t as any) !== flushTransaction &&
+          !(
+            (t as any)._statusFlags & STATUS_UNINITIALIZED || (t as any)._config & CONFIG_HELD_FRAME
+          )
+        : // (6: `t` is a pass whose reads of its own hold are all shown guesses.)
+          phase === 6
+          ? shownOnly(t as any)
+          : // (5: `t`'s lane has it in the error its pass threw, shown or about to be.)
+            phase === 5
+            ? erring(t as any)
+            : phase === 4
+              ? frameWake(t as any)
+              : phase === 3
+                ? waits(t!)
+                : phase === 2
+                  ? show()
+                  : seam(phase)
 );
 /** Before a seam: a store re-bases its lists' guesses over what landed. */
 function seam(early?: number): void {
