@@ -906,27 +906,20 @@ GlobalQueue._show = (el, value, saw, kids) => {
 // not that frame's work: it runs over the screen with that frame's values (S-57).
 /** Readers the seam runs over the screen as display work, with their hold. */
 const displays = new Map<Computed<any>, Transaction>();
+/** A node with a request out or an error showing: not display work. */
+const busy = (n: any): unknown =>
+  n._x?._inFlight || n._x?._shownError || n._statusFlags & (STATUS_PENDING | STATUS_ERROR);
 /** A sync reader of a pass that read `latest()` is that pass's display work
  * in its hold's own flush (11-26): its hold has no pass of it. */
 function displayOf(el: Computed<any>): Transaction | null | undefined {
-  if (
-    !(el as any)._type &&
-    !companions.has(el) &&
-    !el._x?._inFlight &&
-    !(el._statusFlags & (STATUS_PENDING | STATUS_ERROR))
-  )
+  if (!(el as any)._type && !companions.has(el) && !busy(el))
     for (let d = el._deps, n: any; d !== null; d = d._nextDep)
       // (A sync one: an async pass that reads ahead asks its own question, F-6.)
-      if (
-        !(
-          (n = d._dep)._x?._inFlight ||
-          n._x?._shownError ||
-          n._statusFlags & (STATUS_PENDING | STATUS_ERROR)
-        )
-      )
+      if (!busy((n = d._dep)))
         for (let e = n._deps, h; e; e = e._nextDep)
           if (companions.has(e._dep as any) && (h = holdOf(e._dep)) && blocked(h)) return h;
 }
+
 GlobalQueue._lane = el => {
   let h = laneOf(el),
     disp = displayOf(el);
