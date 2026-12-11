@@ -491,13 +491,11 @@ function wake(el: Node): void {
   } else for (let s = pc._subs; s !== null; s = s._nextSub) follow(s._sub);
 }
 /** A written guess is shown, or about to be, ahead of `h`. */
-const guessing = (h: Transaction, values?: unknown): unknown => {
-  // (A guess its hold's truth already equals is that truth: F-11. `values`:
-  // a pending guess is no value a pass reads, D-23.)
+const guessing = (h: Transaction): unknown => {
+  // (A guess its hold's truth already equals is that truth: F-11.)
   for (const n of guessed)
     if (
       holdOf(n) === h &&
-      !(values && pendings.has(n as Signal<boolean>)) &&
       (n._pendingValue === NOT_PENDING ||
         n._config & CONFIG_STAGED_ERROR ||
         !isSame(n, n._pendingValue, covers.has(n) ? covers.get(n)![0] : n._value))
@@ -1217,14 +1215,15 @@ function seam(early?: number): void {
             (el._time === clock &&
               (el._pendingValue !== NOT_PENDING || (el._x && el._x._inFlight)))),
         k = r && !guessing(h);
-      // Run over what the lane shows, that pass is the lane's too: it runs once (F-11, F-9).
+      // Run over what the lane shows, that pass is the lane's too: it runs once,
+      // whichever hold of this flush ran it (F-11, F-9: no second request).
       // (Not a pass that made children: what they read is each world's own. A
-      // pending guess beside it changes no value it reads.)
+      // guess beside it changes no value it reads: each read is confirmed. Not
+      // a store's derive: its pass writes its own world's keys.)
       if (
-        // (Its frame's pass in another hold of this flush, over what the lane
-        // shows, asked the same question: no second request, F-9. Not a store's
-        // derive: its pass writes its own world's keys.)
-        (r ? !guessing(h, 1) : ran.has(el) && !(el as any)._type && !(el as any)._fam) &&
+        (r || ran.has(el)) &&
+        !(el as any)._type &&
+        !(el as any)._fam &&
         // (A staged error is an answer the lane shows by its own pass: F-12.)
         !(el._config & CONFIG_STAGED_ERROR) &&
         el._firstChild === null &&
