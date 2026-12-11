@@ -568,6 +568,7 @@ const led = new WeakMap<Computed<any>, Transaction>();
 GlobalQueue._lead = (on, out) => {
   const h = laneOf(on);
   if (h) (led.set(out, h), follow(out));
+  return h;
 };
 /** `c` read a lane value: it runs over the screen. Not a reader of the truth (`until`, `refresh`). */
 function follow(c: Computed<any>): void {
@@ -1018,26 +1019,33 @@ GlobalQueue._lane = el => {
   return true;
 };
 
+/** `t`, or a node it reads, reads a `latest()` shown ahead of a hold. */
+const readsLatest = (t: any, deep?: unknown): unknown => {
+  for (let d = t._deps; d; d = d._nextDep)
+    if ((companions.has(d._dep) && holdOf(d._dep)) || (!deep && readsLatest(d._dep, 1))) return 1;
+};
 installAheadHook((phase, t) =>
-  // (7: `t`'s held pass outside its hold's flush stages what it committed:
-  // no proposal, D-8.)
-  phase === 7
-    ? (t as any)._pendingValue === (t as any)._value &&
-      txOf(t as any) !== flushTransaction &&
-      !((t as any)._statusFlags & STATUS_UNINITIALIZED || (t as any)._config & CONFIG_HELD_FRAME)
-    : // (6: `t` is a pass whose reads of its own hold are all shown guesses.)
-      phase === 6
-      ? shownOnly(t as any)
-      : // (5: `t`'s lane has it in the error its pass threw, shown or about to be.)
-        phase === 5
-        ? erring(t as any)
-        : phase === 4
-          ? frameWake(t as any)
-          : phase === 3
-            ? waits(t!)
-            : phase === 2
-              ? show()
-              : seam(phase)
+  phase === 8
+    ? readsLatest(t as any)
+    : // (7: `t`'s held pass outside its hold's flush stages what it committed:
+      // no proposal, D-8.)
+      phase === 7
+      ? (t as any)._pendingValue === (t as any)._value &&
+        txOf(t as any) !== flushTransaction &&
+        !((t as any)._statusFlags & STATUS_UNINITIALIZED || (t as any)._config & CONFIG_HELD_FRAME)
+      : // (6: `t` is a pass whose reads of its own hold are all shown guesses.)
+        phase === 6
+        ? shownOnly(t as any)
+        : // (5: `t`'s lane has it in the error its pass threw, shown or about to be.)
+          phase === 5
+          ? erring(t as any)
+          : phase === 4
+            ? frameWake(t as any)
+            : phase === 3
+              ? waits(t!)
+              : phase === 2
+                ? show()
+                : seam(phase)
 );
 /** Before a seam: a store re-bases its lists' guesses over what landed. */
 function seam(early?: number): void {

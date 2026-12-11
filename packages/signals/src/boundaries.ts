@@ -74,6 +74,8 @@ import {
   joinFuture,
   schedule,
   txOf,
+  liveTx,
+  type Transaction,
   unhold,
   installBoundaryHooks,
   swapHook
@@ -100,6 +102,8 @@ interface Boundary {
   _armed: boolean;
   /** Loading: armed by an `on` change this flush. */
   _onArmed: boolean;
+  /** The hold a plain `on` change armed it in: the screen does not see that arm before it commits. */
+  _heldArm?: Transaction | null;
   /** Loading: on its fallback for content a hold is changing (A29). */
   _held: boolean;
   /** The output's last pass chose the fallback: readers under it are off
@@ -659,7 +663,10 @@ function createBoundary<T>(
         }
         if (mounted) {
           arm(b);
-          if (aheadHook && b._output !== null) GlobalQueue._lead!(getOwner(), b._output);
+          b._heldArm =
+            aheadHook && b._output !== null && GlobalQueue._lead!(getOwner(), b._output)
+              ? null
+              : flushTransaction;
         } else mounted = true;
       })
     )._config |= CONFIG_REDERIVE;
@@ -713,7 +720,17 @@ function createBoundary<T>(
       // B3: an armed boundary answers for its subtree: what under it waits
       // shows the fallback. B1/A29: so does content a hold other than this
       // pass's is changing — unless a pass that read ahead mounted it (11-26).
-      const on = armed(b);
+      // (A pass over the screen does not see an arm a hold keeps, B1 — unless
+      // its content reads that change ahead with `latest()`.)
+      const on =
+        armed(b) &&
+        !(
+          screening() &&
+          type & STATUS_PENDING &&
+          b._heldArm &&
+          liveTx(b._heldArm) &&
+          !aheadHook!(8, tree as any)
+        );
       // (An error boundary: an error under it not yet answered, B5.)
       // (Linked: the tree settling or failing again re-derives this pass.)
       if (type === STATUS_ERROR && tree._statusFlags & STATUS_ERROR) {
