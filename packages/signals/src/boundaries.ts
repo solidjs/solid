@@ -43,7 +43,8 @@ import {
   STATUS_UNINITIALIZED,
   CONFIG_AHEAD,
   CONFIG_COVERED,
-  CONFIG_FOLLOWS
+  CONFIG_FOLLOWS,
+  NOT_PENDING
 } from "./core/constants.js";
 import {
   computed,
@@ -678,9 +679,29 @@ function createBoundary<T>(
   owner._context = context;
   const tree = runWithOwner(owner, () => {
     const c = __OBSERVE__ ? computed(fn, { name: "children" }) : computed(fn);
-    return __OBSERVE__
-      ? computed(() => flatten(read(c)), { name: "boundary" })
-      : computed(() => flatten(read(c)));
+    const f = () => {
+      const v = flatten(read(c));
+      // Content ready outside the hold that staged a new render of the
+      // fallback the screen shows: that render is never shown, the content
+      // reveals now and the output's pass is the screen's (F-3, #5162). (Not
+      // a re-arm's swap to it: that is the change's work, D-12.)
+      const o = b._output,
+        fb = b._fb;
+      if (
+        o &&
+        fb &&
+        o._config & CONFIG_HELD &&
+        o._value === fb._value &&
+        !((getOwner() as Computed<any>)._config & CONFIG_HELD) &&
+        txOf(o) !== flushTransaction &&
+        o._pendingValue === (fb._pendingValue !== NOT_PENDING ? fb._pendingValue : fb._value)
+      ) {
+        o._pendingValue = NOT_PENDING;
+        o._config &= ~CONFIG_HELD;
+      }
+      return v;
+    };
+    return __OBSERVE__ ? computed(f, { name: "boundary" }) : computed(f);
   });
   b._tree = tree;
   // A slot of the reveal order in its context (reveal.ts): gated until the
