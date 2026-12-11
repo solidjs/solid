@@ -552,7 +552,7 @@ function cover(
     v,
     h,
     guess || (c && c[2]),
-    own ? 0 : ((saw as number) & 96) | (((saw as number) | ((c && c[3]) as number)) & 23) | err,
+    own ? 0 : ((saw as number) & 352) | (((saw as number) | ((c && c[3]) as number)) & 23) | err,
     kids,
     own
   ]);
@@ -784,11 +784,14 @@ function reveal(
     if (landing) return;
   } else {
     if (!err && !failed.has(n) && !had && isSame(n, n._value, v)) return;
+    // Display work: what it shows is the screen's, and its hold has no pass of
+    // it; its landing re-derives it (D-9).
+    if ((saw as number) & 256) staleReader(c, h);
     // Computed against values its hold does not commit, or with children its
     // hold's pass has not made: what it is without the guess is not known (S-57).
     // (A pass of its hold's own is that answer — but not for the children it
     // shows: with the lane's in their place, its hold makes its own again.)
-    if (
+    else if (
       (had && !parked) ||
       ((saw as number) & 3 &&
         !((saw as number) & 16) &&
@@ -899,8 +902,36 @@ GlobalQueue._show = (el, value, saw, kids) => {
 // A lane's reader dirtied in its own hold's flush, every guess it reads
 // confirmed, runs once for both (F-11). Dirtied by another frame's write it is
 // not that frame's work: it runs over the screen with that frame's values (S-57).
+/** Readers the seam runs over the screen as display work, with their hold. */
+const displays = new Map<Computed<any>, Transaction>();
+/** A sync reader of a pass that read `latest()` is that pass's display work
+ * in its hold's own flush (11-26): its hold has no pass of it. */
+function displayOf(el: Computed<any>): Transaction | null | undefined {
+  if (
+    !(el as any)._type &&
+    !companions.has(el) &&
+    !el._x?._inFlight &&
+    !(el._statusFlags & (STATUS_PENDING | STATUS_ERROR))
+  )
+    for (let d = el._deps, n: any; d !== null; d = d._nextDep)
+      // (A sync one: an async pass that reads ahead asks its own question, F-6.)
+      if (
+        !(
+          (n = d._dep)._x?._inFlight ||
+          n._x?._shownError ||
+          n._statusFlags & (STATUS_PENDING | STATUS_ERROR)
+        )
+      )
+        for (let e = n._deps, h; e; e = e._nextDep)
+          if (companions.has(e._dep as any) && (h = holdOf(e._dep)) && blocked(h)) return h;
+}
 GlobalQueue._lane = el => {
-  const h = laneOf(el);
+  let h = laneOf(el),
+    disp = displayOf(el);
+  // (In its hold's own flush.)
+  if (disp && flushTransaction && liveTx(flushTransaction) === disp && (!h || h === disp))
+    displays.set(el, (h = disp));
+  else disp = null;
   // (A store's derive the lane cannot run stays its frame's: see the queue.)
   if (
     !h ||
@@ -923,7 +954,7 @@ GlobalQueue._lane = el => {
     // Created by a pass that was the lane's alone: its hold has no such node.
     lanes = b && liveTx(b[0]) === h && !b[1];
   if (flushTransaction && liveTx(flushTransaction) === h) {
-    if (lanes) queue.add(el);
+    if (lanes || disp) queue.add(el);
     else {
       // (Nor one whose pass over the screen wrote signals: its hold's own pass writes them for the hold.)
       if (pass || wrote.has(el) || !(b ? confirmed(el, true) : confirmed(el))) return false;
@@ -1115,7 +1146,9 @@ function seam(early?: number): void {
       replaced(el)
     )
       continue;
-    const h = laneOf(el);
+    const d = displays.get(el),
+      h = laneOf(el) || (d && liveTx(d));
+    displays.delete(el);
     // A reader a held pass made is not on the screen (D-1): not the lane's to
     // pass ahead of the hold that made it, nor of any other, and the pass its frame owes
     // it is that frame's again. (What a pass over the screen made is the
@@ -1196,6 +1229,8 @@ function seam(early?: number): void {
       )
         continue;
       if (k) known = 16;
+      // (Display work: its hold has no pass of it.)
+      if (d) known |= 256;
       // A store's derive run by the lane writes lane values: what the store is
       // without them is its hold's to ask before it lands (F-2).
       // (Not as a stale reader: served the committed answer of a request still
