@@ -27,7 +27,8 @@ import {
   CONFIG_IN_SNAPSHOT_SCOPE,
   STATUS_PENDING,
   STATUS_UNINITIALIZED,
-  EFFECT_USER
+  EFFECT_USER,
+  CONFIG_SLOT_NODE
 } from "./constants.js";
 import {
   computed,
@@ -150,7 +151,10 @@ const unanswered = (el: any, own?: unknown): unknown =>
     // (A first answer still held is a load, not a new question: A19.)
     !(el._statusFlags & STATUS_UNINITIALIZED) &&
     // (An error a hold has staged is an answer it has not shown, D-41.)
-    (el._config & CONFIG_STAGED_ERROR || !isSame(el, el._value, el._pendingValue))) ||
+    (el._config & CONFIG_STAGED_ERROR ||
+      (!isSame(el, el._value, el._pendingValue) &&
+        // (A store row's echo: reconcile would write nothing into it, D-8.)
+        !(el._config & CONFIG_SLOT_NODE && GlobalQueue._echoes?.(el._value, el._pendingValue))))) ||
   (!framed && !(el._statusFlags & STATUS_UNINITIALIZED) && waiting(el)) ||
   (el._fn &&
     // (A first answer this flush staged, out of any hold, and re-asked in it
