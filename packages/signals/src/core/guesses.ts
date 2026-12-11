@@ -148,6 +148,8 @@ const taken = new Set<Computed<any>>();
 const lent = new WeakSet<Computed<any>>();
 /** Slots holding a written guess, covered or shown. */
 export const guessed = new Set<Node>();
+/** What a revealed node's hold commits without a pass of its own: the value it reverts to. */
+export const reverts = new WeakMap<Node, unknown>();
 /** Slots showing a guess that another hold's lane reached (D-33). */
 const under = new WeakSet<Node>();
 /** Store derives a lane reached under a shown guess, with the lane's hold. */
@@ -785,7 +787,7 @@ function reveal(
     // What the hold commits: the value the guess reverts to, until a truth is
     // staged. A node with no answer yet reverts to having none (S-56).
     if (n._pendingValue === NOT_PENDING && !(c._statusFlags & STATUS_UNINITIALIZED))
-      n._pendingValue = n._value;
+      reverts.set(n, (n._pendingValue = n._value));
     if (!(n._config & CONFIG_HELD)) holdNode(n, h);
     // Another hold has the slot: the two entangle (D-33).
     // (Not a record's key set: each key is its own slot, D-33.)
@@ -816,7 +818,7 @@ function reveal(
       n._config & CONFIG_HELD || holdNode(n, h);
       // With no answer yet it reverts to having none.
       if (!(c._statusFlags & STATUS_UNINITIALIZED)) {
-        n._pendingValue = n._value;
+        reverts.set(n, (n._pendingValue = n._value));
         // A signal a pass wrote is written again by that pass's node, which its hold re-derives.
         if ((n as any)._fn) {
           keep(n);
