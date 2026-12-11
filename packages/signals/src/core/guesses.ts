@@ -658,7 +658,11 @@ GlobalQueue._outside = (el, c, tracked) => {
   if (h && tracked && c === adopter && c._flags & REACTIVE_JOINED) restart(c, el);
   // A truth reader reads the truth beneath a guess, held: its hold's, unless it
   // confirms the guess, then it is the truth already (#3898, D-34).
-  if (!h || c._config & CONFIG_AUTHORITATIVE)
+  if (!h || c._config & CONFIG_AUTHORITATIVE) {
+    // (Beneath a derivation of a guess, what its hold reverts it to is no
+    // truth: the truth reader waits for its hold's own pass, D-31.)
+    if (h && reverts.get(el) === el._pendingValue && !guessed.has(el))
+      throw (link(el, c), new NotReadyError(el));
     return !!(
       h &&
       guessed.has(el) &&
@@ -667,6 +671,7 @@ GlobalQueue._outside = (el, c, tracked) => {
         // (A store row's echo: reconcile would write nothing into it.)
         (el._config & CONFIG_SLOT_NODE && GlobalQueue._echoes?.(g, el._pendingValue)))
     );
+  }
   // Its hold's pass: the truth beneath, and a pass over the screen follows.
   if (
     (flushTransaction && liveTx(flushTransaction) === h) ||
