@@ -23,6 +23,8 @@ const tick = async () => {
   flush();
 };
 
+const INNER = {};
+
 async function run(order: "latest-first" | "n0-first") {
   const [s, setS] = createSignal(0);
   const [mounted, setMounted] = createSignal(false);
@@ -57,9 +59,11 @@ async function run(order: "latest-first" | "n0-first") {
           },
           opts
         );
+        // The inner binding owns the slot (`insert`'s INNER_OWNED).
+        return INNER;
       },
       v => {
-        slot = v;
+        if (v !== INNER) slot = v;
       },
       opts
     );

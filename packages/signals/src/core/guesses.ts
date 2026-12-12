@@ -111,7 +111,7 @@ const written = new Map<Signal<any>, unknown>();
 const covers = new Map<Node, Cover>();
 /** Companion holds, with the lane each lands with (`guessCompanion`), or the
  * node whose request it waits on (`guessPending`). */
-const lags = new Map<Transaction, Transaction | Node>();
+const lags = new Map<Transaction, any>();
 /** The hold each node showing a lane's value shows ahead of (CONFIG_AHEAD). */
 const shown = new Map<Node, Transaction>();
 /** Lane nodes whose value for their hold is not known: another frame changed
@@ -120,7 +120,7 @@ const owed = new Map<Computed<any>, Transaction>();
 /** Requests made by passes over the screen, still out; `own`: the hold's too. */
 const asks = new Map<
   Computed<any>,
-  [flight: PromiseLike<unknown>, hold: Transaction, own: unknown, kids: any]
+  [flight: PromiseLike<unknown>, hold: Transaction, own: unknown, kids: any, node: any]
 >();
 /** Frames whose values a lane read before they reached the screen, with that lane's hold (S-57). */
 const tied = new Map<Transaction, Transaction>();
@@ -359,7 +359,12 @@ GlobalQueue._over = p => {
   const c = covers.get(p),
     h = c ? c[1] : shown.get(p),
     n = h && lags.get(liveTx(h)!);
-  return n && !((n as Computed<any>)._statusFlags & STATUS_PENDING || asks.has(n as Computed<any>));
+  return (
+    n &&
+    !(n[4]
+      ? asks.get(n[4])?.[0] === n[0]
+      : (n as Computed<any>)._statusFlags & STATUS_PENDING || asks.has(n as Computed<any>))
+  );
 };
 /** Guesses written after a flush's seam, with the frame they were written in. */
 const late = new Map<Node, Transaction | null>();
@@ -671,12 +676,17 @@ GlobalQueue._outside = (el, c, tracked) => {
   const a = tracked && asks.get(el as Computed<any>);
   let t = a && liveTx(a[1]);
   if (t) {
-    if (a![2]) mix(c, t as Transaction, el);
+    const fresh = !(c._config & CONFIG_FOLLOWS) && !readBy(el, c);
+    // (A request of a pass that read `latest()` is its lane's question even when
+    // its hold asks the same: a new reader waits for that answer, not the hold.
+    // An effect over a lane value it shows already shows it as a stale reader, F-6.)
+    if (a![2] && !(fresh && (!(el._config & CONFIG_AHEAD) || !(c as any)._type) && readsAhead(el)))
+      mix(c, t as Transaction, el);
     // A new reader would show the node before its lane's answer (F-6).
-    else if (!(c._config & CONFIG_FOLLOWS) && !readBy(el, c))
+    else if (fresh)
       throw (
         link(el, c),
-        lags.set((t = lagOf(el)), el),
+        lags.set((t = lagOf(a)), a),
         staleReader(c, t),
         joinFuture(t),
         new NotReadyError(el)
@@ -727,11 +737,15 @@ GlobalQueue._outside = (el, c, tracked) => {
   return true;
 };
 /** The hold readers new to `el` wait in while its lane asks: one per request (F-6, D-9). */
-const lagOf = (el: Node): Transaction => {
-  for (const [t, s] of lags) if (s === el && liveTx(t)) return liveTx(t)!;
+const lagOf = (a: any): Transaction => {
+  for (const [t, s] of lags) if (s[0] === a[0] && liveTx(t)) return liveTx(t)!;
   return newTransaction();
 };
 /** `c` read `el` on its last pass. */
+/** `el`'s pass read `latest()` or `isPending()`: its request is a lane's question. */
+const readsAhead = (el: Node): unknown => {
+  for (let d = (el as any)._deps; d; d = d._nextDep) if (companions.has(d._dep)) return 1;
+};
 const readBy = (el: Node, c: Computed<any>): unknown => {
   for (let s = el._subs; s !== null; s = s._nextSub) if (s._sub === c) return 1;
 };
@@ -927,7 +941,7 @@ GlobalQueue._show = (el, value, saw, kids) => {
   if (isThenable(value)) {
     // The lane's own request (F-6): the lane shows when it has answered. A
     // request of a pass that is its hold's too is one the hold waits on (F-2).
-    const a: [PromiseLike<unknown>, Transaction, unknown, any] = [value, h, own, kids];
+    const a: [PromiseLike<unknown>, Transaction, unknown, any, any] = [value, h, own, kids, el];
     asks.set(el, a);
     wake(el);
     // (A request of its hold's own pass is the hold's: to that hold's passes the
@@ -943,7 +957,8 @@ GlobalQueue._show = (el, value, saw, kids) => {
       // hold's landing re-derives it (D-9).
       else
         for (let s = el._subs, r: any; s; s = s._nextSub)
-          if ((r = s._sub)._x?._transaction && lags.get(txOf(r)) === el) clearStatus(r);
+          if ((r = s._sub)._x?._transaction && lags.get(txOf(r))?.[0] === value)
+            r._statusFlags &= ~STATUS_PENDING;
       wake(el);
       const live = liveTx(h);
       // A failed request leaves the lane as it was.
@@ -1284,7 +1299,7 @@ function seam(early?: number): void {
         confirmed(el)
       ) {
         const f = el._x && el._x._inFlight,
-          a: [PromiseLike<unknown>, Transaction, unknown, any] = [f as any, h, 1, null],
+          a: [PromiseLike<unknown>, Transaction, unknown, any, any] = [f as any, h, 1, null, el],
           done = () => {
             if (asks.get(el) !== a) return;
             asks.delete(el);
@@ -1443,7 +1458,10 @@ function waits(t: Transaction): unknown {
       "_nodes" in s
         ? // (A lane merged into it is its own work: it waits on nothing more.)
           t !== liveTx(s) && liveTx(s)
-        : (s as Computed<any>)._statusFlags & STATUS_PENDING || asks.has(s as Computed<any>)
+        : s[4]
+          ? // (A new reader waits on that request alone, F-6.)
+            asks.get(s[4])?.[0] === s[0]
+          : (s as Computed<any>)._statusFlags & STATUS_PENDING || asks.has(s as Computed<any>)
     )
       return true;
     lags.delete(t);
