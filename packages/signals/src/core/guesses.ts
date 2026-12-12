@@ -6,19 +6,24 @@
 import {
   CONFIG_GUESS,
   CONFIG_HELD,
+  CONFIG_HELD_FRAME,
   CONFIG_INPUTS_PUBLISHED,
   CONFIG_OVERRIDE,
   CONFIG_SLOT_NODE,
   NOT_PENDING,
-  REACTIVE_ZOMBIE
+  REACTIVE_JOINED,
+  REACTIVE_ZOMBIE,
+  STATUS_UNINITIALIZED
 } from "./constants.js";
 import { attrHooks } from "./attribution-hooks.js";
-import { ext } from "./core.js";
+import { ext, read, runWithOwner, setSignal, signal } from "./core.js";
+import { createOwner } from "./owner.js";
 import { devWarnOptimisticWhileLoading } from "./dev.js";
 import { covers, latestOf, underOf } from "./truth.js";
 import {
   armGuessing,
   clock,
+  flushTransaction,
   GlobalQueue,
   holdNode,
   insertSubs,
@@ -29,6 +34,8 @@ import {
   newTransaction,
   nextQuestion,
   ownFlights,
+  passLane,
+  passTx,
   question,
   resolveTx,
   schedule,
@@ -50,7 +57,7 @@ import {
   readGuesses,
   setLaneValue
 } from "./lanes.js";
-import type { Computed, Signal } from "./types.js";
+import type { Computed, Owner, Root, Signal } from "./types.js";
 
 /** Guesses written since the last seam, as `[node, value, question, …]`.
  * Applied at the seam: only then is it known whether there is a hold to
@@ -247,5 +254,199 @@ function answered(el: Computed<any>): number {
   return q;
 }
 
+function hasHeldInit(owner: Owner): boolean {
+  for (let c = owner._firstChild; c !== null; c = c._nextSibling) {
+    if (
+      ((c._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD &&
+        (((c as Computed<any>)._statusFlags & STATUS_UNINITIALIZED) !== 0 ||
+          (c._config & CONFIG_HELD_FRAME) !== 0)) ||
+      hasHeldInit(c)
+    )
+      return true;
+  }
+  return false;
+}
+
+interface MapLike {
+  _owner: Root;
+  _len: number;
+  _nodes: Root[];
+  _mappings: any[];
+  _items?: any[];
+  _rows?: Signal<any>[];
+  _indexes?: Signal<number>[];
+  _byIndex?: boolean;
+  _offset?: number;
+  _map?: (...args: any[]) => any;
+}
+
+const rowSignalOptions = { ownedWrite: true };
+
+/** A row owner created in a held non-lane pass carries uncommitted held children
+ * and must not be reused by a lane pass revealing ahead of that hold (F-1). */
+function laneRow(data: MapLike, run: (this: any, a: any, b: any) => void, a: any, b: any): void {
+  if (passLane === null) {
+    const inHold =
+      flushTransaction !== null ||
+      passTx !== null ||
+      ((data._owner._parentComputed?._flags as number) & REACTIVE_JOINED) !== 0;
+    const prev = inHold && data._nodes.length ? new Set(data._nodes) : null;
+    run.call(data, a, b);
+    if (
+      data._nodes.length &&
+      (inHold ||
+        flushTransaction !== null ||
+        passTx !== null ||
+        ((data._owner._parentComputed?._flags as number) & REACTIVE_JOINED) !== 0)
+    ) {
+      for (let i = 0; i < data._nodes.length; i++) {
+        const n = data._nodes[i];
+        if (inHold ? prev === null || !prev.has(n) : hasHeldInit(n)) {
+          n._config |= CONFIG_HELD;
+          data._owner._config |= CONFIG_HELD;
+        }
+      }
+    }
+    return;
+  }
+
+  if (!(data._owner._config & CONFIG_HELD)) {
+    run.call(data, a, b);
+    return;
+  }
+
+  const heldIdx: number[] = [];
+  for (let i = 0; i < data._nodes.length; i++) {
+    const n = data._nodes[i];
+    if (n._config & CONFIG_HELD) {
+      if (hasHeldInit(n)) heldIdx.push(i);
+      else n._config &= ~CONFIG_HELD;
+    }
+  }
+  if (heldIdx.length === 0) {
+    data._owner._config &= ~CONFIG_HELD;
+    run.call(data, a, b);
+    return;
+  }
+
+  const prevLen = data._len;
+  const prevNodes = data._nodes;
+  const prevMappings = data._mappings;
+  const prevItems = data._items;
+  const prevRows = data._rows;
+  const prevIndexes = data._indexes;
+
+  if (prevLen === 0) {
+    data._nodes = [];
+    data._mappings = [];
+    try {
+      run.call(data, a, b);
+    } catch (err) {
+      data._nodes = prevNodes;
+      data._mappings = prevMappings;
+      throw err;
+    }
+    data._owner._config &= ~CONFIG_HELD;
+    prevNodes[0].dispose();
+    return;
+  }
+
+  if (prevItems !== undefined && !data._byIndex) {
+    const keep = prevLen - heldIdx.length;
+    const items = new Array(keep);
+    const nodes = new Array(keep);
+    const mappings = new Array(keep);
+    const rows = prevRows ? new Array(keep) : undefined;
+    const indexes = prevIndexes ? new Array(keep) : undefined;
+    const heldSet = new Set(heldIdx);
+    let k = 0;
+    for (let i = 0; i < prevLen; i++) {
+      if (heldSet.has(i)) continue;
+      items[k] = prevItems[i];
+      nodes[k] = prevNodes[i];
+      mappings[k] = prevMappings[i];
+      if (rows) rows[k] = prevRows![i];
+      if (indexes) indexes[k] = prevIndexes![i];
+      k++;
+    }
+    data._items = items;
+    data._nodes = nodes;
+    data._mappings = mappings;
+    if (rows) data._rows = rows;
+    if (indexes) data._indexes = indexes;
+    data._len = keep;
+    try {
+      run.call(data, a, b);
+    } catch (err) {
+      data._items = prevItems;
+      data._nodes = prevNodes;
+      data._mappings = prevMappings;
+      if (prevRows) data._rows = prevRows;
+      if (prevIndexes) data._indexes = prevIndexes;
+      data._len = prevLen;
+      throw err;
+    }
+    if (data._indexes) {
+      for (let i = 0; i < data._len; i++) {
+        if (data._indexes[i]._value !== i || data._indexes[i]._pendingValue !== NOT_PENDING)
+          setSignal(data._indexes[i], i);
+      }
+    }
+    data._owner._config &= ~CONFIG_HELD;
+    for (let i = 0; i < heldIdx.length; i++) prevNodes[heldIdx[i]].dispose();
+    return;
+  }
+
+  const prevOffset = data._offset ?? 0;
+  const heldMap = new Map<number, Root>();
+  for (let i = 0; i < heldIdx.length; i++)
+    heldMap.set(prevOffset + heldIdx[i], prevNodes[heldIdx[i]]);
+  run.call(data, a, b);
+  const curOffset = data._offset ?? 0;
+  const toReplace: [slot: number, gIdx: number, old: Root][] = [];
+  for (const [gIdx, oldNode] of heldMap) {
+    const slot = gIdx - curOffset;
+    if (slot >= 0 && slot < data._len && data._nodes[slot] === oldNode)
+      toReplace.push([slot, gIdx, oldNode]);
+  }
+  if (toReplace.length === 0) {
+    data._owner._config &= ~CONFIG_HELD;
+    return;
+  }
+  const repNodes = new Array<Root>(toReplace.length);
+  const repMappings = new Array<any>(toReplace.length);
+  const repRows = data._rows ? new Array<Signal<any>>(toReplace.length) : undefined;
+  try {
+    for (let i = 0; i < toReplace.length; i++) {
+      const [, gIdx] = toReplace[i];
+      const owner = (repNodes[i] = createOwner());
+      repMappings[i] = runWithOwner(owner, () => {
+        if (repRows) {
+          const r = (repRows[i] = signal(data._items![gIdx], rowSignalOptions));
+          return data._map!(read.bind(null, r), gIdx);
+        }
+        return data._map!(gIdx);
+      });
+    }
+  } catch (err) {
+    for (let i = 0; i < repNodes.length; i++) repNodes[i]?.dispose();
+    throw err;
+  }
+  if (data._mappings === prevMappings) data._mappings = prevMappings.slice();
+  for (let i = 0; i < toReplace.length; i++) {
+    const [slot, , oldNode] = toReplace[i];
+    data._nodes[slot] = repNodes[i];
+    data._mappings[slot] = repMappings[i];
+    if (repRows) data._rows![slot] = repRows[i];
+    oldNode.dispose();
+  }
+  data._owner._config &= ~CONFIG_HELD;
+}
+
 installGuessLayer(guessWrite);
-installGuessHooks(laneOutcome, applyGuessesAt, () => lanes.length !== 0 && laneCorrections());
+installGuessHooks(
+  laneOutcome,
+  applyGuessesAt,
+  () => lanes.length !== 0 && laneCorrections(),
+  laneRow
+);
