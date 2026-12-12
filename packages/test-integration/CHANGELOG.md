@@ -1,5 +1,12 @@
 # test-integration
 
+## 1.9.21
+
+### Patch Changes
+
+- Updated dependencies [6515022]
+  - solid-js@1.9.21
+
 ## 1.9.20
 
 ### Patch Changes
