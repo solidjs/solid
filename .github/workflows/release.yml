@@ -43,7 +43,7 @@ jobs:
       - name: Create version pull request or publish
         uses: changesets/action@v1
         with:
-          version: pnpm exec changeset version && pnpm install --lockfile-only
+          version: pnpm run version-packages
           publish: pnpm run publish
           title: Release packages (1.x)
           commit: Version packages (1.x)
