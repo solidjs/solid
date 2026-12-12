@@ -1107,39 +1107,31 @@ const readsLatest = (t: any): unknown => {
     for (let e = d._dep._deps; e; e = e._nextDep)
       if (companions.has(e._dep) && holdOf(e._dep)) return 1;
 };
-installAheadHook((phase, t, s) =>
-  phase === 10
-    ? // (10: an effect `t` another hold than its source `s`'s has: a binding
-      // ties no holds, #3407.)
-      (t as any)._type && s._config & CONFIG_HELD && txOf(t as any) !== txOf(s)
-    : phase === 9
-      ? // (9: what `t`'s lane shows ahead has no request of that lane still out.)
-        !asking(holdOf(t as any)!)
-      : phase === 8
-        ? readsLatest(t as any)
-        : // (7: `t`'s held pass outside its hold's flush stages what it committed:
-          // no proposal, D-8.)
-          phase === 7
-          ? (t as any)._pendingValue === (t as any)._value &&
-            txOf(t as any) !== flushTransaction &&
-            !(
-              (t as any)._statusFlags & STATUS_UNINITIALIZED ||
-              (t as any)._config & CONFIG_HELD_FRAME
-            )
-          : // (6: `t` is a pass whose reads of its own hold are all shown guesses.)
-            phase === 6
-            ? shownOnly(t as any)
-            : // (5: `t`'s lane has it in the error its pass threw, shown or about to be.)
-              phase === 5
-              ? erring(t as any)
-              : phase === 4
-                ? frameWake(t as any)
-                : phase === 3
-                  ? waits(t!)
-                  : phase === 2
-                    ? show()
-                    : seam(phase)
-);
+// The seam's phases (lane-hook.ts), by number.
+const phases: ((t: any, s?: any) => unknown)[] = [
+  ,
+  ,
+  show,
+  waits,
+  frameWake,
+  // (5: `t`'s lane has it in the error its pass threw, shown or about to be.)
+  erring,
+  // (6: `t` is a pass whose reads of its own hold are all shown guesses.)
+  shownOnly,
+  // (7: `t`'s held pass outside its hold's flush stages what it committed:
+  // no proposal, D-8.)
+  t =>
+    t._pendingValue === t._value &&
+    txOf(t) !== flushTransaction &&
+    !(t._statusFlags & STATUS_UNINITIALIZED || t._config & CONFIG_HELD_FRAME),
+  readsLatest,
+  // (9: what `t`'s lane shows ahead has no request of that lane still out.)
+  t => !asking(holdOf(t)!),
+  // (10: an effect `t` another hold than its source `s`'s has: a binding
+  // ties no holds, #3407.)
+  (t, s) => t._type && s._config & CONFIG_HELD && txOf(t) !== txOf(s)
+] as any;
+installAheadHook((phase, t, s) => (phase! > 1 ? phases[phase!](t, s) : seam(phase)));
 /** Before a seam: a store re-bases its lists' guesses over what landed. */
 function seam(early?: number): void {
   // What a hold showed ahead ends with it: a pass of this flush reads what it committed (F-11).
