@@ -992,16 +992,19 @@ const displays = new Map<Computed<any>, Transaction>();
 /** A node with a request out or an error showing: not display work. */
 const busy = (n: any): unknown =>
   n._x?._inFlight || n._x?._shownError || n._statusFlags & (STATUS_PENDING | STATUS_ERROR);
+/** A hold of a `latest()` a node `t` reads reads; `sync`: of a sync read
+ * whose hold is blocked (an async pass that reads ahead asks its own question, F-6). */
+const readsLatest = (t: any, sync?: unknown): any => {
+  for (let d = t._deps, n: any; d; d = d._nextDep)
+    if (!sync || !busy((n = d._dep)))
+      for (let e = d._dep._deps, h; e; e = e._nextDep)
+        if (companions.has(e._dep as any) && (h = holdOf(e._dep)) && (!sync || blocked(h)))
+          return h;
+};
 /** A sync reader of a pass that read `latest()` is that pass's display work
  * in its hold's own flush (11-26): its hold has no pass of it. */
-function displayOf(el: Computed<any>): Transaction | null | undefined {
-  if (!(el as any)._type && !companions.has(el) && !busy(el))
-    for (let d = el._deps, n: any; d !== null; d = d._nextDep)
-      // (A sync one: an async pass that reads ahead asks its own question, F-6.)
-      if (!busy((n = d._dep)))
-        for (let e = n._deps, h; e; e = e._nextDep)
-          if (companions.has(e._dep as any) && (h = holdOf(e._dep)) && blocked(h)) return h;
-}
+const displayOf = (el: Computed<any>): any =>
+  !(el as any)._type && !companions.has(el) && !busy(el) && readsLatest(el, 1);
 
 GlobalQueue._lane = el => {
   let h = laneOf(el),
@@ -1101,12 +1104,6 @@ GlobalQueue._lane = el => {
   return true;
 };
 
-/** A node `t` reads reads a `latest()` shown ahead of a hold. */
-const readsLatest = (t: any): unknown => {
-  for (let d = t._deps; d; d = d._nextDep)
-    for (let e = d._dep._deps; e; e = e._nextDep)
-      if (companions.has(e._dep) && holdOf(e._dep)) return 1;
-};
 // The seam's phases (lane-hook.ts), by number.
 const phases: ((t: any, s?: any) => unknown)[] = [
   ,
