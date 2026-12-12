@@ -1,5 +1,16 @@
 # @solidjs/signals
 
+## 2.0.6
+
+### Patch Changes
+
+- 2fc31b0: Allow an `onSettled` write after hydration to land while a newly mounted `Loading` boundary catches a client-only read, keeping the server-rendered content visible.
+- efa85a1: Fix the `reconcile` callback's declared return type to `void`, matching its runtime behavior of mutating the given state in place and returning nothing. The server `reconcile` now returns nothing too, so a nested `reconcile(value)(draft.field)` behaves the same on the server and the client (#5379).
+- 2ce9c60: Exclude writes performed inside `reconcile()` from the `IMMUTABLE_UPDATE_IN_STORE` spread-copy census so merging external data with `reconcile(data, key)` does not false-positive on nested unkeyed objects.
+- 089b2ee: Skip the memo equality comparator when publishing the first value after an initial computation error.
+- e170ebe: Speed up key enumeration in `omit` views over stores by reading the store's key list directly.
+- 88fc9eb: fix(signals): a strict read that wakes a settled unowned async memo returns its committed value in dev instead of throwing `PENDING_ASYNC_UNTRACKED_READ` (#5307)
+
 ## 2.0.5
 
 ### Patch Changes

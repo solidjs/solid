@@ -1,5 +1,11 @@
 # @solidjs/babel-plugin
 
+## 2.0.5
+
+### Patch Changes
+
+- a20f92a: Preserve zero, NaN, and false in hydratable SSR textContent bindings while keeping a text node for empty values.
+
 ## 2.0.4
 
 ### Patch Changes
