@@ -327,7 +327,6 @@ export function guessPending(p: Signal<boolean>, n: Node, atSeam?: unknown): voi
       ? (n._config & CONFIG_HELD && liveTx(txOf(n))) ||
         (a && liveTx(a[1])) ||
         (cv && liveTx(cv[1])) ||
-        (n._x && (n._x as any)._transaction && liveTx((n._x as any)._transaction)) ||
         (flushTransaction && liveTx(flushTransaction))
       : null;
   // A question no hold answers is over its own request, as a guess over a
@@ -373,11 +372,7 @@ GlobalQueue._over = p => {
   const c = covers.get(p),
     h = c ? c[1] : shown.get(p),
     n = h && lags.get(liveTx(h)!);
-  return (
-    n &&
-    !("_nodes" in n) &&
-    !((n as Computed<any>)._statusFlags & STATUS_PENDING || asks.has(n as Computed<any>))
-  );
+  return n && !((n as Computed<any>)._statusFlags & STATUS_PENDING || asks.has(n as Computed<any>));
 };
 /** Guesses written after a flush's seam, with the frame they were written in. */
 const late = new Map<Node, Transaction | null>();
@@ -503,11 +498,7 @@ function wake(el: Node, n: Node = el): void {
   if (!pc) return;
   // A lane's own request shows when the lane has answered (F-6); the guess
   // that it is out shows now, in a hold of its own that lands when it is back.
-  if (
-    (!(el._config & CONFIG_HELD) || !((el as any)._statusFlags & STATUS_PENDING)) &&
-    asks.has(n as Computed<any>) &&
-    !covers.has(pc)
-  ) {
+  if (asks.has(n as Computed<any>) && !covers.has(pc)) {
     const g = newTransaction();
     lags.set(g, n);
     cover(pc, true, g, 1);
