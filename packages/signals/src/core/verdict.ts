@@ -47,7 +47,15 @@ import {
 import { NotReadyError } from "./error.js";
 import { installStageMark } from "./async.js";
 import { dormantNodes, link } from "./graph.js";
-import { companions, reverts, guessPending, pendings, guessCompanion, waiting } from "./guesses.js";
+import {
+  companions,
+  reverts,
+  guessed,
+  guessPending,
+  pendings,
+  guessCompanion,
+  waiting
+} from "./guesses.js";
 import { deleteFromHeap } from "./heap.js";
 import { installProbe, installQuiet, probe, quiet, setProbe } from "./lane-hook.js";
 import {
@@ -129,6 +137,18 @@ export function isPending(fn: () => any): boolean {
   return f;
 }
 
+/** A lane's value waiting only on a question upstream of its guess has none of its own (D-23). */
+function under(el: any): unknown {
+  if (
+    !(el._config & (CONFIG_COVERED | CONFIG_AHEAD)) ||
+    guessed.has(el) ||
+    el._x?._pendingSources?.has(el)
+  )
+    return;
+  for (let d = el._deps; d !== null; d = d._nextDep)
+    if (d._dep._statusFlags & STATUS_PENDING && !guessed.has(d._dep)) return;
+  return 1;
+}
 const staged = (el: any): boolean =>
   el._pendingValue !== NOT_PENDING && !(el._config & CONFIG_STAGED_ERROR);
 /** An error a hold has staged is its newest answer (D-22, D-41). */
@@ -158,12 +178,14 @@ const unanswered = (el: any, own?: unknown): unknown =>
     // is an answer: the re-ask is a new question, D-22, #4495.)
     el._statusFlags & STATUS_PENDING &&
     (!(el._statusFlags & STATUS_UNINITIALIZED) || (staged(el) && !(el._config & CONFIG_HELD))) &&
+    !under(el) &&
     (!(el._x && reasks(el)) || asked(el, own)));
 /** A request for `el` is out: its own for a new question, or a lane's. */
 const flying = (el: any): unknown =>
   (!framed && !(el._statusFlags & STATUS_UNINITIALIZED) && waiting(el)) ||
   (el._fn &&
     (el._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) === STATUS_PENDING &&
+    !under(el) &&
     !(el._x && reasks(el)));
 /** A waiting derivation reads something with a question of its own: its question is new too. */
 function asked(el: any, own: unknown): unknown {
