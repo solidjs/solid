@@ -453,6 +453,7 @@ export function screenPass(
     min = dirtyQueue._min;
   // What the pass creates or wakes runs as under the heap at this height:
   // nothing below it is pulled again (F-9: a first read is not a retry).
+  if (__OBSERVE__ && attrHooks !== null) attrHooks.recomputeStart(el, false);
   dirtyQueue._min = el._height;
   el._firstChild = el._disposal = null;
   el._childCount = 0;
@@ -480,6 +481,9 @@ export function screenPass(
   context = prevContext;
   tracking = prevTracking;
   ahead = owning = false;
+  // Observe: a lane pass is overlay work.
+  if (__OBSERVE__ && attrHooks !== null)
+    attrHooks.recomputeEnd(el, false, !failed, "optimistic", false);
   passing = null;
   dirtyQueue._min = min;
   // As for any pass: what dirtied the node during its own pass is void (a
