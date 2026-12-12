@@ -15,7 +15,7 @@ use crate::shared::ast_builder::AstBuilder;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{BindingPattern, Expression, Program, Statement};
 use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
-use oxc_semantic::{AstNode, Scoping, SemanticBuilder};
+use oxc_semantic::{AstNode, Scoping, Semantic, SemanticBuilder};
 use oxc_span::SPAN;
 use oxc_syntax::{node::NodeId, symbol::SymbolId};
 
@@ -29,23 +29,35 @@ pub(crate) fn remove_unused_variables<'a>(
     allocator: &'a Allocator,
     orphans: std::collections::HashSet<String>,
     dev: bool,
+    has_eval_text: bool,
 ) {
     let mut candidates = orphans;
     if candidates.is_empty() {
         return;
     }
-    {
-        let semantic = SemanticBuilder::new().build(program).semantic;
-        if has_direct_eval(program, semantic.scoping()) {
-            if dev {
-                eprintln!("{DIRECT_EVAL_WARNING}");
-            }
-            return;
-        }
-    }
+
+    // Babel treats exports as references, so exported top-level names are never
+    // removed and the set stays invariant across fixpoint iterations.
+    let exported = exported_names(program);
+    let mut check_eval = has_eval_text;
 
     loop {
-        let removals = collect_removals(program, &candidates);
+        let removals = {
+            let semantic = SemanticBuilder::new()
+                .with_build_nodes(true)
+                .build(program)
+                .semantic;
+            if check_eval {
+                check_eval = false;
+                if has_direct_eval(program, semantic.scoping()) {
+                    if dev {
+                        eprintln!("{DIRECT_EVAL_WARNING}");
+                    }
+                    return;
+                }
+            }
+            collect_removals(&semantic, &candidates, &exported)
+        };
         if removals.nodes.is_empty() && removals.pattern_ids.is_empty() {
             return;
         }
@@ -55,10 +67,12 @@ pub(crate) fn remove_unused_variables<'a>(
             candidates: &mut candidates,
             builder: AstBuilder::new(allocator),
             changed: false,
+            saw_reference: false,
         };
         remover.visit_program(program);
-        // Stop if a requested removal has no supported mutation.
-        if !remover.changed {
+        // Stop if no mutation occurred, or if removed subtrees contained no
+        // identifier references (so no remaining binding's ref count changed).
+        if !remover.changed || !remover.saw_reference {
             return;
         }
     }
@@ -100,10 +114,12 @@ fn has_direct_eval(program: &Program<'_>, scoping: &Scoping) -> bool {
 /// (Babel's `collectReferencedNames`).
 struct ReferencedNames<'t> {
     names: &'t mut std::collections::HashSet<String>,
+    saw_reference: &'t mut bool,
 }
 
 impl<'b> Visit<'b> for ReferencedNames<'_> {
     fn visit_identifier_reference(&mut self, it: &oxc_ast::ast::IdentifierReference<'b>) {
+        *self.saw_reference = true;
         self.names.insert(it.name.to_string());
     }
 }
@@ -122,19 +138,11 @@ struct Removals {
 /// Bindings with no remaining read references, restricted to the
 /// orphan-candidate set.
 fn collect_removals(
-    program: &Program<'_>,
+    semantic: &Semantic<'_>,
     candidates: &std::collections::HashSet<String>,
+    exported: &std::collections::HashSet<String>,
 ) -> Removals {
-    let semantic = SemanticBuilder::new()
-        .with_build_nodes(true)
-        .build(program)
-        .semantic;
     let scoping = semantic.scoping();
-
-    // Babel treats exports as references (its scope collector calls
-    // `binding.reference()` for exported declarations and specifiers), so
-    // exported top-level names are never removed.
-    let exported = exported_names(program);
     let root_scope = scoping.root_scope_id();
 
     let mut removals = Removals {
@@ -294,12 +302,16 @@ struct Remover<'c, 'a> {
     /// (a requested removal in a position that must stay would otherwise be
     /// re-requested forever).
     changed: bool,
+    /// Whether any removed subtree contained an identifier reference that
+    /// could lower another binding's reference count.
+    saw_reference: bool,
 }
 
 impl<'a> Remover<'_, 'a> {
     fn collector(&mut self) -> ReferencedNames<'_> {
         ReferencedNames {
             names: &mut *self.candidates,
+            saw_reference: &mut self.saw_reference,
         }
     }
 

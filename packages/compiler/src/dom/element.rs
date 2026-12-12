@@ -9,6 +9,7 @@ use crate::dom::template::DomTemplateState;
 use crate::shared::ast_builder::AstBuilder;
 use crate::shared::bindings::BindingTable;
 use crate::shared::component::lower_component_with_setup;
+use crate::shared::location::LineIndex;
 use crate::shared::utils::{
     StaticValue, element_name, is_component_name, is_void_element, static_jsx_expression,
 };
@@ -16,6 +17,7 @@ use crate::shared::utils::{
 pub(crate) struct AstDomTransform<'a, 'source> {
     pub(crate) allocator: &'a Allocator,
     pub(crate) source: &'source str,
+    pub(crate) line_index: LineIndex<'source>,
     pub(crate) module_name: &'source str,
     pub(crate) hydratable: bool,
     pub(crate) dev: bool,
@@ -138,7 +140,7 @@ impl<'a, 'source> AstDomTransform<'a, 'source> {
     pub(crate) fn source_location(&self, offset: u32) -> Option<String> {
         self.location_base
             .as_deref()
-            .map(|base| crate::shared::location::source_location(base, self.source, offset))
+            .map(|base| self.line_index.source_location(base, offset))
     }
 
     /// Local for the configured effect wrapper (Babel's `_$${name}` hint).
@@ -160,6 +162,7 @@ impl<'a, 'source> AstDomTransform<'a, 'source> {
         Self {
             allocator,
             source,
+            line_index: LineIndex::new(source),
             module_name,
             hydratable: config.hydratable,
             dev: config.dev,

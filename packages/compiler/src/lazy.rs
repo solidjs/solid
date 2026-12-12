@@ -61,6 +61,18 @@ pub fn transform_lazy(
         });
     };
 
+    if !code.contains('\\')
+        && ((!code.contains("lazy") && !code.contains("clientOnly"))
+            || (!code.contains("solid-js") && !code.contains("@solidjs/web")))
+    {
+        return Ok(TransformResult {
+            code,
+            map: None,
+            css: None,
+            css_hash: None,
+        });
+    }
+
     let source_type = secondary_source_type(Some(filename));
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, &code, source_type)
@@ -136,6 +148,28 @@ struct Target {
 ///   appended as the second. More arguments mean the call is already
 ///   annotated and is left untouched.
 fn collect_targets(program: &Program<'_>) -> Vec<Target> {
+    let has_candidate_import = program.body.iter().any(|statement| {
+        let Statement::ImportDeclaration(import) = statement else {
+            return false;
+        };
+        let source = import.source.value.as_str();
+        if !matches!(source, "solid-js" | "@solidjs/web") {
+            return false;
+        }
+        import.specifiers.iter().flatten().any(|specifier| {
+            matches!(
+                specifier,
+                ImportDeclarationSpecifier::ImportSpecifier(named)
+                    if (source == "solid-js"
+                        && matches!(named.local.name.as_str(), "lazy" | "lazyModule"))
+                        || (source == "@solidjs/web" && named.local.name.as_str() == "clientOnly")
+            )
+        })
+    });
+    if !has_candidate_import {
+        return Vec::new();
+    }
+
     let semantic = SemanticBuilder::new().build(program).semantic;
     let scoping = semantic.scoping();
 
@@ -318,5 +352,52 @@ impl<'a> VisitMut<'a> for Rewriter<'a> {
                 )));
         }
         walk_mut::walk_call_expression(self, call);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transforms_dynamic_import_with_whitespace_before_paren() {
+        let input = r#"import { lazy } from "solid-js";
+const Foo = lazy(() => import ('./Foo'));
+"#;
+        let out = transform_lazy(
+            input.to_string(),
+            Some(TransformLazyOptions {
+                filename: Some("src/App.tsx".into()),
+                source_map: Some(false),
+            }),
+        )
+        .unwrap();
+        assert!(
+            out.code.contains("\"__SOLID_LAZY_MODULE__:./Foo\""),
+            "unexpected output: {}",
+            out.code
+        );
+    }
+
+    #[test]
+    fn transforms_escaped_identifier_and_module_specifier() {
+        for input in [
+            "import { l\\u0061zy } from \"solid-js\";\nconst Foo = l\\u0061zy(() => import('./Foo'));\n",
+            "import { lazy } from \"solid\\x2djs\";\nconst Foo = lazy(() => import('./Foo'));\n",
+        ] {
+            let out = transform_lazy(
+                input.to_string(),
+                Some(TransformLazyOptions {
+                    filename: Some("src/App.tsx".into()),
+                    source_map: Some(false),
+                }),
+            )
+            .unwrap();
+            assert!(
+                out.code.contains("\"__SOLID_LAZY_MODULE__:./Foo\""),
+                "escaped lazy form missed by fast path: {}",
+                out.code
+            );
+        }
     }
 }
