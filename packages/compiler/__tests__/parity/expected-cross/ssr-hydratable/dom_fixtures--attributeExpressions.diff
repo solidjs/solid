@@ -65,14 +65,14 @@
      selected: unknown
    }) + _$ssrElementAttribute__r_server("style", {
 @@ -133,66 +132,66 @@
-     return _$escape__r_server(row.label || " ");
+     return _$escape__r_server(`${row.label ?? ""}` || " ");
    }, _$ssr__r_server(_g11$, _g3$)), _$ssr__r_server("<div><div/></div>")];
  }, true);
 -var _g73$ = _$ssrHydrationKey__r_server();
 -var _g74$ = _$ssrGroup__r_server(() => {
 +var _g72$ = _$ssrHydrationKey__r_server();
 +var _g73$ = _$ssrGroup__r_server(() => {
-   return [_$ssrAttribute__r_server("name", _$escape__r_server(state.name, true)), _$escape__r_server(state.content || " ")];
+   return [_$ssrAttribute__r_server("name", _$escape__r_server(state.name, true)), _$escape__r_server(`${state.content ?? ""}` || " ")];
  }, 2);
 -const template3 = _$ssr__r_server(_g12$, _g73$, _$ssrAttribute__r_server("id", _$escape__r_server(state.id, true)), _$ssrStyleProperty__r_server("background-color:", _$escape__r_server(state.color, true)), _g74$, _g74$);
 -var _g75$ = _$ssrHydrationKey__r_server();
