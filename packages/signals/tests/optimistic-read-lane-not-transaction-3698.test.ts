@@ -295,8 +295,8 @@ describe("#3698 a read served an active override is lane work, not a transaction
   });
 });
 
-describe("contrast: a read served SUPERSEDED truth is a staged read and enters (A18 (c), A29)", () => {
-  it("a tracked reader of a superseded node re-derives held, and an unrelated tick that re-runs it is held with the transaction", async () => {
+describe("contrast: a read served SUPERSEDED truth re-derives in the hold, and the screen keeps the guess (D-34)", () => {
+  it("a tracked reader of a superseded node re-derives held; an unrelated tick through it publishes at once over the guess", async () => {
     const fetches: Array<(v: number) => void> = [];
     let double!: () => number;
     let setDouble!: (v: number) => void;
@@ -347,15 +347,15 @@ describe("contrast: a read served SUPERSEDED truth is a staged read and enters (
     expect(isPending(double)).toBe(true);
     expect(shown.at(-1)).toBe("3 x");
 
-    // The unrelated tick re-runs `panel`, which is served the superseded
-    // node's staged truth: a staged read, so the pass enters and the tick
-    // is held with the transaction (A29). `other` is pending, not published.
+    // The unrelated tick is a plain write: it publishes at once, and `panel`
+    // shows it over the guess still on screen. The hold re-derives `panel`
+    // over the staged truth for its commit (D-34, D-9).
     setOther("y");
     await settle();
-    expect(other()).toBe("x");
-    expect(isPending(other)).toBe(true);
+    expect(other()).toBe("y");
+    expect(isPending(other)).toBe(false);
     expect(latest(other)).toBe("y");
-    expect(shown.at(-1)).toBe("3 x");
+    expect(shown.at(-1)).toBe("3 y");
 
     // The commit reveals both.
     resolveAction();

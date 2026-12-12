@@ -986,6 +986,33 @@ const readsLatest = (t: any, sync?: unknown): any => {
 const displayOf = (el: Computed<any>): any =>
   !(el as any)._type && !companions.has(el) && !busy(el) && readsLatest(el, 1);
 
+/** `el`'s hold staging is void; with `deep`, so are its held readers' in that
+ * hold, derived from it: the hold re-derives them (D-9). */
+function unstage(el: any, h: Transaction, deep?: unknown): void {
+  const t = liveTx(txOf(el));
+  el._pendingValue = NOT_PENDING;
+  el._config &= ~CONFIG_HELD;
+  el._x!._transaction = null;
+  if (deep)
+    for (let s = el._subs, r: any; s; s = s._nextSub)
+      (r = s._sub)._fn &&
+        !r._type &&
+        !r._fam &&
+        r._config & CONFIG_HELD &&
+        r._pendingValue !== NOT_PENDING &&
+        liveTx(txOf(r)) === t &&
+        (unstage(r, h, 1), owe(r, h));
+}
+/** A pass of `el` read a written guess, or a value a lane shows. */
+const readsWritten = (el: any): unknown => {
+  for (let d = el._deps, n: any; d; d = d._nextDep)
+    if (
+      (guessed.has((n = d._dep)) || n._config & CONFIG_AHEAD) &&
+      !pendings.has(n) &&
+      !companions.has(n)
+    )
+      return 1;
+};
 GlobalQueue._lane = el => {
   let h = laneOf(el),
     disp = displayOf(el);
@@ -1061,13 +1088,9 @@ GlobalQueue._lane = el => {
     // (#3460) — a reader showing an earlier guess of that lane too (#4775).
     if (stuck.has(h) && !(el._config & CONFIG_KEPT) && !asks.has(el))
       return (structure(el) ? deferred.add(el) : (loose.add(el), queue.add(el)), false);
-    if (pass) return false;
-    if (el._config & CONFIG_HELD) {
-      // Another frame changes what its hold would commit.
-      el._pendingValue = NOT_PENDING;
-      el._config &= ~CONFIG_HELD;
-      el._x!._transaction = null;
-    }
+    if (pass && !(el._config & CONFIG_AHEAD && readsWritten(el))) return false;
+    // Another frame changes what its hold would commit.
+    if (el._config & CONFIG_HELD) unstage(el, h, pass);
     // What it is without the guess is not computed here: its hold asks (F-2).
     // (An effect re-derives at the landing by what it read.)
     // (A store's derive is owed without becoming a stale reader: layer44.)
