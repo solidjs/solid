@@ -3222,15 +3222,13 @@ describe("createOptimistic", () => {
       resolveCategory!("Finance");
       await Promise.resolve();
       flush();
-      // A18 supersession provenance (#3331): the source answered "Finance" ≠
-      // the displayed "Sports", but the flight that brought it was action 1's
-      // — an OLDER question than the "Sports" override. A slow source does
-      // not leak back in over a newer intent: the answer is staged for the
-      // commit and nothing moves. details keeps Sports, no refetch, no
-      // pending flip.
+      // Holds only: the source answered "Finance" ≠ the displayed "Sports".
+      // That answer is the hold's truth, so details asks for it in the hold
+      // and reads pending, while the screen keeps the guess until the merged
+      // commit (D-34).
       expect(optimistic()).toBe("Sports");
-      expect(isPending(details)).toBe(false);
-      expect(pendingRuns.at(-1)).toBe(false);
+      expect(isPending(details)).toBe(true);
+      expect(pendingRuns.at(-1)).toBe(true);
       expect(selectedVals.at(-1)).toBe("Sports");
       expect(detailVals.at(-1)).toEqual(["Live Scores"]);
 
@@ -4950,11 +4948,10 @@ describe("createOptimistic", () => {
       await Promise.resolve();
       flush();
 
-      // CRITICAL: isPending should not have a false -> true flicker.
-      // The override is still "Sports", so categoryData reads the same value.
-      // Even though the computed value of optimisticCategory changed behind the scenes,
-      // the visible override hasn't changed.
-      expect(countFalseToTrue(pendingValues)).toBe(flickersBeforeBackground);
+      // Holds only: "Finance" is the hold's truth beneath the "Sports" guess,
+      // so categoryData asks for it in the hold and reads pending once more;
+      // the screen keeps the guess (D-34).
+      expect(countFalseToTrue(pendingValues)).toBe(flickersBeforeBackground + 1);
       expect(pendingBeforeBackground.at(-1)).toBe(false);
 
       // Category details resolve (refetched, same Sports data)
@@ -4980,9 +4977,9 @@ describe("createOptimistic", () => {
       expect(displayedCategory.at(-1)).toBe("Sports");
       expect(pendingComputes.at(-1)).toBe(false);
 
-      // Count flickers: no extra transition from background refreshes.
+      // One pending turn for the older action's answer, none after.
       const flickers = countFalseToTrue(pendingValues);
-      expect(flickers).toBe(flickersBeforeBackground);
+      expect(flickers).toBe(flickersBeforeBackground + 1);
     });
   });
 
