@@ -299,7 +299,6 @@ export function lazy<T extends Component<any>>(
 ): T & { preload: () => Promise<any>; moduleUrl?: string } {
   const exportName = options?.export;
   type LoadingModule = Promise<any> & {
-    v?: T;
     mod?: Record<string, any>;
     error?: unknown;
     errored?: boolean;
@@ -312,15 +311,14 @@ export function lazy<T extends Component<any>>(
     if (IS_DEV) markFlight(cur);
     cur.then(
       (mod: any) => {
-        // The full namespace is kept alongside the resolved component so a
-        // post-load re-creation can read `$$moduleUrl` synchronously (see
-        // the deferred registration path below).
+        // The full namespace is kept so a post-load re-creation can read
+        // `$$moduleUrl` synchronously (see the deferred registration path
+        // below).
         cur.mod = mod;
-        cur.v = exportName ? mod[exportName] : mod.default;
       },
       err => {
         // Capture the rejection so the SSR render path can surface it to
-        // `<Errored>` instead of leaving `v` undefined forever (which
+        // `<Errored>` instead of leaving `mod` undefined forever (which
         // would keep throwing `NotReadyError` and look like the module is
         // still loading) and instead of leaking the rejection as a
         // process-level `unhandledRejection` (#2780). Presence is a flag —
@@ -445,7 +443,7 @@ export function lazy<T extends Component<any>>(
     // Rejections are swallowed on this branch — the render memo surfaces
     // `cur.error` to the nearest <Errored> and clearing the block is all the
     // shell needs.
-    if (ctx?.async && ((cur.v === undefined && !cur.errored) || assetsPending)) {
+    if (ctx?.async && ((cur.mod === undefined && !cur.errored) || assetsPending)) {
       const gate = assetsPending ? cur.then(() => assetsPending) : cur;
       ctx.block(
         gate.then(
@@ -457,9 +455,10 @@ export function lazy<T extends Component<any>>(
     return createMemo(
       () => {
         if (cur.errored) throw cur.error;
-        if (!cur.v) throw new NotReadyError(cur);
+        const component = cur.mod && (exportName ? cur.mod[exportName] : cur.mod.default);
+        if (!component) throw new NotReadyError(cur);
         if (assetsPending) throw new NotReadyError(assetsPending);
-        return cur.v(props);
+        return component(props);
       },
       { sync: true }
     ) as unknown as SolidElement;
