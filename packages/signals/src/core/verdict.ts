@@ -356,6 +356,8 @@ installProbe((el, c) => {
   // (An error is an answer, and no question: nothing to wait for or link, D-23.)
   // (A first load out is waited on through the companion, not a link to the
   // node: its error is an answer, not the reader's, D-23.)
+  // (So is a first answer still held: the reader waits with its hold, D-22.)
+  if (el._statusFlags & STATUS_UNINITIALIZED && el._config & CONFIG_HELD) return NOT_PENDING;
   if (el._statusFlags & STATUS_UNINITIALIZED && !staged(el))
     return el._statusFlags & STATUS_ERROR
       ? el._value
