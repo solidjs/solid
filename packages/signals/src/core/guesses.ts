@@ -124,8 +124,6 @@ const asks = new Map<
 >();
 /** Frames whose values a lane read before they reached the screen, with that lane's hold (S-57). */
 const tied = new Map<Transaction, Transaction>();
-/** Frames a lane read that do not wait for it. */
-const free = new Set<Transaction>();
 /** Lanes that read this flush's own stagings, when the flush has no frame yet. */
 const sawFlush = new Set<Transaction>();
 /** The readers to run over the screen at the next seam. */
@@ -350,7 +348,8 @@ export function guessPending(p: Signal<boolean>, n: Node, atSeam?: unknown): voi
       ((n as Computed<any>)._pendingValue === NOT_PENDING ||
         isSame(n, n._value, (n as Computed<any>)._pendingValue)) &&
       liveTx(txOf(n));
-  if (h ? !now || (c && liveTx(c[1]) !== h) : now && w) cover(p, !!h, h || w!, 1, o);
+  if (h ? !now || (c && liveTx(c[1]) !== h) : now && w)
+    cover(p, !!h, (h || w) as Transaction, 1, o);
   // (Born over a hold's question: isPending shows it from the start, as latest does.)
   if (atSeam === 0 && h && n._config & CONFIG_HELD && h === liveTx(txOf(n)))
     reveal(p, covers.get(p)!, h);
@@ -725,7 +724,6 @@ GlobalQueue._outside = (el, c, tracked) => {
     // The landing re-derives it (D-9).
     if (tracked) staleReader(c, h);
     // The error its lane pass threw is what the screen has of it (F-12).
-    if (failed.has(el)) throw errs.get(el);
   } else {
     // Before the lane shows, its pass over the screen follows.
     if (tracked) follow(c);
@@ -733,7 +731,6 @@ GlobalQueue._outside = (el, c, tracked) => {
     // to its own frame's passes it is the answer (D-34: a different one voids the guess).
     if (el._pendingValue !== NOT_PENDING) return false;
     // A node the screen has no value for — no answer yet, or an error — reads as any other.
-    if ((el as any)._statusFlags & (STATUS_UNINITIALIZED | STATUS_ERROR)) return false;
   }
   if (tracked) ((laneRead = c), (laneGen = c._depGen));
   return true;
@@ -925,10 +922,8 @@ GlobalQueue._show = (el, value, saw, kids) => {
         u ? o !== u && (blocked(o) || blocked(u)) && merge(o, u) : (u = o);
   // It read another frame's values before they show: the two show together (S-57).
   if ((saw as number) & 1) {
-    if (!loose.delete(el))
-      frame ? frame !== h && (tied.set(frame, h), free.delete(frame)) : sawFlush.add(h);
+    if (!loose.delete(el)) frame ? frame !== h && tied.set(frame, h) : sawFlush.add(h);
     // The lane shows what it read of the frame no sooner than the frame does.
-    else if (frame && frame !== h && !tied.has(frame)) (tied.set(frame, h), free.add(frame));
   } else loose.delete(el);
   unask(el);
   if ((saw as number) & 8 && !(value instanceof StatusError)) value = new StatusError(el, value);
@@ -1356,7 +1351,7 @@ function show(): void {
   for (const [x, hold] of tied) {
     const lx = liveTx(x),
       h = liveTx(hold);
-    if (!lx || !h) (tied.delete(x), free.delete(x));
+    if (!lx || !h) tied.delete(x);
     else if (!asking(h) && blocked(lx)) wait.add(h);
   }
   // Another hold's lane asked a new question under a shown guess: its answer
@@ -1451,7 +1446,7 @@ function waits(t: Transaction): unknown {
       return true;
     lags.delete(t);
   }
-  const l = tied.has(t) && !free.has(t) && liveTx(tied.get(t)!);
+  const l = tied.has(t) && liveTx(tied.get(t)!);
   if (l && asking(l)) return true;
   // (The hold's own pass asks: it waits as for any held flight, on a reader on screen, A15.)
   // (Its readers all removals the hold stages: it lands without it, and its
