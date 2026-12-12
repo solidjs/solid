@@ -4,9 +4,10 @@
  * one (F-6, S-51 as re-ruled 2026-11-12): reading `isPending(id)` inline or
  * through the memo, the async derivation runs on the screen with the
  * probe's answer — it asks `true` and shows it beside the memo's `true`,
- * whole (F-1, D-23) — and asks again on the landed world at the landing.
- * Before, the async asked of the truth (`false`) and showed its stale
- * answer beside the display's `true`.
+ * whole (F-1, D-23). At the landing the guess ends on the committed input
+ * (`false`): each async keeps its committed answer and asks nothing again
+ * (F-11). Before, the async asked of the truth (`false`) and showed its
+ * stale answer beside the display's `true`.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -68,8 +69,8 @@ describe("#4778", () => {
     expect(shown).toEqual(["false false false", "true true true"]);
     gate.resolve();
     await tick();
-    // The landing asks again on the landed world; the commit shows whole.
-    expect(asked).toEqual({ direct: [false, true, false], wrapped: [false, true, false] });
+    // The guess ends on the committed input: no new question; the commit shows whole.
+    expect(asked).toEqual({ direct: [false, true], wrapped: [false, true] });
     expect(shown).toEqual(["false false false", "true true true", "false false false"]);
   });
 });

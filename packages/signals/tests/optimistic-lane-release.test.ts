@@ -149,20 +149,18 @@ describe("an optimistic lane releases when nothing authoritative is left to wait
     await settle();
     await advanceTo(8000);
     // details(1) is a question about the guess; the body ending (2500) with
-    // no authoritative flight up makes the guess obsolete. The truth (0)
-    // supersedes the override then and details re-asks with it as the
-    // transaction's held work — landing 3500, nothing visible changes. Before,
-    // the settle waited for details(1) (3000: Value 1 | Details 1 flashed),
-    // then reverted and re-asked (4000: 0 | 0) — a waterfall with a flash.
-    // The transaction is over at 3500 (Pending false); unrelated writes
-    // (Other, 2600) were never entangled.
+    // no authoritative flight up makes the guess obsolete, and the input is
+    // back on its committed value: details keeps its committed answer for 0
+    // and asks nothing again (F-11). The pending guess ends when its request
+    // comes back (3000), and nothing else changes. Unrelated writes (Other,
+    // 2600) were never entangled.
     expect(frames(log, when)).toEqual([
       "0: Other: 0 | Value: 0",
       "1000: Details: 0 | Pending: false | settled",
       "2000: Pending: true",
       "2500: action resolved",
       "2600: Other: 1",
-      "3500: Pending: false"
+      "3000: Pending: false"
     ]);
   });
 

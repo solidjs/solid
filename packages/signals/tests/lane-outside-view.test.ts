@@ -103,7 +103,11 @@ describe("a held lane from the outside", () => {
     ]);
   });
 
-  it("#3460 a createOptimistic reader mounted mid-hold behaves the same (latest() is not special)", async () => {
+  // The guess form: when the action ends the guess ends on the committed
+  // input, so `Details` keeps its committed answer for 0 and asks nothing
+  // again (F-11); the revert shows at the action's end (6000). The latest()
+  // form above writes `0` back, a real write that asks again (8000).
+  it("#3460 a createOptimistic reader mounted mid-hold shows the visible value and reveals with the guess", async () => {
     reset();
     const log: string[] = [];
     const when: number[] = [];
@@ -136,7 +140,7 @@ describe("a held lane from the outside", () => {
       "2000: Details: 0",
       "3500: Late: 0",
       "5000: Details: 1 | Late: 1 | Value: 1",
-      "8000: Details: 0 | Late: 0 | Value: 0"
+      "6000: Details: 0 | Late: 0 | Value: 0"
     ]);
   });
 

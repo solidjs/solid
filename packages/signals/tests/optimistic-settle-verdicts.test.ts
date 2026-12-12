@@ -144,18 +144,16 @@ describe("isPending() over several async siblings of an optimistic value", () =>
     run();
     await settle();
     await advanceTo(9000);
-    // Every indicator flips with its own reads, in the optimistic phase
-    // (3000–5000) and after the revert (6000) alike: only probes read `a` and
-    // `b`, and a probe alone does not hold (2026-10-09), so the revert's
-    // reload is not held — each flight's verdict clears when it lands.
+    // Every indicator flips with its own reads in the optimistic phase
+    // (3000–5000): only probes read `a` and `b`, and a probe alone does not
+    // hold (2026-10-09), so each flight's verdict clears when it lands. The
+    // guess ends (6000) on the committed input: `a` and `b` keep their
+    // committed answers and ask nothing again (F-11).
     expect(frames(log, when)).toEqual([
       "2000: A: false | B: false | Combined: false",
       "3000: A: true | B: true | Combined: true",
       "4000: A: false",
-      "5000: B: false | Combined: false",
-      "6000: A: true | B: true | Combined: true",
-      "7000: A: false",
-      "8000: B: false | Combined: false"
+      "5000: B: false | Combined: false"
     ]);
   });
 });
