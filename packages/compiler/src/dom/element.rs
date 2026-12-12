@@ -87,6 +87,7 @@ pub(crate) struct AstDomTransform<'a, 'source> {
     /// this instead of allocating a fresh id.
     pub(crate) pending_child_walk: Option<String>,
     pub(crate) dropped_leading_children: usize,
+    pub(crate) child_facts: crate::dom::children::ChildFacts,
     /// Whether the current template root saw a delegated event handler or a
     /// spread (which may carry one); consumed at the root to emit a single
     /// `runHydrationEvents()` after setup.
@@ -197,6 +198,7 @@ impl<'a, 'source> AstDomTransform<'a, 'source> {
             last_child_walk: None,
             pending_child_walk: None,
             dropped_leading_children: 0,
+            child_facts: Default::default(),
             has_hydratable_event: false,
             element_index: 0,
             this_index: 0,
