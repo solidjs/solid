@@ -1,5 +1,29 @@
 # @solidjs/diagnostics
 
+## 2.0.6
+
+### Patch Changes
+
+- Updated dependencies [b9091d3]
+- Updated dependencies [7b1137d]
+- Updated dependencies [195d110]
+- Updated dependencies [011d6ee]
+- Updated dependencies [0e792f7]
+- Updated dependencies [f614c7a]
+- Updated dependencies [58d1888]
+- Updated dependencies [9c6d07c]
+- Updated dependencies [2fc31b0]
+- Updated dependencies [efa85a1]
+- Updated dependencies [be3ef37]
+- Updated dependencies [2ce9c60]
+- Updated dependencies [089b2ee]
+- Updated dependencies [2633c18]
+- Updated dependencies [e170ebe]
+- Updated dependencies [88fc9eb]
+  - @solidjs/web@2.0.6
+  - solid-js@2.0.6
+  - @solidjs/signals@2.0.6
+
 ## 2.0.5
 
 ### Patch Changes

@@ -1,5 +1,25 @@
 # @solidjs/web
 
+## 2.0.6
+
+### Patch Changes
+
+- b9091d3: Cancel a root's deferred render when it is disposed before its module preload lands. The root rendered anyway once the module arrived and stayed live with no way to dispose it, and its wait kept hydration open.
+- 7b1137d: Keep replaying pre-hydration events for mounted roots after an earlier event's unclaimed element is removed.
+- 195d110: Initialize the hydration shell ledger when an in-render bootstrap follows a standalone hydration script.
+- 011d6ee: Fail a streamed fragment whose content rejects after the shell with a falsy reason (`reject()`, `null`, `0`, `""`, `false`, `NaN`) the way an `Error` does: the `<Loading>` fallback stays until the client renders the enclosing `<Errored>` fallback, a bare `<Loading>{read()}</Loading>` child no longer leaves the response open, and hydration draws a server-drawn error fallback once.
+- 0e792f7: Fix dev hydration ending in a pending streamed boundary's cleanup (the boundary is removed before its fragment arrives): `clientOnly` stayed on its fallback, `onHydrationEnd` callbacks registered after it were lost, and a parked container trace backlog or a Fast Refresh swap deferred to hydration's end threw `REACTIVE_WRITE_IN_OWNED_SCOPE`.
+- f614c7a: Delegated events no longer treat a form control named `host` as a shadow root host: the walk stops at a detached form instead of looping (#5365), and `e.target` is no longer retargeted to that control.
+- 9c6d07c: Apply a hydrated `<select value>` once its options arrive when the server rendered the select with no options.
+- be3ef37: Link the server-function documentation from the declarations for `GET`, `live`, and `broadcast` and from the bundled Solid guides.
+- 2633c18: Avoid repeatedly walking earlier subtrees when a value being serialized during SSR contains a reference back to its root.
+- Updated dependencies [011d6ee]
+- Updated dependencies [0e792f7]
+- Updated dependencies [58d1888]
+- Updated dependencies [efa85a1]
+- Updated dependencies [be3ef37]
+  - solid-js@2.0.6
+
 ## 2.0.5
 
 ### Patch Changes

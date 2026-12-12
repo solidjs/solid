@@ -1,5 +1,22 @@
 # solid-js
 
+## 2.0.6
+
+### Patch Changes
+
+- 011d6ee: Fail a streamed fragment whose content rejects after the shell with a falsy reason (`reject()`, `null`, `0`, `""`, `false`, `NaN`) the way an `Error` does: the `<Loading>` fallback stays until the client renders the enclosing `<Errored>` fallback, a bare `<Loading>{read()}</Loading>` child no longer leaves the response open, and hydration draws a server-drawn error fallback once.
+- 0e792f7: Fix dev hydration ending in a pending streamed boundary's cleanup (the boundary is removed before its fragment arrives): `clientOnly` stayed on its fallback, `onHydrationEnd` callbacks registered after it were lost, and a parked container trace backlog or a Fast Refresh swap deferred to hydration's end threw `REACTIVE_WRITE_IN_OWNED_SCOPE`.
+- 58d1888: Fix server rendering of `lazy()` wrappers that select different exports from one cached import promise. Each wrapper now renders its own component, including after preload.
+- efa85a1: Fix the `reconcile` callback's declared return type to `void`, matching its runtime behavior of mutating the given state in place and returning nothing. The server `reconcile` now returns nothing too, so a nested `reconcile(value)(draft.field)` behaves the same on the server and the client (#5379).
+- be3ef37: Link the server-function documentation from the declarations for `GET`, `live`, and `broadcast` and from the bundled Solid guides.
+- Updated dependencies [2fc31b0]
+- Updated dependencies [efa85a1]
+- Updated dependencies [2ce9c60]
+- Updated dependencies [089b2ee]
+- Updated dependencies [e170ebe]
+- Updated dependencies [88fc9eb]
+  - @solidjs/signals@2.0.6
+
 ## 2.0.5
 
 ### Patch Changes
