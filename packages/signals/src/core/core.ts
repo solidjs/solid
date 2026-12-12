@@ -333,6 +333,8 @@ function screenRead(el: any, c: Owner | null): unknown {
     if (v !== NOT_PENDING) return v;
   }
   if (c && tracking) link(el, c as Computed<any>);
+  // A node the pass creates over a request still out waits for its answer (F-3).
+  if (owning && c && c !== passing && el._statusFlags & STATUS_PENDING) throw new NotReadyError(el);
   // A lane's value shows whatever its hold's pass of the node is doing —
   // before its first answer (S-56), over an error it is recovering from (D-41).
   if (el._config & (CONFIG_COVERED | CONFIG_AHEAD)) {
@@ -369,6 +371,10 @@ function screenRead(el: any, c: Owner | null): unknown {
     // (A node the pass creates reads for itself, F-1.)
     if (c === passing) saw |= 2;
     if (t && c && !(c._config & CONFIG_HELD)) staleReader(c as Computed<any>, t);
+    // (A pass that never answered waits with that hold: no first answer from
+    // a screen it never showed, D-22.)
+    if (t && c === passing && c._statusFlags & STATUS_UNINITIALIZED && !c._x?._inFlight)
+      throw new NotReadyError(el);
   }
   return el._value;
 }
