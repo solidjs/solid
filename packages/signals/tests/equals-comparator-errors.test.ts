@@ -131,6 +131,38 @@ describe("equals comparator errors (#2837, A3: comparator throws are compute-pha
     expect(calls).toEqual([[{ id: 1 }, { id: 1 }]]);
   });
 
+  it("publishes the first memo value after a failed computation without comparing", () => {
+    const [source, setSource] = createSignal<number | undefined>(undefined);
+    const equals = vi.fn((previous: User, next: User) => previous.id === next.id);
+    const [selected, dispose] = createRoot(dispose => {
+      const memo = createMemo(
+        (): User => {
+          const id = source();
+          if (id === undefined) throw new Error("not loaded");
+          return { id };
+        },
+        { equals }
+      );
+      return [memo, dispose] as const;
+    });
+
+    try {
+      expect(() => selected()).toThrow("not loaded");
+
+      setSource(1);
+      flush();
+      expect(selected()).toEqual({ id: 1 });
+      expect(equals).not.toHaveBeenCalled();
+
+      setSource(2);
+      flush();
+      expect(selected()).toEqual({ id: 2 });
+      expect(equals).toHaveBeenCalledExactlyOnceWith({ id: 1 }, { id: 2 });
+    } finally {
+      dispose();
+    }
+  });
+
   it("user effect on the errored memo does not fire with a bogus value", () => {
     const values: unknown[] = [];
     const [users, setUsers] = createSignal<User[]>([{ id: 1 }]);
