@@ -163,9 +163,9 @@ const unanswered = (el: any, own?: unknown): unknown =>
     (!(el._config & (CONFIG_COVERED | CONFIG_AHEAD)) ||
       (reverts.get(el) !== el._pendingValue && el._config & CONFIG_HELD)) &&
     el._pendingValue !== NOT_PENDING &&
-    // (A write no flush has carried asks nothing yet: F-10, A28.)
+    // (A write no flush has carried asks nothing yet: F-10.)
     (el._config & CONFIG_HELD || unflushedValue(el) === NOT_PENDING) &&
-    // (A first answer still held is a load, not a new question: A19.)
+    // (A first answer still held is a load, not a new question: F-9.)
     !(el._statusFlags & STATUS_UNINITIALIZED) &&
     // (An error a hold has staged is an answer it has not shown, D-41.)
     (el._config & CONFIG_STAGED_ERROR ||
@@ -318,7 +318,7 @@ installProbe((el, c) => {
           : read(companion(el));
       if (!c) {
         const t = el._config & CONFIG_HELD ? liveTx(txOf(el)) : null;
-        // An action body that reads a hold's value is tied to it (X4, A15).
+        // An action body that reads a hold's value is tied to it (D-7).
         if (t && actionDepth && !(flushTransaction && liveTx(flushTransaction) === t))
           joinFuture(t);
         // No pass: a write is visible from the flush that carries it (F-10, S-25).

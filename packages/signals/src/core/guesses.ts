@@ -321,7 +321,7 @@ export function guessPending(p: Signal<boolean>, n: Node, atSeam?: unknown): voi
   // A question no hold answers is over its own request, as a guess over a
   // request in flight is (RUL-4): the request opens the hold.
   // A request of its own is a hold of its own: the flush that asked it is not
-  // that request's (A29). Its readers already see it in flight: the guess
+  // that request's (D-1). Its readers already see it in flight: the guess
   // tells them nothing new.
   let o: unknown;
   if (q && !h && atSeam && (n as Computed<any>)._statusFlags & STATUS_PENDING)
@@ -496,7 +496,7 @@ const guessing = (h: Transaction): unknown => {
       return true;
 };
 /** A pass of something reads `n` now: its last pass's links, or the full list of
- * one that errored (A30: a kept tail is not a read; a pass that threw never got there). */
+ * one that errored (D-10: a kept tail is not a read; a pass that threw never got there). */
 const read = (n: Node): boolean => {
   for (let s = n._subs; s !== null; s = s._nextSub)
     if (
@@ -726,7 +726,7 @@ GlobalQueue._outside = (el, c, tracked) => {
   if (tracked) ((laneRead = c), (laneGen = c._depGen));
   return true;
 };
-/** The hold readers new to `el` wait in while its lane asks: one per request (A15). */
+/** The hold readers new to `el` wait in while its lane asks: one per request (F-6, D-9). */
 const lagOf = (el: Node): Transaction => {
   for (const [t, s] of lags) if (s === el && liveTx(t)) return liveTx(t)!;
   return newTransaction();
@@ -1448,7 +1448,7 @@ function waits(t: Transaction): unknown {
       return true;
     lags.delete(t);
   }
-  // (The hold's own pass asks: it waits as for any held flight, on a reader on screen, A15.)
+  // (The hold's own pass asks: it waits as for any held flight, on a reader on screen, D-9.)
   // (Its readers all removals the hold stages: it lands without it, and its
   // landing re-derives it, D-9.)
   for (const [e, a] of asks)
