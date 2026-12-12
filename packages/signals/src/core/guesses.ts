@@ -172,9 +172,7 @@ function askFirst(n: Computed<any>, h: Transaction | null): void {
   // An effect re-derives at the landing instead (D-9).
   if ((n as any)._type) return;
   owed.delete(n);
-  // (A store's derive that reads a request still out is that request's
-  // frame's to run: its truth is not in, and its readers keep waiting, F-4.)
-  if (h && !(n._flags & REACTIVE_DISPOSED) && !((n as any)._fam && awaits(n))) recompute(n);
+  if (h && !(n._flags & REACTIVE_DISPOSED)) recompute(n);
 }
 /** Its hold has its answer: nothing is owed, and the landing has nothing to re-derive. */
 function settled(n: Computed<any>): void {
@@ -426,15 +424,6 @@ export function optimisticWrite<T>(n: Signal<T>, v: T | ((prev: T) => T)): T {
   return v as T;
 }
 
-/** `el` reads a derivation with a request out. */
-function awaits(el: Computed<any>): unknown {
-  for (let d = el._deps; d !== null; d = d._nextDep)
-    if (
-      ((d._dep as Computed<any>)._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) ===
-      STATUS_PENDING
-    )
-      return true;
-}
 /** The hold `n` shows, or is about to show, ahead of. */
 export const holdOf = (n: Node): Transaction | null | undefined =>
   n._config & CONFIG_COVERED
@@ -658,7 +647,7 @@ GlobalQueue._wrote = (el, v, pass) => {
 GlobalQueue._nested = (c, el) => {
   const h = holdOf(el);
   // The landing re-derives it when what it read changes (D-9).
-  if (h && !(c._config & CONFIG_AUTHORITATIVE)) ((c._config |= CONFIG_FOLLOWS), staleReader(c, h));
+  if (h) ((c._config |= CONFIG_FOLLOWS), staleReader(c, h));
 };
 GlobalQueue._unmoved = el => {
   failed.delete(el);
@@ -1103,7 +1092,7 @@ GlobalQueue._lane = el => {
     // A lane that cannot show yet shows nothing of a write made beside it: the
     // write shows now, its reader over the screen, and the lane's value follows
     // (#3460) — a reader showing an earlier guess of that lane too (#4775).
-    if (stuck.has(h) && !(el._config & CONFIG_KEPT) && !asks.has(el))
+    if (stuck.has(h) && !asks.has(el))
       return (structure(el) ? deferred.add(el) : (loose.add(el), queue.add(el)), false);
     if (pass && !(el._config & CONFIG_AHEAD && readsWritten(el))) return false;
     // Another frame changes what its hold would commit.
@@ -1387,7 +1376,7 @@ function show(): void {
     // only the passes that are its own land with it.
     const held = h && blocked(h),
       a = held && asking(h);
-    if (held && (a || wait.has(h)) && !((c[3] as number) & 32)) {
+    if (held && (a || wait.has(h))) {
       stuck.set(h, a);
       continue;
     }
