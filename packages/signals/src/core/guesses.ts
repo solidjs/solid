@@ -821,8 +821,11 @@ function reveal(
     } else {
       if (failed.delete(n)) clearStatus(c);
       // (A guess is shown like a write: an effect its pass showed waits on nothing on screen.)
-      else if (type === EFFECT_RENDER && c._statusFlags & STATUS_UNINITIALIZED)
+      else if (type === EFFECT_RENDER && c._statusFlags & STATUS_UNINITIALIZED) {
         clearStatus(c, true);
+        // (Nor is it its hold's mount: it shows now, and the landing re-derives it, D-9.)
+        if (c._config & CONFIG_HELD) ((c._config &= ~CONFIG_HELD), (c._x!._transaction = null));
+      }
       // (Unchanged, it owes no run — but its hold's landing still re-derives it, D-9.)
       if (Object.is((n as any)._prevValue, v)) {
         if (!(n as any)._modified && !((saw as number) & 64))
