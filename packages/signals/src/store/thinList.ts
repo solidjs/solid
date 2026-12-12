@@ -33,6 +33,7 @@ import {
   thinGuessed as guessed,
   thinInner as inner,
   thinKeyOf as keyOf,
+  thinMarkWritten as markWritten,
   thinNodeOf as nodeOf,
   thinPeek as peek,
   thinPut as put,
@@ -209,7 +210,7 @@ function write(t: Target, i: number, v: any): void {
     for (let j = d.length; j < i; j++) d[j] = ABSENT;
     d[i] = v;
   }
-  t.w = true;
+  markWritten(t);
   if (writing === 0) close(0);
 }
 function close(from: number): void {
