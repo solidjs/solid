@@ -38,7 +38,8 @@ import {
   REACTIVE_ZOMBIE,
   STATUS_ERROR,
   STATUS_PENDING,
-  STATUS_UNINITIALIZED
+  STATUS_UNINITIALIZED,
+  STATUS_NO_VALUE
 } from "./constants.js";
 import { clearStatus, isThenable, notifyStatus, settlePendingSource, stageError } from "./async.js";
 import { NotReadyError, StatusError } from "./error.js";
@@ -251,8 +252,14 @@ function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown): boolean
 /** Companions (verdict.ts), with the node each stands for: the engine writes each one's guess. */
 export const companions = new Map<Computed<any>, Node>();
 /** `c`'s guess is `n`'s newest value, ahead of the hold that has it (F-6, 11-26). */
+/** Nodes whose screen shows an error and never showed an answer. */
+const unresolved = new WeakSet<Node>();
 export function guessCompanion(c: Computed<any>, n: Node, born?: unknown): void {
   if (c._flags & REACTIVE_DISPOSED) return void companions.delete(c);
+  // (No guess over a node that never answered: its error is all it has, S-56.)
+  if ((n as Computed<any>)._statusFlags & STATUS_NO_VALUE) unresolved.add(n);
+  else if (!(n as any)._x?._shownError) unresolved.delete(n);
+  if (unresolved.has(n)) return;
   const cv = covers.get(c),
     // An answer a lane has not shown is its newest too (D-22, S-33).
     k = !(n._config & CONFIG_AHEAD) && covers.get(n),
