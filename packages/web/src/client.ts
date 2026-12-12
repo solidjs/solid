@@ -721,7 +721,11 @@ export function setProperty(node: Element, name: string, value: any): void;
 
 export function setProperty(node, name, value) {
   if ("_SOLID_DEV_") tagElement(node);
-  if (isHydrating(node)) return;
+  if (
+    isHydrating(node) &&
+    !(name === "value" && value != null && node.nodeName === "SELECT" && !node.length)
+  )
+    return;
   // Stateful DOM properties (DOMWithState) route through here in hydratable
   // builds so the claim pass adopts pre-hydration user state instead of
   // clobbering it (#3182). <select value> remembers the value and
@@ -3138,7 +3142,11 @@ function assignProp(node, prop, value, prev, skipRef, nodeName) {
     DOMWithState[nodeName]?.[prop]
   ) {
     if (hasNamespace) prop = prop.slice(5);
-    else if (isHydrating(node)) return value; // TODO IS this correct?
+    else if (
+      isHydrating(node) &&
+      !(prop === "value" && value != null && nodeName === "SELECT" && !node.length)
+    )
+      return value; // TODO IS this correct?
     if ("_SOLID_DEV_") checkStatefulWrite(node, prop, value);
     if (prop === "value" && nodeName === "SELECT") writeSelectValue(node, value);
     else if (
