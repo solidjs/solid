@@ -119,6 +119,7 @@ function applyGuesses(parent: Transaction | null): void {
         if (parent === null) continue;
         l = lane ??= newLane(parent);
       }
+      l._parent!._guessed = true;
       // Even a guess equal to the truth beneath it re-derives its readers in
       // the lane: a lane derivation must not show the hold's other writes (F-1).
       n._config |= CONFIG_OVERRIDE | CONFIG_GUESS;

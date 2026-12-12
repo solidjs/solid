@@ -112,59 +112,67 @@ describe("an optimistic lane releases when nothing authoritative is left to wait
     ]);
   });
 
-  it("#3427 the action body ending starts the correction; the obsolete optimistic flight is not waited on", async () => {
-    reset();
-    const log: string[] = [];
-    const when: number[] = [];
-    let run!: () => Promise<void>;
-    let setOther!: (v: number) => void;
-    createRoot(() => {
-      const [value, setValue] = createOptimistic(0);
-      const [other, sO] = createSignal(0);
-      setOther = sO;
-      const details = createMemo(() => delay(1000, value()));
-      run = action(function* () {
-        setValue(1);
-        yield delay(500);
+  for (const kind of ["sync", "async"] as const)
+    it(`#3427 the action body ending starts the correction; the obsolete optimistic flight is not waited on (${kind} generator)`, async () => {
+      reset();
+      const log: string[] = [];
+      const when: number[] = [];
+      let run!: () => Promise<void>;
+      let setOther!: (v: number) => void;
+      createRoot(() => {
+        const [value, setValue] = createOptimistic(0);
+        const [other, sO] = createSignal(0);
+        setOther = sO;
+        const details = createMemo(() => delay(1000, value()));
+        run = action(
+          kind === "sync"
+            ? function* () {
+                setValue(1);
+                yield delay(500);
+              }
+            : async function* () {
+                setValue(1);
+                yield delay(500);
+              }
+        );
+        text(() => `Value: ${value()}`, log, when);
+        text(() => `Details: ${details()}`, log, when);
+        text(() => `Pending: ${isPending(details)}`, log, when);
+        text(() => `Other: ${other()}`, log, when);
+        onSettled(() => {
+          log.push("settled");
+          when.push(now);
+        });
       });
-      text(() => `Value: ${value()}`, log, when);
-      text(() => `Details: ${details()}`, log, when);
-      text(() => `Pending: ${isPending(details)}`, log, when);
-      text(() => `Other: ${other()}`, log, when);
-      onSettled(() => {
-        log.push("settled");
+      flush();
+      await settle();
+      await advanceTo(2000);
+      run().then(() => {
+        log.push("action resolved");
         when.push(now);
       });
+      await settle();
+      await advanceTo(2600);
+      setOther(1);
+      await settle();
+      await advanceTo(8000);
+      // details(1) is a question about the guess; the body ending (2500) with
+      // no authoritative flight up makes the guess obsolete. The truth (0)
+      // supersedes the override then and details re-asks with it as the
+      // transaction's held work — landing 3500, nothing visible changes. Before,
+      // the settle waited for details(1) (3000: Value 1 | Details 1 flashed),
+      // then reverted and re-asked (4000: 0 | 0) — a waterfall with a flash.
+      // The transaction is over at 3500 (Pending false); unrelated writes
+      // (Other, 2600) were never entangled.
+      expect(frames(log, when)).toEqual([
+        "0: Other: 0 | Value: 0",
+        "1000: Details: 0 | Pending: false | settled",
+        "2000: Pending: true",
+        "2500: action resolved",
+        "2600: Other: 1",
+        "3500: Pending: false"
+      ]);
     });
-    flush();
-    await settle();
-    await advanceTo(2000);
-    run().then(() => {
-      log.push("action resolved");
-      when.push(now);
-    });
-    await settle();
-    await advanceTo(2600);
-    setOther(1);
-    await settle();
-    await advanceTo(8000);
-    // details(1) is a question about the guess; the body ending (2500) with
-    // no authoritative flight up makes the guess obsolete. The truth (0)
-    // supersedes the override then and details re-asks with it as the
-    // transaction's held work — landing 3500, nothing visible changes. Before,
-    // the settle waited for details(1) (3000: Value 1 | Details 1 flashed),
-    // then reverted and re-asked (4000: 0 | 0) — a waterfall with a flash.
-    // The transaction is over at 3500 (Pending false); unrelated writes
-    // (Other, 2600) were never entangled.
-    expect(frames(log, when)).toEqual([
-      "0: Other: 0 | Value: 0",
-      "1000: Details: 0 | Pending: false | settled",
-      "2000: Pending: true",
-      "2500: action resolved",
-      "2600: Other: 1",
-      "3500: Pending: false"
-    ]);
-  });
 
   it("#3427 a lane-derived memo re-asks with the truth and its held plain inputs, in one frame", async () => {
     reset();
