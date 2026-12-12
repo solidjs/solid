@@ -1158,7 +1158,6 @@ function seam(early?: number): void {
       !fresh.has(n) &&
       !(n._config & CONFIG_AHEAD) &&
       n._pendingValue !== NOT_PENDING &&
-      n._pendingValue !== reverts.get(n) &&
       (Array.isArray(c[2]) ? c[2][0] !== n._pendingValue : !isSame(n, n._pendingValue, c[0]))
     ) {
       covers.delete(n);
