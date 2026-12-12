@@ -88,15 +88,13 @@ const here = (): unknown => {
 /** The newest answer `fn`'s reads have produced (D-22). */
 export function latest<T>(fn: () => T): T {
   const was = setProbe(1),
-    outer = scope,
-    wasIn = inside;
+    outer = scope;
   scope = here();
   try {
     return fn();
   } finally {
     setProbe(was);
     scope = outer;
-    inside = wasIn;
   }
 }
 /** Whether anything `fn` reads has a new question the screen has no answer to (D-23). */
