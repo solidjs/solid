@@ -27,6 +27,7 @@ import {
   CONFIG_IN_SNAPSHOT_SCOPE,
   STATUS_PENDING,
   STATUS_UNINITIALIZED,
+  REACTIVE_JOINED,
   EFFECT_USER,
   CONFIG_SLOT_NODE
 } from "./constants.js";
@@ -42,7 +43,8 @@ import {
   snapshotCaptureActive,
   tickBase,
   tracking,
-  unflushedValue
+  unflushedValue,
+  joinPass
 } from "./core.js";
 import { NotReadyError } from "./error.js";
 import { installStageMark } from "./async.js";
@@ -54,7 +56,9 @@ import {
   guessPending,
   pendings,
   guessCompanion,
-  waiting
+  waiting,
+  noteProbe,
+  rejoin
 } from "./guesses.js";
 import { deleteFromHeap } from "./heap.js";
 import { installProbe, installQuiet, probe, quiet, setProbe } from "./lane-hook.js";
@@ -303,6 +307,9 @@ installStageMark();
 installQuiet();
 installProbe((el, c) => {
   if (c !== scope) return NOT_PENDING;
+  // (A pass whose probe served the screen, then joined the hold, starts again in it, D-1.)
+  if (c && el._config & CONFIG_HELD && rejoin.delete(c as Computed<any>))
+    joinPass(c as Computed<any>, el);
   const p = setProbe(0);
   try {
     if (p === 1 && !inside) {
@@ -372,11 +379,15 @@ installProbe((el, c) => {
   if ((el._statusFlags & (STATUS_ERROR | STATUS_PENDING)) === STATUS_ERROR) throw el._x._error;
   // The value of the world the pass sees, read for its question alone: no link (D-23).
   const t = el._config & CONFIG_HELD ? liveTx(txOf(el)) : null;
-  return staged(el) &&
+  if (
+    staged(el) &&
     globalQueue._running &&
     (!t || (flushTransaction && liveTx(flushTransaction) === t))
-    ? el._pendingValue
-    : el._value;
+  )
+    return el._pendingValue;
+  // (A pass served the screen here that then joins the hold runs again in it, D-1.)
+  if (c && t && !((c as Computed<any>)._flags & REACTIVE_JOINED)) noteProbe(c as Computed<any>);
+  return el._value;
 });
 
 /** At the flush: writes that net to the tick's start made no change (D-8), so

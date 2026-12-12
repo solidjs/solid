@@ -56,7 +56,8 @@ import {
   recompute,
   frameWake,
   screenPass,
-  showKids
+  showKids,
+  markLateLinker
 } from "./core.js";
 import { link } from "./graph.js";
 import { deleteFromHeap, enqueueSub } from "./heap.js";
@@ -780,8 +781,17 @@ function restart(c: Computed<any>, el?: Node): void {
   c._loading = true;
   throw new NotReadyError(null);
 }
+/** A pass a probe served the screen of a held node, and which of its passes. */
+let probed: Computed<any> | null = null,
+  probedGen = 0;
+export const noteProbe = (c: Computed<any>): void => void ((probed = c), (probedGen = c._depGen));
+/** Passes that start again in the hold their probe served the screen of. */
+export const rejoin = new WeakSet<Computed<any>>();
 GlobalQueue._join = c => {
   if (laneRead === c && laneGen === c._depGen) restart(c);
+  // (Its pass is over: it starts again in the hold, one world per pass, D-1.)
+  if (probed === c && probedGen === c._depGen)
+    throw (rejoin.add(c), markLateLinker(c), new NotReadyError(null));
   adopt(c);
 };
 

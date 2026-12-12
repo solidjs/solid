@@ -373,7 +373,12 @@ function screenRead(el: any, c: Owner | null): unknown {
     if (t && c && !(c._config & CONFIG_HELD)) staleReader(c as Computed<any>, t);
     // (A pass that never answered waits with that hold: no first answer from
     // a screen it never showed, D-22.)
-    if (t && c === passing && c._statusFlags & STATUS_UNINITIALIZED && !c._x?._inFlight)
+    if (
+      t &&
+      c === passing &&
+      passing!._statusFlags & STATUS_UNINITIALIZED &&
+      !passing!._x?._inFlight
+    )
       throw new NotReadyError(el);
   }
   return el._value;
