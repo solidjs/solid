@@ -1,0 +1,21 @@
+{
+  "name": "solid",
+  "owner": {
+    "name": "SolidJS",
+    "url": "https://www.solidjs.com"
+  },
+  "plugins": [
+    {
+      "name": "solid",
+      "source": "./packages/solid"
+    },
+    {
+      "name": "solid-web",
+      "source": "./packages/web"
+    },
+    {
+      "name": "solid-diagnostics",
+      "source": "./packages/diagnostics"
+    }
+  ]
+}
