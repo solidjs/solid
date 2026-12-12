@@ -960,12 +960,7 @@ GlobalQueue._show = (el, value, saw, kids) => {
       // hold's landing re-derives it (D-9).
       else
         for (let s = el._subs, r: any; s; s = s._nextSub)
-          if (
-            (r = s._sub)._x?._pendingSources?.has(el) &&
-            r._x._transaction &&
-            lags.get(liveTx(txOf(r))!) === el
-          )
-            (settlePendingSource(r, el as any), clearStatus(r));
+          if ((r = s._sub)._x?._transaction && lags.get(txOf(r)) === el) clearStatus(r);
       wake(el);
       const live = liveTx(h);
       // A failed request leaves the lane as it was.
