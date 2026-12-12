@@ -80,7 +80,6 @@ import {
   joinFuture,
   liveTx,
   merge,
-  pendingNodes,
   question,
   schedule,
   staleReader,
@@ -124,8 +123,6 @@ const asks = new Map<
 >();
 /** Frames whose values a lane read before they reached the screen, with that lane's hold (S-57). */
 const tied = new Map<Transaction, Transaction>();
-/** Lanes that read this flush's own stagings, when the flush has no frame yet. */
-const sawFlush = new Set<Transaction>();
 /** The readers to run over the screen at the next seam. */
 const queue = new Set<Computed<any>>();
 /** Lanes that could not show at the last seam, with whether a request of theirs held them (else a frame they read did). */
@@ -921,10 +918,7 @@ GlobalQueue._show = (el, value, saw, kids) => {
       if (!(d._dep._config & CONFIG_AHEAD) && (o = holdOf(d._dep)))
         u ? o !== u && (blocked(o) || blocked(u)) && merge(o, u) : (u = o);
   // It read another frame's values before they show: the two show together (S-57).
-  if ((saw as number) & 1) {
-    if (!loose.delete(el)) frame ? frame !== h && tied.set(frame, h) : sawFlush.add(h);
-    // The lane shows what it read of the frame no sooner than the frame does.
-  } else loose.delete(el);
+  if (!loose.delete(el) && (saw as number) & 1 && frame && frame !== h) tied.set(frame, h);
   unask(el);
   if ((saw as number) & 8 && !(value instanceof StatusError)) value = new StatusError(el, value);
   if (isThenable(value)) {
@@ -1006,7 +1000,6 @@ GlobalQueue._lane = el => {
     return false;
   // A derivation with no answer yet is not taken from its frame's pass: read
   // before that pass, it would have neither a value nor a wait (S-56).
-  if (el._statusFlags & STATUS_UNINITIALIZED && !(el as any)._type) return false;
   const type = (el as any)._type;
   // Its hold has a pass of its own for it — an answer or a request, not a
   // wait it only inherited: the frames overlap (D-33).
@@ -1028,10 +1021,7 @@ GlobalQueue._lane = el => {
         a = asks.get(el);
       // Its last pass was its frame's own, over stagings: the lane has no pass
       // of it to stand for its hold's (D-34).
-      if (!c && !a && !b && el._flags & REACTIVE_STAGED_READ && !(el._config & CONFIG_AHEAD))
-        return false;
       // A guess is not what its hold commits: the node's own pass is its truth (D-34).
-      if (c && c[2]) return false;
       const e = laneErr(el);
       if (queue.delete(el) || (b && !a && !c)) {
         const q = globalQueue._queues;
@@ -1177,7 +1167,6 @@ function seam(early?: number): void {
             // (An error its lane pass threw is re-judged by a pass, F-12; a slot
             // that carries a guess is settled by its own rules.)
             laneErr(c) === undefined &&
-            !guessed.has(c) &&
             // (Only where the pass asks: a store's rows change beneath their readers.)
             c._x &&
             c._x._inFlight)
@@ -1318,22 +1307,8 @@ function seam(early?: number): void {
     }
   }
   // A flush whose stagings a waiting lane read waits with it, as a frame.
-  for (const h of sawFlush)
-    if (asking(h)) {
-      joinFuture(null);
-      tied.set(flushTransaction!, h);
-    }
-  sawFlush.clear();
   // An effect a pass over the screen mounted waits as its lane's, not as the
   // frame's: it is not parked with the hold (F-6).
-  for (let i = pendingNodes.length; i--; ) {
-    const n = pendingNodes[i] as Computed<any>;
-    (n as any)._type &&
-      n._statusFlags & STATUS_PENDING &&
-      born.has(n) &&
-      !(n._config & CONFIG_HELD) &&
-      pendingNodes.splice(i, 1);
-  }
   // A hold about to land first asks what its lane's nodes are without the guess (F-2).
   if (owed.size) {
     const k = followers.length;
@@ -1400,11 +1375,7 @@ function show(): void {
         const o = laneOf(s._sub);
         // (Not a store's derive: a lane's pass of it writes over what its hold committed.
         // Nor a reader a hold made that the screen has not shown: that hold re-derives it.)
-        o &&
-          o !== l &&
-          !(s._sub as any)._fam &&
-          !(s._sub._config & CONFIG_HELD && s._sub._statusFlags & STATUS_UNINITIALIZED) &&
-          (enqueueSub(s._sub), schedule());
+        o && o !== l && (enqueueSub(s._sub), schedule());
       }
   }
   // A hold about to land re-derives its stale readers on the landed world
