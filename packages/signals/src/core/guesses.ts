@@ -42,6 +42,7 @@ import {
   STATUS_NO_VALUE
 } from "./constants.js";
 import { clearStatus, isThenable, notifyStatus, settlePendingSource, stageError } from "./async.js";
+import { devWarnOptimisticWhileLoading } from "./dev.js";
 import { NotReadyError, StatusError } from "./error.js";
 import { attrHooks } from "./attribution-hooks.js";
 import { installRows } from "./rows.js";
@@ -407,6 +408,7 @@ function place(): void {
   }
 }
 export function optimisticWrite<T>(n: Signal<T>, v: T | ((prev: T) => T)): T {
+  if (__DEV__ && !guessed.has(n)) devWarnOptimisticWhileLoading(n as any);
   if (typeof v === "function") v = (v as (prev: T) => T)(standing(n) as T);
   written.set(n, v);
   places ||

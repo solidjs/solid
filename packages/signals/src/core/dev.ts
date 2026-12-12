@@ -32,7 +32,13 @@ import {
   setSignal as writeSignal,
   untrack
 } from "./core.js";
-import { CONFIG_SLOT_NODE, EVENT_HANDLER_READ } from "./constants.js";
+import {
+  CONFIG_SLOT_NODE,
+  EVENT_HANDLER_READ,
+  REACTIVE_REASK,
+  STATUS_PENDING,
+  STATUS_UNINITIALIZED
+} from "./constants.js";
 import { NotReadyError } from "./error.js";
 import type { Computed, Link, Owner, Root, Signal } from "./types.js";
 
@@ -1591,6 +1597,50 @@ const OPTIMISTIC_WRITE_BEFORE_LOAD_MESSAGE =
   "Before its first answer the source is loading, not showing a value to be optimistic over. " +
   "Keep the pending items in a separate list (an outbox) until the source loads, " +
   "or disable the action until the source has loaded.";
+
+const OPTIMISTIC_WRITE_WHILE_LOADING_MESSAGE =
+  "[OPTIMISTIC_WRITE_WHILE_LOADING] Optimistic write to a source that is loading a new question. " +
+  "The guess is an edit of the previous answer, and the new answer replaces it (D-34). " +
+  "Keep the control unavailable until the source has loaded (inside its `Loading`, or disabled " +
+  "while it is pending), or keep the pending change in a separate list until it lands.";
+
+/** A `refresh()` re-ask is the same question (D-34): its own, or every
+ * source the node waits on re-asked. */
+const reasked = (n: any): boolean =>
+  !!(n._flags & REACTIVE_REASK || n._x?._reask) ||
+  (!!n._x?._pendingSources?.size &&
+    [...n._x._pendingSources].every(
+      (s: any) => s !== n && (s._flags & REACTIVE_REASK || s._x?._reask)
+    ));
+const warnedWhileLoading = new WeakSet<object>();
+
+/** DEV (#4795): an optimistic write to a source that has answered before and
+ * is loading a new question: the new answer replaces the guess (D-34). Not
+ * before the first answer (S-56), not over a `refresh()`. Once per source.
+ * Called under `__DEV__` only. */
+export function devWarnOptimisticWhileLoading(n: Computed<any> | null | undefined): void {
+  if (
+    n &&
+    (n._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) === STATUS_PENDING &&
+    !reasked(n) &&
+    !warnedWhileLoading.has(n)
+  ) {
+    warnedWhileLoading.add(n);
+    reportDiagnostic(
+      emitDiagnostic(
+        {
+          code: "OPTIMISTIC_WRITE_WHILE_LOADING",
+          kind: "write",
+          severity: "warn",
+          message: OPTIMISTIC_WRITE_WHILE_LOADING_MESSAGE,
+          nodeName: (n as any)._name,
+          data: { operation: "optimistic" }
+        },
+        n
+      )
+    );
+  }
+}
 
 /** DEV: an optimistic write to a source whose first answer has not landed
  * (S-56). Called under `__DEV__` only; production ignores the write. */

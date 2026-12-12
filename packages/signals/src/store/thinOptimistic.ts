@@ -4,7 +4,7 @@ import {
   STATUS_PENDING,
   STATUS_UNINITIALIZED
 } from "../core/constants.js";
-import { devGuardOptimisticBeforeLoad } from "../core/dev.js";
+import { devGuardOptimisticBeforeLoad, devWarnOptimisticWhileLoading } from "../core/dev.js";
 import { holdOf, optimisticWrite, standing } from "../core/guesses.js";
 import {
   GlobalQueue,
@@ -162,6 +162,7 @@ export function createThinOptimisticStore<T extends object = {}>(
         if (__DEV__) devGuardOptimisticBeforeLoad();
         return;
       }
+      if (__DEV__ && derived) devWarnOptimisticWhileLoading((store as any)[$THIN]._fam.node);
       thinSetter(store, fn);
     }
   ];
