@@ -91,8 +91,6 @@ export function latest<T>(fn: () => T): T {
     outer = scope,
     wasIn = inside;
   scope = here();
-  // (Only the `isPending` thunk's own `latest` asks its question, not a pass it pulls.)
-  if (scope !== outer) inside = false;
   try {
     return fn();
   } finally {
@@ -314,9 +312,6 @@ installProbe((el, c) => {
     // `isPending` reads its pending companion; `isPending(() => latest(x))` asks
     // only whether x's own request is out (S-27). A mark is a declared question (F-9).
     // (Read either way: its readers hear the request go out and come back.)
-    // (The node is brought up to date, as an optimistic node over it would
-    // read it: a question it has is asked, F-9.)
-    if (el._fn) prepareComputed(el, false);
     const pc = pendingCompanion(el),
       g = read(pc) && !GlobalQueue._over!(pc);
     // (A tracked probe hears from every node it consults, one a store's pull
