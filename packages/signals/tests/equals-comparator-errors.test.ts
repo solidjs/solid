@@ -71,6 +71,38 @@ describe("equals comparator errors (#2837, A3: comparator throws are compute-pha
     expect(log).toEqual(["beat=1"]);
   });
 
+  it("a memo whose first runs threw publishes its first value without the comparator (#5381)", () => {
+    const log: string[] = [];
+    const calls: unknown[] = [];
+    const [data, setData] = createSignal<{ key: string } | undefined>(undefined);
+
+    createRoot(() => {
+      const scope = createMemo(
+        () => {
+          const current = data();
+          if (!current) throw new Error("data failed to load");
+          return { key: current.key };
+        },
+        { equals: (prev, next) => (calls.push(prev), prev.key === next.key) }
+      );
+      const boundary = createErrorBoundary(
+        () => `content:${scope().key}`,
+        err => `fallback:${(err as () => unknown)()}`
+      );
+      createRenderEffect(boundary, v => {
+        log.push(v);
+      });
+    });
+    flush();
+    expect(log).toEqual(["fallback:Error: data failed to load"]);
+    log.length = 0;
+
+    setData({ key: "a" });
+    flush();
+    expect(calls).toEqual([]);
+    expect(log).toEqual(["content:a"]);
+  });
+
   it("a setter's comparator throw is the signal's error: the boundary contains it", () => {
     const log: string[] = [];
     const [user, setUser] = createSignal<User | undefined>(

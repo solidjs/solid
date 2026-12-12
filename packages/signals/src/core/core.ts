@@ -78,6 +78,7 @@ import {
   STATUS_ERROR,
   STATUS_NONE,
   STATUS_PENDING,
+  STATUS_NO_VALUE,
   STATUS_UNINITIALIZED,
   EVENT_HANDLER_READ,
   type Refreshable,
@@ -497,7 +498,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     if (__DEV__) clearSignals(el);
   }
 
-  const wasUninitialized = el._statusFlags & STATUS_UNINITIALIZED;
+  const wasUninitialized = el._statusFlags & (STATUS_UNINITIALIZED | STATUS_NO_VALUE);
   // Capture error and pending before the compute clears them: a dropped source
   // can leave blocked dependents outside its settle walk.
   const outgoingError = el._statusFlags & STATUS_ERROR && el._x?._error;
