@@ -223,15 +223,15 @@ const template2 = _$ssrElement("div", () => {
 	return getProps("test");
 }, () => {
 	return [
-		(_v$ = _$escape(rowId || " "), _$ssr(_tmpl$2, _v$)),
+		(_v$ = _$escape(`${rowId ?? ""}` || " "), _$ssr(_tmpl$2, _v$)),
 		(_v$2 = () => {
-			return _$escape(row.label || " ");
+			return _$escape(`${row.label ?? ""}` || " ");
 		}, _$ssr(_tmpl$2, _v$2)),
 		_$ssr(_tmpl$3)
 	];
 }, true);
 var _v$3 = _$ssrHydrationKey(), _g$ = _$ssrGroup(() => {
-	return [_$ssrAttribute("name", _$escape(state.name, true)), _$escape(state.content || " ")];
+	return [_$ssrAttribute("name", _$escape(state.name, true)), _$escape(`${state.content ?? ""}` || " ")];
 }, 2);
 const template3 = _$ssr(_tmpl$4, _v$3, _$ssrAttribute(
 	"id",
@@ -571,7 +571,7 @@ const template97 = _$ssrElement("svg", spread, undefined, true, _sk$5, () => _$s
 var _v$134 = _$ssrHydrationKey(), _v$135 = () => {
 	return createIcon(props.radius);
 }, _v$136 = () => {
-	return _$escape(getLabel(props.id) || " ");
+	return _$escape(`${getLabel(props.id) ?? ""}` || " ");
 }, _v$137 = () => {
 	return _$ssrAttribute("checked", _$escape(checked(), true));
 };

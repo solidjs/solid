@@ -2830,8 +2830,8 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
     }
 
     /// Builds the redirected child value for `textContent`/`innerHTML`
-    /// (Babel: `children = value`, with the hydratable `textContent || " "`
-    /// guard).
+    /// (Babel: `children = value`, with a text node placeholder for empty
+    /// hydratable `textContent`).
     fn attr_children_value(
         &mut self,
         key: &str,
@@ -2840,12 +2840,21 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         marker_static: bool,
     ) -> Option<AttrChildren<'a>> {
         let mut value = if self.hydratable && key == "textContent" {
-            self.ast().expression_logical(
+            use oxc_ast::ast::LogicalOperator;
+
+            let ast = self.ast();
+            let value = ast.expression_logical(
                 span,
                 value,
-                oxc_ast::ast::LogicalOperator::Or,
-                self.ast()
-                    .expression_string_literal(span, self.ast().str(" "), None),
+                LogicalOperator::Coalesce,
+                ast.expression_string_literal(span, ast.str(""), None),
+            );
+            let text = self.template_literal_from_parts(span, vec![String::new(); 2], vec![value]);
+            ast.expression_logical(
+                span,
+                text,
+                LogicalOperator::Or,
+                ast.expression_string_literal(span, ast.str(" "), None),
             )
         } else {
             value

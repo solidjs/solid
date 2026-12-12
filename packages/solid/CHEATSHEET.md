@@ -592,6 +592,20 @@ Hydration adopts each async read the server answered (value or error) and never 
 
 ---
 
+## Server functions
+
+Place `"use server"` at the start of a function body in an app configured for Solid server functions. Import the declaration helpers from `@solidjs/web/server-functions`.
+
+- `GET(fn)` allows HTTP GET for a safe read.
+- `live(fn)` declares a read that yields successive values of the same query and reconnects after a dropped connection.
+- `broadcast(fn)` shares one live producer across callers with the same arguments. Use it when the answer is the same for every viewer with those arguments.
+
+On a page render, Solid reads the first value of a live iterable and closes its iterator. Each SSR call to a broadcast uses its own producer. With streaming SSR, an enclosing `<Loading>` can send its fallback in the initial HTML when the first value is still pending.
+
+[Server functions guide](https://docs.solidjs.com/building-apps/server-functions/) · [Reads, streams, and live data](https://docs.solidjs.com/building-apps/server-functions/reads-and-live-data/)
+
+---
+
 ## Diagnostics (dev mode)
 
 Common dev-mode warnings/errors you may hit:

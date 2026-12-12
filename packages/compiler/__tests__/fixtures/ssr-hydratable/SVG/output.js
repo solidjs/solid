@@ -55,5 +55,5 @@ const template6 = Component({ get children() {
 } });
 var _v$14 = _$ssrHydrationKey();
 const template7 = _$ssr(_tmpl$5, _v$14, _$ssrAttribute("xlink:href", _$escape(url, true)));
-var _v$15 = _$ssrHydrationKey(), _v$16 = _$escape(text || " ");
+var _v$15 = _$ssrHydrationKey(), _v$16 = _$escape(`${text ?? ""}` || " ");
 const template8 = _$ssr(_tmpl$6, _v$15, _v$16);

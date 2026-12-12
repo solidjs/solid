@@ -1111,7 +1111,9 @@ export function createServerReference(id, name, base) {
       return target[prop];
     }
   });
-} /**
+}
+
+/**
  * Declares a server function callable over HTTP GET: calls to the returned
  * reference go out as GET requests with the arguments codec-encoded in the
  * query string — cacheable by HTTP infrastructure. Cache headers flow
@@ -1147,6 +1149,8 @@ export function createServerReference(id, name, base) {
  *   return db.users.find(id);
  * });
  * ```
+ *
+ * @see https://docs.solidjs.com/reference/solid-web/server-functions/get/
  */
 export function GET<A extends readonly any[], R>(
   fn: (...args: A) => R
@@ -1301,6 +1305,8 @@ export interface LiveServerFunction<A extends readonly any[] = any[], R = any> {
 /**
  * Declares a live server function whose answer is the same for every
  * viewer: on the client exactly `live(fn)` — the sharing is the server's.
+ *
+ * @see https://docs.solidjs.com/reference/solid-web/server-functions/broadcast/
  */
 export function broadcast<A extends readonly any[], R>(
   fn: (...args: A) => R
@@ -1322,6 +1328,8 @@ export function broadcast(fn) {
  * enveloping. Wire state, if wanted, rides the returned iterable's
  * `onstatus` hook. Implies `GET` (a live source is a read); an explicit
  * `live(GET(fn))` is equivalent.
+ *
+ * @see https://docs.solidjs.com/reference/solid-web/server-functions/live/
  */
 export function live<A extends readonly any[], R>(
   fn: (...args: A) => R

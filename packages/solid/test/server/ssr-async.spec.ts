@@ -4342,6 +4342,33 @@ describe("Asset Manifest + lazy()", () => {
     expect(result()).toBe("Home World");
   });
 
+  test("lazy() wrappers sharing one import promise each render their own export", async () => {
+    const { lazy } = await import("../../src/server/component.js");
+
+    const { context } = createMockSSRContext();
+    context.resolveAssets = () => ({ js: ["/assets/pages.js"], css: [] });
+    context.registerAsset = () => {};
+    sharedConfig.context = context;
+
+    const pages = Promise.resolve({
+      HomePage: (props: { name: string }) => `Home ${props.name}`,
+      AboutPage: (props: { name: string }) => `About ${props.name}`
+    });
+    const Home = lazy(() => pages, { export: "HomePage" }, "./pages.tsx");
+    const About = lazy(() => pages, { export: "AboutPage" }, "./pages.tsx");
+    await Home.preload();
+    await About.preload();
+
+    let rendered: unknown[] = [];
+    createRoot(
+      () => {
+        rendered = [Home({ name: "Ada" }), About({ name: "Lin" })];
+      },
+      { id: "t" }
+    );
+    expect(rendered.map(node => (node as () => string)())).toEqual(["Home Ada", "About Lin"]);
+  });
+
   test("lazy() throws when no manifest is set (no resolveAssets on context)", async () => {
     const { lazy } = await import("../../src/server/component.js");
 
