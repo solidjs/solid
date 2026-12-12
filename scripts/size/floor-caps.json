@@ -8,8 +8,8 @@
     "minified": 26754
   },
   "app: hydrating (no stores) with Show/For/Loading/Errored/lazy": {
-    "cap": "19.25 KB",
-    "minified": 54269
+    "cap": "19.30 KB",
+    "minified": 54228
   },
   "page: base server components (hydrating + dynamic + frames + sf reference)": {
     "cap": "34.42 KB",
