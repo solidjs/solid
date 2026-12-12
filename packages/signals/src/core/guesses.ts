@@ -820,6 +820,9 @@ function reveal(
       notifyStatus(c, STATUS_ERROR, v);
     } else {
       if (failed.delete(n)) clearStatus(c);
+      // (A guess is shown like a write: an effect its pass showed waits on nothing on screen.)
+      else if (type === EFFECT_RENDER && c._statusFlags & STATUS_UNINITIALIZED)
+        clearStatus(c, true);
       // (Unchanged, it owes no run — but its hold's landing still re-derives it, D-9.)
       if (Object.is((n as any)._prevValue, v)) {
         if (!(n as any)._modified && !((saw as number) & 64))
