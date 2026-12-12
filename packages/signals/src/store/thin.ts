@@ -591,24 +591,21 @@ function keysOf(t: Target): (string | symbol)[] {
     for (let i = 0; i < len; i++) if (valueOf(t, i) !== ABSENT) keys.push("" + i);
     keys.push("length");
     // Non-index metadata (symbols, named keys) of the array.
-    const meta = (k: PropertyKey) =>
-      k !== "length" && (typeof k === "symbol" || "" + (+k >>> 0) !== k);
+    const meta = (k: PropertyKey) => k !== "length" && !isIndex(k);
     for (const k of (t.mk ??= Reflect.ownKeys(t.v).filter(meta)))
       if (valueOf(t, k) !== ABSENT) keys.push(k as any);
-    const at = keys.length;
     if (n !== null)
       for (const k of Reflect.ownKeys(n))
         if (meta(k) && !hasOwn.call(t.v, k) && peek(n[k as any], t, 2) !== ABSENT)
           keys.push(k as any);
-    return ordered(keys, at);
+    return keys;
   }
   if (t.c !== null) {
     const out = keysOf(t.c[$THIN]).filter(key => valueOf(t, key) !== ABSENT);
-    const at = out.length;
     if (n !== null)
       for (const key of Reflect.ownKeys(n))
         if (!out.includes(key as any) && valueOf(t, key) !== ABSENT) out.push(key as any);
-    return ordered(out, at);
+    return out;
   }
   const keys = ownOf(t.v);
   if (n === null || !(t.gone || t.x)) return keys;
@@ -961,7 +958,7 @@ function writeSlot(t: Target, key: PropertyKey, v: any): void {
     const len = valueOf(t, "length");
     if (key === "length") {
       for (let i = v; i < len; i++) write(t, i, ABSENT);
-    } else if (typeof key === "string" && "" + (+key >>> 0) === key) {
+    } else if (isIndex(key)) {
       if (+key >= len) write(t, "length", +key + 1);
     }
   }
@@ -1054,21 +1051,12 @@ const ownOf = (o: object): (string | symbol)[] => {
   return s.length ? k.concat(s) : k;
 };
 const NONE = Object.create(null);
-/** 0 for an array index (`2^32 - 1` is not one), 1 for another string, 2 for a symbol. */
-const rank = (k: any): number =>
-  typeof k === "symbol" ? 2 : k !== "4294967295" && "" + (+k >>> 0) === k ? 0 : 1;
-const byRank = (a: any, b: any): number => rank(a) - rank(b) || (rank(a) ? 0 : a - b);
-/** Keys appended at `at` past the raw's own (already in `Reflect.ownKeys`
- * order) can land out of it: an index after names, a name after symbols. */
-function ordered(keys: (string | symbol)[], at: number): (string | symbol)[] {
-  for (let i = Math.max(at, 1); i < keys.length; i++)
-    if (byRank(keys[i - 1], keys[i]) > 0) {
-      const by: any[][] = [[], [], []];
-      for (const k of keys) by[rank(k)].push(k);
-      return by[0].sort((a, b) => a - b).concat(by[1], by[2]);
-    }
-  return keys;
-}
+const isIndex = (k: unknown): k is string => typeof k === "string" && "" + (+k >>> 0) === k;
+/** Keys appended at `at` come from a node record, so its index keys come
+ * first; when there are any, they belong among or before the raw's keys,
+ * so list the keys as a plain object does (`Reflect.ownKeys` order). */
+const ordered = (keys: (string | symbol)[], at: number): (string | symbol)[] =>
+  isIndex(keys[at]) ? Reflect.ownKeys(Object.fromEntries(keys.map(k => [k, 0]))) : keys;
 /** A record's prototype in the reader's frame: a node once a reader of a
  * class member tracks it or a reconcile swaps it (A29, #3706). */
 const protoNode = (t: Target): Signal<any> =>

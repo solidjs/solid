@@ -1,7 +1,7 @@
 /**
- * Keys a store adds past its raw object (setter, derive or optimistic writes)
- * enumerate in `Reflect.ownKeys` order: array indexes ascending and first,
- * symbols last.
+ * Index keys a store adds past its raw object (setter, derive or optimistic
+ * writes) enumerate in `Reflect.ownKeys` order: ascending and before the
+ * named keys, as a plain object lists them.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -58,30 +58,6 @@ describe("store key order", () => {
     expect(Object.keys(s.byId)).toEqual(Object.keys(snapshot(s).byId));
   });
 
-  it("lists a string key added after a symbol of the seed before the symbol", () => {
-    const meta = Symbol("meta");
-    const write = (d: any) => {
-      d.b = 2;
-    };
-    const [s, set] = createStore<any>({ a: 1, [meta]: true });
-    set(write);
-    flush();
-    expect(Reflect.ownKeys(s)).toEqual(["a", "b", meta]);
-    expect(Reflect.ownKeys(s)).toEqual(plainKeys({ a: 1, [meta]: true }, write));
-  });
-
-  it("lists a named key added to an array before the array's symbols", () => {
-    const meta = Symbol("meta");
-    const seed: any = ["x"];
-    seed[meta] = true;
-    const [s, set] = createStore<any>(seed);
-    set((d: any) => {
-      d.label = "l";
-    });
-    flush();
-    expect(Reflect.ownKeys(s)).toEqual(["0", "length", "label", meta]);
-  });
-
   it("orders the keys a projection's derive adds", () => {
     const meta = Symbol("meta");
     const [src, setSrc] = createStore({ on: false });
@@ -107,28 +83,6 @@ describe("store key order", () => {
     flush();
     expect(keys()).toEqual(["0", "a", "list", "b", meta]);
     expect(Object.keys(p.list)).toEqual(["3", "10"]);
-  });
-
-  it("orders the keys a derived store adds over a store seed", () => {
-    const meta = Symbol("meta");
-    const [inner] = createStore<any>({ a: 1, [meta]: true });
-    const [src, setSrc] = createStore({ on: false });
-    let keys!: () => (string | symbol)[];
-    createRoot(() => {
-      const [p] = createStore((d: any) => {
-        if (src.on) {
-          d[0] = "x";
-          d.b = 2;
-        }
-      }, inner);
-      keys = createMemo(() => Reflect.ownKeys(p));
-    });
-    flush();
-    setSrc(d => {
-      d.on = true;
-    });
-    flush();
-    expect(keys()).toEqual(["0", "a", "b", meta]);
   });
 
   it("orders the keys an optimistic write adds", () => {

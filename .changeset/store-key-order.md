@@ -2,4 +2,4 @@
 "@solidjs/signals": patch
 ---
 
-Enumerate the keys a store adds (setter, derive or optimistic writes) in `Reflect.ownKeys` order: array-index keys ascending and first, symbols last.
+List the index keys a store adds to a record (setter, derive or optimistic writes) in `Reflect.ownKeys` order: ascending and before the named keys.
