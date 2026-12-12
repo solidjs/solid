@@ -448,7 +448,7 @@ function seed(t: Target, key: PropertyKey): any {
 }
 /** A chained target's node compares a read-through as the chain's value:
  * a guess the chain now says ends silently (A17, #3672). */
-const chainEq =
+export const chainEq =
   (t: Target, key: PropertyKey) =>
   (a: any, b: any): boolean => {
     const through = (v: any) => (v === DELEGATE ? untrack(() => innerValue(t, key)) : v);
@@ -637,6 +637,7 @@ export interface ThinList {
   mark(): number;
   close(from: number): void;
   screen(t: Target): any[] | null;
+  pair(t: Target, row: any, rows: WeakMap<object, Target>): Target | undefined;
 }
 export const installThinList = (l: ThinList): void => void (L = l);
 function keyNode(t: Target): Signal<any> {
@@ -1406,7 +1407,7 @@ const subChains = new WeakMap<Target, Map<PropertyKey, Target>>();
 const rowChains = new WeakMap<Target, WeakMap<object, Target>>();
 /** The raws a chain reads through: no data of their own (an echo compares
  * them by identity, thinOptimistic.ts). */
-const chainRaws = new WeakSet<object>();
+export const chainRaws = new WeakSet<object>();
 export const chainedRaw = (v: any): boolean => v === DELEGATE || chainRaws.has(v);
 const subKeys = __DEV__ ? new WeakMap<Target, PropertyKey>() : null;
 function devWriteThroughLoading(key: PropertyKey | undefined): void {
@@ -1436,6 +1437,7 @@ function subChain(t: Target, key: PropertyKey, iv: any): any {
   let rows: WeakMap<object, Target> | undefined;
   if (t.r && (rows = rowChains.get(t)) === undefined) rowChains.set(t, (rows = new WeakMap()));
   let e = rows !== undefined ? rows.get(iv) : m.get(key);
+  if (e === undefined && rows !== undefined && t.l) e = L!.pair(t, iv, rows);
   if (e === undefined || e.r !== r) {
     const raw = r ? [] : {};
     chainRaws.add(raw);
