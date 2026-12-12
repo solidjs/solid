@@ -1,5 +1,11 @@
 # solid-js
 
+## 1.9.21
+
+### Patch Changes
+
+- 6515022: Publish solid-js 1.x from CI with npm trusted publishing, so the release carries a provenance attestation and installs under pnpm's `trustPolicy: no-downgrade` (#5285).
+
 ## 1.9.20
 
 ### Patch Changes
