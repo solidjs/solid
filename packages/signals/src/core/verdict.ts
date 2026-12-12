@@ -144,7 +144,8 @@ const failedIn = (el: any): boolean =>
 const unanswered = (el: any, own?: unknown): unknown =>
   (!own &&
     // (A different truth staged beneath a guess is a question it does not answer, D-34.)
-    (!(el._config & (CONFIG_COVERED | CONFIG_AHEAD)) || reverts.get(el) !== el._pendingValue) &&
+    (!(el._config & (CONFIG_COVERED | CONFIG_AHEAD)) ||
+      (reverts.get(el) !== el._pendingValue && el._config & CONFIG_HELD)) &&
     el._pendingValue !== NOT_PENDING &&
     // (A write no flush has carried asks nothing yet: F-10, A28.)
     (el._config & CONFIG_HELD || unflushedValue(el) === NOT_PENDING) &&
@@ -323,7 +324,15 @@ installProbe((el, c) => {
     if (c && heard && !tracking) link(pc, c as Computed<any>);
     // (A lane's request is the screen's question, not a frame's own pass's.)
     framed = !screening() && !!c;
-    if ((p === 2 && g) || flying(el) || GlobalQueue._marked?.(el)) found = true;
+    if (
+      (p === 2 &&
+        g &&
+        // (A value its lane shows is no question unless a new one waits beneath it, D-23.)
+        (!(el._config & (CONFIG_COVERED | CONFIG_AHEAD)) || unanswered(el))) ||
+      flying(el) ||
+      GlobalQueue._marked?.(el)
+    )
+      found = true;
     framed = false;
   } finally {
     setProbe(p);
