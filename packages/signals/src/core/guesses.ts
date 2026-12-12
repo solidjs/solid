@@ -305,11 +305,6 @@ const reasked = (n: any): unknown =>
 /** Pending companions (verdict.ts), with the node each stands for. */
 export const pendings = new Map<Signal<boolean>, Node>();
 /** `p` is guessed true ahead of the hold that answers a question `n` has out (D-23). */
-/** A source of `n`'s question asked it in this flush. */
-const asksNow = (n: Computed<any>): unknown => {
-  const s = n._x && n._x._pendingSources;
-  if (s) for (const p of s) if (p._time === clock) return true;
-};
 export function guessPending(p: Signal<boolean>, n: Node, atSeam?: unknown): void {
   const q = GlobalQueue._question!(n);
   const a = asks.get(n as Computed<any>),
@@ -328,13 +323,10 @@ export function guessPending(p: Signal<boolean>, n: Node, atSeam?: unknown): voi
   // request in flight is (RUL-4): the request opens the hold.
   // A request of its own is a hold of its own: the flush that asked it is not
   // that request's (A29). Its readers already see it in flight: the guess
-  // tells them nothing new. (A question over a source's request is the flush's.)
+  // tells them nothing new.
   let o: unknown;
   if (q && !h && atSeam && (n as Computed<any>)._statusFlags & STATUS_PENDING)
-    // (So is one over a source's request an earlier flush asked: this flush did not ask it.)
-    f || (n._x && (n._x as any)._inFlight) || !asksNow(n as Computed<any>)
-      ? (lags.set((h = newTransaction()), n), (o = GlobalQueue._flying!(n) && 128))
-      : (joinFuture(null), (h = frame = flushTransaction));
+    (lags.set((h = newTransaction()), n), (o = GlobalQueue._flying!(n) && 128));
   const c = covers.get(p),
     now = c ? c[0] : p._value;
   // (A hold that showed it pending and now stages no change: the question is over, D-41.)
@@ -1465,8 +1457,6 @@ function waits(t: Transaction): unknown {
       return true;
     lags.delete(t);
   }
-  const l = tied.has(t) && liveTx(tied.get(t)!);
-  if (l && asking(l)) return true;
   // (The hold's own pass asks: it waits as for any held flight, on a reader on screen, A15.)
   // (Its readers all removals the hold stages: it lands without it, and its
   // landing re-derives it, D-9.)
