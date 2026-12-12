@@ -350,6 +350,9 @@ function screenRead(el: any, c: Owner | null): unknown {
     seen !== undefined &&
     el._pendingValue !== NOT_PENDING &&
     !(el._config & CONFIG_STAGED_ERROR) &&
+    // (A node a pass that stands for its hold creates reads the screen: its
+    // first pass is its creator's, and re-derives at the landing, #3835.)
+    (c === passing || !owning) &&
     (!(el._config & CONFIG_HELD) || txOf(el) === seen)
   )
     // (64: a plain write of this flush, a change the screen shows now.)
@@ -363,7 +366,8 @@ function screenRead(el: any, c: Owner | null): unknown {
   // A staging that nets to it is no change (D-8, #4485).
   if (el._pendingValue !== NOT_PENDING && !nets(el)) {
     const t = el._config & CONFIG_HELD ? txOf(el) : flushTransaction;
-    saw |= 2;
+    // (A node the pass creates reads for itself, F-1.)
+    if (c === passing) saw |= 2;
     if (t && c && !(c._config & CONFIG_HELD)) staleReader(c as Computed<any>, t);
   }
   return el._value;
