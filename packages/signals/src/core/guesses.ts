@@ -685,9 +685,20 @@ GlobalQueue._unmoved = el => {
 GlobalQueue._outside = (el, c, tracked) => {
   let h = holdOf(el),
     g;
-  const a = tracked && asks.get(el as Computed<any>),
-    t = a && a[2] && liveTx(a[1]);
-  if (t) mix(c, t as Transaction, el);
+  const a = tracked && asks.get(el as Computed<any>);
+  let t = a && liveTx(a[1]);
+  if (t) {
+    if (a![2]) mix(c, t as Transaction, el);
+    // A new reader would show the node before its lane's answer (F-6).
+    else if (!(c._config & CONFIG_FOLLOWS) && !readBy(el, c))
+      throw (
+        link(el, c),
+        lags.set((t = lagOf(el)), el),
+        staleReader(c, t),
+        joinFuture(t),
+        new NotReadyError(el)
+      );
+  }
   // A pass that joined this flush's hold by a plain read, then reads a guess,
   // starts over as the guess's reader (11-26, D-25).
   if (h && tracked && c === adopter && c._flags & REACTIVE_JOINED) restart(c, el);
@@ -731,6 +742,15 @@ GlobalQueue._outside = (el, c, tracked) => {
   }
   if (tracked) ((laneRead = c), (laneGen = c._depGen));
   return true;
+};
+/** The hold readers new to `el` wait in while its lane asks: one per request (A15). */
+const lagOf = (el: Node): Transaction => {
+  for (const [t, s] of lags) if (s === el && liveTx(t)) return liveTx(t)!;
+  return newTransaction();
+};
+/** `c` read `el` on its last pass. */
+const readBy = (el: Node, c: Computed<any>): unknown => {
+  for (let s = el._subs; s !== null; s = s._nextSub) if (s._sub === c) return 1;
 };
 /** A mount that reads a value shown ahead of a hold and one that hold's lane
  * still has in flight would show before it is ready: it waits with the hold,
@@ -936,6 +956,16 @@ GlobalQueue._show = (el, value, saw, kids) => {
       asks.delete(el);
       if (own && !(el as any)._type && el._statusFlags & STATUS_PENDING)
         (clearStatus(el as Computed<any>), settlePendingSource(el as Computed<any>));
+      // A new reader that waited on this request waits on nothing now: its
+      // hold's landing re-derives it (D-9).
+      else
+        for (let s = el._subs, r: any; s; s = s._nextSub)
+          if (
+            (r = s._sub)._x?._pendingSources?.has(el) &&
+            r._x._transaction &&
+            lags.get(liveTx(txOf(r))!) === el
+          )
+            (settlePendingSource(r, el as any), clearStatus(r));
       wake(el);
       const live = liveTx(h);
       // A failed request leaves the lane as it was.
