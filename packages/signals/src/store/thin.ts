@@ -603,9 +603,16 @@ function keysOf(t: Target): (string | symbol)[] {
   }
   if (t.c !== null) {
     const out = keysOf(t.c[$THIN]).filter(key => valueOf(t, key) !== ABSENT);
-    if (n !== null)
-      for (const key of Reflect.ownKeys(n))
-        if (!out.includes(key as any) && valueOf(t, key) !== ABSENT) out.push(key as any);
+    if (n !== null) {
+      const local = Reflect.ownKeys(n);
+      // Avoid quadratic scans on wide overlays. Local keys are unique, so only
+      // the source keys need indexing. Short walks cost less than building a Set.
+      const seen = local.length > 64 ? new Set(out) : null;
+      for (const key of local) {
+        if (seen ? seen.has(key) : out.includes(key)) continue;
+        if (valueOf(t, key) !== ABSENT) out.push(key);
+      }
+    }
     return out;
   }
   const keys = ownOf(t.v);
