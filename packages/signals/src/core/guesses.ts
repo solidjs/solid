@@ -675,12 +675,18 @@ GlobalQueue._nested = (c, el) => {
 GlobalQueue._unmoved = el => {
   failed.delete(el);
   if (owed.delete(el)) return false;
-  for (let d = el._deps; d !== null; d = d._nextDep) {
+  for (let d = el._deps, m; d !== null; d = d._nextDep) {
     const n = d._dep;
     if (
       owed.has(n as Computed<any>) ||
       ((n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED && !failed.has(n)) ||
-      moves(n)
+      ((m = companions.get(n as Computed<any>))
+        ? // (A companion lands as its node does: what the node shows after.
+          // With `equals: false` every commit is a change, 12-09 Q4.)
+          m._config & CONFIG_STAGED_ERROR ||
+          m._equals === false ||
+          !isSame(n, n._value, m._pendingValue !== NOT_PENDING ? m._pendingValue : m._value)
+        : moves(n))
     )
       return false;
   }
