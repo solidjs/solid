@@ -126,12 +126,13 @@ describe("latest-mode probe order independence (#3104)", () => {
     expect(log[log.length - 1]).toBe("plain=false latestP=false latestPm=false");
 
     // Refetch in flight: the direct probe reports the held input; the
-    // latest-window probe of the SIGNAL saw the staged value (pairing rule,
-    // #2831); the latest-window probe of the async MEMO stays pending — its
-    // answer is still computing, so there is nothing fresher to see (#3028).
+    // latest-window probe of the SIGNAL is a guess too (isPending is an
+    // engine guess, shown at once), so it reads true while `a` is held; the
+    // latest-window probe of the async MEMO stays pending — its answer is
+    // still computing, so there is nothing fresher to see (#3028).
     setA(1);
     flush();
-    expect(log[log.length - 1]).toBe("plain=true latestP=false latestPm=true");
+    expect(log[log.length - 1]).toBe("plain=true latestP=true latestPm=true");
 
     resolvers.splice(0).forEach(r => r());
     await tick();
