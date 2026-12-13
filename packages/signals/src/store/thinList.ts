@@ -197,7 +197,15 @@ function write(t: Target, i: number, v: any): void {
   let d = t.da;
   if (d === null) {
     d = t.da = allRows(t, cur).slice();
-    for (let j = 0; j < d.length; j++) if (!(j in d)) d[j] = ABSENT;
+    for (let j = 0, c; j < d.length; j++) {
+      if (!(j in d)) d[j] = ABSENT;
+      // A value guessed at an index moves with the rows: the copy carries it,
+      // and its index no longer stands over the rows (D-33).
+      if (userWrite && (c = cellOf(t, cur, j)) !== undefined) {
+        const g = peek(c, t, 1);
+        if (g !== DELEGATE) ((d[j] = g), put(t, c, () => DELEGATE));
+      }
+    }
     drafts.push(t);
   }
   if (v === ABSENT) t.gone = true;
