@@ -174,7 +174,7 @@ test("inside the action WITHOUT the bare yield: until() is mainline, born held, 
   expect(await done).toBeInstanceOf(TimeoutError);
 });
 
-test("mainline, outside the action: resolve() serves the screen and until() waits for the commit — never the held frame", async () => {
+test("mainline, outside the action: resolve() and until() wait for the commit — never a guess, never the held frame", async () => {
   let release!: () => void;
   const gate = new Promise<void>(r => (release = r));
   const h = harness(async function* ({ mutation }) {
@@ -208,11 +208,10 @@ test("mainline, outside the action: resolve() serves the screen and until() wait
   h.answer();
   await settle();
   expect(h.views.at(-1)).toBe("temp:pending");
-  // An unowned read sees the screen (Ryan 12-05): the shown guess `temp`,
-  // which is not pending (a guess never blocks pending), so resolve()
-  // answers with it. until() waits: the screen has no `res_1` until the
-  // commit, and never sees the held frame (re-pinned 2026-12-05).
-  expect(resolved).toBe("temp");
+  // resolve() never answers with a guess (Ryan 2026-12-13): like until(),
+  // it reads the truth, which the held frame keeps until the commit; it
+  // never sees the held frame either.
+  expect(resolved).toBe("pending");
   expect(acked).toBe("pending");
 
   release();
@@ -221,4 +220,5 @@ test("mainline, outside the action: resolve() serves the screen and until() wait
   await settle();
   expect(h.views.at(-1)).toBe("res_1:confirmed");
   expect(acked).toBe(true);
+  expect(resolved).toBe("res_1");
 });

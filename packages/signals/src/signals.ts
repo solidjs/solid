@@ -886,10 +886,12 @@ export function resolve<T>(fn: () => T): Promise<T> {
   }
   return new Promise((res, rej) => {
     createRoot(dispose =>
+      // Authoritative, as `until`: a guess is not a settled value.
       watch(
         fn,
         value => (res(value), dispose()),
-        err => (rej(err), dispose())
+        err => (rej(err), dispose()),
+        CONFIG_AUTHORITATIVE
       )
     );
   });
