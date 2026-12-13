@@ -4,6 +4,7 @@ import { For as _$For } from "r-server";
 import { mergeProps as _$mergeProps } from "r-server";
 import { applyRef as _$applyRef } from "r-server";
 import { ssr as _$ssr } from "r-server";
+import { isStatic as _$isStatic } from "r-server";
 import { scope as _$scope } from "r-server";
 import { escape as _$escape } from "r-server";
 import { ssrHydrationKey as _$ssrHydrationKey } from "r-server";
@@ -125,11 +126,13 @@ const Child = props => {
   return [
     ((_v$ = _$ssrHydrationKey()),
     (_ref$ = props.ref),
-    (_v$2 = _$scope(() => _$escape(props.name))),
+    (_v$2 = _$isStatic(props, "name") ? _$escape(props.name) : _$scope(() => _$escape(props.name))),
     _$ssr(_tmpl$, _v$, _v$2)),
     ((_v$3 = _$ssrHydrationKey()),
     (_ref$2 = set),
-    (_v$4 = _$scope(() => _$escape(props.children))),
+    (_v$4 = _$isStatic(props, "children")
+      ? _$escape(props.children)
+      : _$scope(() => _$escape(props.children))),
     _$ssr(_tmpl$2, _v$3, _v$4))
   ];
 };
@@ -403,5 +406,13 @@ const template25 = Component({
 function MyComponent(props) {
   let el;
   const others = omit(props, "children");
-  return _$ssrElement("div", others, () => _$scope(() => _$escape(props.children)), true);
+  return _$ssrElement(
+    "div",
+    others,
+    () =>
+      _$isStatic(props, "children")
+        ? _$escape(props.children)
+        : _$scope(() => _$escape(props.children)),
+    true
+  );
 }

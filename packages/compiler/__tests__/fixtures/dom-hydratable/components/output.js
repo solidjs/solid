@@ -3,6 +3,7 @@ import { getNextElement as _$getNextElement } from "r-dom";
 import { getNextMarker as _$getNextMarker } from "r-dom";
 import { insert as _$insert } from "r-dom";
 import { scope as _$scope } from "r-dom";
+import { isStatic as _$isStatic } from "r-dom";
 import { memo as _$memo } from "r-dom";
 import { createComponent as _$createComponent } from "r-dom";
 import { mergeProps as _$mergeProps } from "r-dom";
@@ -31,7 +32,7 @@ const Child = (props) => {
 		typeof _ref$ === "function" || Array.isArray(_ref$) ? _$ref(() => {
 			return _ref$;
 		}, _el$) : props.ref = _el$;
-		_$insert(_el$, _$scope(() => {
+		_$insert(_el$, _$isStatic(props, "name") ? props.name : _$scope(() => {
 			return props.name;
 		}), _el$4, _el$5);
 		return _el$;
@@ -40,7 +41,7 @@ const Child = (props) => {
 		_$ref(() => {
 			return set;
 		}, _el$6);
-		_$insert(_el$6, _$scope(() => {
+		_$insert(_el$6, _$isStatic(props, "children") ? props.children : _$scope(() => {
 			return props.children;
 		}));
 		return _el$6;

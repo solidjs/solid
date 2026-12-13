@@ -1,5 +1,6 @@
 import { template as _$template } from "r-dom";
 import { insert as _$insert } from "r-dom";
+import { isStatic as _$isStatic } from "r-dom";
 import { createComponent as _$createComponent } from "r-dom";
 import { spread as _$spread } from "r-dom";
 import { mergeProps as _$mergeProps } from "r-dom";
@@ -21,7 +22,7 @@ var _el$4 = _tmpl$2();
 _$insert(_el$4, _$createComponent(Hello, {}));
 const template4 = _el$4;
 var _el$5 = _tmpl$2();
-_$insert(_el$5, () => {
+_$insert(_el$5, _$isStatic(dynamic, "children") ? dynamic.children : () => {
 	return dynamic.children;
 });
 const template5 = _el$5;
@@ -36,7 +37,7 @@ _$spread(_el$7, dynamic, true);
 const template8 = _el$7;
 var _el$8 = _tmpl$2();
 _$spread(_el$8, dynamic, true);
-_$insert(_el$8, () => {
+_$insert(_el$8, _$isStatic(dynamic, "children") ? dynamic.children : () => {
 	return dynamic.children;
 });
 const template9 = _el$8;
@@ -54,7 +55,7 @@ _$insert(_el$10, children);
 const template13 = _el$10;
 const template14 = _$createComponent(Module, { children });
 var _el$11 = _tmpl$2();
-_$insert(_el$11, () => {
+_$insert(_el$11, _$isStatic(dynamic, "children") ? dynamic.children : () => {
 	return dynamic.children;
 });
 const template15 = _el$11;
@@ -83,7 +84,7 @@ const template23 = _$createComponent(Module, { get children() {
 } });
 var _el$15 = _tmpl$5();
 _$spread(_el$15, dynamic, true);
-_$insert(_el$15, () => {
+_$insert(_el$15, _$isStatic(dynamic, "children") ? dynamic.children : () => {
 	return dynamic.children;
 }, null);
 const template24 = _el$15;

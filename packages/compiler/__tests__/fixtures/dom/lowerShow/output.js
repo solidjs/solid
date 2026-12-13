@@ -1,5 +1,6 @@
 import { template as _$template } from "r-dom";
 import { insert as _$insert } from "r-dom";
+import { isStatic as _$isStatic } from "r-dom";
 import { memo as _$memo } from "r-dom";
 import { createComponent as _$createComponent } from "r-dom";
 import { mergeProps as _$mergeProps } from "r-dom";
@@ -110,7 +111,7 @@ const Keyed = () => _$createComponent(Show, {
 	keyed: true,
 	children: (u) => (() => {
 		var _el$9 = _tmpl$5();
-		_$insert(_el$9, () => {
+		_$insert(_el$9, _$isStatic(u, "name") ? u.name : () => {
 			return u.name;
 		});
 		return _el$9;

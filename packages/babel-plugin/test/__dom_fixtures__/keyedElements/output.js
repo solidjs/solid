@@ -4,6 +4,7 @@ import { createComponent as _$createComponent } from "r-dom";
 import { className as _$className } from "r-dom";
 import { readShallow as _$readShallow } from "r-dom";
 import { effect as _$effect } from "r-dom";
+import { isStatic as _$isStatic } from "r-dom";
 import { insert as _$insert } from "r-dom";
 var _tmpl$ = /*#__PURE__*/ _$template(`<ul><li>Apple`),
   _tmpl$2 = /*#__PURE__*/ _$template(`<ul><li>`);
@@ -15,7 +16,7 @@ var _tmpl$ = /*#__PURE__*/ _$template(`<ul><li>Apple`),
 const staticKey = _tmpl$();
 var _el$2 = _tmpl$2(),
   _el$3 = _el$2.firstChild;
-_$insert(_el$3, () => item.text);
+_$insert(_el$3, _$isStatic(item, "text") ? item.text : () => item.text);
 _$effect(
   () => _$readShallow(item.cls),
   (_v$, _$p) => {
@@ -47,5 +48,5 @@ _$spread(
   ],
   true
 );
-_$insert(_el$5, () => item.text);
+_$insert(_el$5, _$isStatic(item, "text") ? item.text : () => item.text);
 const spreadKey = _el$4;

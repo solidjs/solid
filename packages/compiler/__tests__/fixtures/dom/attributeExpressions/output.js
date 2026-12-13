@@ -1,5 +1,6 @@
 import { template as _$template } from "r-dom";
 import { insert as _$insert } from "r-dom";
+import { isStatic as _$isStatic } from "r-dom";
 import { memo as _$memo } from "r-dom";
 import { createComponent as _$createComponent } from "r-dom";
 import { spread as _$spread } from "r-dom";
@@ -262,7 +263,7 @@ _$spread(_el$31, [props, { something: true }], false);
 const template24 = _el$31;
 var _el$32 = _tmpl$17();
 var _el$33 = _el$32.firstChild;
-_$insert(_el$32, () => {
+_$insert(_el$32, _$isStatic(props, "children") ? props.children : () => {
 	return props.children;
 }, _el$33);
 _$spread(_el$33, [props, { something: true }], false);

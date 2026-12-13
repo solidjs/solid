@@ -3,6 +3,7 @@ import { getNextElement as _$getNextElement } from "r-dom";
 import { getNextMarker as _$getNextMarker } from "r-dom";
 import { insert as _$insert } from "r-dom";
 import { scope as _$scope } from "r-dom";
+import { isStatic as _$isStatic } from "r-dom";
 import { memo as _$memo } from "r-dom";
 import { spread as _$spread } from "r-dom";
 import { ref as _$ref } from "r-dom";
@@ -268,7 +269,7 @@ var _el$32 = _$getNextElement(_tmpl$17);
 var _el$33 = _el$32.firstChild;
 var [_el$34, _el$35] = _$getNextMarker(_el$33.nextSibling);
 var _el$36 = _el$34.nextSibling;
-_$insert(_el$32, _$scope(() => {
+_$insert(_el$32, _$isStatic(props, "children") ? props.children : _$scope(() => {
 	return props.children;
 }), _el$34, _el$35);
 _$spread(_el$36, [props, { something: true }], false);

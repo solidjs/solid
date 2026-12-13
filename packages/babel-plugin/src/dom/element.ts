@@ -36,7 +36,9 @@ import {
   inlineCallExpression,
   hasStaticMarker,
   canChildSlotAllocateIds,
-  isFunctionShapedHole
+  isFunctionShapedHole,
+  getStaticMemberFromDeferredChild,
+  wrapIsStaticMemberChild
 } from "../shared/utils";
 import { transformNode } from "../shared/transform";
 import { decodedAttrValue } from "../universal/element";
@@ -1599,20 +1601,44 @@ function transformChildren(
       // `dynamic` so both generates decide identically for the same source.
       // Function children never classify as dynamic but are deferred holes
       // all the same, so they take the scope too.
-      if (
-        (child as TransformResult & { allocatesIds?: boolean }).allocatesIds &&
-        (child.dynamic || (child as TransformResult & { functionHole?: boolean }).functionHole)
-      ) {
+      //
+      // StaticMemberExpression holes (`{props.children}`, `{obj.prop}`) get
+      // an `isStatic` ternary so a plain/literal value inserts without a
+      // reactive node (#5398). Client and server must agree.
+      const moduleName = getRendererConfig(path, "dom").moduleName;
+      const allocatesIds = (child as TransformResult & { allocatesIds?: boolean }).allocatesIds;
+      const functionHole = (child as TransformResult & { functionHole?: boolean }).functionHole;
+      const staticMember = child.dynamic
+        ? getStaticMemberFromDeferredChild(child.exprs[0] as babelTypes.Expression)
+        : null;
+      if (staticMember && (allocatesIds || child.dynamic)) {
+        let deferred = child.exprs[0] as babelTypes.Expression;
+        if (allocatesIds) {
+          // The shared transform simplifies `{sig()}` to the bare getter `sig`;
+          // rewrap so tagging the scope doesn't mutate the user's function.
+          if (
+            !t.isFunction(deferred) &&
+            !(t.isCallExpression(deferred) && t.isFunction(deferred.callee))
+          ) {
+            deferred = t.arrowFunctionExpression([], t.callExpression(deferred, []));
+          }
+          deferred = t.callExpression(registerImportMethod(path, "scope", moduleName), [deferred]);
+        }
+        child.exprs[0] = wrapIsStaticMemberChild(
+          path,
+          staticMember,
+          deferred,
+          t.cloneNode(staticMember.member),
+          moduleName
+        );
+      } else if (allocatesIds && (child.dynamic || functionHole)) {
         let expr = child.exprs[0] as babelTypes.Expression;
         // The shared transform simplifies `{sig()}` to the bare getter `sig`;
         // rewrap so tagging the scope doesn't mutate the user's function.
         if (!t.isFunction(expr) && !(t.isCallExpression(expr) && t.isFunction(expr.callee))) {
           expr = t.arrowFunctionExpression([], t.callExpression(expr, []));
         }
-        child.exprs[0] = t.callExpression(
-          registerImportMethod(path, "scope", getRendererConfig(path, "dom").moduleName),
-          [expr]
-        );
+        child.exprs[0] = t.callExpression(registerImportMethod(path, "scope", moduleName), [expr]);
       }
       // boxed by textNodes
       if (markers || perSlot || wrappedByText(childNodes, index)) {

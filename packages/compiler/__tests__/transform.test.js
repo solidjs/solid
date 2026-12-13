@@ -757,8 +757,9 @@ describe("@solidjs/compiler transform", () => {
     );
 
     expect(result.code).toContain("return _$ssr(_tmpl$, _v$, _v$2, _v$3);");
-    // The deferred id-allocating hole evaluates under its own owner scope so
-    // retry timing can't skew sibling ids...
+    // StaticMemberExpression holes take an isStatic ternary so a plain
+    // children value skips the scope (#5398); the getter path still scopes.
+    expect(result.code).toContain('_$isStatic(props, "children")');
     expect(result.code).toContain("_$scope(() => {");
     expect(result.code).toContain("return _$escape(props.children);");
     // ...while component siblings stay eager (no orderedInsert thunking).
@@ -826,7 +827,14 @@ describe("@solidjs/compiler transform", () => {
         hydratable: true
       }).code
     );
+    // Identifier static members (`props.header`, `props.children`) use the
+    // isStatic ternary (#5398). Nested members (`p.slots.header`), calls, and
+    // other shapes still always scope so reactive reads stay tracked.
+    expect(ssr).toContain('_$isStatic(props, "header")');
+    expect(ssr).toContain('_$isStatic(props, "children")');
+    expect(ssr).not.toContain('_$isStatic(p.slots, "header")');
     expect(ssr).toContain("_$scope(() => { return _$escape(props.header); })");
+    expect(ssr).toContain("_$scope(() => { return _$escape(p.slots.header); })");
     expect(ssr).toContain("_$scope(() => { return _$escape(p.slots[name]); })");
     expect(ssr).toContain('_$scope(() => { return _$escape(p.renderItem?.("x")); })');
     expect(ssr).toContain('_$scope(() => { return _$escape(rows() || "none"); })');
@@ -841,7 +849,11 @@ describe("@solidjs/compiler transform", () => {
         hydratable: true
       }).code
     );
+    expect(dom).toContain('_$isStatic(props, "header")');
+    expect(dom).toContain('_$isStatic(props, "children")');
+    expect(dom).not.toContain('_$isStatic(p.slots, "header")');
     expect(dom).toContain("_$scope(() => { return props.header; })");
+    expect(dom).toContain("_$scope(() => { return p.slots.header; })");
     expect(dom).toContain("_$scope(() => { return p.slots[name]; })");
     expect(dom).toContain('_$scope(() => { return p.renderItem?.("x"); })');
     expect(dom).toContain('_$scope(() => { return rows() || "none"; })');

@@ -725,7 +725,9 @@ fn jsx_expression_can_return_hydratable_child(expression: &JSXExpression<'_>) ->
 /// Strips TS-only wrappers (casts, non-null, satisfies) and parens before a
 /// shape check, the same way the Babel predicates recurse through
 /// `TSAsExpression`/`TSNonNullExpression`/`TSSatisfiesExpression`.
-fn unwrap_ts_wrappers<'e, 'a>(mut expression: &'e Expression<'a>) -> &'e Expression<'a> {
+pub(crate) fn unwrap_ts_wrappers<'e, 'a>(
+    mut expression: &'e Expression<'a>,
+) -> &'e Expression<'a> {
     loop {
         expression = match expression {
             Expression::TSAsExpression(cast) => &cast.expression,
@@ -734,6 +736,24 @@ fn unwrap_ts_wrappers<'e, 'a>(mut expression: &'e Expression<'a>) -> &'e Express
             Expression::ParenthesizedExpression(paren) => &paren.expression,
             _ => return expression,
         };
+    }
+}
+
+/// `props.children` / `obj.prop` where `obj` is an Identifier and the
+/// property is a non-computed Identifier (after TS/parens unwrap). Only this
+/// shape takes the `isStatic(obj, "prop")` fast path (#5398): a call like
+/// `user().name` must keep an effect so the call stays tracked, and nested
+/// members like `a.b.c` are left alone for the same reason.
+pub(crate) fn as_static_member<'a, 'e>(
+    expression: &'e Expression<'a>,
+) -> Option<&'e oxc_ast::ast::StaticMemberExpression<'a>> {
+    match unwrap_ts_wrappers(expression) {
+        Expression::StaticMemberExpression(member)
+            if matches!(member.object, Expression::Identifier(_)) =>
+        {
+            Some(member)
+        }
+        _ => None,
     }
 }
 

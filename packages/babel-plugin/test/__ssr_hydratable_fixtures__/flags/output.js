@@ -1,4 +1,5 @@
 import { ssr as _$ssr } from "r-server";
+import { isStatic as _$isStatic } from "r-server";
 import { scope as _$scope } from "r-server";
 import { escape as _$escape } from "r-server";
 import { ssrHydrationKey as _$ssrHydrationKey } from "r-server";
@@ -13,7 +14,9 @@ var _tmpl$ = [
   _tmpl$3 = ["<span", "></span>"];
 var _v$ = _$ssrHydrationKey(),
   _v$2 = _$escape(Component({})),
-  _v$3 = _$scope(() => _$escape(state.interpolation));
+  _v$3 = _$isStatic(state, "interpolation")
+    ? _$escape(state.interpolation)
+    : _$scope(() => _$escape(state.interpolation));
 const template = _$ssr(_tmpl$, _v$, _v$2, _v$3);
 const template2 = Component({
   get children() {

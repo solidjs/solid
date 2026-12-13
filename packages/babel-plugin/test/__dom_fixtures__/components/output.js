@@ -5,6 +5,7 @@ import { For as _$For } from "r-dom";
 import { createComponent as _$createComponent } from "r-dom";
 import { mergeProps as _$mergeProps } from "r-dom";
 import { applyRef as _$applyRef } from "r-dom";
+import { isStatic as _$isStatic } from "r-dom";
 import { insert as _$insert } from "r-dom";
 import { ref as _$ref } from "r-dom";
 var _tmpl$ = /*#__PURE__*/ _$template(`<div>Hello `),
@@ -30,13 +31,13 @@ const Child = props => {
       typeof _ref$ === "function" || Array.isArray(_ref$)
         ? _$ref(() => _ref$, _el$)
         : (props.ref = _el$);
-      _$insert(_el$, () => props.name, null);
+      _$insert(_el$, _$isStatic(props, "name") ? props.name : () => props.name, null);
       return _el$;
     })(),
     (() => {
       var _el$3 = _tmpl$2();
       _$ref(() => set, _el$3);
-      _$insert(_el$3, () => props.children);
+      _$insert(_el$3, _$isStatic(props, "children") ? props.children : () => props.children);
       return _el$3;
     })()
   ];
@@ -534,7 +535,7 @@ function MyComponent(props) {
   typeof _ref$9 === "function" || Array.isArray(_ref$9)
     ? _$ref(() => _ref$9, _el$48)
     : (el = _el$48);
-  _$insert(_el$48, () => props.children);
+  _$insert(_el$48, _$isStatic(props, "children") ? props.children : () => props.children);
   return _el$48;
 }
 

@@ -1404,3 +1404,45 @@ describe("r.insert with host option", () => {
     expect(span._$host).toBeUndefined();
   });
 });
+
+// Compiler output for `{props.children}` / `{obj.prop}` (#5398):
+//   insert(el, isStatic(props, "children") ? props.children : scope(() => props.children))
+describe("r.insert isStatic children fast path (#5398)", () => {
+  it("plain string children insert without an effect and stay put", () => {
+    const parent = document.createElement("div");
+    // Call-site shape: data property for a literal `children="Label"`.
+    const props = { children: "Label" };
+    createRoot(() => {
+      r.insert(
+        parent,
+        r.isStatic(props, "children") ? props.children : r.scope(() => props.children)
+      );
+    });
+    flush();
+    expect(parent.textContent).toBe("Label");
+    expect(r.isStatic(props, "children")).toBe(true);
+  });
+
+  it("getter children stay reactive through the scope branch", () => {
+    const parent = document.createElement("div");
+    const [text, setText] = createSignal("one");
+    // Call-site shape: getter for `{children={text()}}`.
+    const props = {
+      get children() {
+        return text();
+      }
+    };
+    createRoot(() => {
+      r.insert(
+        parent,
+        r.isStatic(props, "children") ? props.children : r.scope(() => props.children)
+      );
+    });
+    flush();
+    expect(parent.textContent).toBe("one");
+    expect(r.isStatic(props, "children")).toBe(false);
+    setText("two");
+    flush();
+    expect(parent.textContent).toBe("two");
+  });
+});

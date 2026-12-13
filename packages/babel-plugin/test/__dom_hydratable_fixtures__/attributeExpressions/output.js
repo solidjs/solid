@@ -1,6 +1,7 @@
 import { template as _$template } from "r-dom";
 import { delegateEvents as _$delegateEvents } from "r-dom";
 import { getNextMarker as _$getNextMarker } from "r-dom";
+import { isStatic as _$isStatic } from "r-dom";
 import { scope as _$scope } from "r-dom";
 import { insert as _$insert } from "r-dom";
 import { memo as _$memo } from "r-dom";
@@ -321,7 +322,7 @@ var _el$30 = _$getNextElement(_tmpl$15),
   _el$31 = _el$33.nextSibling;
 _$insert(
   _el$30,
-  _$scope(() => props.children),
+  _$isStatic(props, "children") ? props.children : _$scope(() => props.children),
   _el$33,
   _co$
 );

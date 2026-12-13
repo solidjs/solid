@@ -485,6 +485,93 @@ export function isFunctionShapedHole(node: NodePath): boolean {
   return t.isFunction(expression);
 }
 
+/** Strip TS casts / non-null / satisfies and parentheses for shape checks. */
+export function unwrapTSExpression(node: t.Expression): t.Expression {
+  while (
+    t.isTSNonNullExpression(node) ||
+    t.isTSAsExpression(node) ||
+    t.isTSSatisfiesExpression(node) ||
+    t.isParenthesizedExpression(node)
+  ) {
+    node = node.expression;
+  }
+  return node;
+}
+
+/**
+ * `props.children` / `obj.prop` where `obj` is an Identifier and the
+ * property is a non-computed Identifier (after TS/parens unwrap). Only this
+ * shape takes the `isStatic(obj, "prop")` fast path (#5398): a CallExpression
+ * object like `user().name` must keep an effect so the call stays tracked,
+ * and nested members like `a.b.c` are left alone for the same reason.
+ */
+export function getStaticMemberChild(
+  expression: t.Expression
+): { object: t.Expression; key: string; member: t.MemberExpression } | null {
+  const node = unwrapTSExpression(expression);
+  if (
+    t.isMemberExpression(node) &&
+    !node.computed &&
+    t.isIdentifier(node.object) &&
+    t.isIdentifier(node.property)
+  ) {
+    return { object: node.object, key: node.property.name, member: node };
+  }
+  return null;
+}
+
+/**
+ * From a deferred child expression (`() => obj.prop`, or the bare member),
+ * recover the StaticMemberExpression parts for the `#5398` isStatic ternary.
+ */
+export function getStaticMemberFromDeferredChild(
+  expression: t.Expression
+): { object: t.Expression; key: string; member: t.MemberExpression } | null {
+  let node = unwrapTSExpression(expression);
+  if (
+    t.isArrowFunctionExpression(node) &&
+    node.params.length === 0 &&
+    !t.isBlockStatement(node.body)
+  ) {
+    node = unwrapTSExpression(node.body as t.Expression);
+  }
+  return getStaticMemberChild(node);
+}
+
+/**
+ * JSX child path whose expression is a StaticMemberExpression (`{props.children}`).
+ */
+export function getStaticMemberFromJSXChild(
+  node: NodePath
+): { object: t.Expression; key: string; member: t.MemberExpression } | null {
+  let expression: t.Expression | null = null;
+  if (node.isJSXExpressionContainer() && !t.isJSXEmptyExpression(node.node.expression)) {
+    expression = node.node.expression as t.Expression;
+  } else if (node.isJSXSpreadChild()) {
+    expression = node.node.expression;
+  }
+  return expression ? getStaticMemberChild(expression) : null;
+}
+
+/**
+ * `_$isStatic(obj, "key") ? plain : deferred` — plain is the bare member;
+ * deferred is the existing arrow / `_$scope(() => …)` branch (#5398).
+ */
+export function wrapIsStaticMemberChild(
+  path: NodePath,
+  member: { object: t.Expression; key: string; member: t.MemberExpression },
+  deferred: t.Expression,
+  plain: t.Expression,
+  moduleName?: string
+): t.ConditionalExpression {
+  const isStatic = registerImportMethod(path, "isStatic", moduleName);
+  return t.conditionalExpression(
+    t.callExpression(isStatic, [t.cloneNode(member.object), t.stringLiteral(member.key)]),
+    plain,
+    deferred
+  );
+}
+
 export function wrappedByText(list: TransformResult[], startIndex: number): boolean {
   let index = startIndex,
     wrapped;

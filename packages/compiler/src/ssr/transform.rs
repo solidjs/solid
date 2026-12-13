@@ -33,10 +33,10 @@ use crate::shared::constants::{
     reserved_namespace,
 };
 use crate::shared::utils::{
-    child_slot_allocates_ids, decode_html_entities, decode_jsx_attribute_entities, element_name,
-    escape_html_attribute, escape_html_text_expression, expression_can_return_hydratable_child,
-    expression_is_function_shaped, format_number, is_component_name, is_void_element,
-    normalize_static_attribute_value, trim_jsx_text,
+    as_static_member, child_slot_allocates_ids, decode_html_entities,
+    decode_jsx_attribute_entities, element_name, escape_html_attribute, escape_html_text_expression,
+    expression_can_return_hydratable_child, expression_is_function_shaped, format_number,
+    is_component_name, is_void_element, normalize_static_attribute_value, trim_jsx_text,
 };
 
 use super::template::SsrTemplate;
@@ -78,6 +78,7 @@ pub(crate) struct AstSsrTransform<'a, 'source> {
     uses_ssr_element: bool,
     uses_merge_props: bool,
     uses_scope: bool,
+    uses_is_static: bool,
     uses_memo: bool,
     uses_ssr_attribute: bool,
     uses_ssr_element_attribute: bool,
@@ -283,6 +284,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             uses_ssr_element: false,
             uses_merge_props: false,
             uses_scope: false,
+            uses_is_static: false,
             uses_memo: false,
             uses_ssr_attribute: false,
             uses_ssr_element_attribute: false,
@@ -563,6 +565,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             && !self.uses_merge_props
             && !self.uses_create_component
             && !self.uses_scope
+            && !self.uses_is_static
             && !self.uses_memo
             && !self.uses_apply_ref
             && self.templates.is_empty()
@@ -581,6 +584,9 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         }
         if self.uses_scope {
             statements.push(self.import_named("scope", "_$scope"));
+        }
+        if self.uses_is_static {
+            statements.push(self.import_named("isStatic", "_$isStatic"));
         }
         if self.uses_escape {
             statements.push(self.import_named("escape", "_$escape"));
@@ -1986,6 +1992,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     }
                     let expression =
                         jsx_expression_to_expression(&container.expression, self.allocator);
+                    let original = expression.clone_in(self.allocator);
                     let dynamic =
                         self.classify()
                             .is_dynamic(Some(container.span.start), &expression, false);
@@ -2001,11 +2008,14 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     } else {
                         self.escape_expression_recursive(value, false, false)
                     };
-                    let value = if allocates && (dynamic || function_hole) {
-                        self.scope_expression(container.span, value)
-                    } else {
-                        value
-                    };
+                    let value = self.scope_or_is_static_child(
+                        container.span,
+                        &original,
+                        value,
+                        allocates && (dynamic || function_hole),
+                        do_not_escape,
+                        None,
+                    );
                     if markers {
                         nodes.push(self.marker_string(container.span, "<!--$-->"));
                         nodes.push(value);
@@ -2016,6 +2026,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 }
                 JSXChild::Spread(spread) => {
                     let expression = spread.expression.clone_in(self.allocator);
+                    let original = expression.clone_in(self.allocator);
                     let dynamic = self.classify().is_dynamic(None, &expression, false);
                     let allocates = self.hydratable && child_slot_allocates_ids(child);
                     let value = if dynamic {
@@ -2028,11 +2039,14 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     } else {
                         self.escape_expression_recursive(value, false, false)
                     };
-                    let value = if allocates && dynamic {
-                        self.scope_expression(spread.span, value)
-                    } else {
-                        value
-                    };
+                    let value = self.scope_or_is_static_child(
+                        spread.span,
+                        &original,
+                        value,
+                        allocates && dynamic,
+                        do_not_escape,
+                        None,
+                    );
                     if markers {
                         nodes.push(self.marker_string(spread.span, "<!--$-->"));
                         nodes.push(value);
@@ -2936,6 +2950,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     }
                     let expression =
                         jsx_expression_to_expression(&container.expression, self.allocator);
+                    let original = expression.clone_in(self.allocator);
                     let dynamic =
                         self.classify()
                             .is_dynamic(Some(container.span.start), &expression, false);
@@ -2959,15 +2974,19 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                         self.escape_expression_recursive(value, false, false)
                     };
                     let value = self.select_scoped(container.span, select_name.as_deref(), value);
-                    let value = if allocates && (dynamic || function_hole) {
-                        self.scope_expression(container.span, value)
-                    } else {
-                        value
-                    };
+                    let value = self.scope_or_is_static_child(
+                        container.span,
+                        &original,
+                        value,
+                        allocates && (dynamic || function_hole),
+                        do_not_escape,
+                        select_name.as_deref(),
+                    );
                     self.append_child_hole(template, container.span, value, markers, false);
                 }
                 JSXChild::Spread(spread) => {
                     let expression = spread.expression.clone_in(self.allocator);
+                    let original = expression.clone_in(self.allocator);
                     let dynamic = self.classify().is_dynamic(None, &expression, false);
                     let allocates = self.hydratable && child_slot_allocates_ids(child);
                     let value = if dynamic {
@@ -2981,11 +3000,14 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                         self.escape_expression_recursive(value, false, false)
                     };
                     let value = self.select_scoped(spread.span, select_name.as_deref(), value);
-                    let value = if allocates && dynamic {
-                        self.scope_expression(spread.span, value)
-                    } else {
-                        value
-                    };
+                    let value = self.scope_or_is_static_child(
+                        spread.span,
+                        &original,
+                        value,
+                        allocates && dynamic,
+                        do_not_escape,
+                        select_name.as_deref(),
+                    );
                     self.append_child_hole(template, spread.span, value, markers, false);
                 }
             }
@@ -3047,6 +3069,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             }
             _ => {}
         }
+        let original = value.clone_in(self.allocator);
         let dynamic = !marker_static && self.classify().is_dynamic(None, &value, false);
         // Only the `children` attribute redirect may take the `_$scope` id
         // reservation — it is a real insert on the client and scopes there
@@ -3066,11 +3089,14 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             self.escape_expression_recursive(value, false, false)
         };
         let value = self.select_scoped(span, select, value);
-        let value = if allocates && (dynamic || function_hole) {
-            self.scope_expression(span, value)
-        } else {
-            value
-        };
+        let value = self.scope_or_is_static_child(
+            span,
+            &original,
+            value,
+            allocates && (dynamic || function_hole),
+            do_not_escape,
+            select,
+        );
         self.append_child_hole(template, span, value, markers, groupable);
         Ok(())
     }
@@ -3397,6 +3423,57 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             self.ast().vec1(expression_to_argument(value)),
             false,
         )
+    }
+
+    /// `_$isStatic(obj, "key") ? plain : _$scope(deferred)` for StaticMemberExpression
+    /// child holes (#5398). `plain` is already escaped / select-scoped as needed;
+    /// `deferred` is the existing escaped thunk.
+    fn is_static_ssr_child(
+        &mut self,
+        span: Span,
+        object: Expression<'a>,
+        key: &str,
+        plain: Expression<'a>,
+        deferred: Expression<'a>,
+    ) -> Expression<'a> {
+        self.uses_is_static = true;
+        let key_lit = self
+            .ast()
+            .expression_string_literal(span, self.ast().str(key), None);
+        let test = self.helper_call(span, "_$isStatic", vec![object, key_lit]);
+        let alternate = self.scope_expression(span, deferred);
+        self.ast()
+            .expression_conditional(span, test, plain, alternate)
+    }
+
+    /// Scope a deferred hydratable child, or emit the `#5398` isStatic ternary
+    /// when the original expression is a StaticMemberExpression.
+    fn scope_or_is_static_child(
+        &mut self,
+        span: Span,
+        original: &Expression<'a>,
+        value: Expression<'a>,
+        should_scope: bool,
+        do_not_escape: bool,
+        select: Option<&str>,
+    ) -> Expression<'a> {
+        if !should_scope {
+            return value;
+        }
+        if let Some(member) = as_static_member(original) {
+            let object = member.object.clone_in(self.allocator);
+            let key = member.property.name.to_string();
+            let plain_member =
+                Expression::StaticMemberExpression(self.ast().alloc(member.clone_in(self.allocator)));
+            let plain = if do_not_escape {
+                plain_member
+            } else {
+                self.escape_expression(span, plain_member)
+            };
+            let plain = self.select_scoped(span, select, plain);
+            return self.is_static_ssr_child(span, object, &key, plain, value);
+        }
+        self.scope_expression(span, value)
     }
 
     fn escape_expression(&mut self, span: Span, value: Expression<'a>) -> Expression<'a> {
