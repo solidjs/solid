@@ -159,7 +159,9 @@ it("#5240: a hold whose lanes' end throws leaves no mark and retains no reader",
   }
 });
 
-it("a hold whose lanes' end throws does not lose another hold's re-run", async () => {
+// Re-pinned 12-13 (Ryan): the throw errors the node (12-09, Q4), and with no
+// boundary that halts reactivity: the other hold never lands.
+it("a hold whose lanes' end throws halts reactivity: another hold does not land after it", async () => {
   const errors: string[] = [];
   const onError = (e: unknown) => void errors.push((e as Error).message);
   process.on("unhandledRejection", onError);
@@ -223,17 +225,12 @@ it("a hold whose lanes' end throws does not lose another hold's re-run", async (
     finishing = false;
     expect(errors).toEqual(["lane teardown"]);
     expect(transactions).not.toContain(txX);
-    // The failed landing queued nothing: the reader is not retained by it.
-    expect(txX._reruns).not.toContain(observer);
+    const before = shown;
     endZ.resolve();
     await saveZ;
     await settle();
-    expect(shown?.endsWith("/S")).toBe(true);
-    expect(latest(h.z)).toBe("S");
-    stop();
-    h.dispose();
-    await settle();
-    expect(txX._reruns).not.toContain(observer);
+    // Halted: the screen stays as the throw left it.
+    expect(shown).toBe(before);
   } finally {
     finishing = false;
     process.off("unhandledRejection", onError);
