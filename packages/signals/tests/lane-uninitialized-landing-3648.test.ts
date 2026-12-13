@@ -539,13 +539,14 @@ describe("#3648 first landing of an async memo under an optimistic lane", () => 
     expect(fetches.length).toBe(3);
     expect(untrack(() => data())).toBe("data for 2");
 
-    // A tracked OFF-LANE reader mounted into the window holds (#3651): it
-    // publishes neither the override nor `undefined`, and re-derives when
-    // the truth lands.
+    // A reader already on screen that switches onto the node in the window
+    // reads what the screen shows (the shown guess, 11-26; only new mounts
+    // wait, 12-10), never `undefined`, and moves to the truth in the
+    // landing's one screen change (re-pinned 2026-12-13; was #3651's hold).
     setFlag(true);
     flush();
     await settle();
-    expect(offLane).toEqual(["off"]);
+    expect(offLane).toEqual(["off", "data for 2"]);
     expect(rendered).toEqual(["data for 2"]);
 
     fetches[fetches.length - 1].resolve("y");
@@ -558,7 +559,7 @@ describe("#3648 first landing of an async memo under an optimistic lane", () => 
     dispose();
 
     expect(rendered).toEqual(["data for 2", "data for 0"]);
-    expect(offLane).toEqual(["off", "data for 0"]);
+    expect(offLane).toEqual(["off", "data for 2", "data for 0"]);
     expect(afterCommit).toBe("data for 0");
     expect(codes).not.toContain("SETTLE_WALK_UNINITIALIZED_SOURCE");
     expect(error).not.toHaveBeenCalled();
