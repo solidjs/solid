@@ -64,7 +64,7 @@ What the callback does and does not tell you:
 
 `renderToStream` returns a result with three consumption surfaces — **exactly one may be used per render** (a second consumer throws with a directed message):
 
-- `pipe(writable)` — Node-style writable streams.
+- `pipe(writable)` — Node-style writable streams. When the writable has `once` (a Node `Writable` or `ServerResponse`), a `close` before the render finishes tears the render down as a client disconnect; no `signal` is needed for that.
 - `pipeTo(writable)` — web `WritableStream`; returns a promise that settles when the render has been fully written.
 - `readable` — a getter that builds a web `ReadableStream` internally and hands it back. The stream yields `Uint8Array` bytes, `Response`-body ready:
 

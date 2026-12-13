@@ -34,7 +34,7 @@ export type Finding = Omit<DiagnosticEvent, "sequence">;
 export function emitFinding(finding: Finding, subject: unknown = getOwner()): void {
   if (!IS_OBSERVE || OBSERVE === undefined) return;
   const entry = OBSERVE.diagnostics.emit(finding, subject as any);
-  if (IS_DEV && DEV !== undefined) DEV.report(entry);
+  if (IS_DEV && DEV !== undefined && finding.severity !== "info") DEV.report(entry);
 }
 
 /**

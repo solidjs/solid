@@ -425,7 +425,11 @@ function Good(props) {
 function AlsoGood(props) {
   const doubled = () => props.count * 2;
   const user = createMemo(() => fetchUser(props.id));
-  return <div>{doubled()} {user().name}</div>;
+  return (
+    <div>
+      {doubled()} {user().name}
+    </div>
+  );
 }
 
 // Deliberate one-time snapshot: the value must never update
@@ -752,7 +756,7 @@ Finding (`warn`, observe + dev). A fragment failed while descendants of it were 
 
 **Message:** "[SSR_STREAM_ABANDONED] The response stream was abandoned mid-render (consumer) with 4 fragment(s) still pending; the render was torn down."
 
-Finding (`warn`, observe + dev; no `ownerPath` — a stream event). The consumer cancelled (`data.reason: "consumer"`, a `pipeTo` cancellation or a cancelled `createSSRResponse` body — usually the browser navigating away), the sink failed on write (`"sink"`), or the request's `signal` aborted (`"signal"` — `renderToStream`'s `signal` option; how a frame-stream response, whose render never touches the document writable, learns its reader is gone, from its body's `cancel` or the request's abort) while fragments were pending, and the render was torn down. A pre-flush redirect through `createSSRResponse` tears the render down too, without this finding: the page was discarded, nobody left. `data.shellFlushed` says whether the shell had gone out; `data.pendingFragments` counts what never shipped. Not an error in the app; at volume it is the request cost of renders nobody waited for.
+Finding (`info`, observe + dev; recorded on the channel, not printed to the console; no `ownerPath` — a stream event). The consumer cancelled (`data.reason: "consumer"`, a `pipeTo` cancellation or a cancelled `createSSRResponse` body — usually the browser navigating away), the sink failed on write or a Node writable passed to `pipe` emitted `close` before the render finished (`"sink"`), or the request's `signal` aborted (`"signal"` — `renderToStream`'s `signal` option; how a frame-stream response, whose render never touches the document writable, learns its reader is gone, from its body's `cancel` or the request's abort) while fragments were pending, and the render was torn down. A pre-flush redirect through `createSSRResponse` tears the render down too, without this finding: the page was discarded, nobody left. `data.shellFlushed` says whether the shell had gone out; `data.pendingFragments` counts what never shipped. Not an error in the app; at volume it is the request cost of renders nobody waited for.
 
 #### `LATE_HEADER_WRITE`
 
@@ -1148,7 +1152,7 @@ The runtime derives a request's trace itself in every tier — the W3C `tracepar
 | `OPTIMISTIC_REVERTED`              | info       | responsiveness | An optimistic value the screen showed was replaced by a different one — reverted at settle, or superseded by the truth (attribution enabled)                                                     |
 | `SSR_RENDER_ERROR_CONTAINED`       | error      | ssr            | Server render error routed by a boundary: `data.handling` fallback / client / failed (observe + dev)                                                                                             |
 | `SSR_SUBTREE_ABANDONED`            | warn       | ssr            | A failed fragment's pending descendants were discarded (observe + dev)                                                                                                                           |
-| `SSR_STREAM_ABANDONED`             | warn       | ssr            | Response stream cancelled or sink failed with fragments pending (observe + dev)                                                                                                                  |
+| `SSR_STREAM_ABANDONED`             | info       | ssr            | Response stream cancelled or sink failed with fragments pending (observe + dev)                                                                                                                  |
 | `LATE_HEADER_WRITE`                | error      | head           | Response header written after the head was sent; dropped (observe + dev; dev throws)                                                                                                             |
 | `DYNAMIC_ASYNC_COMPONENT`          | error      | ssr            | An async `dynamic()` source landed on a client component function, which cannot serialize for adoption; the memo rejects (observe + dev; rejects in every tier)                                  |
 | `ASYNC_MEMO_ELEMENT`               | error      | ssr            | An async memo landed on rendered output (JSX, a boundary), which cannot serialize for hydration; the memo rejects (observe + dev; rejects in every tier)                                         |
