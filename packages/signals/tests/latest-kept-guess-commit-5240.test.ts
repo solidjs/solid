@@ -135,8 +135,10 @@ describe.each(forms)("#5240 %s", form => {
     const r = await run(form, { truth: "Server B" });
     // Check the pending trace even if the binding is stale at the commit (D-34).
     const pendingAtEachFrame = [r.initial, r.guessed, r.refreshed, r.end].map(f => f.pending);
-    const expectedPendingTrace =
-      form === "signal" ? [false, false, false, false, false] : [true, false, false, true, false];
+    // Ruled 12-13 (Ryan): companion's trace. A first load reads no pending
+    // (Loading covers it, F-9) and the guess fires no callback; the store
+    // forms read pending at the refresh that brings news beneath the guess.
+    const expectedPendingTrace = form === "signal" ? [false, false, false] : [false, true, false];
     expect.soft(pendingAtEachFrame).toEqual([false, false, form !== "signal", false]);
     expect.soft(r.pendings).toEqual(expectedPendingTrace);
     expect(r.initial).toEqual({ screen: "B", latest: "B", pending: false, imperative: "B" });
@@ -511,11 +513,16 @@ describe("#5240: the landing's re-run", () => {
     h.dispose();
   });
 
-  it("a throwing equals comparator: the landing does not call it, nothing stays on the guess", async () => {
+  // Ruled 12-09 (Q4), re-confirmed 12-13 (Ryan): the landing uses the
+  // node's own `equals`, so a comparator that throws there errors the node.
+  it("a throwing equals comparator: the landing calls it and the node errors", async () => {
     let server = "B",
       throwNow = false,
       calls = 0;
-    const errors: unknown[] = [];
+    const errors: string[] = [];
+    const onError = (e: unknown) => void errors.push((e as Error).message);
+    process.on("unhandledRejection", onError);
+    process.on("uncaughtException", onError);
     const end = Promise.withResolvers<void>();
     let screen: unknown, binding: unknown;
     const h = createRoot(dispose => {
@@ -548,17 +555,19 @@ describe("#5240: the landing's re-run", () => {
     throwNow = true;
     try {
       end.resolve();
-      await save.catch(e => errors.push(e));
+      await save.catch(e => onError(e));
       try {
         await settle();
       } catch (e) {
-        errors.push(e);
+        onError(e);
       }
-      expect(errors).toEqual([]);
-      expect(calls).toBe(0);
-      expect([screen, binding, latest(h.x)]).toEqual(["S", "S", "S"]);
+      expect(calls).toBeGreaterThan(0);
+      expect(errors).toContain("comparator");
+      expect(() => latest(h.x)).toThrow("comparator");
     } finally {
       throwNow = false;
+      process.off("unhandledRejection", onError);
+      process.off("uncaughtException", onError);
       h.dispose();
     }
   });

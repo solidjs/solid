@@ -109,9 +109,11 @@ async function run(key: "id" | null) {
 describe("latest() over a folded keyed optimistic store (#5234)", () => {
   it("keeps the shown guess after an outside refresh lands beneath it", async () => {
     const h = await run("id");
-    // The refresh is a different truth: isPending says so (D-23), the
-    // screen and `latest` keep the guess until the hold commits (D-22, D-34).
-    expect(h.frames.at(-1)).toBe("2,3 len=2 first=2 pending=true");
+    // Ruled 12-08, re-pinned 12-13 (Ryan): the refresh brings back the
+    // answer the guess would revert to, a quiet re-ask (F-9): isPending stays
+    // false. The screen and `latest` keep the guess until the hold commits
+    // (D-22, D-34); a field the guess did not touch shows the truth at once.
+    expect(h.frames.at(-1)).toBe("2,3 len=2 first=2 pending=false");
     expect(latest(() => h.items.length)).toBe(2);
     expect(latest(() => h.items[0].id)).toBe(2);
     expect(latest(() => h.items.map(r => r.id).join(","))).toBe("2,3");
@@ -126,7 +128,7 @@ describe("latest() over a folded keyed optimistic store (#5234)", () => {
 
   it("key: null is unchanged", async () => {
     const h = await run(null);
-    expect(h.frames.at(-1)).toBe("2,3 len=2 first=2 pending=true");
+    expect(h.frames.at(-1)).toBe("2,3 len=2 first=2 pending=false");
     expect(latest(() => h.items.length)).toBe(2);
     expect(latest(() => h.items[0].id)).toBe(2);
     h.finish();
@@ -375,9 +377,9 @@ describe("latest() over a folded keyed optimistic store: the rows' fields (#5234
     ]);
     h.refresh();
     await h.settle();
-    expect(last(h)).toBe("b:B pending=true");
+    expect(last(h)).toBe("b:Server B pending=false");
     expect(h.seen.latest).toBe("b:Server B");
-    expect(h.offscreen()).toBe("a:A,b:Server B");
+    expect(h.offscreen()).toBe("b:Server B");
     h.setServer([["b", "Server B"]]);
     a.end();
     await a.p;
@@ -464,7 +466,7 @@ describe("latest() over a folded keyed optimistic store: the rows' fields (#5234
       ]);
       h.refresh();
       await h.settle();
-      expect(h.seen.screen).toBe("b:B");
+      expect(h.seen.screen).toBe("b:Server B");
       a.end();
       await a.p;
       await h.settle();
@@ -487,7 +489,7 @@ describe("latest() over a folded keyed optimistic store: the rows' fields (#5234
     ]);
     h.refresh();
     await h.settle();
-    expect(last(h)).toBe("b:B pending=true");
+    expect(last(h)).toBe("b:Server B pending=false");
     a.end();
     await a.p;
     await h.settle();
@@ -510,7 +512,7 @@ describe("latest() over a folded keyed optimistic store: the rows' fields (#5234
     ]);
     h.refresh();
     await h.settle();
-    expect(last(h)).toBe("b:B pending=true");
+    expect(last(h)).toBe("b:Server B pending=false");
     const b = h.hold(d => {
       d[0].title = "second";
       d.unshift({ id: "x", title: "X", children: [] });
@@ -550,7 +552,7 @@ describe("latest() over a folded keyed optimistic store: the rows' fields (#5234
     ]);
     h.refresh();
     await h.settle();
-    expect(last(h)).toBe("b:B pending=true");
+    expect(last(h)).toBe("b:Server B pending=false");
     expect([h.flag(), h.seen.flag]).toEqual([1, 1]);
     a.end();
     await a.p;
@@ -634,7 +636,7 @@ describe("latest() over a folded keyed optimistic store: a commit that lands not
       h.refresh();
       k.refresh();
       await settle();
-      expect(h.seen).toEqual({ screen: "b:B", latest: "b:Server B" });
+      expect(h.seen).toEqual({ screen: "b:Server B", latest: "b:Server B" });
       h.setServer([
         ["c", "C"],
         ["b", "Server B"]
@@ -750,13 +752,13 @@ describe("latest() over a folded keyed optimistic store: the guess's scope (#523
         kid: "sP"
       });
       expect(h.seen).toEqual({
-        rows: "b:B",
+        rows: "b:sB",
         "L.rows": "b:sB",
-        other: "x:X",
+        other: "y:sY,x:sX",
         "L.other": "y:sY,x:sX",
-        title: "T",
+        title: "sT",
         "L.title": "sT",
-        kid: "P",
+        kid: "sP",
         "L.kid": "sP"
       });
       if (closing)
@@ -862,7 +864,7 @@ describe("latest() over a folded keyed optimistic store: a record's key node in 
       };
       refresh(doc as any);
       await settle();
-      expect(seen.rows).toBe("b:B");
+      expect(seen.rows).toBe("b:sB");
       expect(latest(() => show(doc.rows))).toBe("b:sB");
       expect(latest(() => doc.other.length)).toBe(2);
       expect(latest(() => show(doc.other))).toBe("y:sY,x:sX");
@@ -1072,7 +1074,7 @@ describe("latest() over a folded keyed optimistic store: shared rows, the seat s
       refresh(doc as any);
       await settle();
       expect(doc.rows[0]).toBe(doc.sibling[0]);
-      expect(seen).toEqual({ screen: "b:B", rows: "b:S", sibling: "b:S" });
+      expect(seen).toEqual({ screen: "b:S", rows: "b:S", sibling: "b:S" });
       expect(latest(() => doc.rows.length)).toBe(1);
       expect(latest(() => doc.rows[0].label)).toBe("S");
       end();
@@ -1114,7 +1116,7 @@ describe("latest() over a folded keyed optimistic store: shared rows, the seat s
       server = "S";
       refresh(rows as any);
       await settle();
-      expect(seen).toEqual({ screen: "b:B", latest: "b:S" });
+      expect(seen).toEqual({ screen: "b:S", latest: "b:S" });
       end();
       await p;
       await settle();

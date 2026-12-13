@@ -11,6 +11,9 @@ import {
   flush
 } from "../src/index.js";
 
+// Ruled 12-13 (Ryan, #5330): a first answer is a load (F-9). A user effect
+// over it runs when the answer lands, with the screen; it does not wait for
+// the action that changed the input.
 async function settle() {
   for (let i = 0; i < 12; i++) await Promise.resolve();
   flush();
@@ -20,7 +23,7 @@ it.each([
   ["createMemo", createMemo],
   ["createDeferred", createDeferred]
 ] as const)(
-  "%s: a user effect waits for the action on its first answer (D-25)",
+  "%s: a user effect runs with the screen on its first answer (F-9)",
   async (_name, createAsync) => {
     const [key, setKey] = createSignal(0);
     const initial = Promise.withResolvers<string>();
@@ -44,16 +47,16 @@ it.each([
       expect(log).toEqual(["render: 0"]);
       answer.resolve("new");
       await settle();
-      expect(log).toEqual(["render: 0"]);
+      expect(log).toEqual(["render: 0", "effect: new"]);
 
       gate.resolve();
       await done;
       await settle();
-      expect(log).toEqual(["render: 0", "render: 1", "effect: new"]);
+      expect(log).toEqual(["render: 0", "effect: new", "render: 1"]);
 
       initial.resolve("obsolete");
       await settle();
-      expect(log).toEqual(["render: 0", "render: 1", "effect: new"]);
+      expect(log).toEqual(["render: 0", "effect: new", "render: 1"]);
     } finally {
       dispose();
       gate.resolve();
@@ -103,7 +106,7 @@ it("an effect-only first load does not keep an action or unrelated work pending 
   }
 });
 
-it("a rejected first answer reaches the effect's error handler only after its action commits (D-41)", async () => {
+it("a rejected first answer reaches the effect's error handler when it lands (F-9)", async () => {
   const [key, setKey] = createSignal(0);
   const initial = Promise.withResolvers<string>();
   const answer = Promise.withResolvers<string>();
@@ -128,7 +131,7 @@ it("a rejected first answer reaches the effect's error handler only after its ac
     await settle();
     answer.reject(error);
     await settle();
-    expect(log).toEqual([]);
+    expect(log).toEqual([error]);
 
     gate.resolve();
     await done;
@@ -141,7 +144,7 @@ it("a rejected first answer reaches the effect's error handler only after its ac
   }
 });
 
-it("an answer superseded by a newer question within the action never reaches the effect (D-25)", async () => {
+it("a first answer reaches the effect when it lands, then the newer question's answer (F-9)", async () => {
   const [key, setKey] = createSignal(0);
   const first = Promise.withResolvers<string>();
   const second = Promise.withResolvers<string>();
@@ -164,22 +167,22 @@ it("an answer superseded by a newer question within the action never reaches the
 
   try {
     await settle();
-    second.resolve("obsolete");
+    second.resolve("first");
     await settle();
-    expect(log).toEqual([]);
+    expect(log).toEqual(["first"]);
 
     advance.resolve();
     await settle();
-    expect(log).toEqual([]);
+    expect(log).toEqual(["first"]);
 
     finish.resolve();
     await done;
     await settle();
-    expect(log).toEqual([]);
+    expect(log).toEqual(["first"]);
 
     third.resolve("current");
     await settle();
-    expect(log).toEqual(["current"]);
+    expect(log).toEqual(["first", "current"]);
   } finally {
     dispose();
     advance.resolve();
@@ -188,7 +191,7 @@ it("an answer superseded by a newer question within the action never reaches the
   }
 });
 
-it("a Loading fallback can reveal before a held first answer's user effect runs (D-6, D-25)", async () => {
+it("a Loading boundary and a user effect show a first answer together (F-9)", async () => {
   const [key, setKey] = createSignal(0);
   const initial = Promise.withResolvers<string>();
   const answer = Promise.withResolvers<string>();
@@ -214,7 +217,7 @@ it("a Loading fallback can reveal before a held first answer's user effect runs 
 
     answer.resolve("new");
     await settle();
-    expect(log).toEqual(["render: loading", "render: new"]);
+    expect(log).toEqual(["render: loading", "render: new", "effect: NEW"]);
 
     gate.resolve();
     await done;
@@ -227,7 +230,7 @@ it("a Loading fallback can reveal before a held first answer's user effect runs 
   }
 });
 
-it("a held first answer still waits when its action merges with another action (D-9, D-25)", async () => {
+it("a first answer reaches the effect when it lands, though its action merged with another (F-9)", async () => {
   const [key, setKey] = createSignal(0);
   const [, setShared] = createSignal(0);
   const initial = Promise.withResolvers<string>();
@@ -259,7 +262,7 @@ it("a held first answer still waits when its action merges with another action (
     await firstDone;
     answer.resolve("new");
     await settle();
-    expect(log).toEqual([]);
+    expect(log).toEqual(["new"]);
 
     secondGate.resolve();
     await secondDone;
@@ -273,7 +276,7 @@ it("a held first answer still waits when its action merges with another action (
   }
 });
 
-it("an effect mounted after the first answer waits, unless it is disposed first (D-25)", async () => {
+it("an effect mounted after the first answer runs with it at once (F-9)", async () => {
   const [key, setKey] = createSignal(0);
   const initial = Promise.withResolvers<string>();
   const answer = Promise.withResolvers<string>();
@@ -308,14 +311,15 @@ it("an effect mounted after the first answer waits, unless it is disposed first 
       return dispose;
     });
     await settle();
-    expect(log).toEqual(["render: loading", "render: new"]);
+    const mounted = ["render: loading", "render: new", "effect: new", "cancelled: new"];
+    expect(log).toEqual(mounted);
 
     disposeCancelled();
     disposeCancelled = undefined;
     gate.resolve();
     await done;
     await settle();
-    expect(log).toEqual(["render: loading", "render: new", "effect: new"]);
+    expect(log).toEqual(mounted);
   } finally {
     disposeCancelled?.();
     disposeEffect?.();
