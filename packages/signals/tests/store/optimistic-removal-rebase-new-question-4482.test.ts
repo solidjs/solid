@@ -14,10 +14,12 @@ import {
 
 // A keyed derived optimistic list over `list(filter)`. A field guess
 // (assign #3) and a removal guess (close #3) are out; the filter switch
-// holds behind them (D-34). When the assign is accepted, its refresh answers
-// the new question: the removal is made again over that answer (D-35), so
-// the screen shows only that answer's rows, never the open list's rows
-// beside the closed one's (F-1).
+// holds behind them (D-34). A derived store's new question waits for every
+// guess on the store, and nothing re-makes a guess over the new answer
+// (D-34, 2026-12-03): the screen keeps the open list until the last guess
+// ends, then shows only the new answer's rows, never the open list's rows
+// beside the closed one's (F-1). (Re-pinned 2026-12-13; was the retired
+// re-make at the assign's end.)
 const tick = async () => {
   for (let i = 0; i < 4; i++) {
     await new Promise(r => setTimeout(r, 0));
@@ -105,7 +107,7 @@ it("a removal guess over a new question's answer shows only that answer's rows",
     expect(text).toBe("[#1 ][#4 dana]");
     const from = seen.length;
     await settle("assign:3", {});
-    expect(text).toBe("[#2 eve]");
+    expect(text).toBe("[#1 ][#4 dana]");
     await settle("close:3", {});
     expect(text).toBe("[#2 eve]");
     expect(seen.slice(from).filter(s => s.includes("#2") && /#1 |#4 /.test(s))).toEqual([]);
