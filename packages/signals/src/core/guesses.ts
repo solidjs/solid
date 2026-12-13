@@ -420,6 +420,9 @@ export function optimisticWrite<T>(n: Signal<T>, v: T | ((prev: T) => T)): T {
   if (__DEV__ && !guessed.has(n)) devWarnOptimisticWhileLoading(n as any);
   if (typeof v === "function") v = (v as (prev: T) => T)(standing(n) as T);
   written.set(n, v);
+  // (A pass reading a lane writes its guess in that lane: it is nested in it.)
+  const l = context && (context as any)._fn && laneOf(context as Computed<any>);
+  l && late.set(n, l);
   places ||
     ((places = place),
     (GlobalQueue._late = lates),
