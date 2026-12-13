@@ -2220,7 +2220,9 @@ export function renderToStream(code, options = {}) {
         {
           code: "SSR_STREAM_ABANDONED",
           kind: "ssr",
-          severity: "warn",
+          // A client leaving is the HTTP lifecycle, not an app fault: kept on
+          // the channel for devtools and metrics, kept off the console.
+          severity: "info",
           message:
             `[SSR_STREAM_ABANDONED] The response stream was abandoned mid-render (${disconnect}) ` +
             `with ${registry.size} fragment(s) still pending; the render was torn down.`,
@@ -3901,6 +3903,11 @@ export function renderToStream(code, options = {}) {
         } catch (_) {}
       });
       if (abandoned) w[ABANDON_RENDER] = abandon;
+      // A Node writable whose socket closed does not throw on `write` (it
+      // errors later, as an event), so the guard below never sees the
+      // client leave. Its `close` before the render completed is that
+      // disconnect; after a normal `end()` it is a no-op.
+      if (typeof w.once === "function") w.once("close", () => completed || abandon("sink"));
       function flush() {
         allSettled(blockingPromises).then(awaited => {
           scheduleFlush(() => {
