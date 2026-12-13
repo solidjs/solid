@@ -741,6 +741,12 @@ function waited(el: Computed<any>): void {
   if (pc) for (let s = pc._subs; s !== null; s = s._nextSub) (enqueueSub(s._sub), schedule());
 }
 
+/** `sub`'s pass asked `isPending` of `el`. */
+const asks = (el: Computed<any>, sub: Computed<any>): unknown => {
+  const pc = quiet && GlobalQueue._pc!(el);
+  if (pc) for (let s = pc._subs; s !== null; s = s._nextSub) if (s._sub === sub) return 1;
+};
+
 export function clearStatus(el: Computed<any>, clearUninitialized: boolean = false): void {
   if (el._x?._pendingSources) clearPendingSources(el);
   if (el._x?._blocked) el._x._blocked = false;
@@ -823,8 +829,11 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
     // - it carries a staged error: the source asks again (#4109).
     if (
       sub._config & CONFIG_REDERIVE ||
-      // (A companion's error no hold stages is its reader's to meet at its read, D-23.)
-      (quiet && quiet.has(el) && !(error?.source?._config & CONFIG_HELD)) ||
+      // (A companion's error no hold stages is its reader's to meet at its read, D-23;
+      // an effect's always: its pass may handle the read, a mark would halt it.)
+      (quiet && quiet.has(el) && ((sub as any)._type || !(error?.source?._config & CONFIG_HELD))) ||
+      // (So is an error of a node its pass asked `isPending` of, D-23.)
+      (status === STATUS_ERROR && asks(el, sub)) ||
       (pendingSource && sub._config & CONFIG_STAGED_ERROR) ||
       (link._gen !== sub._depGen && status)
     ) {
