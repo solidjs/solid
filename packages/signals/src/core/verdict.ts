@@ -58,6 +58,7 @@ import {
   guessCompanion,
   waiting,
   noteProbe,
+  readsWritten,
   rejoin
 } from "./guesses.js";
 import { deleteFromHeap } from "./heap.js";
@@ -344,7 +345,7 @@ installProbe((el, c) => {
         if (u !== NOT_PENDING) return u;
       }
       if (failedIn(el)) throw el._pendingValue;
-      return staged(el) ? el._pendingValue : NOT_PENDING;
+      return staged(el) && !readsWritten(el) ? el._pendingValue : NOT_PENDING;
     }
     // `isPending` reads its pending companion; `isPending(() => latest(x))` asks
     // only whether x's own request is out (S-27). A mark is a declared question (F-9).

@@ -1058,7 +1058,7 @@ function unstage(el: any, h: Transaction, deep?: unknown): void {
         (unstage(r, h, 1), owe(r, h));
 }
 /** A pass of `el` read a written guess, or a value a lane shows. */
-const readsWritten = (el: any): unknown => {
+export const readsWritten = (el: any): unknown => {
   for (let d = el._deps, n: any; d; d = d._nextDep)
     if (
       (guessed.has((n = d._dep)) || n._config & CONFIG_AHEAD) &&
