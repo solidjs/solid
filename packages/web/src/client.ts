@@ -3301,6 +3301,28 @@ function insertExpression(parent, value, current, marker) {
     return value;
   }
   if (value === current) return value;
+  // A boundary still waiting to resume (on its module or its fragment) has
+  // server nodes in this region that its claim tracked. A client pass of the
+  // region before it resumes must not drop them: they stay, in place and
+  // tracked, for the boundary to claim, or for its fresh render to replace
+  // if it gives up (#5166). Its resume releases the wait first.
+  if (hydrationRt !== null && Array.isArray(current) && sharedConfig.boundaryScopes?.size) {
+    // Its elements carry keys under its id, still in its registry; each
+    // goes back right after the node it followed.
+    const items = [].concat(value ?? []);
+    let kept;
+    current.forEach((n, k) => {
+      const key = n.nodeType === 1 && n.getAttribute("_hk");
+      if (key && !items.includes(n))
+        for (const [id, scope] of sharedConfig.boundaryScopes)
+          if (key.startsWith(id) && scope.registry?.get(key) === n) {
+            items.splice(items.indexOf(current[k - 1]) + 1, 0, n);
+            kept = 1;
+            break;
+          }
+    });
+    if (kept) value = items;
+  }
   // A region can receive nodes that already sit in it: server nodes a
   // boundary claims on a late resume, after this insert's claim pass saw no
   // value for it (#3749). Re-inserting them would move connected nodes and
@@ -3317,26 +3339,11 @@ function insertExpression(parent, value, current, marker) {
   if (hydrationRt !== null && sharedConfig.hydrating && value && value.length !== 0) {
     const tracked = [].concat(current ?? []);
     const items = [].concat(value);
-    if (items.every(n => (n === tracked[0] && tracked.shift(), n?.parentNode === parent))) {
-      if (!tracked.length) return value;
-      // A dropped element still unclaimed in the registry belongs to a sibling
-      // boundary that has not resumed: keep the region until it does
-      // (loading-lazy-sibling-boundaries.spec.tsx). Text-only output is not covered.
-      let i = 0,
-        held;
-      if (
-        []
-          .concat(current)
-          .every(n =>
-            n === items[i]
-              ? ++i
-              : n.nodeType !== 1 || (held = sharedConfig.registry?.get(n.getAttribute("_hk")) === n)
-          ) &&
-        held &&
-        i === items.length
-      )
-        return current;
-    }
+    if (
+      items.every(n => (n === tracked[0] && tracked.shift(), n?.parentNode === parent)) &&
+      !tracked.length
+    )
+      return value;
   }
   const t = typeof value;
 

@@ -228,6 +228,133 @@ describe("#3749: Loading around lazy() keeps server nodes in place on a late mod
     }
   );
 
+  // 2.0.5 regression (Discord report, basic template in dev): a sibling in
+  // the same insert re-renders while the boundary still waits on its module.
+  // That client pass must leave the boundary's server nodes in place, so the
+  // late resume claims them connected and its text holes stay single.
+  test("a sibling re-render before the module lands keeps the server page", async () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    container.innerHTML =
+      "<main _hk=00000><button>Count: <!--$-->0<!--/--></button></main><footer _hk=1>Footer</footer>";
+    const serverPage = container.querySelector("main")!;
+    const footer = container.querySelector("footer")!;
+    let land!: () => void;
+    const hy: any = {
+      events: [],
+      completed: new WeakSet(),
+      r: {
+        "0_assets": { "0000": "/assets/Page.js" },
+        "0_fr": Object.assign(Promise.resolve(true), { s: 1, v: true })
+      },
+      fe() {},
+      modules: {},
+      loading: {}
+    };
+    hy.loading["0000"] = new Promise<void>(r => (land = r)).then(() => {
+      hy.modules["0000"] = { default: ButtonPage };
+    });
+    (globalThis as any)._$HY = hy;
+    let setCount!: (v: number) => void;
+    function ButtonPage() {
+      const [count, set] = createSignal(0);
+      setCount = set;
+      return (
+        <main>
+          <button>Count: {count()}</button>
+        </main>
+      );
+    }
+    const LazyPage = lazy(
+      () => Promise.resolve({ default: ButtonPage }),
+      undefined,
+      "src/Page.tsx"
+    );
+    const [show, setShow] = createSignal(false);
+    dispose = hydrate(
+      () => (
+        <>
+          <Loading fallback="Loading...">
+            <LazyPage />
+          </Loading>
+          <footer>Footer</footer>
+          {show() && <aside>Client</aside>}
+        </>
+      ),
+      container
+    );
+    flush();
+    setShow(true);
+    flush();
+    expect(serverPage.isConnected).toBe(true);
+    land();
+    await sleep(10);
+    flush();
+    await sleep(10);
+    expect(container.querySelector("main")).toBe(serverPage);
+    expect(container.querySelector("footer")).toBe(footer);
+    expect(container.innerHTML).toBe(
+      '<main _hk="00000"><button>Count: <!--$-->0<!--/--></button></main><footer _hk="1">Footer</footer><aside>Client</aside>'
+    );
+    setCount(1);
+    flush();
+    expect(container.textContent).toBe("Count: 1FooterClient");
+  });
+
+  test("a sibling re-render before a failed preload still replaces the server page", async () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    container.innerHTML = "<main _hk=00000>Server page</main><footer _hk=1>Footer</footer>";
+    const serverPage = container.querySelector("main")!;
+    const footer = container.querySelector("footer");
+    let rejectPreload!: (error: Error) => void;
+    (globalThis as any)._$HY = {
+      events: [],
+      completed: new WeakSet(),
+      r: {
+        "0_assets": { "0000": "/assets/Page.js" },
+        "0_fr": Object.assign(Promise.resolve(true), { s: 1, v: true })
+      },
+      fe() {},
+      modules: {},
+      loading: { "0000": new Promise<void>((_, reject) => (rejectPreload = reject)) }
+    };
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const LazyPage = lazy(
+      async () => ({ default: () => <main>Client page</main> }),
+      undefined,
+      "src/Page.tsx"
+    );
+    const [show, setShow] = createSignal(false);
+    try {
+      dispose = hydrate(
+        () => (
+          <>
+            <Loading fallback="Loading...">
+              <LazyPage />
+            </Loading>
+            <footer>Footer</footer>
+            {show() && <aside>Client</aside>}
+          </>
+        ),
+        container
+      );
+      flush();
+      setShow(true);
+      flush();
+      expect(container.textContent).toBe("Server pageFooterClient");
+      rejectPreload(new Error("chunk 404"));
+      await sleep(0);
+      flush();
+      await sleep(0);
+      expect(serverPage.isConnected).toBe(false);
+      expect(container.textContent).toBe("Client pageFooterClient");
+      expect(container.querySelector("footer")).toBe(footer);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   test("after hydration an untracked region re-inserts nodes already in its parent", async () => {
     container = document.createElement("div");
     document.body.appendChild(container);
