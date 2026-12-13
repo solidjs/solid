@@ -1361,9 +1361,8 @@ function headGroupSignature(winner) {
 // the served page. `assembleDocument` applies the winner instead: rewriting
 // the shell's static <title> bytes in place (stashing its text on `data-dhf`
 // for the client registry's restore) when it owns the `</head>` splice, or a
-// retitle script for embedded (`onHead`) hosts whose bytes it cannot see.
-// `noScripts` rides along for the embedded case — there is no script channel,
-// so the title falls back to a literal tag in the delivered string.
+// literal tag in the string delivered to embedded (`onHead`) hosts, whose
+// bytes it cannot see.
 //
 // `traceMetas` is the request's trace as `<meta>` tags (trace.ts) — shell-
 // only by nature. They join the `</head>` splice with the app's metas (NOT
@@ -1371,7 +1370,7 @@ function headGroupSignature(winner) {
 // `<meta charset>`, whose first-1024-bytes constraint is the prelude's whole
 // reason to exist) and ride wherever that content does: the `</head>`
 // splice, the `onHead` string, or nowhere for a headless fragment.
-function renderShellHead(registry, nonce, isPendingFragment, noScripts, traceMetas = "") {
+function renderShellHead(registry, nonce, isPendingFragment, traceMetas = "") {
   commitHeadBoundary(registry, "", isPendingFragment);
   registry.shellFlushed = true;
   const winners = resolveHead(registry.committed);
@@ -1402,8 +1401,7 @@ function renderShellHead(registry, nonce, isPendingFragment, noScripts, traceMet
   return {
     prelude,
     html: registry.eagerHtml + links + metas + traceMetas + others + scripts,
-    title,
-    noScripts
+    title
   };
 }
 
@@ -1829,9 +1827,10 @@ export function renderToString<T>(
      * `useHead` winners, eager resources, tracked asset links, inline
      * styles) is delivered here as one HTML string — prelude (charset/base)
      * first — for the host to splice into its own `<head>` template, instead
-     * of being dropped. Called synchronously before `renderToString`
-     * returns; not called when the output has a `</head>` (splicing is
-     * automatic then).
+     * of being dropped. The resolved `useHead` title is a literal `<title>`
+     * tag in the string (see `renderToStream`'s `onHead`). Called
+     * synchronously before `renderToString` returns; not called when the
+     * output has a `</head>` (splicing is automatic then).
      */
     onHead?: (head: string) => void;
   }
@@ -1942,13 +1941,7 @@ export function renderToString(code, options = {}) {
     closed = true;
     serializer.close();
     withholdForSharedCache(context.trace, requestEvent);
-    const head = renderShellHead(
-      headRegistry,
-      nonce,
-      null,
-      noScripts,
-      traceMetaMarkup(context.trace)
-    );
+    const head = renderShellHead(headRegistry, nonce, null, traceMetaMarkup(context.trace));
     const document = withShellEnd(
       assembleDocument(
         html,
@@ -2056,8 +2049,12 @@ export function renderToStream<T>(
      * inline styles) is delivered here as one HTML string — prelude first —
      * before the shell chunk is emitted, so the host can write its own
      * `<head>` ahead of piping the stream. Post-shell head updates flow
-     * through the stream itself and apply in the browser. Not called when
-     * the shell has a `</head>` (splicing is automatic then).
+     * through the stream itself and apply in the browser. The resolved
+     * `useHead` title is a literal `<title>` tag in the string: a host that
+     * writes its own `<title>` should route it through `useHead` instead
+     * (one source, precedence resolved by Solid), or place this string
+     * ahead of its tag. Not called when the shell has a `</head>`
+     * (splicing is automatic then).
      */
     onHead?: (head: string) => void;
     /**
@@ -3574,7 +3571,6 @@ export function renderToStream(code, options = {}) {
       headRegistry,
       nonce,
       k => registry.has(k),
-      noScripts,
       traceMetaMarkup(context.trace)
     );
     // The shell is complete — html and head resolved, about to be handed to
@@ -6211,21 +6207,13 @@ function assembleDocument(
     if (onHead) {
       // Embedded mode: hand the host everything it would have received via
       // the `</head>` splice, prelude first (its placement constraints are
-      // the host template's responsibility from here). The title winner can't
-      // be byte-rewritten — the host's markup is not visible here — so it
-      // ships as a retitle script (in-place rewrite of the host's static
-      // <title>, stashing its text on `data-dhf` for the client registry's
-      // restore), or as a literal tag for `noScripts` renders, where a host
-      // static title would still shadow it (first tag wins) — the host owns
-      // that dedup.
-      let titleHtml = "";
-      if (title != null) {
-        titleHtml = headTags.noScripts
-          ? `<title data-dh="title">${escape(title)}</title>`
-          : `<script${nonceAttr(nonce, "script")}>(function(x,t){(t=document.querySelector("title"))?(t.hasAttribute("data-dh")||t.setAttribute("data-dhf",t.textContent),t.textContent=x):(document.title=x,t=document.querySelector("title"));t&&t.setAttribute("data-dh","title")})(${JSON.stringify(
-              title
-            ).replace(/</g, "\\u003C")})</script>`;
-      }
+      // the host template's responsibility from here). The title winner is a
+      // literal tag, so the served HTML carries the real title: the host's
+      // markup is not visible here, so a host that also writes a `<title>`
+      // owns that dedup — it routes its title through `useHead` (one source,
+      // precedence resolved here), or places this string ahead of its own
+      // tag (the first title wins, and the client registry updates it).
+      const titleHtml = title != null ? `<title data-dh="title">${escape(title)}</title>` : "";
       onHead(
         headPrelude +
           headTagsHtml +
