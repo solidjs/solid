@@ -697,8 +697,9 @@ GlobalQueue._outside = (el, c, tracked) => {
     // An effect over a lane value it shows already shows it as a stale reader, F-6.)
     if (a![2] && !(fresh && (!(el._config & CONFIG_AHEAD) || !(c as any)._type) && readsAhead(el)))
       mix(c, t as Transaction, el);
-    // A new reader would show the node before its lane's answer (F-6).
-    else if (fresh)
+    // A new reader would show the node before its lane's answer (F-6), and
+    // so would one of a node its hold owes a pass: no value for this frame yet (F-2).
+    else if (fresh || owed.has(el as Computed<any>))
       throw (
         link(el, c),
         lags.set((t = lagOf(a)), a),
