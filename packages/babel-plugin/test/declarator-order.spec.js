@@ -49,6 +49,12 @@ const runtime = {
   setAttribute: (_node, _name, value) => read(value),
   addEvent: (_node, _name, handler) => read(handler),
   delegateEvents: () => {},
+  // Descriptor-only stub of solid-js `isStatic` for `{props.children}` holes (#5398).
+  isStatic: (o, key) => {
+    if (o == null || (typeof o !== "object" && typeof o !== "function")) return true;
+    const desc = Object.getOwnPropertyDescriptor(o, key);
+    return desc === undefined || (desc.get === undefined && desc.set === undefined);
+  },
   ssr: (_template, ...values) => values.map(read),
   ssrAttribute: (_name, value) => read(value),
   escape: v => v

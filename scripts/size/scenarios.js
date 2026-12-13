@@ -4348,6 +4348,10 @@ module.exports = [
     // #4689): measured 26,734 B / 80,605 B minified; the cap raised in
     // its PR with the growth accepted (the rulings' cost on this chunk).
     // 2026-11-26 (re-record on main @ 5420b4a, after the 11-24 fix batch and 2.0.4): measured 26,784 B brotli / 80,414 B minified (was over its cap with the minified allowance nearly spent). Cap at measured + 10 B; recorded minified reset to the measure.
+    // #5398 (2026-12-13): `{props.children}` isStatic ternary retains store/utils
+    // `isStatic` on compiled pages that insert children. Measured locally (linux)
+    // after merging main at 26,328 B brotli / 77,903 B minified — under this cap;
+    // no raise.
     limit: "26.80 KB",
     capMinified: 80414,
     alias
@@ -4537,6 +4541,10 @@ module.exports = [
     // #4689): measured 32,988 B / 101,325 B minified; the cap raised in
     // its PR with the growth accepted (the rulings' cost on this chunk).
     // 2026-11-26 (re-record on main @ 5420b4a, after the 11-24 fix batch and 2.0.4): measured 33,083 B brotli / 101,333 B minified (was over its cap with the minified allowance nearly spent). Cap at measured + 10 B; recorded minified reset to the measure.
+    // #5398 (2026-12-13): `{props.children}` isStatic ternary retains store/utils
+    // `isStatic` on compiled hydratable pages. Measured locally (linux) after
+    // merging main at 32,710 B brotli / 99,118 B minified — under this cap; no
+    // raise.
     limit: "33.10 KB",
     capMinified: 101333,
     alias
@@ -6093,8 +6101,9 @@ module.exports = [
     // Hydration completion and resume fixes (#5320 from #5310/#5312, 2026-12-04, over main @ 5a729a9 after #5319, CI Size run 47317857105): cap unchanged at 36.29 KB, recorded minified 108,885 -> 109,114 B, measured at 36,271 B brotli. A pending sibling <Loading> boundary keeps its server elements when another resumes first (+146 B minified), and a root waiting on its module preload holds hydration open (GH5, +83 B). Accepted by the maintainer 2026-12-04. Cap at measured + 10 B rounded up to 0.01 KB, never lowered; recorded minified = measured.
     // Hydration event replay past a removed root (#5373 from #5358, 2026-12-10, over main @ 195d110 after the 2026-12-10 batch, CI Size run 48622049193): cap 36.29 -> 36.39 KB, recorded minified 109,114 -> 109,107 B, measured 36,380 B brotli. The replay loop drops an unclaimed queued event whose element was detached (+34 B minified over base, +14 B brotli); main already sat 76 B over the brotli cap after the batch's layout shifts. Accepted by the maintainer (2026-12-10).
     // Re-record after the 2026-12-10 merge batch (2026-12-12, main @ 9c6d07c, CI Size run 48944319545; the maintainer agreed to one re-record): #5370 (hydrated empty <select value>) grew minified +57 B under the cap #5373 set. Cap unchanged at 36.39 KB, recorded minified 109,107 -> 109,164 B, measured 36,351 B brotli.
-    limit: "36.39 KB",
-    capMinified: 109164,
+    // #5398 (2026-12-13): `{props.children}` Identifier holes emit `isStatic(obj, "children")` so plain/literal children skip scope/effect. Compiling the shell's `{props.children}` sites retains `isStatic` from store/utils (children-only; other Identifier members stay reactive so Show/For frames do not go stale). Measured locally (linux) after merging main at 36,609 B brotli / 109,907 B minified (+258 B brotli / +743 B minified over the record). Cap at measured + 10 B rounded up to 0.01 KB; recorded minified = measured; CI re-bases.
+    limit: "36.62 KB",
+    capMinified: 109907,
     alias: pageAlias
   },
   {
@@ -6313,8 +6322,13 @@ module.exports = [
     // 2026-12-05 (#5340 for #5335: a live request is sent with cache: "no-store", so Firefox no longer holds a second tab's live connection behind the first's open response; +17 B minified on the live pages only (the live loop's wire options; plain reads unchanged); CI size check job 145669773133 on 123afcf, over main @ e3bee61; the rest of the minified over the old record is the growth merged since #5320): 45.99 KB -> 46.03 KB, recorded minified 134,183 -> 134,219 B, measured at 46,012 B brotli. Bug fix, under the 20 B brotli threshold for this PR. Cap at measured + 10 B rounded up to 0.01 KB, never lowered; recorded minified = measured.
     // Hydration event replay past a removed root (#5373 from #5358, 2026-12-10, over main @ 195d110 after the 2026-12-10 batch, CI Size run 48622049193): cap 46.03 -> 46.07 KB, recorded minified 134,219 -> 134,212 B, measured 46,055 B brotli. The replay loop drops an unclaimed queued event whose element was detached (+34 B minified over base, +23 B brotli); main's batch had already lowered minified, so the record falls. Accepted by the maintainer (2026-12-10).
     // Re-record after the 2026-12-10 merge batch (2026-12-12, main @ 9c6d07c, CI Size run 48944319545; the maintainer agreed to one re-record): #5370 grew minified +57 B under the cap #5373 set. Cap unchanged at 46.07 KB, recorded minified 134,212 -> 134,269 B, measured 46,058 B brotli.
-    limit: "46.07 KB",
-    capMinified: 134269,
+    // #5398 (2026-12-13): `{props.children}` isStatic ternary retains store/utils
+    // `isStatic` on the compiled live SC page. Measured locally (linux) after
+    // merging main at 46,244 B brotli / 135,044 B minified (+186 B brotli /
+    // +775 B minified over the record). Cap at measured + 10 B rounded up to
+    // 0.01 KB; recorded minified = measured; CI re-bases.
+    limit: "46.26 KB",
+    capMinified: 135044,
     alias: pageAlias
   },
   {

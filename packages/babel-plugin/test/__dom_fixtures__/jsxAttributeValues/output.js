@@ -1,6 +1,5 @@
 import { template as _$template } from "r-dom";
 import { delegateEvents as _$delegateEvents } from "r-dom";
-import { isStatic as _$isStatic } from "r-dom";
 import { insert as _$insert } from "r-dom";
 import { createComponent as _$createComponent } from "r-dom";
 import { spread as _$spread } from "r-dom";
@@ -24,7 +23,7 @@ _$effect(
   () =>
     (() => {
       var _el$0 = _tmpl$5();
-      _$insert(_el$0, _$isStatic(state, "value") ? state.value : () => state.value);
+      _$insert(_el$0, () => state.value);
       return _el$0;
     })(),
   _v$ => {
@@ -45,12 +44,12 @@ _$effect(
   () => ({
     e: (() => {
       var _el$1 = _tmpl$5();
-      _$insert(_el$1, _$isStatic(state, "first") ? state.first : () => state.first);
+      _$insert(_el$1, () => state.first);
       return _el$1;
     })(),
     t: (() => {
       var _el$10 = _tmpl$6();
-      _$insert(_el$10, _$isStatic(state, "second") ? state.second : () => state.second);
+      _$insert(_el$10, () => state.second);
       return _el$10;
     })()
   }),
@@ -74,7 +73,7 @@ _$spread(
     {
       get data() {
         var _el$13 = _tmpl$5();
-        _$insert(_el$13, _$isStatic(state, "value") ? state.value : () => state.value);
+        _$insert(_el$13, () => state.value);
         return _el$13;
       }
     }

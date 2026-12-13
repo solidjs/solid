@@ -739,17 +739,18 @@ pub(crate) fn unwrap_ts_wrappers<'e, 'a>(
     }
 }
 
-/// `props.children` / `obj.prop` where `obj` is an Identifier and the
-/// property is a non-computed Identifier (after TS/parens unwrap). Only this
-/// shape takes the `isStatic(obj, "prop")` fast path (#5398): a call like
-/// `user().name` must keep an effect so the call stays tracked, and nested
-/// members like `a.b.c` are left alone for the same reason.
+/// `{props.children}` / `{dynamic.children}` — Identifier object with a
+/// non-computed `children` property (after TS/parens unwrap). Only this shape
+/// takes the `isStatic(obj, "children")` fast path (#5398). Other members stay
+/// reactive: frame slot args and Show callback fields are often Identifier
+/// reads whose data properties are rewritten in place on a live instance.
 pub(crate) fn as_static_member<'a, 'e>(
     expression: &'e Expression<'a>,
 ) -> Option<&'e oxc_ast::ast::StaticMemberExpression<'a>> {
     match unwrap_ts_wrappers(expression) {
         Expression::StaticMemberExpression(member)
-            if matches!(member.object, Expression::Identifier(_)) =>
+            if matches!(member.object, Expression::Identifier(_))
+                && member.property.name == "children" =>
         {
             Some(member)
         }

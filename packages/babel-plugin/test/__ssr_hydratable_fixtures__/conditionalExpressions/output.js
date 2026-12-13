@@ -1,5 +1,4 @@
 import { memo as _$memo } from "r-server";
-import { isStatic as _$isStatic } from "r-server";
 import { scope as _$scope } from "r-server";
 import { ssr as _$ssr } from "r-server";
 import { escape as _$escape } from "r-server";
@@ -10,9 +9,7 @@ var _v$ = _$ssrHydrationKey(),
   _v$2 = _$escape(simple);
 const template1 = _$ssr(_tmpl$, _v$, _v$2);
 var _v$3 = _$ssrHydrationKey(),
-  _v$4 = _$isStatic(state, "dynamic")
-    ? _$escape(state.dynamic)
-    : _$scope(() => _$escape(state.dynamic));
+  _v$4 = _$scope(() => _$escape(state.dynamic));
 const template2 = _$ssr(_tmpl$, _v$3, _v$4);
 var _v$5 = _$ssrHydrationKey(),
   _v$6 = simple ? _$escape(good) : _$escape(bad);

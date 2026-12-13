@@ -1,6 +1,5 @@
 import { template as _$template } from "r-dom";
 import { insert as _$insert } from "r-dom";
-import { isStatic as _$isStatic } from "r-dom";
 import { createComponent as _$createComponent } from "r-dom";
 import { spread as _$spread } from "r-dom";
 import { ref as _$ref } from "r-dom";
@@ -22,7 +21,7 @@ const staticValue = _el$;
 var _el$2 = _tmpl$();
 _$effect(() => (() => {
 	var _el$10 = _tmpl$5();
-	_$insert(_el$10, _$isStatic(state, "value") ? state.value : () => {
+	_$insert(_el$10, () => {
 		return state.value;
 	});
 	return _el$10;
@@ -40,14 +39,14 @@ _$effect(() => {
 	return {
 		e: (() => {
 			var _el$11 = _tmpl$5();
-			_$insert(_el$11, _$isStatic(state, "first") ? state.first : () => {
+			_$insert(_el$11, () => {
 				return state.first;
 			});
 			return _el$11;
 		})(),
 		t: (() => {
 			var _el$12 = _tmpl$6();
-			_$insert(_el$12, _$isStatic(state, "second") ? state.second : () => {
+			_$insert(_el$12, () => {
 				return state.second;
 			});
 			return _el$12;
@@ -69,7 +68,7 @@ const refValue = _el$6;
 var _el$7 = _tmpl$2();
 _$spread(_el$7, [props, { get data() {
 	var _el$15 = _tmpl$5();
-	_$insert(_el$15, _$isStatic(state, "value") ? state.value : () => {
+	_$insert(_el$15, () => {
 		return state.value;
 	});
 	return _el$15;

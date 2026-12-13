@@ -1,4 +1,4 @@
-@@ -71,30 +71,29 @@
+@@ -72,30 +72,29 @@
  var _g54$ = ["<div", "><video></video></div>"];
  var _g55$ = ["<div", " style=\"", "\"", "></div>"];
  var _g56$ = ["<button", " type=\"button\"", "", "", ">", "</button>"];
@@ -44,7 +44,7 @@
    return k === "data-dynamic" || k === "data-static";
  };
  import * as styles from "./styles.module.css";
-@@ -109,8 +108,8 @@
+@@ -110,8 +109,8 @@
    return _$ssrElement__r_server("h1", [{
      id: "my-h1"
    }, results], () => {
@@ -55,7 +55,7 @@
      return " foo disabled" + _$ssrElementAttribute__r_server("title", welcoming()) + _$ssrElementAttribute__r_server("style", {
        "background-color": color(),
        "margin-right": "40px"
-@@ -119,7 +118,7 @@
+@@ -120,7 +119,7 @@
        selected: selected
      }]);
    });
@@ -64,7 +64,7 @@
    return _$ssrElementAttribute__r_server("class", {
      selected: unknown
    }) + _$ssrElementAttribute__r_server("style", {
-@@ -133,66 +132,66 @@
+@@ -134,66 +133,66 @@
      return _$escape__r_server(`${row.label ?? ""}` || " ");
    }, _$ssr__r_server(_g11$, _g3$)), _$ssr__r_server("<div><div/></div>")];
  }, true);
@@ -166,7 +166,7 @@
  const template18 = _$ssrElement__r_server("div", () => {
    return {
      get [key()]() {
-@@ -200,51 +199,51 @@
+@@ -201,51 +200,51 @@
      }
    };
  }, undefined, true);
@@ -226,11 +226,11 @@
 -const template23 = _$ssr__r_server(_g28$, _g107$, _g108$, _g109$);
 -const template24 = _$ssrElement__r_server("a", props, undefined, true, _g71$, " something");
 -var _g110$ = _$ssrHydrationKey__r_server();
--var _g111$ = _$scope__r_server(() => {
+-var _g111$ = _$isStatic__r_server(props, "children") ? _$escape__r_server(props.children) : _$scope__r_server(() => {
 +const template23 = _$ssr__r_server(_g28$, _g106$, _g107$, _g108$);
 +const template24 = _$ssrElement__r_server("a", props, undefined, true, _g70$, " something");
 +var _g109$ = _$ssrHydrationKey__r_server();
-+var _g110$ = _$scope__r_server(() => {
++var _g110$ = _$isStatic__r_server(props, "children") ? _$escape__r_server(props.children) : _$scope__r_server(() => {
    return _$escape__r_server(props.children);
  });
 -var _g112$ = _$ssrElement__r_server("a", props, undefined, false, _g71$, " something");
@@ -240,7 +240,7 @@
  const template26 = _$ssrElement__r_server("div", [{
    start: "Hi",
    middle: middle
-@@ -265,158 +264,158 @@
+@@ -266,158 +265,158 @@
      }, "<!--/-->"];
    }, false), _$ssrElement__r_server("input", api, undefined, false), _$ssrElement__r_server("div", api, undefined, false)];
  }, true);
@@ -495,7 +495,7 @@
  const propsSpread = {
    something: color(),
    style: {
-@@ -427,13 +426,13 @@
+@@ -428,13 +427,13 @@
  };
  const template80 = _$ssrElement__r_server("div", propsSpread, undefined, true);
  const template81 = _$ssrElement__r_server("div", propsSpread, undefined, true);
@@ -512,7 +512,7 @@
    return _$ssrElementAttribute__r_server("data-dynamic", color()) + _$ssrElementAttribute__r_server("data-static", color());
  });
  const styleProp = {
-@@ -442,51 +441,51 @@
+@@ -443,51 +442,51 @@
      height: props.height
    }
  };
@@ -592,7 +592,7 @@
  const o = {
    ref: null
  };
-@@ -495,136 +494,136 @@
+@@ -496,136 +495,136 @@
  };
  const valid = Div({
    ref(r$) {

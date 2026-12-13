@@ -30,7 +30,7 @@ const Child = (props) => {
 		typeof _ref$ === "function" || Array.isArray(_ref$) ? _$ref(() => {
 			return _ref$;
 		}, _el$) : props.ref = _el$;
-		_$insert(_el$, _$isStatic(props, "name") ? props.name : () => {
+		_$insert(_el$, () => {
 			return props.name;
 		}, null);
 		return _el$;
