@@ -157,8 +157,6 @@ const under = new WeakSet<Node>();
 const parked = new Map<Computed<any>, Transaction>();
 /** The runs of what a lane pass made in the heap mounted: first in the round's effect phase. */
 const mounted: [any[], any[]] = [[], []];
-/** Holds opened by a guess made before its node's first answer, with that node (S-56). */
-const firsts = new Map<Transaction, Computed<any>>();
 /** The nodes whose own pass ran in this flush, at its seam. */
 const ran = new Set<Computed<any>>();
 /** The frame this flush joined, at the seam. */
@@ -173,8 +171,6 @@ function owe(n: Computed<any>, h: Transaction): void {
 }
 /** A hold about to land first asks what `n` is without the guess (F-2). */
 function askFirst(n: Computed<any>, h: Transaction | null): void {
-  // An effect re-derives at the landing instead (D-9).
-  if ((n as any)._type) return;
   owed.delete(n);
   if (h && !(n._flags & REACTIVE_DISPOSED)) recompute(n);
 }
@@ -199,10 +195,6 @@ function replaced(el: Computed<any>): unknown {
     }
   }
 }
-/** An effect the screen shows in the error its lane pass threw, with no lane
- * left to show its recovery, re-derives on the screen (F-12). */
-const back = (el: Computed<any>): unknown =>
-  (el as any)._type && failed.delete(el) && (clearStatus(el), enqueueSub(el), schedule());
 /** `n`'s lane has it in the error its pass threw, and that lane is still
  * there: about to show it, or showing it ahead of a hold that has not landed. */
 const erring = (n: Computed<any>): boolean =>
@@ -391,7 +383,7 @@ const lates = (): unknown => {
 export const standing = (n: Signal<any>): unknown =>
   written.has(n) ? written.get(n) : covers.has(n) ? covers.get(n)![0] : n._value;
 /** A flush's written guesses take their holds (installed by the first write). */
-let places: (() => void) | undefined, opens: ((t: Transaction) => unknown) | undefined;
+let places: (() => void) | undefined;
 /** Guesses placed at this seam: what their batch staged beneath is not newer. */
 const fresh = new Set<Node>();
 function place(): void {
@@ -413,7 +405,6 @@ function place(): void {
     ) {
       joinFuture(null);
       h = frame = flushTransaction!;
-      (n as any)._statusFlags & STATUS_UNINITIALIZED && firsts.set(h, n as any);
     }
     if (h) {
       if (o && o !== h && !keySet(n)) (merge(o, h), guessed.has(n) && under.add(n));
@@ -431,7 +422,6 @@ export function optimisticWrite<T>(n: Signal<T>, v: T | ((prev: T) => T)): T {
   written.set(n, v);
   places ||
     ((places = place),
-    (opens = open),
     (GlobalQueue._late = lates),
     (note = noteGuess),
     (parks = park),
@@ -675,7 +665,6 @@ GlobalQueue._nested = (c, el) => {
 };
 GlobalQueue._unmoved = el => {
   failed.delete(el);
-  if (owed.delete(el)) return false;
   for (let d = el._deps, m; d !== null; d = d._nextDep) {
     const n = d._dep;
     if (
@@ -860,9 +849,8 @@ function reveal(
       (failed.add(n), errs.set(n, v));
       notifyStatus(c, STATUS_ERROR, v);
     } else {
-      if (failed.delete(n)) clearStatus(c);
       // (A guess is shown like a write: an effect its pass showed waits on nothing on screen.)
-      else if (type === EFFECT_RENDER && c._statusFlags & STATUS_UNINITIALIZED) {
+      if (type === EFFECT_RENDER && c._statusFlags & STATUS_UNINITIALIZED) {
         clearStatus(c, true);
         // (Nor is it its hold's mount: it shows now, and the landing re-derives it, D-9.)
         if (c._config & CONFIG_HELD) ((c._config &= ~CONFIG_HELD), (c._x!._transaction = null));
@@ -958,7 +946,6 @@ GlobalQueue._show = (el, value, saw, kids) => {
   // A node that is an error in its hold's world is left as it shows. A pass
   // that read what its hold does not commit is not the hold's (F-11).
   if (!h || (el._statusFlags & STATUS_ERROR && !failed.has(el)) || (own && (saw as number) & ~64)) {
-    if (!h && !((saw as number) & 8)) back(el);
     // A request of a pass that is not kept is nobody's to wait on.
     if (isThenable(value)) value.then(undefined, () => {});
     return dropKids(kids);
@@ -1427,7 +1414,6 @@ function seam(early?: number): void {
       unask(el);
       // The pass a frame owed it while it was the lane's is that frame's again.
       if (+owed.delete(el) | +taken.delete(el)) enqueueSub(el);
-      back(el);
     }
   }
   // A flush whose stagings a waiting lane read waits with it, as a frame.
@@ -1522,10 +1508,6 @@ function show(): void {
               r._pendingValue !== NOT_PENDING ||
               ((r._config &= ~CONFIG_HELD), (r._x!._transaction = null));
       }
-  // A reader still waiting when its lane ended is its frame's to run.
-  for (const el of taken)
-    if (!laneOf(el))
-      (taken.delete(el), el._flags & REACTIVE_DISPOSED || (enqueueSub(el), schedule()));
 }
 // A frame a lane read waits for that lane's requests: they show together (S-57).
 // A hold waits for the lane requests that are its own (F-2, F-11).
@@ -1575,7 +1557,6 @@ function waits(t: Transaction): unknown {
       ((n as Computed<any>)._statusFlags & STATUS_PENDING || waiting(n))
     )
       return true;
-  return opens && opens(t);
 }
 /** A reader on screen reads `e` for `t`: not a zombie `t` removes, nor under a
  * boundary the hold re-armed (it answers for its subtree, B3, F-4); a memo
@@ -1588,18 +1569,6 @@ function shows(e: Computed<any>, t: Transaction): unknown {
       ((r as any)._type || r._config & CONFIG_REDERIVE || shows(r, t))
     )
       return true;
-}
-/** A hold a guess opened over a first load ends with that load (S-56). */
-function open(t: Transaction): unknown {
-  for (const [x, n] of firsts)
-    if (
-      !liveTx(x) ||
-      !(n._statusFlags & STATUS_PENDING) ||
-      n._flags & REACTIVE_DISPOSED ||
-      n._subs === null
-    )
-      firsts.delete(x);
-    else if (liveTx(x) === t) return true;
 }
 
 if (__OBSERVE__) {
