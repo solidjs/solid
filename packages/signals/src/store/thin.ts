@@ -204,11 +204,9 @@ interface Target {
   cv: Signal<number> | null;
   /** the proxy handler (swapped for the chain's) */
   hd: ProxyHandler<any> | null;
-  /** written: a node may differ from the raw */
-  w: boolean;
-  /** this target or a descendant may differ from its raw (reconcile cannot
-   * identity-skip a raw whose target has `dw`) */
-  dw: boolean;
+  /** written bits: 1 = a node here may differ from the raw; 2 = this target
+   * or a descendant may differ (reconcile cannot identity-skip its raw) */
+  w: number;
   /** the open setter whose draft reached this plain target */
   ws: number;
   /** the store this target was first reached from */
@@ -305,8 +303,7 @@ export function thinWrap(v: any, fam: StoreFamily | null = null, u: Target | nul
       cv: null,
       hd: null,
       // Every field up front: one hidden class for every target.
-      w: false,
-      dw: false,
+      w: 0,
       ws: 0,
       rt: null as any,
       x: false,
@@ -589,7 +586,7 @@ function keysOf(t: Target): (string | symbol)[] {
   const n = t.n;
   if (t.r) {
     // Unwritten, no node off the raw: the raw's keys are the keys.
-    if (!t.w && !t.x && t.c === null && t.k === null) return ownOf(t.v);
+    if (!(t.w & 1) && !t.x && t.c === null && t.k === null) return ownOf(t.v);
     const len = valueOf(t, "length");
     const keys: string[] = [];
     for (let i = 0; i < len; i++) if (valueOf(t, i) !== ABSENT) keys.push("" + i);
@@ -722,7 +719,7 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
   }
   // No write has moved this target off its raw: every node holds the seed.
   const n0 = t.n?.[key];
-  if ((!t.w || n0 === undefined) && Object.is(seed(t, key), v)) return;
+  if ((!(t.w & 1) || n0 === undefined) && Object.is(seed(t, key), v)) return;
   if (v === ABSENT) t.gone = true;
   const node = n0 ?? nodeOf(t, key);
   let prev = cur !== write ? cur : peek(node, t);
@@ -1299,7 +1296,7 @@ const BASE: ProxyHandler<any> = {
       }
       if (pt !== undefined) {
         thinReconcile(pt.p, v, t._fam.key ?? null, 0);
-        if (pt.dw) markDescWritten(t);
+        if (pt.w & 2) markDescWritten(t);
         if (pv !== pt.v) writeSlot(t, key, pt.v);
         return true;
       }
@@ -1452,7 +1449,7 @@ function subChain(t: Target, key: PropertyKey, iv: any): any {
   }
   if (m.get(key) !== e) m.set(key, e);
   // A list a user's write made a private copy stays one (`privatize`).
-  if (e.c !== null || !e.w) chainTo(e, iv);
+  if (e.c !== null || !(e.w & 1)) chainTo(e, iv);
   return e.p;
 }
 /** A derived store seeded with another store reads it through live. */
@@ -1782,12 +1779,12 @@ function resent(t: Target, next: any, pv: any): boolean {
 }
 /** The draft's value of a key: the raw's while no write moved it. */
 const curOf = (t: Target, key: PropertyKey): any =>
-  !t.w && t.c === null ? seed(t, key) : valueOf(t, key);
+  !(t.w & 1) && t.c === null ? seed(t, key) : valueOf(t, key);
 /** A row no write moved off its raw keys by the raw (no proxy read). */
 function keyOf(map: WeakMap<object, any>, keyFn: (v: any) => any, p: any): any {
   if (!isWrappable(p)) return undefined;
   const pt = map.get(p);
-  return pt !== undefined && (pt.w || pt.c !== null) ? keyAt(keyFn, pt) : keyFn(p);
+  return pt !== undefined && (pt.w & 1 || pt.c !== null) ? keyAt(keyFn, pt) : keyFn(p);
 }
 /** A written row's key: a named key (`reconcile(v, "id")`, its keyFn
  * carries the name) is read off the draft, not through the proxy, unless
@@ -1803,10 +1800,10 @@ function keyAt(keyFn: (v: any) => any, pt: Target): any {
 }
 /** Mark `t` and its ancestors as having a write that may differ from its raw. */
 function markDescWritten(t: Target): void {
-  for (let p: Target | null = t; p !== null && !p.dw; p = p.u) p.dw = true;
+  for (let p: Target | null = t; p !== null && !(p.w & 2); p = p.u) p.w |= 2;
 }
 function markWritten(t: Target): void {
-  t.w = true;
+  t.w |= 1;
   markDescWritten(t);
 }
 let restoring: Set<Target> | null = null;
@@ -1827,7 +1824,7 @@ function merge(
   if (pv === nv) {
     if (isWrappable(nv)) {
       const pt = map.get(pv);
-      if (pt?.dw) ((pt.ws = t.ws), reconcileTarget(pt, nv, keyFn, 0));
+      if (pt && pt.w & 2) ((pt.ws = t.ws), reconcileTarget(pt, nv, keyFn, 0));
     }
     return nv;
   }
@@ -1835,7 +1832,7 @@ function merge(
   // A row nothing ever wrapped has no identity or readers to keep.
   if (t._fam === null && map.get(pv) === undefined && !isThin(nv)) {
     const nt = map.get(nv);
-    if (nt?.dw) ((nt.ws = t.ws), reconcileTarget(nt, nv, keyFn, 0));
+    if (nt && nt.w & 2) ((nt.ws = t.ws), reconcileTarget(nt, nv, keyFn, 0));
     return nv;
   }
   if (kept(t, next, map, pv, nv)) return pv;
@@ -1851,7 +1848,7 @@ function merge(
   ) {
     if (!nvThin && isWrappable(nv)) {
       const nt = map.get(nv);
-      if (nt?.dw) ((nt.ws = t.ws), reconcileTarget(nt, nv, keyFn, 0));
+      if (nt && nt.w & 2) ((nt.ws = t.ws), reconcileTarget(nt, nv, keyFn, 0));
     }
     return nv;
   }
@@ -1862,7 +1859,7 @@ function merge(
   if (pt === undefined || pt.c !== null || map.has(nv) || resent(t, next, pv)) {
     if (!nvThin) {
       const nt = map.get(nv);
-      if (nt?.dw) ((nt.ws = t.ws), reconcileTarget(nt, nv, keyFn, 0));
+      if (nt && nt.w & 2) ((nt.ws = t.ws), reconcileTarget(nt, nv, keyFn, 0));
     }
     return nv;
   }
@@ -1875,14 +1872,14 @@ function merge(
   if (!pt.d && keyFn !== null && t._fam === null && !paired) return nv;
   // `paired`: the list pass already matched the two rows' keys.
   if (keyFn !== null && !paired) {
-    const pk = pt.w || pt.c !== null ? keyAt(keyFn, pt) : keyFn(pv);
+    const pk = pt.w & 1 || pt.c !== null ? keyAt(keyFn, pt) : keyFn(pv);
     if (pk !== undefined && pk !== keyFn(nv)) return nv;
   }
   // The same source re-sent over a row it was merged into, untouched since:
   // nothing to diff (the identity skip a written row lost its raw for).
   pt.ws = t.ws;
   reconcileTarget(pt, nv, keyFn, 0);
-  if (pt.dw) markDescWritten(t);
+  if (pt.w & 2) markDescWritten(t);
   if (t._fam === null) pt.sv = nv;
   return pv;
 }
@@ -1898,8 +1895,9 @@ function reconcileTarget(
     if (t.c !== null) unchain(t);
   }
   next = unwrapThin(next);
-  if (next === t.v && t.n === null && !t.dw && !(t.l && (t.k !== null || t.da !== null))) return;
-  if (next === t.v && t.dw) {
+  if (next === t.v && t.n === null && !(t.w & 2) && !(t.l && (t.k !== null || t.da !== null)))
+    return;
+  if (next === t.v && t.w & 2) {
     if (restoring === null) restoring = new Set();
     if (restoring.has(t)) return;
     restoring.add(t);
@@ -1957,11 +1955,12 @@ function reconcileTargetBody(
       // An unwritten list's slot is its raw's (an index is no prototype's).
       let cur = i >= len ? ABSENT : oldVals !== null ? oldVals[i] : undefined;
       if (i < len && oldVals === null)
-        cur = !t.w && t.c === null && (cur = t.v[i]) !== undefined ? cur : curOf(t, i);
+        cur = !(t.w & 1) && t.c === null && (cur = t.v[i]) !== undefined ? cur : curOf(t, i);
       let pv = i < len ? cur : undefined;
       // The same raw at the same slot, its row unmoved by a write: the
       // write would be a no-op and there is nothing below to diff.
-      if (pv === nv && (typeof nv !== "object" || nv === null || !map.get(nv)?.dw)) continue;
+      if (pv === nv && (typeof nv !== "object" || nv === null || !((map.get(nv)?.w ?? 0) & 2)))
+        continue;
       // The source last merged into the row at this slot, re-sent and
       // nothing written since: no pairing or diff (`merge`'s identity skip,
       // and the slot keeps its row, so the write is a no-op).
@@ -2044,7 +2043,7 @@ function reconcileTargetBody(
         );
     } else if (typeof nv !== "object" || nv === null) {
       if (pv !== nv) write(t, key, nv, t._fam === null ? pv : write);
-    } else if (pv !== nv || map.get(nv)?.dw) {
+    } else if (pv !== nv || (map.get(nv)?.w ?? 0) & 2) {
       const m = merge(t, next, map, keyFn, pv === ABSENT ? undefined : pv, nv);
       if (t._fam !== null) write(t, key, m);
       else if (!Object.is(pv, m)) write(t, key, m, pv);
@@ -2113,7 +2112,7 @@ export function thinSnapshot(
   const keys = keysOf(t);
   // A raw of plain data copies by assignment: no descriptor per key.
   if ((t.pl ??= plainData(raw, t.r))) {
-    const w = t.w;
+    const w = t.w & 1;
     if (w) copy = copyOf(t, raw, keys, seen, 0); // unwritten: every node holds the raw
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i];
@@ -2138,7 +2137,7 @@ export function thinSnapshot(
       for (const k of keys) if (k !== "length" || !t.r) setProp(copy, raw, k, valueOf(t, k));
     }
   };
-  if (t.w) start(); // unwritten: every node holds the raw
+  if (t.w & 1) start(); // unwritten: every node holds the raw
   for (const k of keys) {
     if (t.r && k === "length") continue;
     const d = Object.getOwnPropertyDescriptor(copy ?? raw, k);
