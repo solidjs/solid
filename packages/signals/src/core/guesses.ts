@@ -1451,7 +1451,8 @@ function show(): void {
     const lx = liveTx(x),
       h = liveTx(hold);
     if (!lx || !h) tied.delete(x);
-    else if (!asking(h) && blocked(lx)) wait.add(h);
+    // (Merged since, only what the lane itself covered still waits: the frame's own guesses show.)
+    else if (!asking(h) && blocked(lx)) wait.add(lx === h ? hold : h);
   }
   // Another hold's lane asked a new question under a shown guess: its answer
   // waits for the guess's hold (D-34). (The guess's own hold re-asking replaces it: S-55.)
@@ -1471,7 +1472,7 @@ function show(): void {
     // only the passes that are its own land with it.
     const held = h && blocked(h),
       a = held && asking(h);
-    if (held && (a || wait.has(h))) {
+    if (held && (a || wait.has(h) || wait.has(c[1]))) {
       stuck.set(h, a);
       continue;
     }
