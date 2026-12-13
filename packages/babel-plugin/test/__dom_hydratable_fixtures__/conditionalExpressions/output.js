@@ -3,7 +3,6 @@ import { setProperty as _$setProperty } from "r-dom";
 import { effect as _$effect } from "r-dom";
 import { createComponent as _$createComponent } from "r-dom";
 import { memo as _$memo } from "r-dom";
-import { isStatic as _$isStatic } from "r-dom";
 import { scope as _$scope } from "r-dom";
 import { getNextElement as _$getNextElement } from "r-dom";
 import { insert as _$insert } from "r-dom";
@@ -13,7 +12,10 @@ var _el$ = _$getNextElement(_tmpl$);
 _$insert(_el$, simple);
 const template1 = _el$;
 var _el$2 = _$getNextElement(_tmpl$);
-_$insert(_el$2, _$isStatic(state, "dynamic") ? state.dynamic : _$scope(() => state.dynamic));
+_$insert(
+  _el$2,
+  _$scope(() => state.dynamic)
+);
 const template2 = _el$2;
 var _el$3 = _$getNextElement(_tmpl$);
 _$insert(_el$3, simple ? good : bad);

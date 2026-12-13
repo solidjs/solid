@@ -26,7 +26,7 @@ const Child = (props) => {
 		typeof _ref$ === "function" || Array.isArray(_ref$) ? _$ref(() => {
 			return _ref$;
 		}, _el$) : props.ref = _el$;
-		_$insert(_el$, _$isStatic(props, "name") ? props.name : () => {
+		_$insert(_el$, () => {
 			return props.name;
 		}, null);
 		_$effect(() => (() => {
@@ -83,7 +83,7 @@ const Child = (props) => {
 						typeof _ref$2 === "function" || Array.isArray(_ref$2) ? _$ref(() => {
 							return _ref$2;
 						}, _el$5) : props.ref = _el$5;
-						_$insert(_el$5, _$isStatic(props, "name") ? props.name : () => {
+						_$insert(_el$5, () => {
 							return props.name;
 						}, null);
 						_$effect(() => (() => {

@@ -827,13 +827,14 @@ describe("@solidjs/compiler transform", () => {
         hydratable: true
       }).code
     );
-    // Identifier static members (`props.header`, `props.children`) use the
-    // isStatic ternary (#5398). Nested members (`p.slots.header`), calls, and
-    // other shapes still always scope so reactive reads stay tracked.
-    expect(ssr).toContain('_$isStatic(props, "header")');
+    // Only `{props.children}` (Identifier + `children`) uses the isStatic
+    // ternary (#5398). Other Identifier members, nested members, calls, and
+    // compound expressions still always scope so live updates stay tracked.
     expect(ssr).toContain('_$isStatic(props, "children")');
+    expect(ssr).not.toContain('_$isStatic(props, "header")');
     expect(ssr).not.toContain('_$isStatic(p.slots, "header")');
     expect(ssr).toContain("_$scope(() => { return _$escape(props.header); })");
+    expect(ssr).toContain("_$scope(() => { return _$escape(props.children); })");
     expect(ssr).toContain("_$scope(() => { return _$escape(p.slots.header); })");
     expect(ssr).toContain("_$scope(() => { return _$escape(p.slots[name]); })");
     expect(ssr).toContain('_$scope(() => { return _$escape(p.renderItem?.("x")); })');
@@ -849,10 +850,11 @@ describe("@solidjs/compiler transform", () => {
         hydratable: true
       }).code
     );
-    expect(dom).toContain('_$isStatic(props, "header")');
     expect(dom).toContain('_$isStatic(props, "children")');
+    expect(dom).not.toContain('_$isStatic(props, "header")');
     expect(dom).not.toContain('_$isStatic(p.slots, "header")');
     expect(dom).toContain("_$scope(() => { return props.header; })");
+    expect(dom).toContain("_$scope(() => { return props.children; })");
     expect(dom).toContain("_$scope(() => { return p.slots.header; })");
     expect(dom).toContain("_$scope(() => { return p.slots[name]; })");
     expect(dom).toContain('_$scope(() => { return p.renderItem?.("x"); })');

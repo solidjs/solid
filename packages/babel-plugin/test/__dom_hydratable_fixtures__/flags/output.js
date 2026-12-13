@@ -1,5 +1,4 @@
 import { getNextElement as _$getNextElement } from "r-dom";
-import { isStatic as _$isStatic } from "r-dom";
 import { scope as _$scope } from "r-dom";
 import { getNextMarker as _$getNextMarker } from "r-dom";
 import { insert as _$insert } from "r-dom";
@@ -13,7 +12,7 @@ var _el$ = _$getNextElement(),
 _$insert(_el$, _$createComponent(Component, {}), _el$5, _co$);
 _$insert(
   _el$,
-  _$isStatic(state, "interpolation") ? state.interpolation : _$scope(() => state.interpolation),
+  _$scope(() => state.interpolation),
   _el$7,
   _co$2
 );

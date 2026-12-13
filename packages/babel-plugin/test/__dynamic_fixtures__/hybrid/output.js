@@ -7,9 +7,9 @@ import { memo as _$memo } from "r-custom";
 import { createComponent as _$createComponent } from "r-custom";
 import { setProp as _$setProp } from "r-custom";
 import { createElement as _$createElement } from "r-custom";
+import { isStatic as _$isStatic } from "r-dom";
 import { setAttribute as _$setAttribute } from "r-dom";
 import { effect as _$effect } from "r-custom";
-import { isStatic as _$isStatic } from "r-dom";
 import { insert as _$insert } from "r-dom";
 import { ref as _$ref } from "r-dom";
 var _tmpl$ = /*#__PURE__*/ _$template(`<div>Hello `),
@@ -27,7 +27,7 @@ const Child = props => {
       typeof _ref$ === "function" || Array.isArray(_ref$)
         ? _$ref(() => _ref$, _el$)
         : (props.ref = _el$);
-      _$insert(_el$, _$isStatic(props, "name") ? props.name : () => props.name, null);
+      _$insert(_el$, () => props.name, null);
       _$effect(
         () =>
           (() => {
@@ -94,11 +94,7 @@ const Child = props => {
                       typeof _ref$2 === "function" || Array.isArray(_ref$2)
                         ? _$ref(() => _ref$2, _el$7)
                         : (props.ref = _el$7);
-                      _$insert(
-                        _el$7,
-                        _$isStatic(props, "name") ? props.name : () => props.name,
-                        null
-                      );
+                      _$insert(_el$7, () => props.name, null);
                       _$effect(
                         () =>
                           (() => {

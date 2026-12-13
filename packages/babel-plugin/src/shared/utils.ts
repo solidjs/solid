@@ -499,11 +499,11 @@ export function unwrapTSExpression(node: t.Expression): t.Expression {
 }
 
 /**
- * `props.children` / `obj.prop` where `obj` is an Identifier and the
- * property is a non-computed Identifier (after TS/parens unwrap). Only this
- * shape takes the `isStatic(obj, "prop")` fast path (#5398): a CallExpression
- * object like `user().name` must keep an effect so the call stays tracked,
- * and nested members like `a.b.c` are left alone for the same reason.
+ * `{props.children}` / `{dynamic.children}` — Identifier object, non-computed
+ * `children` property (after TS/parens unwrap). Only this shape takes the
+ * `isStatic(obj, "children")` fast path (#5398). Other members stay reactive:
+ * frame slot args and Show callback fields are often Identifier reads whose
+ * data properties are rewritten in place on a live instance.
  */
 export function getStaticMemberChild(
   expression: t.Expression
@@ -513,7 +513,8 @@ export function getStaticMemberChild(
     t.isMemberExpression(node) &&
     !node.computed &&
     t.isIdentifier(node.object) &&
-    t.isIdentifier(node.property)
+    t.isIdentifier(node.property) &&
+    node.property.name === "children"
   ) {
     return { object: node.object, key: node.property.name, member: node };
   }

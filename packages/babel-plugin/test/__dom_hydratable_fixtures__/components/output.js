@@ -4,9 +4,9 @@ import { For as _$For } from "r-dom";
 import { createComponent as _$createComponent } from "r-dom";
 import { mergeProps as _$mergeProps } from "r-dom";
 import { applyRef as _$applyRef } from "r-dom";
+import { isStatic as _$isStatic } from "r-dom";
 import { getNextElement as _$getNextElement } from "r-dom";
 import { getNextMarker as _$getNextMarker } from "r-dom";
-import { isStatic as _$isStatic } from "r-dom";
 import { scope as _$scope } from "r-dom";
 import { insert as _$insert } from "r-dom";
 import { ref as _$ref } from "r-dom";
@@ -39,7 +39,7 @@ const Child = props => {
         : (props.ref = _el$);
       _$insert(
         _el$,
-        _$isStatic(props, "name") ? props.name : _$scope(() => props.name),
+        _$scope(() => props.name),
         _el$4,
         _co$
       );

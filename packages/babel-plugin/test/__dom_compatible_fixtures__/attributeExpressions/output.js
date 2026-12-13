@@ -3,6 +3,7 @@ import { delegateEvents as _$delegateEvents } from "r-dom";
 import { createComponent as _$createComponent } from "r-dom";
 import { applyRef as _$applyRef } from "r-dom";
 import { setProperty as _$setProperty } from "r-dom";
+import { isStatic as _$isStatic } from "r-dom";
 import { insert as _$insert } from "r-dom";
 import { memo as _$memo } from "r-dom";
 import { heldRead as _$heldRead } from "r-dom";
@@ -319,7 +320,7 @@ _$spread(
 const template24 = _el$29;
 var _el$30 = _tmpl$15(),
   _el$31 = _el$30.firstChild;
-_$insert(_el$30, () => props.children, _el$31);
+_$insert(_el$30, _$isStatic(props, "children") ? props.children : () => props.children, _el$31);
 _$spread(
   _el$31,
   [

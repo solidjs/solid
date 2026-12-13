@@ -35,6 +35,12 @@ const runtime = {
   getNextElement: template => template(),
   insert: (_parent, value) => (typeof value === "function" ? value() : value),
   scope: fn => fn,
+  // Descriptor-only stub of solid-js `isStatic` for `{props.children}` holes (#5398).
+  isStatic: (o, key) => {
+    if (o == null || (typeof o !== "object" && typeof o !== "function")) return true;
+    const desc = Object.getOwnPropertyDescriptor(o, key);
+    return desc === undefined || (desc.get === undefined && desc.set === undefined);
+  },
   ssr: (_template, ...values) => values.map(v => (typeof v === "function" ? v() : v)),
   escape: v => v
 };
