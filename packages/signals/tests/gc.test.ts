@@ -13,7 +13,7 @@ import {
   latest,
   mapArray
 } from "../src/index.js";
-import { flushTransaction, type Transaction } from "../src/core/scheduler.js";
+import { flushTransaction, transactions, type Transaction } from "../src/core/scheduler.js";
 
 function gc() {
   return new Promise(resolve =>
@@ -91,10 +91,11 @@ it("releases an unobserved reader queued by an idle cross-root rejection", async
   }
 });
 
-it("releases the transaction a latest() read of an unheld refetch opened once it lands", async () => {
-  // F-6, D-23 (#4453): `pendingVerdict` marks the flush's transaction a
-  // `latest` read of an unheld flight opened. It holds nothing of the
-  // flight and lands at that flush's seam — after which nothing may keep it.
+it("releases any hold a latest() read of an unheld refetch opened once it lands", async () => {
+  // F-6, D-23 (#4453): a `latest` / `isPending` read of an unheld flight may
+  // open a hold for its guess (an engine that does) or none (companions).
+  // Either way, once the flight lands no hold is left live, and nothing may
+  // keep the one that was opened.
   const asks: ((v: number) => void)[] = [];
   const [s, setS] = createSignal(1);
   let armed = false,
@@ -122,15 +123,15 @@ it("releases the transaction a latest() read of an unheld refetch opened once it
   armed = true;
   setS(2);
   flush();
-  expect(opened).not.toBeNull();
-  const ref = new WeakRef(opened!);
+  const ref = opened && new WeakRef(opened);
   opened = null;
   asks.shift()!(2);
   await new Promise<void>(r => setTimeout(r, 0));
   flush();
+  expect(transactions.length).toBe(0);
   dispose();
   await collectGarbage();
-  expect(ref.deref()).toBeUndefined();
+  expect(ref?.deref()).toBeUndefined();
 });
 
 if (global.gc) {
