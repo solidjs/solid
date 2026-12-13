@@ -149,8 +149,8 @@ describe("lane async holds on observation, like a transaction (#3289)", () => {
     // by a memo that reads the guess — a flow component's shape, the mount
     // owned by the pass that made it (a root created in an effect callback
     // is PRIMITIVE_IN_EFFECT_CALLBACK). Created by the lane's pass, the
-    // child is the lane's frame (ruling A): its observed async holds the
-    // lane from the first guess, and a SECOND lane write waits for it too.
+    // child is a new mount: it waits for its observed async, while a reader
+    // already on screen shows each guess at once (12-10, 12-12).
     const [opt, setOpt] = createOptimistic(0);
     const gate = deferred();
     const shown: number[] = [];
@@ -180,18 +180,18 @@ describe("lane async holds on observation, like a transaction (#3289)", () => {
     });
     const done = act();
     await tick();
-    // The child's observed async is the lane's: the guess waits for it.
-    expect(shown).toEqual([0]);
+    // The reader already on screen shows the guess at once (12-12: an engine
+    // or written guess shows like a write; only the new mount waits, 12-10).
+    expect(shown).toEqual([0, 1]);
     expect(inner).toEqual([]);
     setOpt(2);
     await tick();
-    // The second guess replaces the first in the lane's staging; the lane's
-    // own render effect is not re-run for it (it re-derives at the reveal).
-    expect(shown).toEqual([0]);
+    // The second guess shows at once too; the new child still waits.
+    expect(shown).toEqual([0, 1, 2]);
     gate.resolve();
     await tick();
-    // One reveal: the latest guess and its derivation.
-    expect(shown).toEqual([0, 2]);
+    // The child's answer reveals with the newest guess (re-pinned 2026-12-13).
+    expect(shown).toEqual([0, 1, 2]);
     expect(inner).toEqual([20]);
     hold.resolve();
     await done;
