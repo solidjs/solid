@@ -437,6 +437,8 @@ function peek(node: Signal<any>, t: Target, mode = 0): any {
     if (mode === 1 && userWrite && node._config & CONFIG_HELD) draftRead = txOf(node);
     return node._pendingValue;
   }
+  // (The `affects()` walk reads the tick's guesses too.)
+  if (writerView && asGuessed !== null && t._fam?.opt) return asGuessed(node);
   // Dev: a read after an await is reported by the trap, once per store
   // (core's per-node report is skipped under untrack).
   return tracking || (__DEV__ && asyncTailFlights !== 0) ? untrack(() => read(node)) : read(node);
