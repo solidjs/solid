@@ -1216,6 +1216,13 @@ function served(el: Computed<any>): boolean {
 }
 /** Companions whose guess ended at this seam. */
 const ended = new Set<Computed<any>>();
+/** Nodes whose first request a hold asked again over its truth. */
+const asked = new WeakSet<Node>();
+/** `el` read a guess written in hold `t`. */
+const readsGuess = (el: any, t: Transaction): unknown => {
+  for (let d = el._deps; d; d = d._nextDep)
+    if (guessed.has(d._dep) && !companions.has(d._dep) && holdOf(d._dep) === t) return 1;
+};
 /** Before a seam: a store re-bases its lists' guesses over what landed. */
 function seam(early?: number): void {
   // What a hold showed ahead ends with it: a pass of this flush reads what it committed (F-11).
@@ -1238,6 +1245,16 @@ function seam(early?: number): void {
   // (Only an app that writes guesses carries it: optimisticWrite installs it.)
   places && places();
   if (early) return;
+  // A hold nothing else keeps open waits on no first request asked over its
+  // own guess: that request asks again over the truth (D-34).
+  for (const t of transactions)
+    if (!t._open)
+      for (const n of t._nodes)
+        (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED &&
+          (n as Computed<any>)._x?._inFlight &&
+          !asked.has(n) &&
+          readsGuess(n, t) &&
+          (asked.add(n), askFirst(n as Computed<any>, t));
   for (let i = 0; i < 2; i++) globalQueue._queues[i].push(...mounted[i].splice(0));
   // A different truth beneath a guess that has not shown: the guess is void (D-34).
   // (Not a truth of the guess's own batch: the guess was written over it, the newer intent.)
