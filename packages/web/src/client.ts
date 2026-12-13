@@ -1545,6 +1545,9 @@ const SCOPE_OPTIONS = { scope: true };
 let unscopedByDesign = null;
 let reportedHoleSites = null;
 let hydrationKeyMisses = 0;
+// Dev: whether any hydration walk asked for a key (claim or miss) since the
+// last hydrate() — non-hydratable client code never does.
+let hydrationWalked = false;
 function unscopedHoleSnapshot(accessor, parent) {
   if (
     accessor.$s ||
@@ -2663,7 +2666,25 @@ export function hydrate(code, element, options = {}) {
   };
   sharedConfig.hydrating = true;
   if ("_SOLID_DEV_") {
+    hydrationWalked = false;
     sharedConfig.verifyHydration = () => {
+      // Hydration ended, the walk never asked for a key, and the root holds
+      // server elements, none of them keyed (a server-component region,
+      // `data-fid`, is claimed by its own path): neither side was compiled
+      // hydratable (the Vite plugin without `ssr: true`), so nothing was
+      // claimed and the page silently never hydrated. Checked at the end,
+      // not the start: a streamed shell can be key-free until its fragments
+      // land.
+      if (
+        !hydrationWalked &&
+        (element.nodeType === 9 ? element.body : element)?.firstElementChild &&
+        !element.querySelector("[_hk],[data-fid]")
+      )
+        console.warn(
+          `hydrate() found server-rendered elements but no hydration keys, so nothing was ` +
+            `claimed and the page did not hydrate. Compile the server build with hydratable ` +
+            `output (\`solid({ ssr: true })\` with @solidjs/vite-plugin).`
+        );
       if (sharedConfig.registry && sharedConfig.registry.size) {
         const orphaned = [...sharedConfig.registry.values()].filter(node => node.isConnected);
         sharedConfig.registry.clear();
@@ -2781,6 +2802,7 @@ export function getNextElement(template) {
   // The key is consumed whenever hydration is on, claiming or not: a
   // rejected fragment's fresh render adopts its server answers by id, and
   // the server spent one on this element, so ids after it line up.
+  if ("_SOLID_DEV_" && sharedConfig.hydrating) hydrationWalked = true;
   let key = sharedConfig.hydrating && getHydrationKey(),
     node = isHydrating() && sharedConfig.registry.get(key);
   if (!node) {
