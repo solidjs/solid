@@ -1325,7 +1325,6 @@ function seam(early?: number): void {
         // (A staged error is an answer the lane shows by its own pass: F-12.)
         !(el._config & CONFIG_STAGED_ERROR) &&
         el._firstChild === null &&
-        !(el._x && el._x._pendingFirstChild) &&
         confirmed(el)
       ) {
         const f = el._x && el._x._inFlight,
