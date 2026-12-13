@@ -3,6 +3,7 @@ import { getNextMarker as _$getNextMarker } from "r-dom";
 import { mergeProps as _$mergeProps } from "r-dom";
 import { runHydrationEvents as _$runHydrationEvents } from "r-dom";
 import { spread as _$spread } from "r-dom";
+import { isStatic as _$isStatic } from "r-dom";
 import { scope as _$scope } from "r-dom";
 import { insert as _$insert } from "r-dom";
 import { createComponent as _$createComponent } from "r-dom";
@@ -31,7 +32,7 @@ const template4 = _el$4;
 var _el$5 = _$getNextElement(_tmpl$2);
 _$insert(
   _el$5,
-  _$scope(() => dynamic.children)
+  _$isStatic(dynamic, "children") ? dynamic.children : _$scope(() => dynamic.children)
 );
 const template5 = _el$5;
 const template6 = _$createComponent(Module, {
@@ -51,7 +52,7 @@ var _el$8 = _$getNextElement(_tmpl$2);
 _$spread(_el$8, dynamic, true);
 _$insert(
   _el$8,
-  _$scope(() => dynamic.children)
+  _$isStatic(dynamic, "children") ? dynamic.children : _$scope(() => dynamic.children)
 );
 _$runHydrationEvents();
 const template9 = _el$8;
@@ -76,7 +77,7 @@ const template14 = _$createComponent(Module, {
 var _el$1 = _$getNextElement(_tmpl$2);
 _$insert(
   _el$1,
-  _$scope(() => dynamic.children)
+  _$isStatic(dynamic, "children") ? dynamic.children : _$scope(() => dynamic.children)
 );
 const template15 = _el$1;
 const template16 = _$createComponent(Module, {
@@ -123,7 +124,7 @@ var _el$15 = _$getNextElement(_tmpl$5),
 _$spread(_el$15, dynamic, true);
 _$insert(
   _el$15,
-  _$scope(() => dynamic.children),
+  _$isStatic(dynamic, "children") ? dynamic.children : _$scope(() => dynamic.children),
   _el$18,
   _co$2
 );

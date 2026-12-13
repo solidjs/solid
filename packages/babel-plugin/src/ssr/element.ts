@@ -22,7 +22,9 @@ import {
   isFunctionShapedHole,
   isEventName,
   isImportExpression,
-  getStaticExpression
+  getStaticExpression,
+  getStaticMemberFromJSXChild,
+  wrapIsStaticMemberChild
 } from "../shared/utils";
 import { transformNode, getCreateTemplate } from "../shared/transform";
 import { decodedAttrValue } from "../universal/element";
@@ -1210,11 +1212,25 @@ function transformChildren(
       // Keyed off `dynamic` so both generates decide identically. Function
       // children never classify as dynamic but are deferred holes all the
       // same, so they take the scope too.
+      //
+      // StaticMemberExpression holes take an `isStatic` ternary so a plain
+      // value skips the scope (and its hydration id) (#5398). Must match DOM.
       let expr = child.exprs[0] as babelTypes.Expression;
       // A bound select's holes render under its owner, so an option a
       // component or a later async pass produces finds the select's state.
       if (select) expr = selectScoped(path, select, expr);
-      if (allocatesIds && (child.dynamic || isFunctionShapedHole(node))) {
+      const staticMember =
+        allocatesIds && (child.dynamic || isFunctionShapedHole(node))
+          ? getStaticMemberFromJSXChild(node)
+          : null;
+      if (staticMember) {
+        let plain = doNotEscape
+          ? t.cloneNode(staticMember.member)
+          : (escapeExpression(path, t.cloneNode(staticMember.member)) as babelTypes.Expression);
+        if (select) plain = selectScoped(path, select, plain);
+        const scoped = t.callExpression(registerImportMethod(path, "scope"), [expr]);
+        expr = wrapIsStaticMemberChild(path, staticMember, scoped, plain);
+      } else if (allocatesIds && (child.dynamic || isFunctionShapedHole(node))) {
         expr = t.callExpression(registerImportMethod(path, "scope"), [expr]);
       }
 
@@ -1286,10 +1302,23 @@ function createElement(
         // dom generate scope()s the matching insert accessor regardless of
         // spread, so skipping it here desyncs every hydration id that follows
         // the hole.
+        // StaticMemberExpression holes: `isStatic` ternary (#5398), matching
+        // `transformChildren` / the DOM generate.
         if (child.exprs.length && allocatesIds && (child.dynamic || isFunctionShapedHole(path))) {
-          child.exprs[0] = t.callExpression(registerImportMethod(path, "scope"), [
-            child.exprs[0] as babelTypes.Expression
-          ]);
+          const staticMember = getStaticMemberFromJSXChild(path);
+          if (staticMember) {
+            const plain = doNotEscape
+              ? t.cloneNode(staticMember.member)
+              : (escapeExpression(path, t.cloneNode(staticMember.member)) as babelTypes.Expression);
+            const scoped = t.callExpression(registerImportMethod(path, "scope"), [
+              child.exprs[0] as babelTypes.Expression
+            ]);
+            child.exprs[0] = wrapIsStaticMemberChild(path, staticMember, scoped, plain);
+          } else {
+            child.exprs[0] = t.callExpression(registerImportMethod(path, "scope"), [
+              child.exprs[0] as babelTypes.Expression
+            ]);
+          }
         }
         memo.push(
           getCreateTemplate(config, path, child)(path, child, false) as babelTypes.Expression

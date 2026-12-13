@@ -6,6 +6,7 @@ import { mergeProps as _$mergeProps } from "r-dom";
 import { applyRef as _$applyRef } from "r-dom";
 import { getNextElement as _$getNextElement } from "r-dom";
 import { getNextMarker as _$getNextMarker } from "r-dom";
+import { isStatic as _$isStatic } from "r-dom";
 import { scope as _$scope } from "r-dom";
 import { insert as _$insert } from "r-dom";
 import { ref as _$ref } from "r-dom";
@@ -38,7 +39,7 @@ const Child = props => {
         : (props.ref = _el$);
       _$insert(
         _el$,
-        _$scope(() => props.name),
+        _$isStatic(props, "name") ? props.name : _$scope(() => props.name),
         _el$4,
         _co$
       );
@@ -49,7 +50,7 @@ const Child = props => {
       _$ref(() => set, _el$5);
       _$insert(
         _el$5,
-        _$scope(() => props.children)
+        _$isStatic(props, "children") ? props.children : _$scope(() => props.children)
       );
       return _el$5;
     })()

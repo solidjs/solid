@@ -21,7 +21,8 @@ import {
   OBSERVE,
   strictReadTracked,
   setSwapHook,
-  isHidden
+  isHidden,
+  isStatic
 } from "solid-js";
 import type { ClientErrorHook, Owner } from "solid-js";
 import {
@@ -268,6 +269,13 @@ export function HydrationScript(_props?: { nonce?: CSPNonce; eventNames?: string
 }
 
 export { effect, memo, untrack, getOwner, createComponent };
+/**
+ * Compiler-emitted check for a plain (non-getter) prop on a props object.
+ * Used so `{props.children}` can insert a literal without a reactive node
+ * (#5398). Application code may also import it from `solid-js`.
+ * @internal Compiler output; also public via `solid-js`.
+ */
+export { isStatic };
 /**
  * Compiled grouped effects read it after their values: a stateful DOM prop
  * (`value`, `checked`, …) whose value did not change is not written again

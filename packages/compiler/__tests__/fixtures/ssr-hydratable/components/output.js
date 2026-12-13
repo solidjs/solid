@@ -1,5 +1,6 @@
 import { memo as _$memo } from "r-server";
 import { scope as _$scope } from "r-server";
+import { isStatic as _$isStatic } from "r-server";
 import { escape as _$escape } from "r-server";
 import { ssr as _$ssr } from "r-server";
 import { ssrHydrationKey as _$ssrHydrationKey } from "r-server";
@@ -136,9 +137,9 @@ import { Show } from "somewhere";
 const Child = (props) => {
 	var _v$, _ref$, _v$2, _v$3, _ref$2, _v$4;
 	const [s, set] = createSignal();
-	return [(_v$ = _$ssrHydrationKey(), _ref$ = props.ref, _v$2 = _$scope(() => {
+	return [(_v$ = _$ssrHydrationKey(), _ref$ = props.ref, _v$2 = _$isStatic(props, "name") ? _$escape(props.name) : _$scope(() => {
 		return _$escape(props.name);
-	}), _$ssr(_tmpl$, _v$, _v$2)), (_v$3 = _$ssrHydrationKey(), _ref$2 = set, _v$4 = _$scope(() => {
+	}), _$ssr(_tmpl$, _v$, _v$2)), (_v$3 = _$ssrHydrationKey(), _ref$2 = set, _v$4 = _$isStatic(props, "children") ? _$escape(props.children) : _$scope(() => {
 		return _$escape(props.children);
 	}), _$ssr(_tmpl$2, _v$3, _v$4))];
 };
@@ -288,7 +289,7 @@ function MyComponent(props) {
 	let el;
 	const others = omit(props, "children");
 	return _$ssrElement("div", others, () => {
-		return _$scope(() => {
+		return _$isStatic(props, "children") ? _$escape(props.children) : _$scope(() => {
 			return _$escape(props.children);
 		});
 	}, true);

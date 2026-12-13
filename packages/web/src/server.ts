@@ -16,7 +16,8 @@ import {
   createComponent,
   untrack,
   merge as mergeProps,
-  $PROXY
+  $PROXY,
+  isStatic
 } from "solid-js";
 import {
   sharedConfig,
@@ -359,7 +360,7 @@ export type FetchMiddleware = (
 // prop-merge semantics (function sources, precedence) belong to the reactive
 // core, and a local copy here drifts from them (it resolved function sources
 // for key enumeration only, dropping their values in SSR output).
-export { createComponent, effect, memo, untrack, mergeProps, scope, getOwner };
+export { createComponent, effect, memo, untrack, mergeProps, scope, getOwner, isStatic };
 // Module-local alias for the per-element hot paths (`ssrElement`'s walk):
 // an ESM module runner that keeps imports live exposes each imported
 // binding through a getter, so every `sharedConfig.x` at a call site is a

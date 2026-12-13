@@ -1,5 +1,6 @@
 import { template as _$template } from "r-dom";
 import { insert as _$insert } from "r-dom";
+import { isStatic as _$isStatic } from "r-dom";
 import { memo as _$memo } from "r-dom";
 import { createComponent as _$createComponent } from "r-dom";
 import { spread as _$spread } from "r-dom";
@@ -29,7 +30,7 @@ const Child = (props) => {
 		typeof _ref$ === "function" || Array.isArray(_ref$) ? _$ref(() => {
 			return _ref$;
 		}, _el$) : props.ref = _el$;
-		_$insert(_el$, () => {
+		_$insert(_el$, _$isStatic(props, "name") ? props.name : () => {
 			return props.name;
 		}, null);
 		return _el$;
@@ -38,7 +39,7 @@ const Child = (props) => {
 		_$ref(() => {
 			return set;
 		}, _el$3);
-		_$insert(_el$3, () => {
+		_$insert(_el$3, _$isStatic(props, "children") ? props.children : () => {
 			return props.children;
 		});
 		return _el$3;
@@ -359,7 +360,7 @@ function MyComponent(props) {
 	typeof _ref$9 === "function" || Array.isArray(_ref$9) ? _$ref(() => {
 		return _ref$9;
 	}, _el$48) : el = _el$48;
-	_$insert(_el$48, () => {
+	_$insert(_el$48, _$isStatic(props, "children") ? props.children : () => {
 		return props.children;
 	});
 	return _el$48;

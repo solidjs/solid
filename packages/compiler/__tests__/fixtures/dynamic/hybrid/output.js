@@ -5,6 +5,7 @@ import { setProp as _$setProp2 } from "r-custom";
 import { createElement as _$createElement2 } from "r-custom";
 import { template as _$template } from "r-dom";
 import { insert as _$insert } from "r-dom";
+import { isStatic as _$isStatic } from "r-dom";
 import { memo as _$memo } from "r-custom";
 import { createComponent as _$createComponent } from "r-custom";
 import { spread as _$spread } from "r-dom";
@@ -25,7 +26,7 @@ const Child = (props) => {
 		typeof _ref$ === "function" || Array.isArray(_ref$) ? _$ref(() => {
 			return _ref$;
 		}, _el$) : props.ref = _el$;
-		_$insert(_el$, () => {
+		_$insert(_el$, _$isStatic(props, "name") ? props.name : () => {
 			return props.name;
 		}, null);
 		_$effect(() => (() => {
@@ -44,7 +45,7 @@ const Child = (props) => {
 		_$ref(() => {
 			return set;
 		}, _el$4);
-		_$insert(_el$4, () => {
+		_$insert(_el$4, _$isStatic(props, "children") ? props.children : () => {
 			return props.children;
 		});
 		_$insert(_el$3, _$createComponent(Canvas, { get children() {
@@ -82,7 +83,7 @@ const Child = (props) => {
 						typeof _ref$2 === "function" || Array.isArray(_ref$2) ? _$ref(() => {
 							return _ref$2;
 						}, _el$5) : props.ref = _el$5;
-						_$insert(_el$5, () => {
+						_$insert(_el$5, _$isStatic(props, "name") ? props.name : () => {
 							return props.name;
 						}, null);
 						_$effect(() => (() => {

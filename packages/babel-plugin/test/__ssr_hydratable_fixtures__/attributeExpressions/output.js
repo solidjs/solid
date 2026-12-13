@@ -1,6 +1,7 @@
 import { ssrStyleProperties as _$ssrStyleProperties } from "r-server";
 import { ssrOption as _$ssrOption } from "r-server";
 import { ssrSelect as _$ssrSelect } from "r-server";
+import { isStatic as _$isStatic } from "r-server";
 import { scope as _$scope } from "r-server";
 import { ssrClassName as _$ssrClassName } from "r-server";
 import { ssrStyle as _$ssrStyle } from "r-server";
@@ -288,7 +289,9 @@ var _v$35 = _$ssrHydrationKey(),
 const template23 = _$ssr(_tmpl$18, _v$35, _v$36, _v$37);
 const template24 = _$ssrElement("a", props, undefined, true, _sk$3, " something");
 var _v$38 = _$ssrHydrationKey(),
-  _v$39 = _$scope(() => _$escape(props.children)),
+  _v$39 = _$isStatic(props, "children")
+    ? _$escape(props.children)
+    : _$scope(() => _$escape(props.children)),
   _v$40 = _$ssrElement("a", props, undefined, false, _sk$3, " something");
 const template25 = _$ssr(_tmpl$19, _v$38, _v$39, _v$40);
 const template26 = _$ssrElement(

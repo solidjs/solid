@@ -1,6 +1,7 @@
 import { memo as _$memo } from "r-server";
 import { mergeProps as _$mergeProps } from "r-server";
 import { ssrElement as _$ssrElement } from "r-server";
+import { isStatic as _$isStatic } from "r-server";
 import { scope as _$scope } from "r-server";
 import { escape as _$escape } from "r-server";
 import { ssr as _$ssr } from "r-server";
@@ -35,7 +36,9 @@ var _v$5 = _$ssrHydrationKey(),
   _v$6 = _$escape(Hello({}));
 const template4 = _$ssr(_tmpl$2, _v$5, _v$6);
 var _v$7 = _$ssrHydrationKey(),
-  _v$8 = _$scope(() => _$escape(dynamic.children));
+  _v$8 = _$isStatic(dynamic, "children")
+    ? _$escape(dynamic.children)
+    : _$scope(() => _$escape(dynamic.children));
 const template5 = _$ssr(_tmpl$2, _v$7, _v$8);
 const template6 = Module({
   get children() {
@@ -47,7 +50,10 @@ const template8 = _$ssrElement("module", dynamic, () => "Hello", true);
 const template9 = _$ssrElement(
   "module",
   dynamic,
-  () => _$scope(() => _$escape(dynamic.children)),
+  () =>
+    _$isStatic(dynamic, "children")
+      ? _$escape(dynamic.children)
+      : _$scope(() => _$escape(dynamic.children)),
   true
 );
 const template10 = Module(
@@ -68,7 +74,9 @@ const template14 = Module({
   children: children
 });
 var _v$11 = _$ssrHydrationKey(),
-  _v$12 = _$scope(() => _$escape(dynamic.children));
+  _v$12 = _$isStatic(dynamic, "children")
+    ? _$escape(dynamic.children)
+    : _$scope(() => _$escape(dynamic.children));
 const template15 = _$ssr(_tmpl$2, _v$11, _v$12);
 const template16 = Module({
   get children() {
@@ -102,7 +110,14 @@ const template23 = Module({
 const template24 = _$ssrElement(
   "module",
   dynamic,
-  () => ["Hi", "<!--$-->", _$scope(() => _$escape(dynamic.children)), "<!--/-->"],
+  () => [
+    "Hi",
+    "<!--$-->",
+    _$isStatic(dynamic, "children")
+      ? _$escape(dynamic.children)
+      : _$scope(() => _$escape(dynamic.children)),
+    "<!--/-->"
+  ],
   true
 );
 const tiles = [];
@@ -149,13 +164,17 @@ const childrenAfterSpread = _$ssrElement(
 );
 function OrderedParent(props) {
   var _v$28 = _$ssrHydrationKey(),
-    _v$29 = _$scope(() => _$escape(props.children)),
+    _v$29 = _$isStatic(props, "children")
+      ? _$escape(props.children)
+      : _$scope(() => _$escape(props.children)),
     _v$30 = _$escape(OrderedSibling({}));
   return _$ssr(_tmpl$8, _v$28, _v$29, _v$30);
 }
 function OrderedNativeParent(props) {
   var _v$31 = _$ssrHydrationKey(),
-    _v$32 = _$scope(() => _$escape(props.children));
+    _v$32 = _$isStatic(props, "children")
+      ? _$escape(props.children)
+      : _$scope(() => _$escape(props.children));
   return _$ssr(_tmpl$9, _v$31, _v$32);
 }
 function OrderedExpressionParent(props) {

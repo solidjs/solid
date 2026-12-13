@@ -3,6 +3,7 @@ import { getNextElement as _$getNextElement } from "r-dom";
 import { getNextMarker as _$getNextMarker } from "r-dom";
 import { insert as _$insert } from "r-dom";
 import { scope as _$scope } from "r-dom";
+import { isStatic as _$isStatic } from "r-dom";
 import { memo as _$memo } from "r-dom";
 import { createComponent as _$createComponent } from "r-dom";
 import { mergeProps as _$mergeProps } from "r-dom";
@@ -114,7 +115,7 @@ const Keyed = () => _$createComponent(Show, {
 	keyed: true,
 	children: (u) => (() => {
 		var _el$12 = _$getNextElement(_tmpl$5);
-		_$insert(_el$12, _$scope(() => {
+		_$insert(_el$12, _$isStatic(u, "name") ? u.name : _$scope(() => {
 			return u.name;
 		}));
 		return _el$12;

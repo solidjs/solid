@@ -1,5 +1,6 @@
 import { memo as _$memo } from "r-server";
 import { scope as _$scope } from "r-server";
+import { isStatic as _$isStatic } from "r-server";
 import { escape as _$escape } from "r-server";
 import { ssr as _$ssr } from "r-server";
 import { ssrHydrationKey as _$ssrHydrationKey } from "r-server";
@@ -311,7 +312,7 @@ var _v$37 = _$ssrHydrationKey(), _v$38 = () => {
 };
 const template23 = _$ssr(_tmpl$20, _v$37, _v$38, _v$39);
 const template24 = _$ssrElement("a", props, undefined, true, _sk$3, " something");
-var _v$40 = _$ssrHydrationKey(), _v$41 = _$scope(() => {
+var _v$40 = _$ssrHydrationKey(), _v$41 = _$isStatic(props, "children") ? _$escape(props.children) : _$scope(() => {
 	return _$escape(props.children);
 }), _v$42 = _$ssrElement("a", props, undefined, false, _sk$3, " something");
 const template25 = _$ssr(_tmpl$21, _v$40, _v$41, _v$42);

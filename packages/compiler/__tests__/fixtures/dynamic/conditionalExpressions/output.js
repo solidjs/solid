@@ -1,5 +1,6 @@
 import { template as _$template } from "r-dom";
 import { insert as _$insert } from "r-dom";
+import { isStatic as _$isStatic } from "r-dom";
 import { memo as _$memo } from "r-custom";
 import { createComponent as _$createComponent } from "r-custom";
 import { effect as _$effect } from "r-custom";
@@ -9,7 +10,7 @@ var _el$ = _tmpl$();
 _$insert(_el$, simple);
 const template1 = _el$;
 var _el$2 = _tmpl$();
-_$insert(_el$2, () => {
+_$insert(_el$2, _$isStatic(state, "dynamic") ? state.dynamic : () => {
 	return state.dynamic;
 });
 const template2 = _el$2;

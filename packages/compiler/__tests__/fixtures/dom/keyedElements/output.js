@@ -1,5 +1,6 @@
 import { template as _$template } from "r-dom";
 import { insert as _$insert } from "r-dom";
+import { isStatic as _$isStatic } from "r-dom";
 import { createComponent as _$createComponent } from "r-dom";
 import { spread as _$spread } from "r-dom";
 import { readShallow as _$readShallow } from "r-dom";
@@ -15,7 +16,7 @@ var _tmpl$2 = /* @__PURE__ */ _$template(`<ul><li>`);
 const staticKey = _tmpl$();
 var _el$2 = _tmpl$2();
 var _el$3 = _el$2.firstChild;
-_$insert(_el$3, () => {
+_$insert(_el$3, _$isStatic(item, "text") ? item.text : () => {
 	return item.text;
 });
 _$effect(() => _$readShallow(item.cls), (_v$, _$p) => {
@@ -35,7 +36,7 @@ var _el$5 = _el$4.firstChild;
 _$spread(_el$5, [{ class: "todo" }, () => {
 	return item.attrs;
 }], true);
-_$insert(_el$5, () => {
+_$insert(_el$5, _$isStatic(item, "text") ? item.text : () => {
 	return item.text;
 });
 // On a spread element the same rule applies to the spread path: the key

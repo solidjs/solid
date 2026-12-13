@@ -1,5 +1,6 @@
 import { memo as _$memo } from "r-server";
 import { scope as _$scope } from "r-server";
+import { isStatic as _$isStatic } from "r-server";
 import { escape as _$escape } from "r-server";
 import { ssr as _$ssr } from "r-server";
 import { ssrHydrationKey as _$ssrHydrationKey } from "r-server";
@@ -49,7 +50,7 @@ var _v$4 = _$ssrHydrationKey();
 const template3 = _$ssr(_tmpl$3, _v$4);
 var _v$5 = _$ssrHydrationKey(), _v$6 = _$escape(Hello({}));
 const template4 = _$ssr(_tmpl$2, _v$5, _v$6);
-var _v$7 = _$ssrHydrationKey(), _v$8 = _$scope(() => {
+var _v$7 = _$ssrHydrationKey(), _v$8 = _$isStatic(dynamic, "children") ? _$escape(dynamic.children) : _$scope(() => {
 	return _$escape(dynamic.children);
 });
 const template5 = _$ssr(_tmpl$2, _v$7, _v$8);
@@ -61,7 +62,7 @@ const template8 = _$ssrElement("module", dynamic, () => {
 	return "Hello";
 }, true);
 const template9 = _$ssrElement("module", dynamic, () => {
-	return _$scope(() => {
+	return _$isStatic(dynamic, "children") ? _$escape(dynamic.children) : _$scope(() => {
 		return _$escape(dynamic.children);
 	});
 }, true);
@@ -75,7 +76,7 @@ const template12 = Module({ children: /*@static*/ state.children });
 var _v$11 = _$ssrHydrationKey(), _v$12 = _$escape(children);
 const template13 = _$ssr(_tmpl$2, _v$11, _v$12);
 const template14 = Module({ children });
-var _v$13 = _$ssrHydrationKey(), _v$14 = _$scope(() => {
+var _v$13 = _$ssrHydrationKey(), _v$14 = _$isStatic(dynamic, "children") ? _$escape(dynamic.children) : _$scope(() => {
 	return _$escape(dynamic.children);
 });
 const template15 = _$ssr(_tmpl$2, _v$13, _v$14);
@@ -105,7 +106,7 @@ const template24 = _$ssrElement("module", dynamic, () => {
 	return [
 		"Hi",
 		"<!--$-->",
-		_$scope(() => {
+		_$isStatic(dynamic, "children") ? _$escape(dynamic.children) : _$scope(() => {
 			return _$escape(dynamic.children);
 		}),
 		"<!--/-->"
@@ -135,13 +136,13 @@ const childrenAfterSpread = _$ssrElement("module", [props, { get children() {
 	return later();
 } }], undefined, true);
 function OrderedParent(props) {
-	var _v$30 = _$ssrHydrationKey(), _v$31 = _$scope(() => {
+	var _v$30 = _$ssrHydrationKey(), _v$31 = _$isStatic(props, "children") ? _$escape(props.children) : _$scope(() => {
 		return _$escape(props.children);
 	}), _v$32 = _$escape(OrderedSibling({}));
 	return _$ssr(_tmpl$8, _v$30, _v$31, _v$32);
 }
 function OrderedNativeParent(props) {
-	var _v$33 = _$ssrHydrationKey(), _v$34 = _$scope(() => {
+	var _v$33 = _$ssrHydrationKey(), _v$34 = _$isStatic(props, "children") ? _$escape(props.children) : _$scope(() => {
 		return _$escape(props.children);
 	});
 	return _$ssr(_tmpl$9, _v$33, _v$34);

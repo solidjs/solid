@@ -6,8 +6,8 @@ use crate::error::{Error, Result};
 use crate::shared::classify::check_length;
 use crate::shared::constants::{DomPropertyState, dom_with_state};
 use crate::shared::utils::{
-    child_slot_allocates_ids, decode_html_entities, element_name, escape_html_text,
-    escape_html_text_expression, is_component_name, jsx_child_is_function_hole,
+    as_static_member, child_slot_allocates_ids, decode_html_entities, element_name,
+    escape_html_text, escape_html_text_expression, is_component_name, jsx_child_is_function_hole,
     static_jsx_expression, trim_jsx_text,
 };
 use oxc_allocator::CloneIn;
@@ -313,6 +313,16 @@ impl<'a> AstDomTransform<'a, '_> {
                         // outer traversal lowers the JSX later).
                         let value =
                             jsx_expression_to_expression(&container.expression, self.allocator);
+                        // StaticMemberExpression holes (`{props.children}`)
+                        // take an `isStatic` ternary so a plain value inserts
+                        // without a reactive node (#5398).
+                        let static_member = as_static_member(&value).map(|member| {
+                            (
+                                member.object.clone_in(self.allocator),
+                                member.property.name.to_string(),
+                                value.clone_in(self.allocator),
+                            )
+                        });
                         let value = if dynamic {
                             self.dom_child_expression(container.span, value)
                         } else {
@@ -325,10 +335,20 @@ impl<'a> AstDomTransform<'a, '_> {
                         // never classify as dynamic but are deferred holes all
                         // the same, so they take the scope too.
                         let accessor_hole = dynamic || jsx_child_is_function_hole(dynamic_child);
-                        let value = if accessor_hole
-                            && self.hydratable
-                            && child_slot_allocates_ids(dynamic_child)
+                        let allocates =
+                            self.hydratable && child_slot_allocates_ids(dynamic_child);
+                        let value = if let (Some((object, key, member)), true) =
+                            (static_member, dynamic)
                         {
+                            self.is_static_child_expression(
+                                container.span,
+                                object,
+                                &key,
+                                member,
+                                value,
+                                allocates,
+                            )
+                        } else if accessor_hole && allocates {
                             self.scope_child_expression(container.span, value)
                         } else {
                             value
@@ -366,11 +386,33 @@ impl<'a> AstDomTransform<'a, '_> {
                 JSXChild::Spread(spread) => {
                     in_text_run = false;
                     self.template_state.uses_insert = true;
+                    let static_member = as_static_member(&spread.expression).map(|member| {
+                        (
+                            member.object.clone_in(self.allocator),
+                            member.property.name.to_string(),
+                            spread.expression.clone_in(self.allocator),
+                        )
+                    });
                     let (value, accessor) =
                         spread_child_expression(self, spread.span, &spread.expression);
                     // Spread children always allocate ids; scope keyed off the
                     // same shared dynamic predicate as the ssr generate.
-                    let value = if self.hydratable && self.classify().is_dynamic_child_slot(child) {
+                    // StaticMemberExpression spreads take the isStatic ternary
+                    // (#5398), matching expression-container holes.
+                    let dynamic = self.classify().is_dynamic_child_slot(child);
+                    let allocates = self.hydratable && dynamic;
+                    let value = if let (Some((object, key, member)), true) =
+                        (static_member, dynamic)
+                    {
+                        self.is_static_child_expression(
+                            spread.span,
+                            object,
+                            &key,
+                            member,
+                            value,
+                            allocates,
+                        )
+                    } else if allocates {
                         self.scope_child_expression(spread.span, value)
                     } else {
                         value
@@ -1068,6 +1110,31 @@ impl<'a> AstDomTransform<'a, '_> {
             self.arrow_return_expression(span, call)
         };
         self.call_identifier(span, "_$scope", vec![value])
+    }
+
+    /// `_$isStatic(obj, "key") ? obj.key : deferred` for StaticMemberExpression
+    /// child holes (#5398). When `with_scope`, deferred is `_$scope(...)`.
+    fn is_static_child_expression(
+        &mut self,
+        span: oxc_span::Span,
+        object: Expression<'a>,
+        key: &str,
+        member: Expression<'a>,
+        deferred: Expression<'a>,
+        with_scope: bool,
+    ) -> Expression<'a> {
+        self.template_state.uses_is_static = true;
+        let key_lit = self
+            .ast()
+            .expression_string_literal(span, self.ast().str(key), None);
+        let test = self.call_identifier(span, "_$isStatic", vec![object, key_lit]);
+        let alternate = if with_scope {
+            self.scope_child_expression(span, deferred)
+        } else {
+            deferred
+        };
+        self.ast()
+            .expression_conditional(span, test, member, alternate)
     }
 
     fn child_element_expression(
