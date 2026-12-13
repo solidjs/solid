@@ -13,6 +13,9 @@ export interface Link {
   /** The subscriber's `_depGen` when this link was last validated: equal means
    * it is inside the `[deps.._depsTail]` prefix, an O(1) membership test. */
   _gen: number;
+  /** What a pass over the screen was served here, and that pass's `_depGen`. */
+  _seen?: unknown;
+  _seenGen?: number;
 }
 
 export interface NodeOptions<T> {

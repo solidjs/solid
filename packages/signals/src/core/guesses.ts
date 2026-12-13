@@ -86,6 +86,7 @@ import {
   question,
   schedule,
   staleReader,
+  queueEffectRun,
   transactions,
   txOf,
   type Transaction,
@@ -1151,6 +1152,16 @@ GlobalQueue._lane = el => {
     if (pass && !(el._config & CONFIG_AHEAD && readsWritten(el))) return false;
     // Another frame changes what its hold would commit.
     if (el._config & CONFIG_HELD) unstage(el, h, pass);
+    // An effect whose last pass was served what the screen shows has nothing new to show (D-8).
+    else if (type && served(el)) {
+      // (What the lane showed of it is not run yet: its run is the screen's now.)
+      Object.is((el as any)._prevValue, el._value) || queueEffectRun(el);
+      // (Its lane's landing re-derives it as before, D-9.)
+      staleReader(el, h);
+      deleteFromHeap(el, dirtyQueue);
+      el._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK);
+      return true;
+    }
     // What it is without the guess is not computed here: its hold asks (F-2).
     // (An effect re-derives at the landing by what it read.)
     // (A store's derive is owed without becoming a stale reader: layer44.)
@@ -1194,6 +1205,28 @@ installAheadHook((phase, t, s) => (phase! > 1 ? phases[phase!](t, s) : seam(phas
 const waitsBeside = (el: Computed<any>): unknown =>
   el._statusFlags & STATUS_PENDING &&
   ![...(el._x?._pendingSources ?? [])].every(s => s._config & (CONFIG_COVERED | CONFIG_AHEAD));
+/** Every value `el`'s last pass read over the screen is what the screen
+ * shows now: a re-run would compute what it showed (D-8, D-9). */
+function served(el: Computed<any>): boolean {
+  for (let d = el._deps, c, n; d !== null; d = d._nextDep)
+    if (d._gen === el._depGen) {
+      n = d._dep;
+      if (
+        d._seenGen !== el._depGen ||
+        !isSame(
+          n,
+          d._seen,
+          (c = covers.get(n))
+            ? c[0]
+            : n._pendingValue !== NOT_PENDING && (!(n._config & CONFIG_HELD) || !liveTx(txOf(n)))
+              ? n._pendingValue
+              : n._value
+        )
+      )
+        return false;
+    }
+  return true;
+}
 /** Companions whose guess ended at this seam. */
 const ended = new Set<Computed<any>>();
 /** Before a seam: a store re-bases its lists' guesses over what landed. */

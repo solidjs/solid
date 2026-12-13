@@ -1770,7 +1770,14 @@ export function read<T>(el: any): T {
 
   let c = context;
   if ((c as Root)?._root) c = (c as Root)._parentComputed;
-  if (ahead) return screenRead(el, c) as T;
+  if (ahead) {
+    const v = screenRead(el, c),
+      d = c && tracking && (c as Computed<any>)._depsTail;
+    // The link records what this pass was served, for the landing (D-9).
+    // (A re-read out of order keeps none: the landing re-runs its reader.)
+    if (d && d._dep === el) ((d._seen = v), (d._seenGen = (c as Computed<any>)._depGen));
+    return v as T;
+  }
   if (probe) {
     const v = probeHook!(el, c);
     if (v !== NOT_PENDING) return v as T;
