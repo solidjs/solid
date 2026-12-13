@@ -19,6 +19,7 @@
 //   6. nesting: an optimistic write whose frame's transaction is a lane has
 //      that lane as its parent.
 
+import { Session } from "node:inspector/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   createEffect,
@@ -27,9 +28,9 @@ import {
   createRenderEffect,
   createRoot,
   createSignal,
-  DEV,
   flush
 } from "../src/index.js";
+import { transactions } from "../src/core/scheduler.js";
 
 afterEach(() => flush());
 
@@ -412,37 +413,42 @@ describe("lane hardening — errors, disposal, nesting, growth", () => {
   });
 
   it("a long-lived lane does not grow its bookkeeping with every pass", async () => {
-    const owners = new Set<any>();
-    DEV!.hooks.onOwner = o => void owners.add(o);
-    try {
-      const f = fixture();
-      const [tick, setTick] = createSignal(0);
-      createRoot(() =>
-        createRenderEffect(
-          () => `${f.opt()}/${tick()}`,
-          () => {}
-        )
-      );
+    const f = fixture();
+    const [tick, setTick] = createSignal<{ pass: number }>({ pass: 0 });
+    createRoot(() =>
+      createRenderEffect(
+        () => `${f.opt()}/${tick().pass}`,
+        () => {}
+      )
+    );
+    flush();
+    f.setSrc(1);
+    f.setOpt(5);
+    flush();
+    // Checked as leaks, not internal field names: 50 passes open no hold,
+    // and the lane keeps none of the inputs its passes read (the signal
+    // keeps the last).
+    const holds = transactions.length;
+    expect(holds).toBeGreaterThan(0);
+    const refs: WeakRef<object>[] = [];
+    for (let i = 1; i <= 50; i++) {
+      const payload = { pass: i };
+      refs.push(new WeakRef(payload));
+      setTick(payload);
       flush();
-      f.setSrc(1);
-      f.setOpt(5);
-      flush();
-      // Internal layout: the guess node carries its lane on `_x._transaction`;
-      // the lane's `_nodes` is bounded by distinct nodes, not by passes.
-      const guess = [...owners].find(o => o._x?._transaction?._lane);
-      expect(guess).toBeDefined();
-      const lane = guess._x._transaction;
-      const before = lane._nodes.length;
-      for (let i = 1; i <= 50; i++) {
-        setTick(i);
-        flush();
-      }
-      expect(lane._nodes.length).toBe(before);
-      await f.land(5);
-      f.dispose();
-    } finally {
-      DEV!.hooks.onOwner = undefined;
     }
+    expect(transactions.length).toBe(holds);
+    await new Promise<void>(r => setTimeout(r, 0));
+    const inspector = new Session();
+    inspector.connect();
+    try {
+      await inspector.post("HeapProfiler.collectGarbage");
+    } finally {
+      inspector.disconnect();
+    }
+    expect(refs.filter(r => r.deref() !== undefined).length).toBe(1);
+    await f.land(5);
+    f.dispose();
   });
 });
 

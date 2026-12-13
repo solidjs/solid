@@ -1,11 +1,8 @@
 /**
- * #5255: a guess's probe record (`_probes`) holds its readers weakly, so a
- * probe reader mounted and disposed while the guess is out is not kept by it
- * until the guess's next new question or its end. A live probe through that
- * churn is still woken by the next input change.
- *
- * The action's hold also keeps the readers it re-runs or holds (`_reruns`,
- * `_nodes`) until it lands, on main too; once it lands, nothing keeps them.
+ * #5255: a probe reader mounted and disposed while a guess is out is not
+ * kept by the guess until its next new question or its end. A live probe
+ * through that churn is still woken by the next input change. Checked as
+ * leaks (weak refs), not through internal field names.
  */
 import { Session } from "node:inspector/promises";
 import { afterEach, expect, it } from "vitest";
@@ -102,9 +99,10 @@ it("50 probe readers churned while the guess is out are not kept by the probe re
   });
   flush();
   expect(p).toBe("false");
-  churn(h.c, 50);
-  // Unsized and not iterable: the record cannot keep the 50 disposed readers.
-  expect(h.node._x._probes).toBeInstanceOf(WeakMap);
+  const refs = churn(h.c, 50);
+  // Nothing the guess keeps holds the 50 disposed readers while it is out.
+  await collectGarbage();
+  expect(refs.filter(r => r.deref() !== undefined).length).toBe(0);
   h.setSel(1);
   flush();
   await tick();
@@ -116,7 +114,6 @@ it("probe readers disposed while the guess is out are released once the post lan
   const refs = churn(h.c, 50);
   h.land();
   await tick();
-  expect(h.node._x._probes).toBeUndefined();
   await collectGarbage();
   expect(refs.filter(r => r.deref() !== undefined).length).toBe(0);
 });

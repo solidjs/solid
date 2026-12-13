@@ -745,7 +745,7 @@ GlobalQueue._outside = (el, c, tracked) => {
     if (el._pendingValue !== NOT_PENDING) return false;
     // A node the screen has no value for — no answer yet, or an error — reads as any other.
   }
-  if (tracked) ((laneRead = c), (laneGen = c._depGen));
+  if (tracked) laneRead.set(c, c._depGen);
   return true;
 };
 /** The hold readers new to `el` wait in while its lane asks: one per request (F-6, D-9). */
@@ -772,9 +772,8 @@ function mix(c: Computed<any>, h: Transaction, el: Node): void {
       if ((n = d._dep) !== el && n._config & CONFIG_AHEAD && holdOf(n) === h)
         throw (link(el, c), staleReader(c, h), joinFuture(h), new NotReadyError(el));
 }
-/** The pass that read a guess as the screen's, and which of its passes. */
-let laneRead: Computed<any> | null = null,
-  laneGen = 0;
+/** Passes that read a guess as the screen's, and which of their passes (held weakly). */
+const laneRead = new WeakMap<Computed<any>, number>();
 /** A pass that reads a guess and a held value reads the screen's: it does not
  * join the hold, in either order. One that joined starts over as the guess's
  * reader, and the flush it would have held is its own again (11-26, D-25). */
@@ -792,16 +791,15 @@ function restart(c: Computed<any>, el?: Node): void {
   c._loading = true;
   throw new NotReadyError(null);
 }
-/** A pass a probe served the screen of a held node, and which of its passes. */
-let probed: Computed<any> | null = null,
-  probedGen = 0;
-export const noteProbe = (c: Computed<any>): void => void ((probed = c), (probedGen = c._depGen));
+/** Passes a probe served the screen of a held node, and which of their passes (held weakly). */
+const probed = new WeakMap<Computed<any>, number>();
+export const noteProbe = (c: Computed<any>): void => void probed.set(c, c._depGen);
 /** Passes that start again in the hold their probe served the screen of. */
 export const rejoin = new WeakSet<Computed<any>>();
 GlobalQueue._join = c => {
-  if (laneRead === c && laneGen === c._depGen) restart(c);
+  if (laneRead.get(c) === c._depGen) restart(c);
   // (Its pass is over: it starts again in the hold, one world per pass, D-1.)
-  if (probed === c && probedGen === c._depGen)
+  if (probed.get(c) === c._depGen)
     throw (rejoin.add(c), markLateLinker(c), new NotReadyError(null));
   adopt(c);
 };
