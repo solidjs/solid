@@ -14,6 +14,7 @@
 
 import {
   CONFIG_AHEAD,
+  REACTIVE_REASK,
   CONFIG_AUTHORITATIVE,
   CONFIG_COVERED,
   CONFIG_SLOT_NODE,
@@ -1168,7 +1169,9 @@ const phases: ((t: any, s?: any) => unknown)[] = [
   t => !asking(holdOf(t)!),
   // (10: an effect `t` another hold than its source `s`'s has: a binding
   // ties no holds, #3407.)
-  (t, s) => t._type && s._config & CONFIG_HELD && txOf(t) !== txOf(s)
+  (t, s) => t._type && s._config & CONFIG_HELD && txOf(t) !== txOf(s),
+  // (11: `t` is a `refresh()` re-ask beneath its guess, F-9, #5344.)
+  t => t._config & CONFIG_AHEAD && t._flags & REACTIVE_REASK
 ] as any;
 installAheadHook((phase, t, s) => (phase! > 1 ? phases[phase!](t, s) : seam(phase)));
 /** Companions whose guess ended at this seam. */

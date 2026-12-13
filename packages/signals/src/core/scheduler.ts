@@ -1116,8 +1116,9 @@ export class GlobalQueue implements IQueue {
         // of the same one"); what the mount published synchronously stays
         // published. Lane work going pending holds the lane, not the frame:
         // `blocked(lane)` finds it in the lane's staging ("if further async
-        // downstream is hit it holds like its own transition").
-        joinFuture(null);
+        // downstream is hit it holds like its own transition"). A re-ask
+        // beneath a guess opens no hold: the guess is the screen (F-9, #5344).
+        if (!(aheadHook && error?.source && aheadHook(11, error.source))) joinFuture(null);
       }
       return true;
     }

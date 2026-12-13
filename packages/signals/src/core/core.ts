@@ -550,8 +550,12 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // Under a blocked lane the frame joins nothing: a lane never holds a sync
       // write (#3460). An answered deferred node's re-pass lags and joins nothing
       // (D-40). A verdict reader born into the hold is its own work (D-25, D-12,
-      // #4467). `EFFECT_RENDER << 23` is CONFIG_FRAME.
-      if (el._config & CONFIG_LAGS) {
+      // #4467). A refresh outside any hold re-asks beneath the guess and
+      // joins nothing (F-9, #5344). `EFFECT_RENDER << 23` is CONFIG_FRAME.
+      if (
+        el._config & CONFIG_LAGS ||
+        (aheadHook && !flushTransaction && aheadHook(11, el as any))
+      ) {
       } else if (
         !(el._config & (EFFECT_RENDER << 23)) &&
         // A held pass whose staging nets is no proposal (D-8): it publishes
