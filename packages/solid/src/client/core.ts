@@ -324,7 +324,7 @@ export function observedComponent<P, V>(
           task: OBSERVE!.attribution.installed !== null ? createConsoleTask(label) : undefined
         };
         owner._component = record;
-        Object.assign(Comp, { [$DEVCOMP]: true });
+        if (Object.isExtensible(Comp)) Object.assign(Comp, { [$DEVCOMP]: true });
         return untrack(() => Comp(props), label);
       }
       return untrack(() => Comp(props));
