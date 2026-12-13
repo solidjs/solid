@@ -1551,7 +1551,9 @@ export function createServerReference({ id, fn, name }) {
   // the reference names this binding (see `GET`)
   REFERENCE_BINDINGS.set(proxy, fn);
   return proxy;
-} /**
+}
+
+/**
  * Declares a server function callable over HTTP GET. The server half is
  * identity-flavored — SSR calls stay in-process — but it brands the
  * declaration on the reference's metadata channel
@@ -1585,6 +1587,8 @@ export function createServerReference({ id, fn, name }) {
  *   return db.users.find(id);
  * });
  * ```
+ *
+ * @see https://docs.solidjs.com/reference/solid-web/server-functions/get/
  */
 export function GET<A extends readonly any[], R>(
   fn: (...args: A) => R
@@ -1710,7 +1714,9 @@ function guardDeclaredMethod(metadata, id) {
       declared = next;
     }
   });
-} /**
+}
+
+/**
  * Declares a value-shaped live source: a server function returning an async
  * iterable whose yields are successive VALUES of one logical query, with
  * the contract that the source re-yields current state on every invocation.
@@ -1720,6 +1726,8 @@ function guardDeclaredMethod(metadata, id) {
  * client takeover). Dispatch is untouched — over-the-wire calls stream the
  * raw registered function's result. Implies `GET` (a live source is a
  * read), so the same safe-read rules apply.
+ *
+ * @see https://docs.solidjs.com/reference/solid-web/server-functions/live/
  */
 export function live<A extends readonly any[], R>(
   fn: (...args: A) => R
@@ -1780,6 +1788,8 @@ export function live(fn) {
  * data source (see sharedSourceResponse). The outer body still runs per
  * call — a gate (auth, redirects) — but what it returns is the shared
  * answer's to render.
+ *
+ * @see https://docs.solidjs.com/reference/solid-web/server-functions/broadcast/
  */
 export function broadcast<A extends readonly any[], R>(
   fn: (...args: A) => R

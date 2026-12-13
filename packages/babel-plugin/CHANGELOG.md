@@ -1,5 +1,11 @@
 # @solidjs/babel-plugin
 
+## 2.0.4
+
+### Patch Changes
+
+- 625b7ab: Preserve an explicit `children` prop when a component's JSX body contains only comments or indentation.
+
 ## 2.0.3
 
 ### Patch Changes

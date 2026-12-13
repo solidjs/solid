@@ -33,6 +33,41 @@ describe("SSR spread with function source (#2815)", () => {
     expect(html).toContain('id="y"');
   });
 
+  test("a lone function spread distinguishes an omitted prop from explicit undefined", () => {
+    type LabelProps = { label?: string | undefined };
+    const Label = (props: LabelProps) =>
+      Object.hasOwn(props, "label") ? String(props.label) : "Untitled";
+    const renderLabel = (read: () => LabelProps) => renderToString(() => <Label {...read()} />);
+    const inherited = Object.create({ label: "Inherited" }) as LabelProps;
+
+    expect(renderLabel(() => ({}))).toBe("Untitled");
+    expect(renderLabel(() => ({ label: undefined }))).toBe("undefined");
+    expect(renderLabel(() => ({ label: "Supplied" }))).toBe("Supplied");
+    expect(renderLabel(() => inherited)).toBe("Inherited");
+  });
+
+  test("a function spread exposes the indices of a string source", () => {
+    const html = renderToString(() => {
+      const props = mergeProps(() => "ab");
+      expect(Object.hasOwn(props, "missing")).toBe(false);
+      return Object.keys(props).join(",");
+    });
+
+    expect(html).toBe("0,1");
+  });
+
+  test("copying a function spread forwards own props hidden by its has trap", () => {
+    const source = new Proxy(
+      { "data-label": "supplied" },
+      { has: (target, key) => key !== "data-label" && Reflect.has(target, key) }
+    );
+    const html = renderToString(() =>
+      ssrElement("div", { ...mergeProps(() => source) }, "", false)
+    );
+
+    expect(html).toContain('data-label="supplied"');
+  });
+
   test("textarea value from props merged around a spread becomes text content (#3286)", () => {
     const value = () => "something";
     const html = renderToString(() => <textarea {...{ "data-x": "x" }} value={value()} />);
@@ -86,6 +121,21 @@ describe("SSR spread with function source (#2815)", () => {
     expect(html).toContain('id="override"');
     expect(html).not.toContain('id="y"');
   });
+});
+
+test("spread defaultMuted controls the muted attribute on media elements", () => {
+  const Audio = dynamic(() => "audio");
+  const html = renderToString(() => (
+    <>
+      <video {...{ defaultMuted: true }} />
+      <Audio {...{ defaultMuted: true, muted: false }} />
+      <video {...{ muted: true, defaultMuted: false }} />
+    </>
+  ));
+
+  expect(html.replace(/ _hk=[^\s>]+/g, "")).toBe(
+    "<video muted></video><audio muted></audio><video></video>"
+  );
 });
 
 describe("SSR form defaults supplied by spreads", () => {
@@ -147,6 +197,52 @@ describe("SSR form defaults supplied by spreads", () => {
 
     expect(html.replace(/ _hk=[^\s>]+/g, "")).toBe(
       "<input /><select multiple><option>Initial</option></select>"
+    );
+  });
+
+  test("named defaults after a spread write the initial HTML attributes", () => {
+    const checked = () => true;
+    const html = renderToString(() => (
+      <>
+        <input {...{ type: "checkbox" }} defaultChecked={checked()} />
+        <input {...{ value: "old" }} defaultValue={'A & "B"'} />
+        <option {...{ value: "a" }} defaultSelected>
+          A
+        </option>
+        <video {...{ muted: false }} defaultMuted />
+        <textarea {...{ value: "old" }} defaultValue="A & B" />
+      </>
+    ));
+
+    expect(html.replace(/ _hk=[^\s>]+/g, "")).toBe(
+      '<input type="checkbox" checked /><input value="A &amp; &quot;B&quot;" />' +
+        '<option value="a" selected>A</option><video muted></video><textarea>A &amp; B</textarea>'
+    );
+  });
+
+  test("a named default leaves the live binding for the client, regardless of order", () => {
+    const live = (): boolean => {
+      throw new Error("controlled checked must not run during SSR when defaultChecked is present");
+    };
+    const html = renderToString(() => (
+      <>
+        <input checked={live()} {...{}} defaultChecked />
+        <input defaultChecked {...{ checked: false }} checked={live()} />
+      </>
+    ));
+
+    expect(html.replace(/ _hk=[^\s>]+/g, "")).toBe("<input checked /><input />");
+  });
+
+  test("a false named default does not read the overridden spread binding", () => {
+    const props = {
+      get checked(): boolean {
+        throw new Error("checked should be shadowed by defaultChecked");
+      }
+    };
+
+    expect(renderToString(() => <input {...props} defaultChecked={false} />)).not.toContain(
+      "checked"
     );
   });
 

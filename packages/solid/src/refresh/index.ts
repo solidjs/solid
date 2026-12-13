@@ -211,8 +211,9 @@ export function $$component<P extends Record<string, any>>(
   if (!IS_DEV) return component;
   let current = component;
   // Keep the component inside a plain signal so module-level registration is
-  // never treated as a hydration-aware computation.
-  const [comp, setComp] = createSignal({ current });
+  // never treated as a hydration-aware computation. A patch deferred to
+  // hydration's end can write it from a boundary's cleanup (`ownedWrite`).
+  const [comp, setComp] = createSignal({ current }, { ownedWrite: true });
   const update = (action: () => (props: P) => SolidElement): void => {
     current = action();
     setComp({ current });

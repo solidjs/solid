@@ -499,7 +499,7 @@ function resolveAssets(moduleUrl, manifest) {
   return assets;
 }
 
-function registerEntryAssets(manifest) {
+function registerEntryAssets(manifest, noScripts) {
   // Resolver manifests can't be enumerated for entries; consumers that want
   // SSR'd entry assets resolve their entry key themselves.
   if (!manifest || typeof manifest === "function" || typeof manifest.resolve === "function") return;
@@ -518,10 +518,43 @@ function registerEntryAssets(manifest) {
         // js[0] is the entry itself, which the document loads with its own <script>;
         // preload only its static import closure.
         for (let i = 1; i < assets.js.length; i++) ctx.registerAsset("module", assets.js[i], true);
+        appendEntryLinkHeader(assets, noScripts);
       }
       return;
     }
   }
+}
+
+// Header values must be ASCII, and `<`/`>` would end the link target early.
+function linkTarget(url) {
+  return `<${url.replace(/[^!-~]|[<>]/gu, encodeLinkChar)}>`;
+}
+
+function encodeLinkChar(c) {
+  try {
+    return encodeURIComponent(c);
+  } catch {
+    // A lone surrogate has no UTF-8 form.
+    return "%EF%BF%BD";
+  }
+}
+
+// CDNs such as Cloudflare build 103 Early Hints from `Link` headers, honoring only preload/preconnect.
+function appendEntryLinkHeader(assets, noScripts) {
+  const response = peekRequestEvent()?.response;
+  if (!response || response.committed || !response.headers) return;
+  const headers = response.headers;
+  const existing = headers.get("link") || "";
+  const links = [];
+  const add = (url, params) => {
+    const target = linkTarget(url);
+    if (!existing.includes(target)) links.push(`${target}; ${params}`);
+  };
+  for (let i = 0; i < assets.css.length; i++) add(assets.css[i], "rel=preload; as=style");
+  if (!noScripts)
+    for (let i = 0; i < assets.js.length; i++)
+      add(assets.js[i], "rel=preload; as=script; crossorigin");
+  if (links.length) headers.append("link", links.join(", "));
 }
 
 // ---- Asset Tracking ----
@@ -937,7 +970,7 @@ function registerPreloadLink(tracking, headRegistry, link, nonce) {
 
 function createHeadRegistry() {
   return {
-    pending: [], // { boundary, tags: [raw descriptor (+ peeked link rel)] }
+    pending: [], // { boundary, scope, tags: [raw descriptor (+ peeked link rel)] }
     committed: [], // { seq, tags: [{ tag, props, identity }] } in commit order
     seq: 0,
     uniq: 0,
@@ -954,6 +987,10 @@ function createHeadRegistry() {
 // pre-shell by construction).
 function registerHeadTags(registry, context, tracking, emitResource, nonce, tags) {
   const boundary = context._currentBoundaryId || "";
+  // The registering owner's id: a subtree dropped from the shell drops its
+  // registrations by it (`dropSubtree`).
+  const owner = getOwner();
+  const scope = owner ? owner.id : undefined;
   if (typeof tags === "function") {
     // Reactive group: membership resolves at the boundary's flush, the same
     // moment as prop getters — component-level grouping composes its list
@@ -964,6 +1001,7 @@ function registerHeadTags(registry, context, tracking, emitResource, nonce, tags
     // that is mid-flush is an ordering hazard, so gating is skipped.
     registry.pending.push({
       boundary,
+      scope,
       list: tags,
       resource: (desc, rel) =>
         emitHeadResource(registry, context, tracking, emitResource, nonce, desc, rel)
@@ -1027,7 +1065,7 @@ function registerHeadTags(registry, context, tracking, emitResource, nonce, tags
       );
     }
   }
-  if (replaceable) registry.pending.push({ boundary, tags: replaceable });
+  if (replaceable) registry.pending.push({ boundary, scope, tags: replaceable });
 }
 
 // Shell-attempt readiness pass for root-owned head registrations (called by
@@ -1180,8 +1218,7 @@ function emitHeadResource(registry, context, tracking, emitResource, nonce, desc
       return;
     }
   }
-  const url = props.href || props.src;
-  if (url != null && tracking.emittedAssets.has(url)) return;
+  if (desc.tag === "link" && tracking.emittedAssets.has(props.href)) return;
   const markup = renderHeadTagMarkup(desc.tag, props, null, nonce);
   if (emitResource) emitResource(markup);
   else registry.eagerHtml += markup;
@@ -1615,7 +1652,7 @@ const VOID_ELEMENTS =
 // on every render of a spread element: its opening and closing markup, and
 // whether it is void, a textarea (its value is content), or raw text
 // (`script`/`style`, whose content is not escaped), plus the default/attribute
-// names for input and option. One lookup per element in
+// names for input, option, audio and video. One lookup per element in
 // place of a regex run, four string compares per key, and — the part that
 // shows — building `<tag` and `</tag>` from the name on every call: three
 // string allocations per element, a third of the walk's cost over a writer
@@ -1646,7 +1683,7 @@ function tagInfo(tag: string): TagInfo {
     if (!TAG_START.test(tag) || NOT_NAME.test(tag))
       throw new Error(`"${tag}" is not a valid tag name`);
     let formDefaults, formAttributes;
-    if (tag === "input" || tag === "option") {
+    if (tag === "input" || tag === "option" || tag === "audio" || tag === "video") {
       formDefaults = Object.create(null);
       formAttributes = Object.create(null);
       const state = DOMWithState[tag.toUpperCase()];
@@ -1879,7 +1916,7 @@ export function renderToString(code, options = {}) {
     }
   };
   applyAssetTracking(sharedConfig.context, tracking, manifest, noScripts);
-  registerEntryAssets(manifest);
+  registerEntryAssets(manifest, noScripts);
   // The trace this render belongs to (see `getTraceContext`): the request's
   // under a request scope, the render's own otherwise — cleared with the
   // render's dispose so a later read outside any render does not find a
@@ -2266,6 +2303,9 @@ export function renderToStream(code, options = {}) {
     // this a no-op (once per error). With no hook anywhere the failure is
     // never silent.
     reportFailure(err, "failed");
+    // A frame stream answers the failure in-band (its `:error` record,
+    // #5283); the document has no such record and ends through `abandon`.
+    if (options.sink && options.sink.failed) options.sink.failed(err);
     abandon();
   };
   // The same containment reached from the renderer's OWN retry passes (root
@@ -2532,7 +2572,16 @@ export function renderToStream(code, options = {}) {
       // A rejected fragment's template is marked: its swap lists the nodes
       // it inserts in the reveal record (`_$HY.v`), for a client boundary
       // that renders the failure fresh to clear first (#4287).
-      const tpl = `<template id="${key}"${meta.error ? " e" : ""}>${value}</template>`;
+      // A failure the server drew no outcome for (no server `<Errored>`
+      // answered at this position) has nothing to swap in: the fallback
+      // stays until the hydrating client renders the failure over it,
+      // rather than a blank in its place (#5223). Only the `pl-*` markers
+      // go, as a swap would take them: nothing will land between them.
+      if (meta.blank)
+        return pushTask(
+          `(e=>{let o=document.getElementById(e),n=o;for(;n&&(8!==n.nodeType||n.nodeValue!==e);)n=n.nextSibling;n&&n.remove(),o&&o.remove()})("pl-${key}")`
+        );
+      const tpl = `<template id="${key}"${meta.failed ? " e" : ""}>${value}</template>`;
       for (let i = 0; i < styles.inline.length; i++) {
         buffer.write(renderInlineStyle(styles.inline[i], nonce));
       }
@@ -2841,16 +2890,13 @@ export function renderToStream(code, options = {}) {
   // client re-renders that subtree from scratch, and a consumer watching
   // request cost wants to know how much was thrown away. A leaf fragment's
   // failure alone is the render error's own finding, not this one.
-  const abandonSubtree = (key, error) => {
-    // A boundary created where no owner id was current (inside an async
-    // memo's continuation, #4242) registers under an undefined key. It is
-    // nobody's descendant and has no addressable subtree of its own; reading
-    // its length would turn one fragment's failure into a whole-request one.
-    if (key == null) return;
+  // Releases the fragments and serialized values still pending under `key`
+  // (its descendants; `self`: `key` too). Returns how many of each.
+  const releaseSubtree = (key, self) => {
     let fragments = 0;
     let serialized = 0;
     for (const [k, entry] of registry) {
-      if (k != null && k.length > key.length && k.startsWith(key)) {
+      if (k != null && (self || k.length > key.length) && k.startsWith(key)) {
         registry.delete(k);
         entry.resolve();
         fragments++;
@@ -2874,6 +2920,15 @@ export function renderToStream(code, options = {}) {
     // that triggers the fresh render) and the read computes. A frame sink
     // has no reader for these records.
     if (unregister.length && !options.sink) pushTask(unregister.join(";"));
+    return { fragments, serialized };
+  };
+  const abandonSubtree = (key, error) => {
+    // A boundary created where no owner id was current (inside an async
+    // memo's continuation, #4242) registers under an undefined key. It is
+    // nobody's descendant and has no addressable subtree of its own; reading
+    // its length would turn one fragment's failure into a whole-request one.
+    if (key == null) return;
+    const { fragments, serialized } = releaseSubtree(key, false);
     if ("_SOLID_OBSERVE_" && (fragments || serialized))
       emitFinding(
         {
@@ -2888,6 +2943,18 @@ export function renderToStream(code, options = {}) {
         },
         null
       );
+  };
+  // A subtree whose markup the page does not have (`context.shell.drop`):
+  // nothing streams for it, and its head registrations — under a fragment
+  // of it, or made by its owners outside any — never commit, as a client
+  // render that never shows it registers none (#4287).
+  const dropSubtree = (scope, rerun) => {
+    if (!scope) return;
+    if (!rerun) releaseSubtree(scope, true);
+    const under = key => typeof key === "string" && key.startsWith(scope);
+    headRegistry.pending = headRegistry.pending.filter(
+      reg => !under(reg.boundary) && !under(reg.scope)
+    );
   };
   const writeTasks = () => {
     if (tasks.length && !completed && firstFlushed) {
@@ -2932,10 +2999,38 @@ export function renderToStream(code, options = {}) {
   // over a shell suspension keeps the boundary's placeholder in its own
   // retry state, out of `html`. Spliced in when a root-hole re-pull lands it.
   let parkedInlines = null;
-  function inlineFragment(key, value) {
+  // `splices`: how the fragment's settled children went into `value`.
+  function inlineFragment(key, value, splices) {
     if (rootHoles && !html.includes(`<template id="pl-${key}">`)) {
-      (parkedInlines ||= new Map()).set(key, value);
-    } else html = replacePlaceholder(html, key, value);
+      (parkedInlines ||= new Map()).set(key, { value, splices });
+    } else {
+      if (splices) shellEdits.push(...splices);
+      shellEdit(s => replacePlaceholder(s, key, value));
+    }
+  }
+  // The edits the held shell took after the markup in it rendered — a
+  // fragment inlined (with the children spliced into it), an <Errored>
+  // fallback drawn (`context.shell`) — in order: `shellText` replays them on
+  // a boundary's markup, as rendered, to find it in `html` as it reads now.
+  const shellEdits = [];
+  function shellEdit(edit) {
+    shellEdits.push(edit);
+    html = edit(html);
+  }
+  function shellText(markup) {
+    for (let i = 0; i < shellEdits.length; i++) markup = shellEdits[i](markup);
+    return markup;
+  }
+  // A boundary's markup as it reads in the held shell, when it has a place
+  // of its own there: it carries a hydration key or a <Loading> placeholder
+  // (no other markup has the same) and is found once. Empty or text-only
+  // markup, or markup that was never inserted, has none (#4287).
+  function shellFind(markup) {
+    if (typeof html !== "string") return;
+    const now = shellText(markup);
+    if (!now.includes(" _hk=") && !now.includes('<template id="pl-')) return;
+    const at = html.indexOf(now);
+    if (at >= 0 && html.indexOf(now, at + 1) < 0) return now;
   }
   let buffer = {
     write(payload) {
@@ -3129,7 +3224,7 @@ export function renderToStream(code, options = {}) {
         // subscribes when the batch is flushed — which waits on the shell's
         // blockers (a pending root hole) or a no-progress timer. A boundary
         // whose content throws on a retry pass in that window rejects it via
-        // `item.resolve(err)` below with nothing attached, and Node exits on
+        // `item.resolve(failed, err)` below with nothing attached, and Node exits on
         // the unhandled rejection. Own it here; seroval still meets the
         // rejection when it subscribes, and the error was already routed
         // through the server error hook by the boundary that settled it.
@@ -3140,10 +3235,10 @@ export function renderToStream(code, options = {}) {
           // on the error, read at delivery: a pre-flush failure is met by
           // the parent boundary (or fails the request) after the settle,
           // and the verdict the hook decides there is the one this carries.
-          resolve: err =>
+          resolve: (failed, err) =>
             queue(() =>
               queue(() => {
-                err
+                failed
                   ? reject(ssrSanitizeError(err, null, undefined, undefined, errorScope))
                   : resolve(true);
                 queue(flushEnd);
@@ -3154,7 +3249,7 @@ export function renderToStream(code, options = {}) {
           (stubBatch ||= new Map()).set(key + "_fr", p);
         else write(key + "_fr", p);
       }
-      return (value, error, escaped) => {
+      return (value, error, escaped, failed = !!error) => {
         if (registry.has(key)) {
           const item = registry.get(key);
           registry.delete(key);
@@ -3163,7 +3258,7 @@ export function renderToStream(code, options = {}) {
           // ledger and its finding keep the original; the client — the
           // `<key>_fr` rejection, a transport sink's error chunk — gets what
           // the wire policy allows (#3468).
-          if (error) abandonSubtree(key, error);
+          if (failed) abandonSubtree(key, error);
           // A failure that ESCAPED a server component (frames-rulings 3.3:
           // no server <Errored> rendered an outcome for it; `value` is the
           // boundary's own markup) is the frame's — one async value errored,
@@ -3171,7 +3266,7 @@ export function renderToStream(code, options = {}) {
           // (`:error`), or the document face's `sc:live` error op addressed
           // to the component's frame. The fragment still settles below (its
           // position never blanks; `_fr` still rejects — the diagnostic).
-          if (error && escaped) {
+          if (failed && escaped) {
             const wire = ssrSanitizeError(error, null, undefined, undefined, errorScope);
             const message = wire instanceof Error ? wire.message : String(wire);
             if (sink.error) sink.error("", message);
@@ -3182,9 +3277,13 @@ export function renderToStream(code, options = {}) {
           // into this fragment's content. On the error path there is no
           // content (`value` is undefined): the client re-renders the whole
           // subtree, so the parked children are dropped, not spliced (#3478).
-          if (item.children && !error) {
+          let splices = item.splices;
+          if (item.children && !failed) {
             for (const k in item.children) {
-              value = replacePlaceholder(value, k, item.children[k]);
+              const child = item.children[k];
+              const splice = s => replacePlaceholder(s, k, child);
+              value = splice(value);
+              (splices ||= []).push(splice);
             }
           }
 
@@ -3193,6 +3292,7 @@ export function renderToStream(code, options = {}) {
             const parent = registry.get(parentKey);
             parent.children ||= {};
             parent.children[key] = value !== undefined ? value : "";
+            if (splices && !failed) (parent.splices ||= []).push(...splices);
             serializeFragmentAssets(key, tracking.boundaryModules, context);
             propagateBoundaryStyles(key, parentKey, tracking);
             // The parent is the boundary that actually flushes; head
@@ -3202,14 +3302,16 @@ export function renderToStream(code, options = {}) {
             return;
           }
           if (!completed) {
-            if (error) dropHeadBoundary(headRegistry, key);
+            if (failed) dropHeadBoundary(headRegistry, key);
             if (!firstFlushed) {
               // Head registrations stay pending: a boundary that inlines into
               // the shell commits with the shell flush (its key is no longer
               // a pending fragment, so renderShellHead picks them up).
-              queue(() => inlineFragment(key, value !== undefined ? value : ""));
+              queue(() =>
+                inlineFragment(key, value !== undefined ? value : "", failed ? undefined : splices)
+              );
               serializeFragmentAssets(key, tracking.boundaryModules, context);
-              item.resolve(error);
+              item.resolve(failed, error);
             } else {
               serializeFragmentAssets(key, tracking.boundaryModules, context);
               const styles = collectStreamStyles(key, tracking, headStyles);
@@ -3218,7 +3320,7 @@ export function renderToStream(code, options = {}) {
               // fragment's $df so head update and reveal stay atomic. Must
               // precede sink.fragment so the ops land in the same task batch
               // as (and before) the activation call.
-              const headOps = error ? null : flushHeadFragment(headRegistry, key, nonce);
+              const headOps = failed ? null : flushHeadFragment(headRegistry, key, nonce);
               if (headOps) emitHeadOps(key, headOps);
               // The error rides the sink call: the document sink ignores it
               // (its protocol rejects `<key>_fr` via item.resolve below), but
@@ -3228,18 +3330,20 @@ export function renderToStream(code, options = {}) {
               // error path `value` is what the boundary rendered for the
               // outcome — a server <Errored>'s fallback or the boundary's own
               // markup inside a server component (frames-rulings 3.3) — and
-              // nothing outside one, where the client twin renders fresh over
-              // the blank: an empty template, so what its swap lists is the
-              // outcome alone (the client reads a listed outcome as the
-              // server's answer for the failure, #4287).
-              sink.fragment(key, value !== undefined ? value : error ? "" : " ", {
+              // nothing outside one (`blank`): the document keeps the
+              // boundary's fallback and the client twin renders the failure
+              // fresh over it (#5223). A listed outcome is the server's
+              // answer for the failure (#4287).
+              sink.fragment(key, value !== undefined ? value : failed ? "" : " ", {
                 styles,
                 revealGroup,
-                error: error
+                blank: failed && value === undefined,
+                failed,
+                error: failed
                   ? ssrSanitizeError(error, null, undefined, undefined, errorScope)
-                  : error
+                  : undefined
               });
-              item.resolve(error);
+              item.resolve(failed, error);
             }
           }
         }
@@ -3271,18 +3375,39 @@ export function renderToStream(code, options = {}) {
   // fails the request.
   context.errorPolicy = options.onError;
   context._errorScope = errorScope;
+  let contained = 0;
   context.contained = (error, wire) => {
+    contained++;
     caught.add(error);
     caught.add(wire);
   };
   context.flushed = () => firstFlushed;
+  // An <Errored> whose finished markup is in the shell draws its finished
+  // fallback in place of it until the shell is handed to the sink (#4287);
+  // what the replaced content left pending goes with it (`dropSubtree`).
+  context.shell = {
+    get open() {
+      return !shellCompleted && !dead;
+    },
+    get contained() {
+      return contained;
+    },
+    has: from => shellFind(from) !== undefined,
+    region(from, to, scope) {
+      const now = shellFind(from);
+      if (now === undefined) return;
+      shellEdit(s => s.replace(now, () => to));
+      dropSubtree(scope);
+    },
+    drop: dropSubtree
+  };
   // The trace this render belongs to (see `getTraceContext`): the request's
   // under a request scope, the render's own otherwise. Set before the render
   // pass so the per-component context clones carry it; cleared at completion
   // (below) so a read outside any render never finds a stale one.
   context.trace = requestEvent ? traceForEvent(requestEvent) : traceFor(context, undefined);
   render = timeDocument(context, context.trace, "stream", requestEvent);
-  registerEntryAssets(manifest);
+  registerEntryAssets(manifest, noScripts);
   context.writer = createHydrationWriter(context, () => !completed);
 
   // The request's abort is a disconnect the transport could not report (see
@@ -3381,7 +3506,7 @@ export function renderToStream(code, options = {}) {
       const marker = `<!--rh${id}-->`;
       const res = resolveSSRNode(fn);
       if (!res.h.length) {
-        html = html.replace(marker, res.t[0]);
+        html = html.replace(marker, () => res.t[0]);
       } else {
         let out = res.t[0];
         for (let j = 0; j < res.h.length; j++) {
@@ -3389,14 +3514,15 @@ export function renderToStream(code, options = {}) {
           pending.push({ id: newId, fn: res.h[j] });
           out += `<!--rh${newId}-->` + res.t[j + 1];
         }
-        html = html.replace(marker, out);
+        html = html.replace(marker, () => out);
         for (const p of res.p) blockingPromises.add(p);
       }
     }
     if (parkedInlines) {
-      for (const [key, value] of parkedInlines) {
+      for (const [key, { value, splices }] of parkedInlines) {
         if (!html.includes(`<template id="pl-${key}">`)) continue;
-        html = replacePlaceholder(html, key, value);
+        if (splices) shellEdits.push(...splices);
+        shellEdit(s => replacePlaceholder(s, key, value));
         parkedInlines.delete(key);
       }
     }
@@ -3477,6 +3603,7 @@ export function renderToStream(code, options = {}) {
         }
       });
     shellCompleted = true;
+    shellEdits.length = 0;
   }
   // Flush attempts run on microtasks — never paying a macrotask of
   // first-byte latency — with two guards:
@@ -5967,7 +6094,7 @@ function hydrationBootstrap(eventNames = ["click", "input"], nonce, ledger) {
     nonce ? ` nonce="${escape(String(nonce), true)}"` : ""
   }>window._$HY||(e=>{let t=e=>e&&e.hasAttribute&&(e.hasAttribute("_hk")?e:t(e.host&&e.host.nodeType?e.host:e.parentNode));["${eventNames.join(
     '","'
-  )}"].forEach((o=>document.addEventListener(o,(o=>{if(!e.events)return;let n=o.composedPath&&o.composedPath()[0]||o.target,s=t(n);s&&!e.completed.has(s)&&e.events.push([s,o,n])}))))})(_$HY={events:[],completed:new WeakSet,r:new Proxy({},{set:(r,k,v)=>(v instanceof Promise&&v.catch(()=>{}),r[k]=v,!0)}),${ledger ? "s:{}," : ""}fe(){}});</script><!--xs-->`;
+  )}"].forEach((o=>document.addEventListener(o,(o=>{if(!e.events)return;let n=o.composedPath&&o.composedPath()[0]||o.target,s=t(n);s&&!e.completed.has(s)&&e.events.push([s,o,n])}))))})(_$HY={events:[],completed:new WeakSet,r:new Proxy({},{set:(r,k,v)=>(v instanceof Promise&&v.catch(()=>{}),r[k]=v,!0)}),${ledger ? "s:{}," : ""}fe(){}});${ledger ? "_$HY.s||(_$HY.s={});" : ""}</script><!--xs-->`;
 }
 
 function queue(fn) {
@@ -7102,6 +7229,7 @@ function mergeStubHeaders(target, stub) {
   if (!stub) return target;
   stub.headers.forEach((value, key) => {
     if (key === "server-timing") mergeServerTiming(target, value);
+    else if (key === "link") target.append(key, value);
     else if (key !== "set-cookie") target.set(key, value);
   });
   const setCookies = stub.headers.getSetCookie ? stub.headers.getSetCookie() : [];

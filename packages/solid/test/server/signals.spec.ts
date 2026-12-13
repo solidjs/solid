@@ -69,6 +69,17 @@ describe("Server createSignal", () => {
     setValue(prev => prev + 1);
     expect(value()).toBe(6);
   });
+
+  test("computes a lazy signal once on first read", () => {
+    createRoot(dispose => {
+      let calls = 0;
+      const [value] = createSignal(() => ++calls, { lazy: true });
+      expect(calls).toBe(0);
+      expect(value()).toBe(1);
+      expect(value()).toBe(1);
+      dispose();
+    });
+  });
 });
 
 // === createMemo ===
@@ -236,6 +247,40 @@ describe("Server createRenderEffect", () => {
     expect(effectFn).toHaveBeenCalledWith(42, undefined);
   });
 
+  test("runs returned cleanup after compute cleanup and before parent cleanup", () => {
+    const calls: string[] = [];
+    const dispose = createRoot(dispose => {
+      createRenderEffect(
+        () => {
+          onCleanup(() => calls.push("compute"));
+          return 1;
+        },
+        () => () => calls.push("effect")
+      );
+      onCleanup(() => calls.push("parent"));
+      return dispose;
+    });
+
+    expect(calls).toEqual([]);
+    dispose();
+    dispose();
+    expect(calls).toEqual(["compute", "effect", "parent"]);
+  });
+
+  test("runs returned cleanup when apply disposes the root", () => {
+    const calls: string[] = [];
+    createRoot(dispose => {
+      createRenderEffect(
+        () => 1,
+        () => {
+          dispose();
+          return () => calls.push("effect");
+        }
+      );
+    });
+    expect(calls).toEqual(["effect"]);
+  });
+
   test("ssrSource client skips both compute and effectFn", () => {
     const compute = vi.fn(() => 42);
     const effectFn = vi.fn();
@@ -349,6 +394,35 @@ describe("Server createStore", () => {
   });
 });
 
+describe("Server createProjection", () => {
+  test("deep projection drafts serve platform objects raw and still wrap classes", () => {
+    class Counter {
+      count = 0;
+    }
+    const timestamp = new Date("2024-02-29T00:00:00Z");
+    const labels = new Map([["event", "Leap day"]]);
+    const counter = new Counter();
+    createRoot(dispose => {
+      try {
+        const view = createProjection(
+          draft => {
+            draft.label = `${draft.timestamp.getUTCFullYear()} ${draft.labels.get("event")}`;
+            expect(draft.timestamp).toBe(timestamp);
+            expect(draft.labels).toBe(labels);
+            expect(draft.counter).not.toBe(counter);
+            draft.counter.count++;
+          },
+          { timestamp, labels, counter, label: "" }
+        );
+        expect(view.label).toBe("2024 Leap day");
+        expect(view.counter.count).toBe(1);
+      } finally {
+        dispose();
+      }
+    });
+  });
+});
+
 // === Optimistic writes are no-ops on the server ===
 // Client optimistic writes are masks that revert when their transition
 // settles; server output is settled state, so the writes must not land —
@@ -385,12 +459,22 @@ describe("Server optimistic no-ops", () => {
 
 // === reconcile ===
 describe("Server reconcile", () => {
-  test("reconciles plain objects", () => {
+  test("reconciles plain objects in place and returns nothing", () => {
     const target = { a: 1, b: 2 };
     const result = reconcile({ a: 3, c: 4 })(target);
-    expect(result.a).toBe(3);
-    expect((result as any).c).toBe(4);
-    expect((result as any).b).toBeUndefined();
+    expect(result).toBeUndefined();
+    expect(target.a).toBe(3);
+    expect((target as any).c).toBe(4);
+    expect(target.b).toBeUndefined();
+  });
+
+  test("reconciles a nested draft through the store setter (#5379)", () => {
+    const [store, setStore] = createStore({ item: { name: "before", extra: 1 } as any });
+    setStore(s => {
+      reconcile({ name: "after" })(s.item);
+    });
+    expect(store.item.name).toBe("after");
+    expect(store.item.extra).toBeUndefined();
   });
 });
 

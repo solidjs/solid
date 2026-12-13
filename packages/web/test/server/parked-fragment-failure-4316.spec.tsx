@@ -11,7 +11,8 @@
  * - an `<Errored>` inside the settled nested fragment has its markup out of
  *   the enclosing fragment's own (it went in with that fragment's settled
  *   markup), so the enclosing fragment fails: the client renders it, where
- *   that `<Errored>` meets the failure.
+ *   that `<Errored>` meets the failure (over the outer fallback, which the
+ *   document keeps: nothing is swapped in, #5223).
  */
 import { describe, expect, test } from "vitest";
 import { Errored, Loading, createMemo } from "solid-js";
@@ -73,8 +74,10 @@ describe("#4316: a parked failure beside a nested fragment that settled first", 
 
   test("an Errored inside the settled fragment: the enclosing fragment fails", async () => {
     const { shell, rest } = await recordStream(() => <App inside={true} />, { onError() {} });
-    const outer = fragments(rest).find(f => shell.includes(`<template id="pl-${f.id}">`))!;
-    expect(outer.failed).toBe(true);
+    // Failed with nothing drawn: no swap, the outer fallback stays for the
+    // client to render over (#5223).
+    expect(fragments(rest).find(f => shell.includes(`<template id="pl-${f.id}">`))).toBe(undefined);
+    expect(shell).toContain("outer loading");
     expect(rest).not.toMatch(/<section[^>]*><\/section>/);
     expect(rest).toContain('new Error("no user 7")');
   });

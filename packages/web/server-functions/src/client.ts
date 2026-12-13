@@ -755,13 +755,14 @@ async function initializeResponse(base, id, options, args, meta) {
   // The encoder answers `FormData` when the arguments hold files (see
   // uploads.js). No content type is set here: fetch gives a string body
   // `text/plain` and a form its multipart boundary, which is how the handler
-  // tells the two apart.
+  // tells the two apart. A GET call too long for its url brings the encoding
+  // it already made, so a one-shot argument is read once.
   return createRequest(
     base,
     id,
     {
       ...options,
-      body: await serializeArguments(args),
+      body: options.body ?? (await serializeArguments(args)),
       headers: {
         ...options.headers,
         [BODY_FORMAT_HEADER]: BodyFormat.Serialized
@@ -1110,7 +1111,9 @@ export function createServerReference(id, name, base) {
       return target[prop];
     }
   });
-} /**
+}
+
+/**
  * Declares a server function callable over HTTP GET: calls to the returned
  * reference go out as GET requests with the arguments codec-encoded in the
  * query string — cacheable by HTTP infrastructure. Cache headers flow
@@ -1146,6 +1149,8 @@ export function createServerReference(id, name, base) {
  *   return db.users.find(id);
  * });
  * ```
+ *
+ * @see https://docs.solidjs.com/reference/solid-web/server-functions/get/
  */
 export function GET<A extends readonly any[], R>(
   fn: (...args: A) => R
@@ -1210,6 +1215,9 @@ export function GET(fn) {
     // The handler accepts both encodings: plain JSON and the codec's framed
     // string (distinguished by the `;0x` frame prefix).
     const encoded = isJSONSafe(args) ? JSON.stringify(args) : await serializeArguments(args);
+    if (typeof encoded !== "string") {
+      throw new Error("A GET server function cannot send files: use POST");
+    }
     const url = `${address}?args=${encodeURIComponent(encoded)}`;
     const absolute = new URL(url, globalThis.location?.href || "http://localhost").href;
     // Arguments too long for a url call over POST instead: a cache miss, not
@@ -1220,7 +1228,13 @@ export function GET(fn) {
     // says so, and a POST-shaped read must not ask the server for
     // single-flight collection, which is mutation policy.
     if (absolute.length > MAX_GET_URL_LENGTH) {
-      return fetchServerFunction(address, id, { ...opts, read: true }, args, metadata);
+      return fetchServerFunction(
+        address,
+        id,
+        { ...opts, read: true, body: encoded },
+        args,
+        metadata
+      );
     }
     return fetchServerFunction(url, id, { ...opts, method: "GET" }, [], metadata, args);
   };
@@ -1291,6 +1305,8 @@ export interface LiveServerFunction<A extends readonly any[] = any[], R = any> {
 /**
  * Declares a live server function whose answer is the same for every
  * viewer: on the client exactly `live(fn)` — the sharing is the server's.
+ *
+ * @see https://docs.solidjs.com/reference/solid-web/server-functions/broadcast/
  */
 export function broadcast<A extends readonly any[], R>(
   fn: (...args: A) => R
@@ -1312,6 +1328,8 @@ export function broadcast(fn) {
  * enveloping. Wire state, if wanted, rides the returned iterable's
  * `onstatus` hook. Implies `GET` (a live source is a read); an explicit
  * `live(GET(fn))` is equivalent.
+ *
+ * @see https://docs.solidjs.com/reference/solid-web/server-functions/live/
  */
 export function live<A extends readonly any[], R>(
   fn: (...args: A) => R
@@ -1494,6 +1512,10 @@ export function live(fn) {
           while (ends.length) settle(ends.pop(), error);
         };
         const wireOptions = {
+          // A live answer never ends and is never cacheable: `no-store` also
+          // keeps Firefox from holding a second tab's request to the same
+          // url behind the first's open response (#5335).
+          cache: "no-store",
           ...invokeOptions,
           [LIVE_WIRE]: wire,
           signal: invokeSignal

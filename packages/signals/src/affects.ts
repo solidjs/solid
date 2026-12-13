@@ -20,7 +20,7 @@
 // Installed on `GlobalQueue` when imported: a program that never declares a
 // mark carries none of this.
 
-import { STATUS_PENDING, CONFIG_SLOT_NODE, $REFRESH } from "./core/constants.js";
+import { STATUS_PENDING, CONFIG_SLOT_NODE, CONFIG_VERDICT, $REFRESH } from "./core/constants.js";
 import { emitDiagnostic } from "./core/dev.js";
 import {
   flushTransaction,
@@ -33,7 +33,7 @@ import type { Computed } from "./core/types.js";
 import { mark, repoll, unmark, type Marked } from "./affects-marks.js";
 import type { Accessor } from "./signals.js";
 import { installStoreAffects, releaseMarkScope, storeMarks } from "./store/affects.js";
-import { $TARGET, type Store } from "./store/types.js";
+import { $THIN, type Store } from "./store/types.js";
 
 /** Marks declared outside a transaction: released at the next seam. */
 const ambient: Marked[] = [];
@@ -45,7 +45,7 @@ function release(nodes: Marked[]): void {
     const n = nodes[i];
     // A store mark's carrier: its scope (and the marks the nodes born in
     // its window inherited) goes with the last mark.
-    if (unmark(n)) releaseMarkScope(n);
+    if (unmark(n, CONFIG_VERDICT)) releaseMarkScope(n);
   }
   nodes.length = 0;
 }
@@ -60,7 +60,7 @@ function register(node: Marked): void {
     const u = resolveTx(t);
     (u._marks ??= []).push(node);
   }
-  repoll(node);
+  repoll(node, undefined, CONFIG_VERDICT);
 }
 
 /**
@@ -98,7 +98,7 @@ export function affects(target: any, key?: PropertyKey): void {
     );
   // A store (the store half, store/affects.ts): the slot's leaf, or the
   // record's carrier and every live node under it.
-  const t = target?.[$TARGET];
+  const t = target?.[$THIN];
   if (t !== undefined) {
     installStoreAffects();
     const nodes = storeMarks(t, key);

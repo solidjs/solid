@@ -6,7 +6,8 @@ import {
   createSignal,
   flush,
   getOwner,
-  OBSERVE
+  OBSERVE,
+  onCleanup
 } from "../src/index.js";
 import { attribution } from "../src/attribution.js";
 import { sharedConfig } from "../src/client/hydration.js";
@@ -237,6 +238,37 @@ describe("$$component proxy swapping (vite mode)", () => {
     expect(swapped.version).toBe(2);
     expect(swapped.count()).toBe(0);
     expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  test("a swap deferred to hydration's end applies when a boundary's cleanup ends it", () => {
+    const { hot, fireAccept } = createViteHot();
+    const first = executeModule(hot, {
+      Counter: { impl: makeCounter(1), options: { signature: "sig-a" } }
+    });
+    const out = render(first.proxies.Counter);
+
+    const inProgress = sharedConfig.isHydrationInProgress;
+    const onEnd = sharedConfig.onHydrationEnd;
+    let finishHydration!: () => void;
+    sharedConfig.isHydrationInProgress = () => true;
+    sharedConfig.onHydrationEnd = callback => {
+      finishHydration = callback;
+    };
+    try {
+      executeModule(hot, {
+        Counter: { impl: makeCounter(2), options: { signature: "sig-b" } }
+      });
+      fireAccept({});
+      createRoot(dispose => {
+        onCleanup(() => finishHydration());
+        dispose();
+      });
+      flush();
+      expect(out().version).toBe(2);
+    } finally {
+      sharedConfig.isHydrationInProgress = inProgress;
+      sharedConfig.onHydrationEnd = onEnd;
+    }
   });
 
   test("changed dependencies with the same signature also swap", () => {

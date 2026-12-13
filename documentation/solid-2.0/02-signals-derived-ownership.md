@@ -50,6 +50,20 @@ export const singleton = runWithOwner(null, () => {
 
 This makes “global lifetime” an explicit opt-in rather than the accidental default.
 
+#### Lazy work gets its own owner, made up front
+
+`runWithOwner(owner, fn)` re-enters a captured owner from code that runs outside any computation: an event handler, a timer, an async continuation. A running computation (a memo, an effect, a render pass) may not use it to create nodes on its own ancestors. The node would belong to the ancestor, so disposing or re-running the code that made it would leave it behind, and it would take the ancestor's next child slot at the moment of the read. While hydrating, that slot is an id the server spent on a sibling, and every later sibling misses its claim (#5280). Dev reports it as `RUN_WITH_ANCESTOR_OWNER`.
+
+For work created lazily on first read, make the owner when the component runs and create under it later, the way `mapArray` does with its rows:
+
+```js
+function useLazyClass() {
+  const scope = createRoot(() => getOwner()); // owned by the component, made in render order
+  let cls;
+  return () => (cls ??= runWithOwner(scope, () => createMemo(() => "active")))();
+}
+```
+
 ### Context: context value is the provider component
 
 Context creation still looks the same, but usage becomes simpler: the context itself is a component that takes a `value` prop and provides it to descendants.

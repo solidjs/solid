@@ -432,6 +432,15 @@
     "guideUrl": "https://docs.solidjs.com/reference/solid-js/diagnostics/reveal-in-render-to-string"
   },
   {
+    "code": "RUN_WITH_ANCESTOR_OWNER",
+    "kind": ["owner"],
+    "severity": ["warn"],
+    "category": "owner",
+    "trigger": "`runWithOwner` into an ancestor of the running code creates a computation",
+    "repair": "`runWithOwner` created a computation on an ancestor of the code that was running, so it is not disposed with that code and its place among the ancestor's children depends on when it ran (hydration ids shift).",
+    "guideUrl": "https://docs.solidjs.com/reference/solid-js/diagnostics/run-with-ancestor-owner"
+  },
+  {
     "code": "RUN_WITH_DISPOSED_OWNER",
     "kind": ["owner"],
     "severity": ["warn"],

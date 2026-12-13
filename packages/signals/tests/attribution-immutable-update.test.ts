@@ -6,7 +6,16 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { attribution } from "../src/attribution.js";
-import { createStore, flush, markRaw, reconcile, OBSERVE } from "../src/index.js";
+import {
+  createEffect,
+  createRoot,
+  createStore,
+  flush,
+  markRaw,
+  OBSERVE,
+  reconcile,
+  snapshot
+} from "../src/index.js";
 import type { DiagnosticEvent } from "../src/core/dev.js";
 
 afterEach(() => {
@@ -194,5 +203,190 @@ describe("IMMUTABLE_UPDATE_IN_STORE", () => {
     });
     flush();
     expect(hits).toEqual([]);
+  });
+
+  it("does not report nested unkeyed objects merged by keyed reconcile() (#5353)", () => {
+    const hits = arm();
+    const services = (p95: number) => [
+      { id: "api", p95: { value: p95, unit: "ms" }, errors: { value: 1, unit: "%" } },
+      { id: "db", p95: { value: 5, unit: "ms" }, errors: { value: 2, unit: "%" } }
+    ];
+
+    const [store, setStore] = createStore({ services: services(1) });
+    const dispose = createRoot(d => {
+      createEffect(
+        () => store.services[0].errors,
+        () => {}
+      );
+      return d;
+    });
+    try {
+      flush();
+      setStore(draft => void reconcile({ services: services(2) }, "id")(draft));
+      flush();
+      expect(store.services[0].p95.value).toBe(2);
+      expect(hits).toEqual([]);
+
+      // Direct setter form (`setStore(reconcile(...))`) stays silent as well.
+      setStore(reconcile({ services: services(3) }, "id"));
+      flush();
+      expect(store.services[0].p95.value).toBe(3);
+      expect(hits).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("does not report reconcile() when a nested unkeyed leaf is tracked (#5353)", () => {
+    const hits = arm();
+    const services = (p95: number) => [
+      { id: "api", p95: { value: p95, unit: "ms" }, errors: { value: 1, unit: "%" } },
+      { id: "db", p95: { value: 5, unit: "ms" }, errors: { value: 2, unit: "%" } }
+    ];
+
+    const [store, setStore] = createStore({ services: services(1) });
+    const beforeErrors = snapshot(store).services[0].errors;
+    let errorsRuns = 0;
+    let unitRuns = 0;
+    const dispose = createRoot(d => {
+      createEffect(
+        () => store.services[0].errors,
+        () => {
+          errorsRuns++;
+        }
+      );
+      createEffect(
+        () => store.services[0].errors.unit,
+        () => {
+          unitRuns++;
+        }
+      );
+      return d;
+    });
+    try {
+      flush();
+      expect(errorsRuns).toBe(1);
+      expect(unitRuns).toBe(1);
+
+      setStore(draft => void reconcile({ services: services(2) }, "id")(draft));
+      flush();
+
+      expect(store.services[0].p95.value).toBe(2);
+      expect(snapshot(store).services[0].errors).toBe(beforeErrors);
+      expect(errorsRuns).toBe(1);
+      expect(unitRuns).toBe(1);
+      expect(hits).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("does not report sub-draft reconcile() or positional reconcile(data, null) (#5353)", () => {
+    const hits = arm();
+    const services = (p95: number) => [
+      { id: "api", p95: { value: p95, unit: "ms" }, errors: { value: 1, unit: "%" } },
+      { id: "db", p95: { value: 5, unit: "ms" }, errors: { value: 2, unit: "%" } }
+    ];
+
+    const [store, setStore] = createStore({ services: services(1) });
+    const dispose = createRoot(d => {
+      createEffect(
+        () => store.services[0].errors,
+        () => {}
+      );
+      return d;
+    });
+    try {
+      flush();
+      // Sub-draft keyed reconcile
+      setStore(draft => void reconcile(services(2), "id")(draft.services));
+      flush();
+      expect(store.services[0].p95.value).toBe(2);
+      expect(hits).toEqual([]);
+
+      // Positional reconcile (`key = null`)
+      setStore(draft => void reconcile({ services: services(3) }, null)(draft));
+      flush();
+      expect(store.services[0].p95.value).toBe(3);
+      expect(hits).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("still reports manual spread-copy writes alongside reconcile() in the same setter (#5353)", () => {
+    const hits = arm();
+    const services = (p95: number) => [
+      { id: "api", p95: { value: p95, unit: "ms" }, errors: { value: 1, unit: "%" } }
+    ];
+
+    const [store, setStore] = createStore({
+      services: services(1),
+      other: { a: 1, b: 2, c: 3 },
+      another: { x: 1, y: 2, z: 3 }
+    });
+    const dispose = createRoot(d => {
+      createEffect(
+        () => store.services[0].errors,
+        () => {}
+      );
+      return d;
+    });
+    try {
+      flush();
+      // reconcile first, manual spread-copy second
+      setStore(draft => {
+        reconcile(services(2), "id")(draft.services);
+        draft.other = { ...draft.other, a: 9 };
+      });
+      flush();
+      expect(store.services[0].p95.value).toBe(2);
+      expect(store.other.a).toBe(9);
+      expect(hits).toHaveLength(1);
+      expect(hits[0].data!.path).toBe("store.other");
+
+      // manual spread-copy first, reconcile second
+      setStore(draft => {
+        draft.another = { ...draft.another, x: 9 };
+        reconcile(services(3), "id")(draft.services);
+      });
+      flush();
+      expect(store.services[0].p95.value).toBe(3);
+      expect(store.another.x).toBe(9);
+      expect(hits).toHaveLength(2);
+      expect(hits[1].data!.path).toBe("store.another");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("recovers reporting if reconcile() throws (#5353)", () => {
+    const hits = arm();
+    const [state, setState] = createStore<State>(initial());
+
+    // Identity mismatch throw inside reconcile
+    expect(() =>
+      setState(draft => {
+        reconcile({ ...draft.user, id: 999 }, "id")(draft.user);
+      })
+    ).toThrow("Cannot reconcile states with different identity");
+
+    // Throwing custom keyFn inside reconcile
+    expect(() =>
+      setState(draft => {
+        reconcile([{ id: 1 }], () => {
+          throw new Error("boom");
+        })(draft.items);
+      })
+    ).toThrow("boom");
+
+    // Subsequent manual spread-copy replacement must still be reported
+    setState(draft => {
+      draft.user = { ...draft.user, name: "b" };
+    });
+    flush();
+    expect(state.user.name).toBe("b");
+    expect(hits).toHaveLength(1);
+    expect(hits[0].data!.path).toBe("store.user");
   });
 });

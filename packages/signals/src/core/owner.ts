@@ -26,6 +26,7 @@ import {
   DEV,
   emitDiagnostic,
   forgetThrownRead,
+  reportDiagnostic,
   registerRoot,
   unregisterRoot
 } from "./dev.js";
@@ -195,10 +196,25 @@ export function disposeChildren(node: Owner, self: boolean = false, zombie?: boo
   if (self && node._cleanup) {
     const effectCleanup = node._cleanup;
     node._cleanup = undefined;
-    if (__DEV__) enterDisposal();
+    const was = __DEV__ ? enterDisposal(false) : null;
     runCleanup(effectCleanup);
-    if (__DEV__) exitDisposal();
+    if (__DEV__) exitDisposal(was);
   }
+}
+
+/**
+ * Dev: the owner a `runWithOwner` re-entered while one of its descendants
+ * was running (core.ts). A node created directly under it, taking its id
+ * from that owner's counter, is created on an ancestor of the code that made
+ * it (`RUN_WITH_ANCESTOR_OWNER`, #5280). A node with an explicit `id` or a
+ * transparent one is placed by its creator and takes no slot: the runtime's
+ * own re-entries (a boundary's fallback, a frame's fill) create those.
+ */
+let ancestorEntry: Owner | null = null;
+export function setAncestorEntry(owner: Owner | null): Owner | null {
+  const prev = ancestorEntry;
+  ancestorEntry = owner;
+  return prev;
 }
 
 export function linkChild(parent: Owner, node: Owner): void {
@@ -222,7 +238,7 @@ function runDisposal(node: Owner, zombie?: boolean): void {
   else node._disposal = null;
 
   // Each cleanup is guarded (`runCleanup`), so the depth is always lowered.
-  if (__DEV__) enterDisposal();
+  const was = __DEV__ ? enterDisposal(node) : null;
   if (Array.isArray(disposal)) {
     // Unwind order (#3572, restores 1.x #1562): later registrations run
     // before earlier ones. Children have already been disposed by the caller,
@@ -234,7 +250,7 @@ function runDisposal(node: Owner, zombie?: boolean): void {
   } else {
     runCleanup(disposal);
   }
-  if (__DEV__) exitDisposal();
+  if (__DEV__) exitDisposal(was);
 }
 
 function childId(counter: Owner, consume: boolean): string {
@@ -264,6 +280,29 @@ export function inheritId(
   transparent: boolean,
   parent: Owner | null | undefined
 ): string | undefined {
+  if (
+    __DEV__ &&
+    ancestorEntry !== null &&
+    parent === ancestorEntry &&
+    !transparent &&
+    !(options && "id" in options)
+  ) {
+    ancestorEntry = null;
+    reportDiagnostic(
+      emitDiagnostic(
+        {
+          code: "RUN_WITH_ANCESTOR_OWNER",
+          kind: "owner",
+          severity: "warn",
+          message:
+            "[RUN_WITH_ANCESTOR_OWNER] runWithOwner created a computation on an ancestor of the code that is running. It is not disposed with that code, and its place among the ancestor's children depends on when it ran, which shifts hydration ids. Make the owner up front (const scope = createRoot(() => getOwner())) and run the lazy work under it.",
+          ownerId: parent!.id,
+          ownerName: (parent as any)._name
+        },
+        parent
+      )
+    );
+  }
   return (
     options?.id ??
     (transparent ? parent?.id : parent?.id != null ? getNextChildId(parent) : undefined)
@@ -491,5 +530,9 @@ export function createRoot<T>(
   // A bound function, not an arrow: an arrow would share this scope, which
   // holds `init`, so keeping `dispose` would keep `init` and all it closes
   // over alive (#4095).
-  return runWithOwner(owner, () => init(disposeRootSelf.bind(owner, true)));
+  return (runWithOwner as (owner: Owner, fn: typeof init, dispose: () => void) => T)(
+    owner,
+    init,
+    disposeRootSelf.bind(owner, true)
+  );
 }

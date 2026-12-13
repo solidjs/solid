@@ -389,6 +389,14 @@ const a = <a title="&#xD83D;&#xDE00; &#55357;&#56832; &#xD83D;&#56832;">x</a>;
 const a = <div>{/* just a comment */}</div>;
 const b = <div>{ }</div>;
 `,
+  "explicit component children with an empty body": `
+const a = <Label children={label()}>{/* note */}</Label>;
+const b = <Label children={label()}>
+</Label>;
+const c = <Label {...props} children={label()}>\x20\x20
+</Label>;
+const d = <Label children={label()} {...props}>{/* note */}</Label>;
+`,
   "whitespace and newline handling": `
 const a = (
   <div>
@@ -1430,6 +1438,29 @@ class A {
 }
 `
 };
+
+// One parent with many siblings. A child's walk id, slot marker and text
+// boxing all depend on its siblings, and the compiler decides them from
+// per-parent tables, so each shape repeats to cover every sibling position.
+const siblingShapes = {
+  "static elements": `<p class="row">static</p>\n`,
+  "elements and dynamic slots": `<span>a</span>{value()}\n`,
+  "dynamic slot runs": `{value()}{other()}<i>x</i>\n`,
+  components: `<Row id={1} />\n`,
+  "components boxed by text": `text <Row id={1} /> more\n`,
+  "dynamic slots boxed by text": `a {value()} b {other()}\n`,
+  "text, elements and static expressions": `text <b>bold</b> {"static"}\n`,
+  "empty expressions and whitespace": `{/* note */}\n  <i>x</i>{value()}\n`,
+  "dynamic attributes": `<p class={cls()}>x</p>\n`
+};
+for (const [name, shape] of Object.entries(siblingShapes)) {
+  cases[`many siblings: ${name}`] = `
+const a = <div>\n${shape.repeat(24)}</div>;
+const b = <div>\n${shape.repeat(24)}{tail()}</div>;
+const c = <pre>\n${shape.repeat(3)}</pre>;
+const z = <p>P</p>;
+`;
+}
 
 describe("Babel vs Oxc parity probes", () => {
   for (const mode of Object.keys(modes)) {

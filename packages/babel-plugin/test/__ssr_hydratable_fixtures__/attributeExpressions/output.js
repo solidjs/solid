@@ -153,8 +153,8 @@ const template2 = _$ssrElement(
   "div",
   () => getProps("test"),
   () => [
-    ((_v$ = _$escape(rowId || " ")), _$ssr(_tmpl$2, _v$)),
-    ((_v$2 = () => _$escape(row.label || " ")), _$ssr(_tmpl$2, _v$2)),
+    ((_v$ = _$escape(`${rowId ?? ""}` || " ")), _$ssr(_tmpl$2, _v$)),
+    ((_v$2 = () => _$escape(`${row.label ?? ""}` || " ")), _$ssr(_tmpl$2, _v$2)),
     _$ssr(_tmpl$3)
   ],
   true
@@ -163,7 +163,7 @@ var _v$3 = _$ssrHydrationKey(),
   _g$ = _$ssrGroup(
     () => [
       _$ssrAttribute("name", _$escape(state.name, true)),
-      _$escape(/*@static*/ state.content || " ")
+      _$escape(/*@static*/ `${state.content ?? ""}` || " ")
     ],
     2
   );
@@ -692,7 +692,7 @@ const template97 = _$ssrElement(
 // every hydratable sibling after it shifts by one id.
 var _v$132 = _$ssrHydrationKey(),
   _v$133 = () => createIcon(props.radius),
-  _v$134 = () => _$escape(getLabel(props.id) || " "),
+  _v$134 = () => _$escape(`${getLabel(props.id) ?? ""}` || " "),
   _v$135 = () => _$ssrAttribute("checked", _$escape(checked(), true));
 const template98 = _$ssr(_tmpl$49, _v$132, _v$133, _v$134, _v$135);
 

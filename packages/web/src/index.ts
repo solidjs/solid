@@ -361,7 +361,12 @@ function staticElement(tag: string, props: any): JSX.Element {
       untrack(() => props.xmlns)
     );
   const el = hydrating ? getNextElement(create) : create();
-  spread(el, props);
+  // Pass the resolved tag as `name` so the attribute effect is labelled
+  // `<tag>.spread` (and children `<tag>.children`) under the observe/dev
+  // runtimes — the same labels a compiled `<tag {...props}>` gets. Without
+  // it every string-tag `dynamic()` / `<Dynamic component="…">` spread
+  // reports as the anonymous `"effect"` (#5219).
+  spread(el, props, undefined, undefined, tag);
   // Compiled JSX emits runHydrationEvents() after an element that carries
   // event handlers. Handlers bound through spread() here need the same call,
   // or events the hydration script queued for this element are only replayed
@@ -493,7 +498,10 @@ export function clientOnly<T extends Component<any>>(
     // server half renders nothing; clientOnly's renders the fallback, so the
     // fallback must render DURING the walk (mounted=false branch) to adopt
     // that DOM, and only the post-settle swap is deferred.
-    const [mounted, setMounted] = createSignal(!sharedConfig.hydrating);
+    // A boundary's cleanup can end hydration, and write this (dev: `ownedWrite`).
+    const [mounted, setMounted] = isDev
+      ? createSignal(!sharedConfig.hydrating, { ownedWrite: true })
+      : createSignal(!sharedConfig.hydrating);
     // The gate memo must be the component's ONLY id-consuming child so the
     // fallback's elements derive the same hydration ids as under the server
     // half's mirror memo and get claimed instead of duplicated.

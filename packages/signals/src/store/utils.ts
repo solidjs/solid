@@ -1,6 +1,6 @@
 import { CONFIG_KEY_BAG, SUPPORTS_PROXY } from "../core/constants.js";
 import { createMemo } from "../signals.js";
-import { $PROXY, $RECORD, $TARGET, ownEnumerableKeys } from "./types.js";
+import { $PROXY, $RECORD, $TARGET, $THIN, ownEnumerableKeys, storeKeys } from "./types.js";
 
 function trueFn() {
   return true;
@@ -165,9 +165,10 @@ export function omitView(o: any): OmitView | undefined {
 function leafKeys(leaf: any, kind: SourceKind): (string | symbol)[] {
   if (kind === SOURCE_PLAIN) return Object.keys(leaf);
   if (kind === SOURCE_PROXY || leaf[$PROXY] === leaf) {
-    // A store's handler answers directly: the Proxy `ownKeys` invariant checks cost twice the trap.
-    const t = leaf[$TARGET];
-    return (t?.px === leaf ? t : Reflect).ownKeys(leaf);
+    // A store's trap answers directly: the Proxy `ownKeys` invariant checks
+    // cost twice the trap.
+    const t = leaf[$THIN];
+    return t?.p === leaf ? storeKeys!(t) : Reflect.ownKeys(leaf);
   }
   return Object.keys(leaf);
 }
@@ -330,19 +331,6 @@ function sourceDescriptor(
   // Reflect's is a fresh object, so a configurable one is handed out as is.
   if (desc.configurable) return desc;
   return { configurable: true, enumerable: desc.enumerable, writable: true, value: desc.value };
-}
-
-// Own ENUMERABLE keys, symbols included, of an entry — the user-facing key
-// set (`Object.keys(merged)`), where enumerability matters (#2769).
-function sourceEnumerableKeys(s: any, kind: SourceKind): (string | symbol)[] {
-  if (kind === SOURCE_OMIT) {
-    if (s.kind === SOURCE_MERGE) return mergeEnumerableKeys(s.source, s);
-    const keys = ownEnumerableKeys(viewSource(s));
-    const out: (string | symbol)[] = [];
-    for (let i = 0; i < keys.length; i++) if (!isHidden(s, keys[i])) out.push(keys[i]);
-    return out;
-  }
-  return ownEnumerableKeys(leafOf(s, kind));
 }
 
 // The target of a merge() proxy: the flattened sources, read by one shared
@@ -785,7 +773,7 @@ export function sourceOwners(s: any, keys: (string | symbol)[], owners: any[]) {
     const view = viewOf(s);
     if (view === undefined) {
       // a store: one `ownKeys` trap, reads through `[]`
-      const ks = Reflect.ownKeys(s);
+      const ks = leafKeys(s, SOURCE_PROXY);
       for (let i = 0; i < ks.length; i++) addKey(keys, owners, ks[i], s);
       return;
     }
@@ -821,7 +809,7 @@ const mergeTraps: ProxyHandler<MergeView> = {
     if (typeof property === "symbol") {
       if (property === $PROXY) return receiver;
       if (property === $RECORD) return view;
-      if (property === $TARGET) return undefined;
+      if (property === $TARGET || property === $THIN) return undefined;
     }
     // A trap read counts toward the table (see `mergeReadTable`); the walk
     // itself is the record's. `mergeReadTable` and the plain walk of
@@ -886,7 +874,7 @@ const omitTraps: ProxyHandler<OmitView> = {
     // omitted keys (#3014). A consumer walks the omit record as ONE filtered
     // entry (`recordOf` tells the two records apart by class).
     if (property === $RECORD) return view;
-    if (property === $TARGET) return undefined;
+    if (property === $TARGET || property === $THIN) return undefined;
     if (view.kind === SOURCE_MERGE) {
       const table = omitReadTable(view);
       if (table !== undefined) {
@@ -926,8 +914,9 @@ const omitTraps: ProxyHandler<OmitView> = {
       const table = omitTable(view);
       if (table !== undefined) return tableOwnKeys(view, table);
       // No table (a store or memo leaf): the merge's own key set, filtered.
-      return sourceEnumerableKeys(view, SOURCE_OMIT);
+      return mergeEnumerableKeys(view.source, view);
     }
+    if (view.kind === SOURCE_PROXY) return sourceKeys(view, SOURCE_OMIT);
     const keys = Reflect.ownKeys(viewSource(view));
     const out: (string | symbol)[] = [];
     for (let i = 0; i < keys.length; i++) if (!isHidden(view, keys[i])) out.push(keys[i]);

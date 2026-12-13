@@ -113,6 +113,34 @@ describe("preload link adoption on the client", () => {
     expect(preloads()[0]).toBe(server);
   });
 
+  test("does not adopt a link with another rel or a different href spelling", () => {
+    const other = document.createElement("link");
+    other.rel = "prefetch";
+    other.setAttribute("href", "/k.avif");
+    document.head.appendChild(other);
+    serverEmitted({ href: "https://example.com/k.avif", as: "image" });
+    mount({ href: "/k.avif", as: "image" });
+
+    expect(preloads()).toHaveLength(2);
+    other.remove();
+  });
+
+  test("adopts a server-emitted script by its raw src", () => {
+    const server = document.createElement("script");
+    server.setAttribute("src", "/s.js?a=1&b=[2]");
+    document.head.appendChild(server);
+    render(() => {
+      useHead({ tag: "script", props: { src: "/s.js?a=1&b=[2]" } });
+      return null;
+    }, document.createElement("div"));
+
+    const scripts = Array.from(document.scripts).filter(
+      s => s.getAttribute("src") === "/s.js?a=1&b=[2]"
+    );
+    expect(scripts).toEqual([server]);
+    server.remove();
+  });
+
   test("adopts across destination case and filtered responsive values", () => {
     const server = serverEmitted({ href: "/j.avif", as: "image" });
     mount({ href: "/j.avif", as: "IMAGE", imagesrcset: "", imagesizes: "" });

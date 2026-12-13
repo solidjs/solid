@@ -947,7 +947,7 @@ harness found.
 | --- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | C1  | generic-restated | §3 1–2, 8 — `getNextElement` claim-by-key, the claim pass never mutates (`client.ts:insertExpression`)                       | holds; key misses only as consequences of GH3 (GH4 fixed)         |
 | C2  | generic-restated | §3 70, 76 — `resumeBoundaryHydration` is driven by the `_fr` settle + `whenRevealed`, not by the DOM reveal                  | holds (every range live and reactive, 1000 cases)                 |
-| C3  | generic-restated | §3 35–37, 69 — `_pendingBoundaries` / `checkHydrationComplete`; the root preload wait (`client.ts:hydrate` `rootMapping`)    | holds for `<Loading>`; **red GH5** (preload hold not counted)     |
+| C3  | generic-restated | §3 35–37, 69 — `_pendingBoundaries` / `checkHydrationComplete`; the root preload wait (`client.ts:hydrate` `rootMapping`)    | holds (GH5 fixed: the preload wait holds hydration open)          |
 | C4  | SC-only          | document records (`drainRecords`) have no plain twin; the plain "applies once" is C1's no-duplicate                          | —                                                                 |
 | C5  | SC-only          | per-response data tables                                                                                                     | —                                                                 |
 | C6  | SC-only          | held `slot:*` records across rebind                                                                                          | —                                                                 |
@@ -958,7 +958,7 @@ harness found.
 | C11 | SC-only          | container traces                                                                                                             | —                                                                 |
 | C12 | generic-restated | §3 68 — `_fr` states pending / settled / parked / superseded / rejected (the rejected arm has a client twin on plain pages)  | holds (the transient violation was GH4, fixed)                    |
 | C13 | SC-only          | live holes / sweeps                                                                                                          | —                                                                 |
-| C14 | generic-restated | §3 35, 69 — `initBoundaryResume` disposal release + `cleanupFragment`; the preload path's deferred disposer                  | holds for boundaries; **red GH6** (dispose during preload)        |
+| C14 | generic-restated | §3 35, 69 — `initBoundaryResume` disposal release + `cleanupFragment`; the preload path's deferred disposer                  | holds (GH6 fixed: dispose cancels the deferred render)            |
 | C15 | SC-only          | staging                                                                                                                      | —                                                                 |
 | C16 | SC-only          | component identity                                                                                                           | —                                                                 |
 | C17 | SC-only          | shell gate / address                                                                                                         | —                                                                 |
@@ -1100,6 +1100,12 @@ unrevealed boundary over a pending source with NO snapshot still falls back.
 
 #### GH5 — C3: hydration-done does not count a root's module preload
 
+**Fixed.** `hydrate()` takes `sharedConfig.holdHydration()` (a pending
+registration with no owner) for the preload wait and releases it after the
+deferred render or on a preload failure. The `preload-hold.spec.tsx` pins
+pass, plus a two-deferred-roots case. The record below is the original
+finding.
+
 **Shape.** Two roots; A's `hydrate()` finds `a_assets` and defers its render
 behind `loadModuleAssets`; B's `hydrate()` runs synchronously meanwhile
 (islands entry-clients start several roots in one tick — the code comment
@@ -1123,6 +1129,10 @@ its owner requirement: `hydrate`'s preload branch has no owner yet) around
 the `p.then`.
 
 #### GH6 — C14: disposing a root during its module preload does not cancel the deferred render
+
+**Fixed.** The preload branch's disposer marks the root disposed: the
+deferred render and the failure fallback skip, `hydrating` clears, and the
+root's hold releases at once. The record below is the original finding.
 
 **Shape.** `const dispose = hydrate(App, el)` with a pending `_assets`
 preload; `dispose()` before the module lands. **Observed:** `hydrate` returns
