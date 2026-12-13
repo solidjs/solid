@@ -54,6 +54,11 @@ import {
 import { isWrappable } from "./types.js";
 
 const isObj = (v: any): boolean => v !== null && typeof v === "object";
+/** A plain copy of what a row shows. */
+const copy = (v: any): any =>
+  isWrappable(v)
+    ? Reflect.ownKeys(v).reduce((o: any, k) => ((o[k] = copy(v[k])), o), Array.isArray(v) ? [] : {})
+    : v;
 /** A list key's index: -1 for `length`, -2 for any other key. */
 const ix = (key: PropertyKey): number =>
   typeof key === "number"
@@ -230,6 +235,26 @@ function close(from: number): void {
     // (A truth that says what is beneath the guess already lands nothing: the
     // guess is judged at its commit, and its hold is not tied to this frame, D-33.)
     if (same(t, prev, d)) continue;
+    // Index keys (`key: null`): a row's identity is its index, as the truth
+    // reconciles it. A guess that moved a row rewrites the row at its new
+    // index with its values (all read before any is written); one moved past
+    // the old end is a new row of them (D-33).
+    if (userWrite && t._fam!.key === null && prev !== CHAINED) {
+      const m = d.map(
+        (r, j) =>
+          isWrappable(r) &&
+          (j < prev.length ? unwrapThin(r) !== prev[j] : prev.includes(unwrapThin(r))) &&
+          untrack(() => copy(r))
+      );
+      m.forEach(
+        (v, j) =>
+          v &&
+          (isWrappable(prev[j])
+            ? (replace(wrap(prev[j], t._fam, t)[$THIN], v), (d[j] = prev[j]))
+            : (d[j] = v))
+      );
+      if (same(t, prev, d)) continue;
+    }
     put(t, a, () => d);
   }
 }
