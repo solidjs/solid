@@ -1354,8 +1354,15 @@ function seam(early?: number): void {
       // (Not a pass that made children: what they read is each world's own. A
       // guess beside it changes no value it reads: each read is confirmed. Not
       // a store's derive: its pass writes its own world's keys.)
+      // (Its hold's pass this flush, equal to what it shows, staged nothing: it ran all the same.)
       if (
-        (r || ran.has(el)) &&
+        (r ||
+          ran.has(el) ||
+          (frame === h &&
+            el._time === clock &&
+            !taken.has(el) &&
+            !(el._config & CONFIG_REDERIVE) &&
+            !(el._statusFlags & (STATUS_PENDING | STATUS_ERROR | STATUS_UNINITIALIZED)))) &&
         !(el as any)._type &&
         !(el as any)._fam &&
         // (A staged error is an answer the lane shows by its own pass: F-12.)
