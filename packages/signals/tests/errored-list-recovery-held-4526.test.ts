@@ -1,12 +1,15 @@
 /**
  * #4526: a keyed optimistic list under an error boundary. A new question
  * (`filter`) rejects and the boundary shows the error; an action then
- * guesses on the store (a removal), which re-asks. The re-ask's answer lands
- * held with the action (the guess's hold, D-34): the list's re-map is a
- * parked pass, and it disposes the old rows' effects — readers the boundary
- * caught the error on. The boundary revealed anyway, at the seam: the
- * content it showed was the list from before the error, the old question's
- * rows (`[#1][#3][#4]` under "closed").
+ * guesses on the store (a removal) and refreshes it after its request. The
+ * refresh's answer lands held with the action (the guess's hold, D-34): the
+ * list's re-map is a parked pass, and it disposes the old rows' effects —
+ * readers the boundary caught the error on. The boundary revealed anyway, at
+ * the seam: the content it showed was the list from before the error, the
+ * old question's rows (`[#1][#3][#4]` under "closed").
+ *
+ * The guess itself asks nothing new: the filter did not change, so the
+ * errored store is not fetched again until the action's refresh (12-12).
  *
  * Ruled (D-41 recovery, D-39, F-1): a shown error stays the display until
  * the frame that carries its replacement reveals, through a held recovery.
@@ -96,9 +99,6 @@ it("#4526: an errored list's held recovery keeps the error until its frame revea
   expect(screen()).toBe("error declined");
   close(1);
   await tick();
-  expect(screen()).toBe("error declined");
-  // The re-ask's answer lands held with the action: the error stays.
-  await settle("issues:closed", a => a.res([{ id: 2 }]));
   expect(screen()).toBe("error declined");
   await settle("close:1", a => a.res({}));
   expect(screen()).toBe("error declined");
