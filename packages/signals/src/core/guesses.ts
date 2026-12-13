@@ -60,7 +60,7 @@ import {
   showKids,
   markLateLinker
 } from "./core.js";
-import { link } from "./graph.js";
+import { link, trimStaleDeps } from "./graph.js";
 import { deleteFromHeap, enqueueSub } from "./heap.js";
 import { installAheadHook, leftHook, setProbe } from "./lane-hook.js";
 import {
@@ -451,10 +451,12 @@ export const holdOf = (n: Node): Transaction | null | undefined =>
       ? liveTx(shown.get(n)!)
       : null;
 /** The lane `el` reads: that of a value it read, or the one it shows. */
-function laneOf(el: Computed<any>): Transaction | null | undefined {
+function laneOf(el: Computed<any>, cur?: unknown): Transaction | null | undefined {
   let h;
   // (A lag hold waits on another: a read of that one's is the pass's lane.)
-  for (let d = el._deps; d !== null && (!h || lags.has(h)); d = d._nextDep) h = holdOf(d._dep) || h;
+  // (`cur`: only what its last pass read, not the tail its frame keeps.)
+  for (let d = el._deps; d !== null && (!h || lags.has(h)); d = d._nextDep)
+    if (!cur || d._gen === el._depGen) h = holdOf(d._dep) || h;
   return (
     h ||
     (el._config & CONFIG_AHEAD ? holdOf(el) : null) ||
@@ -874,8 +876,10 @@ function reveal(
       type,
       ((n as any)._boundRunEffect ??= GlobalQueue._runEffect.bind(null, n as any))
     );
-    // The landing re-derives it (D-9).
-    return landing ? undefined : staleReader(n as Computed<any>, h);
+    // The landing re-derives it (D-9), unless its pass read nothing a hold has.
+    return landing || !laneOf(n as Computed<any>, 1)
+      ? undefined
+      : staleReader(n as Computed<any>, h);
   }
   if (guess) {
     // What the hold commits: the value the guess reverts to, until a truth is
@@ -937,7 +941,11 @@ GlobalQueue._show = (el, value, saw, kids) => {
     own = owning;
   saw = (saw as number) | known;
   // (Its frame's pass, if the lane took it, is owed again should the lane not show this one.)
-  if (taken.delete(el)) lent.add(el);
+  // (Reading nothing a hold has, it is its frame's latest pass: no stale read is left, A15.)
+  if (taken.delete(el))
+    laneOf(el, 1)
+      ? lent.add(el)
+      : ((el._flags &= ~REACTIVE_FRAME_READ), (el._config &= ~CONFIG_FOLLOWS), trimStaleDeps(el));
   // A node that is an error in its hold's world is left as it shows. A pass
   // that read what its hold does not commit is not the hold's (F-11).
   if (!h || (el._statusFlags & STATUS_ERROR && !failed.has(el)) || (own && (saw as number) & ~64)) {
