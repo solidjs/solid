@@ -603,7 +603,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   let stagedErr = false;
   // A `refresh()` is quiet unless the question in flight is new (F-9), or a
   // guess's new question is still held (#4336). A held user write is not an
-  // answer, so a refresh over it is a re-ask (D-34, #4887, #4888).
+  // answer, so a refresh over it is a re-ask (D-34, #4887, #4888); nor is a
+  // guess's slot, which holds the answer it covers (#5344).
   let reask =
     (el._flags & REACTIVE_REASK) !== 0 &&
     !(
@@ -611,7 +612,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       !el._x._reask &&
       (el._statusFlags & STATUS_PENDING ||
         (el._pendingValue !== NOT_PENDING &&
-          !(el._config & CONFIG_KEPT) &&
+          !(el._config & (CONFIG_KEPT | CONFIG_AHEAD)) &&
           !(el._flags & REACTIVE_MANUAL_WRITE)))
     );
 
