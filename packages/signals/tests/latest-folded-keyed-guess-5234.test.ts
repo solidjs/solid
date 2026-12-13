@@ -518,7 +518,7 @@ describe("latest() over a folded keyed optimistic store: the rows' fields (#5234
       d.unshift({ id: "x", title: "X", children: [] });
     });
     await h.settle();
-    expect(last(h)).toBe("x:X,b:second pending=true");
+    expect(last(h)).toBe("x:X,b:second pending=false");
     a.end();
     await a.p;
     await h.settle();

@@ -625,7 +625,9 @@ let parks: ((el: Computed<any>, h?: Transaction) => void) | undefined;
 const park = (el: Computed<any>, l?: Transaction): void => {
   // A slot showing a guess, reached by a lane: the two holds entangle (D-33).
   if (l) {
-    const o = guessed.has(el) && el._config & CONFIG_AHEAD && liveTx(shown.get(el)!);
+    // (Not a companion: a lane's pass of it is its node's newest, ahead of its guess.)
+    const o =
+      guessed.has(el) && !companions.has(el) && el._config & CONFIG_AHEAD && liveTx(shown.get(el)!);
     if (o && o !== l) (merge(o, l), under.add(el));
     return;
   }
