@@ -67,12 +67,14 @@ describe("a derivation reading a held signal through latest()/isPending() keeps 
         setFilter("c");
         expect(() => flush()).not.toThrow();
         await tick();
-        expect(prevs).toEqual([[], [], []]);
+        // (isPending stays true from b to c: its reader does not run again.)
+        expect(prevs).toEqual(read === "isPending" ? [[], []] : [[], [], []]);
 
         gates.current.resolve();
         for (let i = 0; i < 4; i++) await Promise.resolve();
         expect(() => flush()).not.toThrow();
-        expect(prevs).toEqual(read === "isPending" ? [[], [], [], []] : [[], [], []]);
+        // (Nor at the landing: its pass over the lane computed what the screen keeps.)
+        expect(prevs).toEqual(read === "isPending" ? [[], []] : [[], [], []]);
         dispose();
       });
     }
