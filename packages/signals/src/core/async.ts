@@ -526,6 +526,8 @@ export function handleAsync<T>(
     // staged, so no one-frame pulse leaks (#2990).
     if (el._pendingValue === NOT_PENDING) {
       el._loading = false;
+      // (A re-ask published, or written into its store, is answered: F-9.)
+      el._x!._reask = false;
       // Trim the old dependency tail once published; a staging trims at its commit (#3410).
       trimStaleDeps(el);
     }
