@@ -280,7 +280,17 @@ export function guessCompanion(c: Computed<any>, n: Node, born?: unknown): void 
           frame ||
           ((n as Computed<any>)._statusFlags & STATUS_PENDING &&
             (joinFuture(null), (frame = flushTransaction))));
-  if (!h) return;
+  if (!h)
+    // (With no guess left, it is the node again: a value its hold reverted it
+    // to that the node does not show re-derives, D-22.)
+    return void (
+      !cv &&
+      ended.has(c) &&
+      v === NOT_PENDING &&
+      !(c._statusFlags & STATUS_UNINITIALIZED) &&
+      !isSame(c, c._value, n._value) &&
+      (enqueueSub(c), schedule())
+    );
   // (An error a hold has staged is its newest answer too: D-41.)
   const e = (k ? (k[3] as number) & 8 : n._config & CONFIG_STAGED_ERROR) ? 8 : 0;
   if (
@@ -1161,12 +1171,15 @@ const phases: ((t: any, s?: any) => unknown)[] = [
   (t, s) => t._type && s._config & CONFIG_HELD && txOf(t) !== txOf(s)
 ] as any;
 installAheadHook((phase, t, s) => (phase! > 1 ? phases[phase!](t, s) : seam(phase)));
+/** Companions whose guess ended at this seam. */
+const ended = new Set<Computed<any>>();
 /** Before a seam: a store re-bases its lists' guesses over what landed. */
 function seam(early?: number): void {
   // What a hold showed ahead ends with it: a pass of this flush reads what it committed (F-11).
   for (const [n, h] of shown)
     (liveTx(h) && n._config & CONFIG_AHEAD && !((n as any)._flags & REACTIVE_DISPOSED)) ||
       (shown.delete(n),
+      companions.has(n as any) && ended.add(n as any),
       guessed.delete(n),
       under.delete(n),
       failed.delete(n),
@@ -1176,6 +1189,7 @@ function seam(early?: number): void {
       (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED && (n._value = undefined));
   frame = flushTransaction && liveTx(flushTransaction);
   for (const [c, n] of companions) guessCompanion(c, n);
+  ended.clear();
   for (const [p, n] of pendings) guessPending(p, n, 1);
   // Placed before its hold's passes, so they find a confirmed guess (F-11).
   // (Only an app that writes guesses carries it: optimisticWrite installs it.)
