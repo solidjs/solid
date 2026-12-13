@@ -167,6 +167,8 @@ const unanswered = (el: any, own?: unknown): unknown =>
     (!(el._config & (CONFIG_COVERED | CONFIG_AHEAD)) ||
       (reverts.get(el) !== el._pendingValue && el._config & CONFIG_HELD)) &&
     el._pendingValue !== NOT_PENDING &&
+    // (A quiet re-ask's held answer asks nothing new, unless a source does: F-9.)
+    (!el._x?._reask || newBeneath(el)) &&
     // (A write no flush has carried asks nothing yet: F-10.)
     (el._config & CONFIG_HELD || unflushedValue(el) === NOT_PENDING) &&
     // (A first answer still held is a load, not a new question: F-9.)
@@ -184,6 +186,14 @@ const unanswered = (el: any, own?: unknown): unknown =>
     (!(el._statusFlags & STATUS_UNINITIALIZED) || (staged(el) && !(el._config & CONFIG_HELD))) &&
     !under(el) &&
     (!(el._x && reasks(el)) || asked(el, own)));
+/** A source of `el` holds a staged change that is not a re-ask's (F-9). */
+const newBeneath = (el: any): unknown => {
+  for (let d = el._deps; d; d = d._nextDep) {
+    const p = d._dep;
+    if (p._pendingValue !== NOT_PENDING && !p._x?._reask && !isSame(p, p._value, p._pendingValue))
+      return true;
+  }
+};
 /** A request for `el` is out: its own for a new question, or a lane's. */
 const flying = (el: any): unknown =>
   (!framed && !(el._statusFlags & STATUS_UNINITIALIZED) && waiting(el)) ||
