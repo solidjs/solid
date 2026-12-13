@@ -174,8 +174,10 @@ const unanswered = (el: any, own?: unknown): unknown =>
     (el._config & CONFIG_HELD || unflushedValue(el) === NOT_PENDING) &&
     // (A first answer still held is a load, not a new question: F-9.)
     !(el._statusFlags & STATUS_UNINITIALIZED) &&
-    // (An error a hold has staged is an answer it has not shown, D-41.)
+    // (An error a hold has staged is an answer it has not shown, and so is a
+    // value staged over a shown error, D-41.)
     (el._config & CONFIG_STAGED_ERROR ||
+      el._x?._shownError ||
       (!isSame(el, el._value, el._pendingValue) &&
         // (A store row's echo: reconcile would write nothing into it, D-8.)
         !(el._config & CONFIG_SLOT_NODE && GlobalQueue._echoes?.(el._value, el._pendingValue))))) ||
