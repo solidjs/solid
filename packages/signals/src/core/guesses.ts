@@ -1174,6 +1174,10 @@ const phases: ((t: any, s?: any) => unknown)[] = [
   t => t._config & CONFIG_AHEAD && t._flags & REACTIVE_REASK
 ] as any;
 installAheadHook((phase, t, s) => (phase! > 1 ? phases[phase!](t, s) : seam(phase)));
+/** A pending derive waits on a flight its lane shows nothing over (#5117). */
+const waitsBeside = (el: Computed<any>): unknown =>
+  el._statusFlags & STATUS_PENDING &&
+  ![...(el._x?._pendingSources ?? [])].every(s => s._config & (CONFIG_COVERED | CONFIG_AHEAD));
 /** Companions whose guess ended at this seam. */
 const ended = new Set<Computed<any>>();
 /** Before a seam: a store re-bases its lists' guesses over what landed. */
@@ -1264,8 +1268,7 @@ function seam(early?: number): void {
       (el._subs === null &&
         ((el._config & CONFIG_REDERIVE && !laneOf(el)) ||
           // (A store's derive under a guess of its own store waits: `parked`. One still asking, or waiting, is its frame's.)
-          ((el as any)._fam &&
-            (parked.has(el) || el._x?._inFlight || el._statusFlags & STATUS_PENDING)))) ||
+          ((el as any)._fam && (parked.has(el) || el._x?._inFlight || waitsBeside(el))))) ||
       replaced(el)
     )
       continue;
