@@ -783,6 +783,14 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
       !Object.is(v, node._pendingValue !== NOT_PENDING ? node._pendingValue : node._value)
     )
       draftRead = guessHold(node) || draftRead;
+    // (A lane's pass that writes what the frame staged shows it in the lane, F-11.)
+    else if (
+      ahead &&
+      !userWrite &&
+      node._pendingValue !== NOT_PENDING &&
+      !(node._config & CONFIG_COVERED)
+    )
+      setSignal(node, v);
     return;
   }
   if (__DEV__ && DEV.hooks.onStoreNodeUpdate && !(t.r && key === "length"))
