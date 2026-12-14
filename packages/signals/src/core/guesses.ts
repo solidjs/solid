@@ -30,6 +30,8 @@ import {
   EFFECT_RENDER,
   NOT_PENDING,
   REACTIVE_CHECK,
+  REACTIVE_MISSED_WAKE,
+  REACTIVE_REASK,
   REACTIVE_DIRTY,
   REACTIVE_IN_HEAP,
   REACTIVE_DISPOSED,
@@ -80,6 +82,7 @@ import {
   isHidden,
   freshHook,
   joinFuture,
+  joinPassTx,
   liveTx,
   merge,
   pendingNodes,
@@ -850,7 +853,85 @@ GlobalQueue._mine = (n, pass) => {
     t = n._config & CONFIG_HELD ? txOf(n) : flushTransaction;
   return !!h && !!t && liveTx(t) === h;
 };
+/** A frame's pass ran: the links it read through are its frame's (`_f`), and no
+ * others once it ran whole (D-10: a pass that stopped at a wait leaves its frame
+ * the links it had). `_fsg`: the pass stamped, so a pass the seam never saw is known. */
+function frames(c: any): void {
+  const g = c._depGen,
+    known = c._fsg === (c._sgen === g - 1 ? c._fgen : g - 1),
+    // (A request it made is an answer on its way; a wait it stopped at is not.)
+    whole =
+      !(c._statusFlags & STATUS_ERROR) &&
+      !(c._config & CONFIG_STAGED_ERROR) &&
+      (!(c._statusFlags & STATUS_PENDING) || (c._x && c._x._inFlight));
+  for (let d: any = c._deps, tail = 0; d !== null; d = d._nextDep) {
+    if (!tail) d._f = 1;
+    else if (whole) d._f = 0;
+    else d._f ??= +!known;
+    if (d === c._depsTail) tail = 1;
+  }
+  c._fsg = g;
+}
+/** A change of this flush reaches `el` through a link one of its passes reads. With
+ * its frame committed and nothing of it shown ahead, the frame's links are all it
+ * reads: one a pass over the screen left behind is nobody's (F-9). */
+const skipped = new Set<unknown>();
+function reached(el: any): unknown {
+  // (Its last pass its frame's: that pass's links are the frame's. A pass over the
+  // screen since: the ones `frames` stamped.)
+  const scr = el._sgen === el._depGen;
+  // (A refresh asks again: quiet, not optional, F-9.)
+  if (
+    el._type ||
+    (scr && el._fsg !== el._fgen) ||
+    el._flags & (REACTIVE_MISSED_WAKE | REACTIVE_REASK) ||
+    el._rf === clock
+  )
+    return true;
+  // (Its request out in its hold: an unchanged question is not asked again, F-9.)
+  const out =
+    el._config & CONFIG_HELD &&
+    el._x &&
+    el._x._inFlight &&
+    (el._statusFlags & STATUS_PENDING || el._pendingValue !== NOT_PENDING);
+  if (
+    !out &&
+    (el._config & (CONFIG_HELD | CONFIG_AHEAD) ||
+      // (A pass that stopped at a wait left its frame the links it had, D-10.)
+      el._statusFlags & (STATUS_PENDING | STATUS_ERROR) ||
+      el._pendingValue !== NOT_PENDING ||
+      covers.has(el) ||
+      asks.has(el))
+  )
+    return true;
+  let any = 0;
+  for (let d: any = el._deps; d !== null; d = d._nextDep) {
+    const n = d._dep;
+    if (
+      n._fn
+        ? n._time === clock || n._flags & (REACTIVE_DIRTY | REACTIVE_CHECK)
+        : n._pendingValue !== NOT_PENDING &&
+          (!(n._config & CONFIG_HELD) || (n._x && n._x._flushedAt === clock))
+    ) {
+      if (scr ? d._f : d._gen === el._depGen) return true;
+      any = 1;
+    }
+  }
+  // (Woken by no link's change: by the engine.)
+  if (!any) return true;
+  // The write reached a held pass through what its committed frame read: it joins
+  // the hold (D-10, S-12), and the pass's question stands.
+  if (out) (joinPassTx(txOf(el)), followers.push(el), skipped.add(el));
+  return false;
+}
 GlobalQueue._lane = el => {
+  if (reached(el)) return lane(el);
+  // A change that came through links neither pass reads any more is no change to it.
+  deleteFromHeap(el, dirtyQueue);
+  el._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK);
+  return true;
+};
+const lane = (el: Computed<any>): boolean => {
   let h = laneOf(el),
     disp: unknown;
   // (In its own frame's flush, a reader of a pass that reads ahead runs over the screen: seat.)
@@ -1003,6 +1084,7 @@ function seam(early?: number): void {
   ran.clear();
   for (const c of followers.splice(0)) {
     ran.add(c);
+    skipped.delete(c) || frames(c);
     // A pass of its hold's ran.
     c._config & CONFIG_KEPT && (c._config ^= CONFIG_HELD);
     // What it read ahead of was this flush's: it follows this flush's frame, if there is one.

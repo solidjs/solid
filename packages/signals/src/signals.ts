@@ -36,6 +36,7 @@ import {
 } from "./core/index.js";
 import { emitDiagnostic, forgetThrownRead, registerGraph, reportDiagnostic } from "./core/dev.js";
 import {
+  clock,
   dirtyQueue,
   flush,
   flushTransaction,
@@ -985,6 +986,9 @@ export function refresh<T>(
     typeof (flight as any)?.then === "function"
   );
   markRefresh(node, later);
+  // (Asked again in this flush even where a write marked it first: the lane's seam
+  // does not take it for a pass with nothing new to ask, guesses.ts `reached`.)
+  (node as any)._rf = clock;
   const promise = new Promise<any>((res, rej) => {
     const run = () => {
       if (later && node._x?._inFlight === flight) markRefresh(node);
