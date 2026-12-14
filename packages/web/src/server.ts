@@ -24,6 +24,10 @@ import {
   creationStamp,
   inServerComponentScope,
   viewOf,
+  OmitView,
+  SOURCE_PLAIN,
+  SOURCE_OMIT,
+  sourceKeys,
   sourceOwners,
   ssrScope as scope,
   ssrSanitizeError,
@@ -5425,9 +5429,9 @@ export function ssrElement(tag, props, children, needsId, skip, attrs) {
   // later source owns this key" a lookup in its list. Nothing is allocated
   // but the key lists.
   //
-  // Anything else among the sources — a merge()/omit() view, a store, a
-  // thunk — is collected by ONE pass (`sourceOwners`) into two lists: every
-  // key in merged order with the object that owns it. A view is never
+  // A lone omit() over a plain object has one owner for all its keys.
+  // Where ownership can vary, one pass (`sourceOwners`) builds two lists:
+  // each key in merged order and the object that owns it. A view is never
   // enumerated through its traps (a descriptor trap per key, allocating, on
   // every element) and never asked for its resolved table (worth building
   // for a client spread that reruns, not for a pass that reads each key
@@ -5464,7 +5468,11 @@ export function ssrElement(tag, props, children, needsId, skip, attrs) {
     // (#3297; `{...(c() && x)}`, #4937).
     props = {};
   } else if ($PROXY in props) {
-    if (viewOf(props) !== undefined) {
+    const view = viewOf(props);
+    if (view instanceof OmitView && view.kind === SOURCE_PLAIN) {
+      viewKeys = sourceKeys(view, SOURCE_OMIT);
+      props = view.source;
+    } else if (view !== undefined) {
       viewKeys = [];
       owners = [];
       sourceOwners(props, viewKeys, owners);
@@ -5506,7 +5514,7 @@ export function ssrElement(tag, props, children, needsId, skip, attrs) {
   }
   for (let s = 0; s <= last; s++) {
     const keys =
-      owners !== null
+      viewKeys !== null
         ? viewKeys
         : keysOf !== null
           ? keysOf[s]
