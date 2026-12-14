@@ -11,7 +11,8 @@ import {
   createRoot,
   createSignal,
   flush,
-  latest
+  latest,
+  refresh
 } from "../src/index.js";
 
 const tick = async () => {
@@ -33,19 +34,20 @@ function scene(extracted: boolean) {
     await tick();
   };
   const shown: string[] = [];
+  let mm!: () => string;
   const dispose = createRoot(d => {
     // (Extracted: each source's `latest` in a memo of its own, D-25.)
     const la = createMemo(() => latest(a)),
       lb = createMemo(() => latest(b));
-    const m = createMemo(() => {
+    const m = (mm = createMemo(() => {
       if (extracted) return ask(s() ? la() : lb());
       const read = s() ? a : b;
       return ask(latest(read));
-    });
+    }));
     createRenderEffect(m, v => void shown.push(v));
     return d;
   });
-  return { setS, setA, setB, asks, shown, land, dispose };
+  return { m: mm, setS, setA, setB, asks, shown, land, dispose };
 }
 
 async function toLanding(t: ReturnType<typeof scene>, during?: () => Promise<void>) {
@@ -148,4 +150,39 @@ for (const extracted of [false, true]) {
       t.dispose();
     }
   );
+
+  // A refresh in the same flush is a question asked again (F-9: quiet, not
+  // optional): the hold asks `a0` again and lands its answer.
+  for (const refreshFirst of [false, true])
+    it(
+      form +
+        `: a refresh beside that write asks the hold's question again (${refreshFirst ? "refresh first" : "write first"})`,
+      async () => {
+        const t = scene(extracted);
+        flush();
+        await tick();
+        await t.land();
+        let release!: () => void;
+        action(function* () {
+          t.setS(true);
+          yield new Promise<void>(r => (release = r));
+        })();
+        await tick();
+        await t.land();
+        t.asks.length = t.shown.length = 0;
+        if (refreshFirst) refresh(t.m);
+        t.setB("b1");
+        if (!refreshFirst) refresh(t.m);
+        await tick();
+        expect([...t.asks].sort()).toEqual(["a0", "b1"]);
+        // The hold lands the refreshed answer: it waits for it.
+        release();
+        await tick();
+        expect(t.shown).not.toContain("=a0");
+        await t.land();
+        expect(t.shown[t.shown.length - 1]).toBe("=a0");
+        expect([...t.asks].sort()).toEqual(["a0", "b1"]);
+        t.dispose();
+      }
+    );
 }

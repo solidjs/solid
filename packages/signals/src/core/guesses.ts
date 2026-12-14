@@ -31,6 +31,7 @@ import {
   NOT_PENDING,
   REACTIVE_CHECK,
   REACTIVE_MISSED_WAKE,
+  REACTIVE_REASK,
   REACTIVE_DIRTY,
   REACTIVE_IN_HEAP,
   REACTIVE_DISPOSED,
@@ -898,7 +899,13 @@ function reached(el: any): unknown {
   // (Its last pass its frame's: that pass's links are the frame's. A pass over the
   // screen since: the ones `frames` stamped.)
   const scr = el._sgen === el._depGen;
-  if (el._type || (scr && el._fsg !== el._fgen) || el._flags & REACTIVE_MISSED_WAKE) return true;
+  // (A refresh asks again: quiet, not optional, F-9.)
+  if (
+    el._type ||
+    (scr && el._fsg !== el._fgen) ||
+    el._flags & (REACTIVE_MISSED_WAKE | REACTIVE_REASK)
+  )
+    return true;
   // (Its request out in its hold: an unchanged question is not asked again, F-9.)
   const out =
     el._config & CONFIG_HELD &&
