@@ -1,0 +1,110 @@
+// An async memo that picks its source in the frame and reads it through
+// `latest`: `const read = s() ? a : b; return ask(latest(read))`. While a
+// hold has `s`, its frame pass asks about `a` and its pass over the screen
+// about `b`. The landing keeps the frame's question: nothing is asked again,
+// and the frame's answer shows (F-9, D-9).
+import { expect, it } from "vitest";
+import {
+  action,
+  createMemo,
+  createRenderEffect,
+  createRoot,
+  createSignal,
+  flush,
+  latest
+} from "../src/index.js";
+
+const tick = async () => {
+  for (let i = 0; i < 3; i++) {
+    await new Promise(r => setTimeout(r, 0));
+    flush();
+  }
+};
+
+function scene() {
+  const [s, setS] = createSignal(false);
+  const [a, setA] = createSignal("a0");
+  const [b, setB] = createSignal("b0");
+  const asks: string[] = [];
+  const up: (() => void)[] = [];
+  const ask = (q: string) => (asks.push(q), new Promise<string>(r => up.push(() => r("=" + q))));
+  const land = async () => {
+    up.splice(0).forEach(f => f());
+    await tick();
+  };
+  const shown: string[] = [];
+  const dispose = createRoot(d => {
+    const m = createMemo(() => {
+      const read = s() ? a : b;
+      return ask(latest(read));
+    });
+    createRenderEffect(m, v => void shown.push(v));
+    return d;
+  });
+  return { setS, setA, setB, asks, shown, land, dispose };
+}
+
+async function toLanding(t: ReturnType<typeof scene>, during?: () => Promise<void>) {
+  flush();
+  await tick();
+  await t.land();
+  let release!: () => void;
+  action(function* () {
+    t.setS(true);
+    yield new Promise<void>(r => (release = r));
+  })();
+  await tick();
+  await t.land();
+  if (during) await during();
+  t.asks.length = t.shown.length = 0;
+  release();
+  await tick();
+  await t.land();
+}
+
+it("the landing keeps the frame's question and shows its answer", async () => {
+  const t = scene();
+  await toLanding(t);
+  expect(t.asks).toEqual([]);
+  expect(t.shown).toEqual(["=a0"]);
+  // The source the frame chose is the one it follows.
+  t.setA("a1");
+  await tick();
+  await t.land();
+  expect(t.asks).toEqual(["a1"]);
+  expect(t.shown).toEqual(["=a0", "=a1"]);
+  t.dispose();
+});
+
+// The pass over the screen read `b`; the frame's does not. Once the hold has
+// landed nothing reads `b`, and a write to it asks nothing (F-9).
+it("a write to the source only the screen's pass read asks nothing after the landing", async () => {
+  const t = scene();
+  await toLanding(t);
+  t.asks.length = 0;
+  t.setB("b1");
+  await tick();
+  await t.land();
+  expect(t.asks).toEqual([]);
+  t.dispose();
+});
+
+// The same after both sources were written during the hold: the memo still
+// follows `b` and asks the frame's unchanged question again.
+it.fails("nor after both sources were written during the hold", async () => {
+  const t = scene();
+  await toLanding(t, async () => {
+    t.setB("b1");
+    await tick();
+    await t.land();
+    t.setA("a1");
+    await tick();
+    await t.land();
+  });
+  t.asks.length = 0;
+  t.setB("b2");
+  await tick();
+  await t.land();
+  expect(t.asks).toEqual([]);
+  t.dispose();
+});
