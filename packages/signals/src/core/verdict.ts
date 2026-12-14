@@ -32,7 +32,6 @@ import {
   isSame,
   read,
   setContextInternal,
-  untrack,
   snapshotCaptureActive,
   tickBase,
   tracking,
@@ -129,14 +128,13 @@ function slot(fn: () => any, body: (fn: () => any) => any): any {
     m.$fn = fn;
     const was = setProbe(0);
     try {
-      // (What it asked about last time is known before the pass subscribes; a first one computes unread.)
-      for (let i = m._deps ? 1 : 0; i < 2 && !mixed.has(c); i++) {
-        i || untrack(() => read(m));
-        for (let d = m._deps; d !== null; d = d._nextDep)
-          for (let k: any = c._deps; k !== null; k = k._nextDep)
-            if (k._dep === d._dep && k._gen >= c._depGen - 1 && body === verdict) mixed.add(c);
-      }
-      if (!mixed.has(c)) return read(m);
+      // (What it asked about last time is known before the pass subscribes; a first one is known after.)
+      const first = !m._deps,
+        v = first ? read(m) : 0;
+      for (let d = m._deps; d !== null; d = d._nextDep)
+        for (let k: any = c._deps; k !== null; k = k._nextDep)
+          if (k._dep === d._dep && k._gen >= c._depGen - 1 && body === verdict) mixed.add(c);
+      if (!mixed.has(c)) return first ? v : read(m);
       // (Its verdicts are its own pass's from here: the derivations go.)
       for (const x of r[2]) x && unobserved(x);
       slots.delete(c);
