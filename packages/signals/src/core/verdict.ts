@@ -109,6 +109,13 @@ const end = (x: any): void => (unobserved(x), void (x._flags |= REACTIVE_DISPOSE
 function slot(fn: () => any, body: (fn: () => any) => any): any {
   const c: any = here();
   if (c && tracking && c._fn && !verdicts.has(c) && !mixed.has(c)) {
+    // (A pass that adopted a hold by a plain read before its first read ahead: below.)
+    const first =
+      c === adopter &&
+      c._flags & REACTIVE_JOINED &&
+      !readsAhead(c) &&
+      !(c._statusFlags & STATUS_UNINITIALIZED) &&
+      !(c._x && c._x._inFlight);
     const o = context;
     setContextInternal(null);
     // (It lives as long as its pass's link to it does: graph.ts `trimStaleDeps`.)
@@ -124,7 +131,18 @@ function slot(fn: () => any, body: (fn: () => any) => any): any {
         for (let d = m._deps; d !== null; d = d._nextDep)
           for (let k: any = c._deps; k !== null; k = k._nextDep)
             if (k._dep === d._dep && k._gen >= c._depGen - 1) mixed.add(c);
-      if (!mixed.has(c)) return v;
+      if (!mixed.has(c)) {
+        // The delegated read made it a reader ahead: it starts over as one, as
+        // for a read ahead of its own (the probe hook below, D-25, #4777).
+        if (first && readsAhead(c)) {
+          dropFlushTx();
+          readAhead(c, m);
+          c._flags = (c._flags & ~REACTIVE_JOINED) | REACTIVE_MISSED_WAKE;
+          c._loading = true;
+          throw new NotReadyError(null);
+        }
+        return v;
+      }
       // (Its verdicts are its own pass's from here: the derivations go.)
       for (let d: any = c._deps; d !== null; d = d._nextDep) d._dep.$of === c && end(d._dep);
       end(m);
