@@ -122,10 +122,9 @@ function slot(fn: () => any, body: (fn: () => any) => any): any {
     try {
       // (What it asks about is known once it ran; the pass subscribes with that read.)
       const v = read(m);
-      if (body === verdict)
-        for (let d = m._deps; d !== null; d = d._nextDep)
-          for (let k: any = c._deps; k !== null; k = k._nextDep)
-            if (k._dep === d._dep && k._gen >= c._depGen - 1) mixed.add(c);
+      for (let d = m._deps; d !== null; d = d._nextDep)
+        for (let k: any = c._deps; k !== null; k = k._nextDep)
+          if (k._dep === d._dep && k._gen >= c._depGen - 1) mixed.add(c);
       if (!mixed.has(c)) return v;
       // (Its verdicts are its own pass's from here: the derivations go.)
       for (const x of r[2]) unobserved(x);
