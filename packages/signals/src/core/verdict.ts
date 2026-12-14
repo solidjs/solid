@@ -10,6 +10,7 @@
 // The module also installs D-8 netting, as it did: a bundle without these two
 // does not pay for it.
 import {
+  CONFIG_IN_SNAPSHOT_SCOPE,
   CONFIG_AHEAD,
   CONFIG_COVERED,
   CONFIG_HELD,
@@ -23,6 +24,7 @@ import {
   REACTIVE_JOINED,
   REACTIVE_MANUAL_WRITE,
   REACTIVE_MISSED_WAKE,
+  REACTIVE_SNAPSHOT_STALE,
   REACTIVE_STAGED_READ,
   STATUS_PENDING,
   STATUS_UNINITIALIZED
@@ -135,6 +137,8 @@ function slot(fn: () => any, body: (fn: () => any) => any): any {
     );
     setContextInternal(o);
     m.$of = c;
+    // (Its thunk reads in its reader's snapshot scope, #4570.)
+    m._config |= c._config & CONFIG_IN_SNAPSHOT_SCOPE;
     verdicts.add(m);
     const was = setProbe(0);
     try {
@@ -163,8 +167,9 @@ function slot(fn: () => any, body: (fn: () => any) => any): any {
       end(m);
     } finally {
       setProbe(was);
-      // What it read of this flush's stagings, its pass read (core.ts `stagedRead`).
-      c._flags |= m._flags & REACTIVE_STAGED_READ;
+      // What it read of this flush's stagings, or of a snapshot since replaced, its pass read
+      // (core.ts `stagedRead`, `releaseSubtree`).
+      c._flags |= m._flags & (REACTIVE_STAGED_READ | REACTIVE_SNAPSHOT_STALE);
     }
   }
   return NONE;
