@@ -81,6 +81,7 @@ import {
   isHidden,
   freshHook,
   joinFuture,
+  joinPassTx,
   liveTx,
   merge,
   pendingNodes,
@@ -892,15 +893,26 @@ function frames(c: any): void {
 /** A change of this flush reaches `el` through a link one of its passes reads. With
  * its frame committed and nothing of it shown ahead, the frame's links are all it
  * reads: one a pass over the screen left behind is nobody's (F-9). */
+const skipped = new Set<unknown>();
 function reached(el: any): unknown {
+  // (Its last pass its frame's: that pass's links are the frame's. A pass over the
+  // screen since: the ones `frames` stamped.)
+  const scr = el._sgen === el._depGen;
+  if (el._type || (scr && el._fsg !== el._fgen) || el._flags & REACTIVE_MISSED_WAKE) return true;
+  // (Its request out in its hold: an unchanged question is not asked again, F-9.)
+  const out =
+    el._config & CONFIG_HELD &&
+    el._x &&
+    el._x._inFlight &&
+    (el._statusFlags & STATUS_PENDING || el._pendingValue !== NOT_PENDING);
   if (
-    el._type ||
-    el._fsg !== (el._sgen === el._depGen ? el._fgen : el._depGen) ||
-    el._flags & REACTIVE_MISSED_WAKE ||
-    el._config & (CONFIG_HELD | CONFIG_AHEAD) ||
-    el._pendingValue !== NOT_PENDING ||
-    covers.has(el) ||
-    asks.has(el)
+    !out &&
+    (el._config & (CONFIG_HELD | CONFIG_AHEAD) ||
+      // (A pass that stopped at a wait left its frame the links it had, D-10.)
+      el._statusFlags & (STATUS_PENDING | STATUS_ERROR) ||
+      el._pendingValue !== NOT_PENDING ||
+      covers.has(el) ||
+      asks.has(el))
   )
     return true;
   let any = 0;
@@ -912,12 +924,16 @@ function reached(el: any): unknown {
         : n._pendingValue !== NOT_PENDING &&
           (!(n._config & CONFIG_HELD) || (n._x && n._x._flushedAt === clock))
     ) {
-      if (d._f) return true;
+      if (scr ? d._f : d._gen === el._depGen) return true;
       any = 1;
     }
   }
   // (Woken by no link's change: by the engine.)
-  return !any;
+  if (!any) return true;
+  // The write reached a held pass through what its committed frame read: it joins
+  // the hold (D-10, S-12), and the pass's question stands.
+  if (out) (joinPassTx(txOf(el)), followers.push(el), skipped.add(el));
+  return false;
 }
 GlobalQueue._lane = el => {
   if (reached(el)) return lane(el);
@@ -1081,7 +1097,7 @@ function seam(early?: number): void {
   ran.clear();
   for (const c of followers.splice(0)) {
     ran.add(c);
-    frames(c);
+    skipped.delete(c) || frames(c);
     // A pass of its hold's ran.
     c._config & CONFIG_KEPT && (c._config ^= CONFIG_HELD);
     // What it read ahead of was this flush's: it follows this flush's frame, if there is one.

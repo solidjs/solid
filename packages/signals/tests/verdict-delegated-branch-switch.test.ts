@@ -117,4 +117,35 @@ for (const extracted of [false, true]) {
     expect(t.asks).toEqual([]);
     t.dispose();
   });
+
+  // During the hold the committed frame still reads `b` (D-10): a write to it
+  // reaches the memo, which joins the hold (S-12). The hold's question, about
+  // `a`, has not changed and is not asked again (F-9); the screen's is.
+  it(
+    form + ": a write to the screen's source during the hold asks the screen's question alone",
+    async () => {
+      const t = scene(extracted);
+      flush();
+      await tick();
+      await t.land();
+      let release!: () => void;
+      action(function* () {
+        t.setS(true);
+        yield new Promise<void>(r => (release = r));
+      })();
+      await tick();
+      await t.land();
+      t.asks.length = t.shown.length = 0;
+      t.setB("b1");
+      await tick();
+      expect(t.asks).toEqual(["b1"]);
+      await t.land();
+      expect(t.shown).toEqual(["=b1"]);
+      release();
+      await tick();
+      await t.land();
+      expect(t.shown).toEqual(["=b1", "=a0"]);
+      t.dispose();
+    }
+  );
 }
