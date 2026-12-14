@@ -103,22 +103,32 @@ function newest<T>(fn: () => T): T {
 /** A verdict a pass asks for is a derivation of its own: the pass is woken when
  * the verdict changes, not when what the thunk reads does. Each run of the pass
  * makes its own: none is kept for a later run's thunk. */
-const verdicts = new WeakSet<object>();
 /** Passes that read plainly what they also ask about: woken by its every change, they ask inline. */
 const mixed = new WeakSet<object>();
 const NONE = {};
 /** A derivation its pass has replaced answers nothing more, and is owed nothing. */
 const end = (x: any): void => (unobserved(x), void (x._flags |= REACTIVE_DISPOSED));
+/** `c`'s pass adopted a hold by a plain read and has not read ahead before. (Not an asker: S-51.) */
+const joinedFirst = (c: any): unknown =>
+  c === adopter &&
+  c._flags & REACTIVE_JOINED &&
+  !readsAhead(c) &&
+  !(c._statusFlags & STATUS_UNINITIALIZED) &&
+  !(c._x && c._x._inFlight);
+/** Such a pass starts over as the reader ahead of `el` it is: its plain reads
+ * are the screen's in either order (D-25, #4777). */
+function startOver(c: any, el: any): never {
+  dropFlushTx();
+  readAhead(c, el);
+  c._flags = (c._flags & ~REACTIVE_JOINED) | REACTIVE_MISSED_WAKE;
+  c._loading = true;
+  throw new NotReadyError(null);
+}
 function slot(fn: () => any, body: (fn: () => any) => any): any {
   const c: any = here();
-  if (c && tracking && c._fn && !verdicts.has(c) && !mixed.has(c)) {
+  if (c && tracking && c._fn && !c.$of && !mixed.has(c)) {
     // (A pass that adopted a hold by a plain read before its first read ahead: below.)
-    const first =
-      c === adopter &&
-      c._flags & REACTIVE_JOINED &&
-      !readsAhead(c) &&
-      !(c._statusFlags & STATUS_UNINITIALIZED) &&
-      !(c._x && c._x._inFlight);
+    const first = joinedFirst(c);
     const o = context;
     setContextInternal(null);
     // (It lives as long as its pass's link to it does: graph.ts `trimStaleDeps`.)
@@ -138,27 +148,21 @@ function slot(fn: () => any, body: (fn: () => any) => any): any {
     m.$of = c;
     // (Its thunk reads in its reader's snapshot scope, #4570.)
     m._config |= c._config & CONFIG_IN_SNAPSHOT_SCOPE;
-    verdicts.add(m);
     const was = setProbe(0);
     try {
       // (What it asks about is known once it ran; the pass subscribes with that read.)
       // (Unlinked first: a pass that turns out to read its source plainly too keeps no link to it.)
-      if (body === verdict) untrack(() => read(m));
-      if (body === verdict)
+      if (body === verdict) {
+        untrack(() => read(m));
         for (let d = m._deps; d !== null; d = d._nextDep)
           for (let k: any = c._deps; k !== null; k = k._nextDep)
             if (k._dep === d._dep && k._gen >= c._depGen - 1) mixed.add(c);
+      }
       if (!mixed.has(c)) {
         const v = read(m);
         // The delegated read made it a reader ahead: it starts over as one, as
         // for a read ahead of its own (the probe hook below, D-25, #4777).
-        if (first && readsAhead(c)) {
-          dropFlushTx();
-          readAhead(c, m);
-          c._flags = (c._flags & ~REACTIVE_JOINED) | REACTIVE_MISSED_WAKE;
-          c._loading = true;
-          throw new NotReadyError(null);
-        }
+        if (first && readsAhead(c)) startOver(c, m);
         return v;
       }
       // (Its verdicts are its own pass's from here: the derivations go.)
@@ -269,21 +273,7 @@ installProbe(
       // A first probing pass that already adopted a hold by a plain read
       // starts over as the reader ahead it is: its plain reads are the
       // screen's in either order (D-25, #4777). (Not an asker: S-51.)
-      if (
-        !screen &&
-        c === adopter &&
-        c._flags & REACTIVE_JOINED &&
-        !readsAhead(c) &&
-        !(c._statusFlags & STATUS_UNINITIALIZED) &&
-        !(c._x && c._x._inFlight)
-      ) {
-        dropFlushTx();
-        mark(el, c);
-        readAhead(c, el);
-        c._flags = (c._flags & ~REACTIVE_JOINED) | REACTIVE_MISSED_WAKE;
-        c._loading = true;
-        throw new NotReadyError(null);
-      }
+      if (!screen && joinedFirst(c)) (mark(el, c), startOver(c, el));
       mark(el, c);
     }
     // Observe tier: the windows entered (1 `isPending`, 2 `latest`; attribution.ts).
