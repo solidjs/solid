@@ -80,6 +80,14 @@ export function readsAhead(c: any): boolean {
     c._x?._error != null ||
     c._config & CONFIG_STAGED_ERROR;
   for (let d = c._deps; d; d = d._nextDep)
-    if (d._ahead === c._depGen || (kept && d._ahead >= c._depGen - 1)) return true;
+    if (
+      d._ahead === c._depGen ||
+      (kept && d._ahead >= c._depGen - 1) ||
+      // (A derivation its own pass made and read: what that one reads ahead, the pass does.)
+      ((d._dep._parent === c || d._dep.$of === c) &&
+        d._gen >= c._depGen - (kept ? 1 : 0) &&
+        readsAhead(d._dep))
+    )
+      return true;
   return false;
 }

@@ -43,7 +43,7 @@ import { installStageMark } from "./async.js";
 import { link, unobserved } from "./graph.js";
 import { corrected, erredOn, readAhead, waiting } from "./guesses.js";
 import { deleteFromHeap } from "./heap.js";
-import { installAsked, installProbe, probe, readsAhead, setProbe } from "./lane-hook.js";
+import { installProbe, probe, readsAhead, setProbe } from "./lane-hook.js";
 import {
   actionDepth,
   adopter,
@@ -104,10 +104,6 @@ const verdicts = new WeakSet<object>();
 const mixed = new WeakSet<object>();
 /** Per pass: its run, how many `isPending` that run asked, and the run's derivations. */
 const slots = new WeakMap<object, [gen: number, asked: number, list: any[]]>();
-installAsked(c => {
-  const r = slots.get(c);
-  return r && r[1] && r[0] >= c._depGen - 1;
-});
 const NONE = {};
 function slot(fn: () => any, body: (fn: () => any) => any): any {
   const c: any = here();
@@ -119,6 +115,7 @@ function slot(fn: () => any, body: (fn: () => any) => any): any {
     setContextInternal(null);
     const m: any = computed(() => body(fn), { lazy: true, equals: Object.is } as any);
     setContextInternal(o);
+    if (body === verdict) m.$of = c;
     verdicts.add(m);
     r[2].push(m);
     const was = setProbe(0);

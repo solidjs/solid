@@ -368,6 +368,9 @@ function ledIn(c: Computed<any>): Transaction | null | undefined {
     }
   if (t) return liveTx(t);
   if (nul) return frame;
+  // (Through a derivation its own pass made and read: lane-hook `readsAhead`.)
+  for (let d: any = c._deps, h; d !== null; d = d._nextDep)
+    if ((d._dep._parent === c || d._dep.$of === c) && d._dep._fn && (h = ledIn(d._dep))) return h;
   const q = (c as any)._lead;
   return q ? liveTx(q) : q === null ? frame : null;
 }

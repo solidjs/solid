@@ -1,6 +1,6 @@
 // A memo made inside a pass, asking `isPending`, hands its answer to the pass that made it:
 // the user-written form of a verdict derivation made per run. Main and the companion spike
-// pass it; this branch does not yet (the memo is born in the pass and never shows `true`).
+// pass it.
 import { expect, it } from "vitest";
 import {
   createMemo,
@@ -11,7 +11,7 @@ import {
   isPending
 } from "../src/index.js";
 for (const form of ["plain", "inner memo per run"]) {
-  it.fails("isPending in a memo: " + form, async () => {
+  it("isPending in a memo: " + form, async () => {
     const [$x, setX] = createSignal(1);
     let asyncMemo: () => number;
     let pendingMemo: () => boolean;
