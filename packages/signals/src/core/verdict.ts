@@ -137,9 +137,11 @@ function slot(fn: () => any, body: (fn: () => any) => any): any {
         try {
           return body(fn);
         } finally {
-          // What an inline read returns is no hold's to commit: its derivation is not
-          // born held, so nothing that reads or re-runs it joins a hold through it (#5240).
-          m._flags &= ~REACTIVE_JOINED;
+          // A delegated read acquires no hold through its representation: made in the
+          // pass, the derivation would be born held by what its first pass read, and
+          // its reader would join that hold by reading it (#5240). A later pass of
+          // it joins as any derivation's does.
+          if (m._statusFlags & STATUS_UNINITIALIZED) m._flags &= ~REACTIVE_JOINED;
         }
       },
       { lazy: true, equals: Object.is } as any
