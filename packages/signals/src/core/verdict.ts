@@ -23,6 +23,7 @@ import {
   REACTIVE_JOINED,
   REACTIVE_MANUAL_WRITE,
   REACTIVE_MISSED_WAKE,
+  REACTIVE_STAGED_READ,
   STATUS_PENDING,
   STATUS_UNINITIALIZED
 } from "./constants.js";
@@ -151,6 +152,8 @@ function slot(fn: () => any, body: (fn: () => any) => any): any {
       end(m);
     } finally {
       setProbe(was);
+      // What it read of this flush's stagings, its pass read (core.ts `stagedRead`).
+      c._flags |= m._flags & REACTIVE_STAGED_READ;
     }
   }
   return NONE;
