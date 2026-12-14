@@ -849,7 +849,10 @@ GlobalQueue._lane = el => {
     !(el._statusFlags & (STATUS_PENDING | STATUS_ERROR))
   ) {
     const d = displayOf(el);
-    if (d && liveTx(flushTransaction) === d && blocked(d)) ((h = d), (disp = displays.add(el)));
+    // (Not one a pass that asks reads: that pass asks its frame's question of it at the write, F-2.)
+    let asker: unknown;
+    for (let s = el._subs; s !== null && !asker; s = s._nextSub) asker = s._sub._x && s._sub._x._inFlight;
+    if (!asker && d && liveTx(flushTransaction) === d && blocked(d)) ((h = d), (disp = displays.add(el)));
   }
   // (A store's derive the lane cannot run stays its frame's: see the queue.)
   if (
