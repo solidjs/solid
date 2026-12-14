@@ -103,35 +103,19 @@ function newest<T>(fn: () => T): T {
 const verdicts = new WeakSet<object>();
 /** Passes that read plainly what they also ask about: woken by its every change, they ask inline. */
 const mixed = new WeakSet<object>();
-/** Per pass: its run, then the derivations its frame's passes and its passes over the screen
- * made, this run's and the one before (a pass that threw keeps its reads of those). */
-const slots = new WeakMap<object, [gen: number, ...lists: any[][]]>();
 const NONE = {};
 /** A derivation its pass has replaced answers nothing more, and is owed nothing. */
 const end = (x: any): void => (unobserved(x), void (x._flags |= REACTIVE_DISPOSED));
 function slot(fn: () => any, body: (fn: () => any) => any): any {
   const c: any = here();
   if (c && tracking && c._fn && !verdicts.has(c) && !mixed.has(c)) {
-    let r = slots.get(c);
-    if (!r) slots.set(c, (r = [0, [], [], [], []]));
-    // (1, 2: the frame's; 3, 4: the screen's. A newer pass of a kind ends the one before last.)
-    const k = ahead ? 3 : 1;
-    if (r[0] !== c._depGen) {
-      r[0] = c._depGen;
-      // (The frame's are kept one run more: the lane takes its lead from the links of the run before.)
-      for (const x of r[k < 3 ? 2 : 3]) end(x);
-      if (k < 3) r[2] = r[1];
-      r[k] = [];
-    }
     const o = context;
     setContextInternal(null);
-    // (One made by a pass over the screen is that pass's: asked outside one, the lane is over,
-    // and the frame's pass has its own.)
+    // (It lives as long as its pass's link to it does: graph.ts `trimStaleDeps`.)
     const m: any = computed(() => body(fn), { lazy: true, equals: Object.is } as any);
     setContextInternal(o);
     m.$of = c;
     verdicts.add(m);
-    r[k].push(m);
     const was = setProbe(0);
     try {
       // (What it asks about is known once it ran; the pass subscribes with that read.)
@@ -142,8 +126,8 @@ function slot(fn: () => any, body: (fn: () => any) => any): any {
             if (k._dep === d._dep && k._gen >= c._depGen - 1) mixed.add(c);
       if (!mixed.has(c)) return v;
       // (Its verdicts are its own pass's from here: the derivations go.)
-      for (let i = 1; i < 5; i++) for (const x of r[i]) end(x);
-      slots.delete(c);
+      for (let d: any = c._deps; d !== null; d = d._nextDep) d._dep.$of === c && end(d._dep);
+      end(m);
     } finally {
       setProbe(was);
     }

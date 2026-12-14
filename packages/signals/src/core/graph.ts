@@ -67,8 +67,14 @@ export function unlinkSubs(link: Link): Link | null {
 
 export function trimStaleDeps(el: Computed<any>): void {
   const depsTail = el._depsTail;
-  // A node that also runs over the screen keeps both passes' links (F-11).
-  if (aheadHook && depsTail !== null && el._config & CONFIG_FOLLOWS) return;
+  // A node that also runs over the screen keeps both passes' links (F-11): its last
+  // pass over the screen's and its frame's last before that one, no older run's.
+  if (aheadHook && depsTail !== null && el._config & CONFIG_FOLLOWS) {
+    for (let p = depsTail, d = p._nextDep; d !== null; d = p._nextDep)
+      if (d._gen === (el as any)._sgen || d._gen === (el as any)._fgen) p = d;
+      else p._nextDep = unlinkSubs(d);
+    return;
+  }
   let toRemove = depsTail !== null ? depsTail._nextDep : el._deps;
   if (toRemove !== null) {
     do {
