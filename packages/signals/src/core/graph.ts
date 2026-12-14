@@ -76,7 +76,7 @@ export function trimStaleDeps(el: Computed<any>): void {
     // leaves those of the frame's last whole pass and what came before it.
     if (!screen) e._cgen = e._depGen;
     for (let p = depsTail, d = p._nextDep; d !== null; d = p._nextDep)
-      if (d._gen === e._sgen || d._gen === e._fgen || (screen && d._gen <= e._cgen)) p = d;
+      if (d._gen === e._kgen || d._gen === e._fgen || (screen && d._gen <= e._cgen)) p = d;
       else p._nextDep = unlinkSubs(d);
     return;
   }

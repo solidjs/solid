@@ -57,7 +57,7 @@ import {
   showKids
 } from "./core.js";
 import { deleteFromHeap, enqueueSub } from "./heap.js";
-import { unlinkSubs } from "./graph.js";
+import { trimStaleDeps, unlinkSubs } from "./graph.js";
 import {
   installAheadHook,
   leftHook,
@@ -813,6 +813,8 @@ GlobalQueue._show = (el, value, saw, kids) => {
     }
   }
   unask(el);
+  // The pass is kept: its links replace those of the pass over the screen kept before it (graph.ts).
+  if (!((saw as number) & 8)) (((el as any)._kgen = el._depGen), trimStaleDeps(el));
   if ((saw as number) & 8 && !(value instanceof StatusError)) value = new StatusError(el, value);
   if (isThenable(value)) {
     // The lane's own request (F-6): the lane shows when it has answered. A
@@ -1128,6 +1130,7 @@ function seam(early?: number): void {
     // lane's content.)
     if (h && !born.has(el) && !covers.has(el) && !(el._config & CONFIG_AHEAD) && maker(el) === h) {
       el._config &= ~CONFIG_FOLLOWS;
+      (el as any)._cgen = undefined;
       if (+owed.delete(el) | +taken.delete(el)) enqueueSub(el);
       continue;
     }
@@ -1215,6 +1218,7 @@ function seam(early?: number): void {
     else {
       const c = covers.get(el);
       el._config &= ~(CONFIG_FOLLOWS | CONFIG_COVERED);
+      (el as any)._cgen = undefined;
       if (c) (covers.delete(el), dropKids(c[4]));
       unask(el);
       // The pass a frame owed it while it was the lane's is that frame's again.
