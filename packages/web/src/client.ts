@@ -3633,7 +3633,8 @@ function gatherHydratable(element, root) {
     const node = templates[i];
     if (inFrame !== undefined && inFrame(node)) continue;
     const key = node.getAttribute("_hk");
-    if (!registry.has(key)) registry.set(key, node);
+    // Live node wins over a detached fallback gathered earlier (#5411).
+    if (!registry.get(key)?.isConnected) registry.set(key, node);
   }
 } /** Hydration-walk primitive; not for hand-written code. @internal */
 export function getHydrationKey(): string | undefined;
