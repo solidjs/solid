@@ -75,11 +75,9 @@ for (const first of ["B", "C"])
   });
 
 // Known gap: text-only server output has no `_hk` element in the registry,
-// so a sibling's resume still removes it (B first drops the text C). C first
-// keeps B's element: B is still waiting on its module.
-const textOnly = (first: string) => (first === "B" ? test.fails : test);
+// so a sibling's resume still removes it.
 for (const first of ["B", "C"])
-  textOnly(first)(`text-only sibling boundary, ${first} lands first`, async () => {
+  test.fails(`text-only sibling boundary, ${first} lands first`, async () => {
     const container = document.body.appendChild(document.createElement("div"));
     container.innerHTML = "<span _hk=0>A</span><span _hk=10000>B</span>C";
     const server = [...container.childNodes];

@@ -2631,20 +2631,13 @@ export function hydrate(code, element, options = {}) {
   sharedConfig.has = id => id in globalThis._$HY.r;
   sharedConfig.gather = root => gatherHydratable(element, root);
   sharedConfig.loadModuleAssets = loadModuleAssets;
+  // Removes the placeholder template and everything after it through its
+  // `<!--pl-id-->` end marker.
   sharedConfig.cleanupFragment = id => {
-    const tpl = document.getElementById("pl-" + id);
-    if (tpl) {
-      let node = tpl.nextSibling;
-      while (node) {
-        const next = node.nextSibling;
-        if (node.nodeType === 8 && node.nodeValue === "pl-" + id) {
-          node.remove();
-          break;
-        }
-        node.remove();
-        node = next;
-      }
-      tpl.remove();
+    for (let node = document.getElementById("pl-" + id), next; node; node = next) {
+      next = node.nextSibling;
+      node.remove();
+      if (node.nodeType === 8 && node.nodeValue === "pl-" + id) break;
     }
   };
   sharedConfig.registry = new Map();
@@ -3276,6 +3269,32 @@ function eventHandler(e, container, state) {
   delete e.currentTarget;
 }
 
+// A boundary still waiting to resume (on its module or its fragment) has
+// server elements in an insert's region: keys under its id, still in its
+// registry (so never among the items: a claim takes its key out). The
+// claim pass claims nothing for it, and a client pass before it resumes
+// renders nothing for it, so both keep those elements tracked, each right
+// after the node it followed: in place for the boundary to claim, or for
+// its fresh render to replace if it gives up (#5166). Its resume releases
+// the wait first.
+function keepPending(value, current) {
+  if (value === current || !Array.isArray(current) || !sharedConfig.boundaryScopes?.size)
+    return value;
+  const items = [].concat(value ?? []);
+  let kept;
+  current.forEach((n, k) => {
+    const key = n.getAttribute?.("_hk");
+    if (key)
+      for (const [id, scope] of sharedConfig.boundaryScopes)
+        if (key.startsWith(id) && scope.registry?.get(key) === n) {
+          items.splice(items.indexOf(current[k - 1]) + 1, 0, n);
+          kept = 1;
+          break;
+        }
+  });
+  return kept ? items : value;
+}
+
 function insertExpression(parent, value, current, marker) {
   if ("_SOLID_DEV_") tagElement(parent);
   if (hydrationRt !== null && isHydrating(parent)) {
@@ -3307,44 +3326,13 @@ function insertExpression(parent, value, current, marker) {
           return current;
         }
       }
-      // A deferred Loading boundary may claim nothing while its siblings
-      // claim in place. Keep the whole region tracked until a mutation pass
-      // can replace the boundary's server nodes if its module preload fails.
-      if (arr && Array.isArray(current) && value.length < current.length) {
-        let next = 0;
-        for (const node of value) {
-          const index = current.indexOf(node, next);
-          if (index === -1) return value;
-          next = index + 1;
-        }
-        return current;
-      }
     }
-    return value;
+    return keepPending(value, current);
   }
   if (value === current) return value;
-  // A boundary still waiting to resume (on its module or its fragment) has
-  // server nodes in this region that its claim tracked. A client pass of the
-  // region before it resumes must not drop them: they stay, in place and
-  // tracked, for the boundary to claim, or for its fresh render to replace
-  // if it gives up (#5166). Its resume releases the wait first.
-  if (hydrationRt !== null && Array.isArray(current) && sharedConfig.boundaryScopes?.size) {
-    // Its elements carry keys under its id, still in its registry; each
-    // goes back right after the node it followed.
-    const items = [].concat(value ?? []);
-    let kept;
-    current.forEach((n, k) => {
-      const key = n.nodeType === 1 && n.getAttribute("_hk");
-      if (key && !items.includes(n))
-        for (const [id, scope] of sharedConfig.boundaryScopes)
-          if (key.startsWith(id) && scope.registry?.get(key) === n) {
-            items.splice(items.indexOf(current[k - 1]) + 1, 0, n);
-            kept = 1;
-            break;
-          }
-    });
-    if (kept) value = items;
-  }
+  // A client pass of the region before a pending boundary resumes keeps
+  // its server nodes (see keepPending).
+  if (hydrationRt !== null) value = keepPending(value, current);
   // A region can receive nodes that already sit in it: server nodes a
   // boundary claims on a late resume, after this insert's claim pass saw no
   // value for it (#3749). Re-inserting them would move connected nodes and
