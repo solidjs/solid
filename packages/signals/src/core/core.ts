@@ -488,6 +488,7 @@ export function screenPass(
   saw = 0;
   owning = !!own;
   passing = el;
+  el._config & CONFIG_FOLLOWS || ((el as any)._cgen = el._depGen);
   el._config |= CONFIG_FOLLOWS;
   // What it creates is not born held (D-1): the pass is the screen's.
   el._flags = (el._flags & ~REACTIVE_JOINED) | REACTIVE_RECOMPUTING_DEPS;

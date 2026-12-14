@@ -70,8 +70,13 @@ export function trimStaleDeps(el: Computed<any>): void {
   // A node that also runs over the screen keeps both passes' links (F-11): its last
   // pass over the screen's and its frame's last before that one, no older run's.
   if (aheadHook && depsTail !== null && el._config & CONFIG_FOLLOWS) {
+    const e: any = el,
+      screen = e._sgen === e._depGen;
+    // The frame's links stay the frame's to drop (D-10): a pass over the screen
+    // leaves those of the frame's last whole pass and what came before it.
+    if (!screen) e._cgen = e._depGen;
     for (let p = depsTail, d = p._nextDep; d !== null; d = p._nextDep)
-      if (d._gen === (el as any)._sgen || d._gen === (el as any)._fgen) p = d;
+      if (d._gen === e._sgen || d._gen === e._fgen || (screen && d._gen <= e._cgen)) p = d;
       else p._nextDep = unlinkSubs(d);
     return;
   }
