@@ -3269,28 +3269,28 @@ function eventHandler(e, container, state) {
   delete e.currentTarget;
 }
 
-// A boundary still waiting to resume (on its module or its fragment) has
-// server elements in an insert's region: keys under its id, still in its
-// registry (so never among the items: a claim takes its key out). The
-// claim pass claims nothing for it, and a client pass before it resumes
-// renders nothing for it, so both keep those elements tracked, each right
-// after the node it followed: in place for the boundary to claim, or for
-// its fresh render to replace if it gives up (#5166). Its resume releases
-// the wait first.
+// A boundary still waiting to resume (on its module or its fragment) claims
+// nothing in the root pass while its siblings claim in place: the claim pass
+// keeps the whole region tracked and marks the nodes nobody claimed (`_$u`;
+// text included: it has no key). A client pass before the boundary resumes
+// renders nothing for it, so while any boundary waits it keeps the marked
+// nodes it would drop, each right after the node it followed: in place for
+// the boundary to claim, or for its fresh render to replace if it gives up
+// (#5166). Its resume releases the wait first; a marked node that shows up
+// among the items again is claimed.
 function keepPending(value, current) {
-  if (value === current || !Array.isArray(current) || !sharedConfig.boundaryScopes?.size)
-    return value;
+  if (!sharedConfig.boundaryScopes?.size || !Array.isArray(current)) return value;
   const items = [].concat(value ?? []);
   let kept;
   current.forEach((n, k) => {
-    const key = n.getAttribute?.("_hk");
-    if (key)
-      for (const [id, scope] of sharedConfig.boundaryScopes)
-        if (key.startsWith(id) && scope.registry?.get(key) === n) {
-          items.splice(items.indexOf(current[k - 1]) + 1, 0, n);
-          kept = 1;
-          break;
-        }
+    const at = items.indexOf(current[k - 1]) + 1;
+    if (items.includes(n)) n._$u = 0;
+    // The same text at its place is its boundary's own render: the text
+    // adoption claims the node there. (An element has no `data`.)
+    else if (n._$u && n.data != "" + items[at]) {
+      items.splice(at, 0, n);
+      kept = 1;
+    }
   });
   return kept ? items : value;
 }
@@ -3326,13 +3326,16 @@ function insertExpression(parent, value, current, marker) {
           return current;
         }
       }
+      // The claimed nodes are part of the region: a deferred boundary
+      // claimed nothing beside them (see keepPending).
+      if (arr && Array.isArray(current) && value.every(n => current.includes(n))) {
+        current.forEach(n => value.includes(n) || (n._$u = 1));
+        return current;
+      }
     }
-    return keepPending(value, current);
+    return value;
   }
   if (value === current) return value;
-  // A client pass of the region before a pending boundary resumes keeps
-  // its server nodes (see keepPending).
-  if (hydrationRt !== null) value = keepPending(value, current);
   // A region can receive nodes that already sit in it: server nodes a
   // boundary claims on a late resume, after this insert's claim pass saw no
   // value for it (#3749). Re-inserting them would move connected nodes and
@@ -3483,6 +3486,9 @@ function normalize(value, current, multi, doNotUnwrap) {
   value = flatten(value, { skipNonRendered: true, doNotUnwrap });
   if (doNotUnwrap && typeof value === "function") return value;
   if (multi && !Array.isArray(value)) value = [value != null ? value : ""];
+  // Before the text adoption below, so a waiting boundary's kept nodes hold
+  // their positions (see keepPending).
+  if (hydrationRt !== null) value = keepPending(value, current);
   // Primitives pass through RAW: normalize runs in the compute phase, where
   // a transition fork must not touch the live DOM (and must not pay a text
   // node allocation per changed value only for reconcile to swap it in).

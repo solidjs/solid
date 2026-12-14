@@ -355,6 +355,58 @@ describe("#3749: Loading around lazy() keeps server nodes in place on a late mod
     }
   });
 
+  test("a failed preload replaces a text-only server page", async () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    container.innerHTML = "Server text<footer _hk=1>Footer</footer>";
+    const footer = container.querySelector("footer");
+    let rejectPreload!: (error: Error) => void;
+    (globalThis as any)._$HY = {
+      events: [],
+      completed: new WeakSet(),
+      r: {
+        "0_assets": { "0000": "/assets/Page.js" },
+        "0_fr": Object.assign(Promise.resolve(true), { s: 1, v: true })
+      },
+      fe() {},
+      modules: {},
+      loading: { "0000": new Promise<void>((_, reject) => (rejectPreload = reject)) }
+    };
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const LazyPage = lazy(
+      async () => ({ default: () => "Client text" }),
+      undefined,
+      "src/Page.tsx"
+    );
+    const [show, setShow] = createSignal(false);
+    try {
+      dispose = hydrate(
+        () => (
+          <>
+            <Loading fallback="Loading...">
+              <LazyPage />
+            </Loading>
+            <footer>Footer</footer>
+            {show() && <aside>Client</aside>}
+          </>
+        ),
+        container
+      );
+      flush();
+      setShow(true);
+      flush();
+      expect(container.textContent).toBe("Server textFooterClient");
+      rejectPreload(new Error("chunk 404"));
+      await sleep(0);
+      flush();
+      await sleep(0);
+      expect(container.textContent).toBe("Client textFooterClient");
+      expect(container.querySelector("footer")).toBe(footer);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   test("after hydration an untracked region re-inserts nodes already in its parent", async () => {
     container = document.createElement("div");
     document.body.appendChild(container);
