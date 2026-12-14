@@ -535,6 +535,17 @@ export function cover(
   if (own && !(n as any)._type) stage(n, v, h);
   if (!same || guess) for (let s = n._subs; s !== null; s = s._nextSub) follow(s._sub);
 }
+/** `c` derives from a verdict the lane shows: what it answers the screen still shows. */
+function overVerdict(c: Computed<any>, seen: Set<unknown> = new Set()): unknown {
+  for (let d = c._deps; d !== null; d = d._nextDep)
+    if (
+      covers.has(d._dep) &&
+      !guessed.has(d._dep) &&
+      !seen.has(d._dep) &&
+      (readsAhead(d._dep) || overVerdict(seen.add(d._dep) && (d._dep as Computed<any>), seen))
+    )
+      return true;
+}
 /** `c` read a lane value: it runs over the screen. Not a reader of the truth (`until`, `refresh`). */
 export function follow(c: Computed<any>): void {
   if (!(c._config & CONFIG_AUTHORITATIVE)) (queue.add(c), (c._config |= CONFIG_FOLLOWS));
@@ -1163,7 +1174,7 @@ function seam(early?: number): void {
             ran.has(el) &&
             guessing(h) &&
             !(el as any)._type &&
-            !(probeHook && readsAhead(el))) &&
+            !(probeHook && (readsAhead(el) || overVerdict(el)))) &&
         !blocked(h)
       )
         continue;
