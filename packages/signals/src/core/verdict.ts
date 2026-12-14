@@ -115,7 +115,7 @@ function slot(fn: () => any, body: (fn: () => any) => any): any {
     setContextInternal(null);
     const m: any = computed(() => body(fn), { lazy: true, equals: Object.is } as any);
     setContextInternal(o);
-    if (body === verdict) m.$of = c;
+    m.$of = c;
     verdicts.add(m);
     r[2].push(m);
     const was = setProbe(0);
@@ -370,13 +370,11 @@ installProbe(
     }
   },
   c => {
-    let any: unknown;
+    // (What it asks through a derivation of its own reaches it when that one's answer changes.)
     for (let d = c._deps; d !== null; d = d._nextDep)
-      if (d._pend === d._gen || d._ahead === d._gen) {
-        if (d._was !== !!unanswered(d._dep)) return false;
-        any = 1;
-      }
-    return !!any;
+      if ((d._pend === d._gen || d._ahead === d._gen) && d._was !== !!unanswered(d._dep))
+        return false;
+    return true;
   }
 );
 

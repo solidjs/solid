@@ -418,7 +418,10 @@ export const waiting = (el: Node, seen?: Set<Node>): unknown => {
 function wake(el: Node, seen: Set<Node> = new Set()): void {
   if (probeHook && seen.size < seen.add(el).size)
     for (let s = el._subs; s !== null; s = s._nextSub)
-      readsAhead(s._sub) ? follow(s._sub) : (s._sub as any)._type || wake(s._sub, seen);
+      readsAhead(s._sub)
+        ? // (Through this link: one that asks through a derivation of its own is woken by that one's answer.)
+          (s as any)._ahead >= (s._sub as any)._depGen - 1 && follow(s._sub)
+        : (s._sub as any)._type || wake(s._sub, seen);
 }
 /** The running pass over the screen asked about a request of the lane it is in,
  * or read a value that did: what it shows does not wait for that lane (D-23). */
