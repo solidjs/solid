@@ -21,7 +21,7 @@ const tick = async () => {
   }
 };
 
-function scene() {
+function scene(extracted: boolean) {
   const [s, setS] = createSignal(false);
   const [a, setA] = createSignal("a0");
   const [b, setB] = createSignal("b0");
@@ -34,7 +34,11 @@ function scene() {
   };
   const shown: string[] = [];
   const dispose = createRoot(d => {
+    // (Extracted: each source's `latest` in a memo of its own, D-25.)
+    const la = createMemo(() => latest(a)),
+      lb = createMemo(() => latest(b));
     const m = createMemo(() => {
+      if (extracted) return ask(s() ? la() : lb());
       const read = s() ? a : b;
       return ask(latest(read));
     });
@@ -62,49 +66,55 @@ async function toLanding(t: ReturnType<typeof scene>, during?: () => Promise<voi
   await t.land();
 }
 
-it("the landing keeps the frame's question and shows its answer", async () => {
-  const t = scene();
-  await toLanding(t);
-  expect(t.asks).toEqual([]);
-  expect(t.shown).toEqual(["=a0"]);
-  // The source the frame chose is the one it follows.
-  t.setA("a1");
-  await tick();
-  await t.land();
-  expect(t.asks).toEqual(["a1"]);
-  expect(t.shown).toEqual(["=a0", "=a1"]);
-  t.dispose();
-});
-
-// The pass over the screen read `b`; the frame's does not. Once the hold has
-// landed nothing reads `b`, and a write to it asks nothing (F-9).
-it("a write to the source only the screen's pass read asks nothing after the landing", async () => {
-  const t = scene();
-  await toLanding(t);
-  t.asks.length = 0;
-  t.setB("b1");
-  await tick();
-  await t.land();
-  expect(t.asks).toEqual([]);
-  t.dispose();
-});
-
-// The same after both sources were written during the hold: the memo still
-// follows `b` and asks the frame's unchanged question again.
-it.fails("nor after both sources were written during the hold", async () => {
-  const t = scene();
-  await toLanding(t, async () => {
-    t.setB("b1");
-    await tick();
-    await t.land();
+for (const extracted of [false, true]) {
+  const form = extracted ? "extracted" : "inline";
+  it(form + ": the landing keeps the frame's question and shows its answer", async () => {
+    const t = scene(extracted);
+    await toLanding(t);
+    expect(t.asks).toEqual([]);
+    expect(t.shown).toEqual(["=a0"]);
+    // The source the frame chose is the one it follows.
     t.setA("a1");
     await tick();
     await t.land();
+    expect(t.asks).toEqual(["a1"]);
+    expect(t.shown).toEqual(["=a0", "=a1"]);
+    t.dispose();
   });
-  t.asks.length = 0;
-  t.setB("b2");
-  await tick();
-  await t.land();
-  expect(t.asks).toEqual([]);
-  t.dispose();
-});
+
+  // The pass over the screen read `b`; the frame's does not. Once the hold has
+  // landed nothing reads `b`, and a write to it asks nothing (F-9).
+  it(
+    form + ": a write to the source only the screen's pass read asks nothing after the landing",
+    async () => {
+      const t = scene(extracted);
+      await toLanding(t);
+      t.asks.length = 0;
+      t.setB("b1");
+      await tick();
+      await t.land();
+      expect(t.asks).toEqual([]);
+      t.dispose();
+    }
+  );
+
+  // The same after both sources were written during the hold: the link the pass
+  // over the screen read `b` through is neither pass's once the hold has landed.
+  it(form + ": nor after both sources were written during the hold", async () => {
+    const t = scene(extracted);
+    await toLanding(t, async () => {
+      t.setB("b1");
+      await tick();
+      await t.land();
+      t.setA("a1");
+      await tick();
+      await t.land();
+    });
+    t.asks.length = 0;
+    t.setB("b2");
+    await tick();
+    await t.land();
+    expect(t.asks).toEqual([]);
+    t.dispose();
+  });
+}
