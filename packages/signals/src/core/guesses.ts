@@ -272,6 +272,8 @@ function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown, own?: un
       )
         return false;
       any = true;
+      // (Read through its own derivation, it read it ahead: not its hold's wait, F-6.)
+      if ((n as any).$of === el) shared = true;
     } else if (n._pendingValue !== NOT_PENDING) {
       // (`own`: in its frame's own flush, a write it read only through
       // `latest` is the lane's value too: one question, G2.)
