@@ -3279,7 +3279,7 @@ function eventHandler(e, container, state) {
 // (#5166). Its resume releases the wait first; a marked node that shows up
 // among the items again is claimed.
 function keepPending(value, current) {
-  if (!sharedConfig.boundaryScopes?.size || !Array.isArray(current)) return value;
+  if (!sharedConfig.boundaryScopes?.size || !current?.forEach) return value;
   const items = [].concat(value ?? []);
   let kept;
   current.forEach((n, k) => {
@@ -3289,10 +3289,10 @@ function keepPending(value, current) {
     // adoption claims the node there. (An element has no `data`.)
     else if (n._$u && n.data != "" + items[at]) {
       items.splice(at, 0, n);
-      kept = 1;
+      kept = items;
     }
   });
-  return kept ? items : value;
+  return kept || value;
 }
 
 function insertExpression(parent, value, current, marker) {
