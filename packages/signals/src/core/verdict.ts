@@ -121,7 +121,18 @@ function slot(fn: () => any, body: (fn: () => any) => any): any {
     const o = context;
     setContextInternal(null);
     // (It lives as long as its pass's link to it does: graph.ts `trimStaleDeps`.)
-    const m: any = computed(() => body(fn), { lazy: true, equals: Object.is } as any);
+    const m: any = computed(
+      () => {
+        try {
+          return body(fn);
+        } finally {
+          // What an inline read returns is no hold's to commit: its derivation is not
+          // born held, so nothing that reads or re-runs it joins a hold through it (#5240).
+          m._flags &= ~REACTIVE_JOINED;
+        }
+      },
+      { lazy: true, equals: Object.is } as any
+    );
     setContextInternal(o);
     m.$of = c;
     verdicts.add(m);
