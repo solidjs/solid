@@ -457,9 +457,10 @@ export function readAhead(c: Computed<any>, el: Node, lane?: unknown): void {
   // (One hold a pass: the first it read ahead of.)
   ledSet(c, el, t || flushTransaction);
   c._config |= CONFIG_FOLLOWS;
-  // Its readers are display work too (seat): they follow.
-  if (!(c as any)._type)
-    for (let s = c._subs; s !== null; s = s._nextSub) s._sub._config |= CONFIG_FOLLOWS;
+  o._config |= CONFIG_FOLLOWS;
+  // Its readers are display work too (seat): they follow. (Those of the pass it answers for.)
+  if (!(o as any)._type)
+    for (let s = o._subs; s !== null; s = s._nextSub) s._sub._config |= CONFIG_FOLLOWS;
   if (lane || waiting(el)) early = 32;
 }
 /** A written guess is shown, or about to be, ahead of `h`. */
