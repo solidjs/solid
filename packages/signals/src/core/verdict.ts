@@ -37,6 +37,7 @@ import {
   tickBase,
   tracking,
   unflushedValue,
+  untrack,
   markLateLinker
 } from "./core.js";
 import { NotReadyError } from "./error.js";
@@ -126,12 +127,14 @@ function slot(fn: () => any, body: (fn: () => any) => any): any {
     const was = setProbe(0);
     try {
       // (What it asks about is known once it ran; the pass subscribes with that read.)
-      const v = read(m);
+      // (Unlinked first: a pass that turns out to read its source plainly too keeps no link to it.)
+      if (body === verdict) untrack(() => read(m));
       if (body === verdict)
         for (let d = m._deps; d !== null; d = d._nextDep)
           for (let k: any = c._deps; k !== null; k = k._nextDep)
             if (k._dep === d._dep && k._gen >= c._depGen - 1) mixed.add(c);
       if (!mixed.has(c)) {
+        const v = read(m);
         // The delegated read made it a reader ahead: it starts over as one, as
         // for a read ahead of its own (the probe hook below, D-25, #4777).
         if (first && readsAhead(c)) {
