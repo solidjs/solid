@@ -103,13 +103,14 @@ const verdicts = new WeakSet<object>();
 /** Passes that read plainly what they also ask about: woken by its every change, they ask inline. */
 const mixed = new WeakSet<object>();
 /** Per pass: its run, how many `isPending` that run asked, and the run's derivations. */
-const slots = new WeakMap<object, [gen: number, asked: number, list: any[]]>();
+const slots = new WeakMap<object, [gen: number, asked: number, list: any[], last: any[]]>();
 const NONE = {};
 function slot(fn: () => any, body: (fn: () => any) => any): any {
   const c: any = here();
   if (c && tracking && c._fn && !verdicts.has(c) && !mixed.has(c)) {
     let r = slots.get(c);
-    if (!r || r[0] !== c._depGen) slots.set(c, (r = [c._depGen, 0, []]));
+    // (The last run's are kept beside: a pass that threw keeps its reads of them.)
+    if (!r || r[0] !== c._depGen) slots.set(c, (r = [c._depGen, 0, [], r ? r[2] : []]));
     if (body === verdict) r[1]++;
     const o = context;
     setContextInternal(null);
@@ -127,7 +128,7 @@ function slot(fn: () => any, body: (fn: () => any) => any): any {
           if (k._dep === d._dep && k._gen >= c._depGen - 1) mixed.add(c);
       if (!mixed.has(c)) return v;
       // (Its verdicts are its own pass's from here: the derivations go.)
-      for (const x of r[2]) unobserved(x);
+      for (const x of r[2].concat(r[3])) unobserved(x);
       slots.delete(c);
     } finally {
       setProbe(was);
@@ -370,8 +371,13 @@ installProbe(
   },
   c => {
     // (What it asks through a derivation of its own reaches it when that one's answer changes.)
-    for (let d = c._deps; d !== null; d = d._nextDep)
-      if ((d._pend === d._gen || d._ahead === d._gen) && d._was !== !!unanswered(d._dep))
+    // (By the links its last pass read through: a link an earlier pass left behind asks nothing.)
+    for (let d: any = c._deps; d !== null; d = d._nextDep)
+      if (
+        d._gen === (c as any)._depGen &&
+        (d._pend === d._gen || d._ahead === d._gen) &&
+        d._was !== !!unanswered(d._dep)
+      )
         return false;
     return true;
   }
