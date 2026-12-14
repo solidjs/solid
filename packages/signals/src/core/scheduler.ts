@@ -1229,6 +1229,8 @@ function land(u: Transaction): void {
     n._x!._transaction = null;
     commitPendingNode(n);
   }
+  // (A landed hold holds nothing: what still names it, a link's lead or a node born in it, keeps no node alive.)
+  u._nodes = [];
   // An effect re-derives next round (`reruns`): the held runs wait for it
   // (D-9, the A15 reveal corollary, #4071). Its re-derivation can discover a
   // flight — a stale reader whose mainline pass stopped reading it, now
