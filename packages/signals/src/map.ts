@@ -773,7 +773,7 @@ function updateRepeatRows<MappedItem>(
   newLen: number,
   from: number
 ): void {
-  if (!newLen) {
+  if (!(newLen > 0)) {
     if (this._len !== 0) {
       this._owner.dispose(false);
       this._nodes = [];
