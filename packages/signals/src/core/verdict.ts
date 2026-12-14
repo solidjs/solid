@@ -30,7 +30,6 @@ import {
   STATUS_UNINITIALIZED
 } from "./constants.js";
 import {
-  ahead,
   computed,
   context,
   isSame,
