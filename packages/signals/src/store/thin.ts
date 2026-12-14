@@ -591,8 +591,7 @@ function keysOf(t: Target): (string | symbol)[] {
     for (let i = 0; i < len; i++) if (valueOf(t, i) !== ABSENT) keys.push("" + i);
     keys.push("length");
     // Non-index metadata (symbols, named keys) of the array.
-    const meta = (k: PropertyKey) =>
-      k !== "length" && (typeof k === "symbol" || "" + (+k >>> 0) !== k);
+    const meta = (k: PropertyKey) => k !== "length" && !isIndex(k);
     for (const k of (t.mk ??= Reflect.ownKeys(t.v).filter(meta)))
       if (valueOf(t, k) !== ABSENT) keys.push(k as any);
     if (n !== null)
@@ -613,10 +612,11 @@ function keysOf(t: Target): (string | symbol)[] {
   const out = t.gone
     ? keys.filter(key => n[key] === undefined || peek(n[key], t, 2) !== ABSENT)
     : keys;
+  const at = out.length;
   if (t.x)
     for (const key of Reflect.ownKeys(n))
       if (!hasOwn.call(t.v, key) && peek(n[key], t, 2) !== ABSENT) out.push(key);
-  return out;
+  return ordered(out, at);
 }
 /** A chained list's rows are the chain's while nothing of its own covers them. */
 const CHAINED: any[] = [];
@@ -959,7 +959,7 @@ function writeSlot(t: Target, key: PropertyKey, v: any): void {
     const len = valueOf(t, "length");
     if (key === "length") {
       for (let i = v; i < len; i++) write(t, i, ABSENT);
-    } else if (typeof key === "string" && "" + (+key >>> 0) === key) {
+    } else if (isIndex(key)) {
       if (+key >= len) write(t, "length", +key + 1);
     }
   }
@@ -1052,6 +1052,12 @@ const ownOf = (o: object): (string | symbol)[] => {
   return s.length ? k.concat(s) : k;
 };
 const NONE = Object.create(null);
+const isIndex = (k: unknown): k is string => typeof k === "string" && "" + (+k >>> 0) === k;
+/** Keys appended at `at` come from a node record, so its index keys come
+ * first; when there are any, they belong among or before the raw's keys,
+ * so list the keys as a plain object does (`Reflect.ownKeys` order). */
+const ordered = (keys: (string | symbol)[], at: number): (string | symbol)[] =>
+  isIndex(keys[at]) ? Reflect.ownKeys(Object.fromEntries(keys.map(k => [k, 0]))) : keys;
 /** A record's prototype in the reader's frame: a node once a reader of a
  * class member tracks it or a reconcile swaps it (A29, #3706). */
 const protoNode = (t: Target): Signal<any> =>
