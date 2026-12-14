@@ -533,12 +533,13 @@ export function cover(
   if (!same || guess) for (let s = n._subs; s !== null; s = s._nextSub) follow(s._sub);
 }
 /** `c` derives from a verdict the lane shows: what it answers the screen still shows. */
-function overVerdict(c: Computed<any>): unknown {
+function overVerdict(c: Computed<any>, seen: Set<unknown> = new Set()): unknown {
   for (let d = c._deps; d !== null; d = d._nextDep)
     if (
       covers.has(d._dep) &&
       !guessed.has(d._dep) &&
-      (readsAhead(d._dep) || overVerdict(d._dep as Computed<any>))
+      !seen.has(d._dep) &&
+      (readsAhead(d._dep) || overVerdict(seen.add(d._dep) && (d._dep as Computed<any>), seen))
     )
       return true;
 }
@@ -847,10 +848,12 @@ GlobalQueue._mine = (n, pass) => {
   return !!h && !!t && liveTx(t) === h;
 };
 /** A pass that asks reads `el`, itself or through the memos between (D-22). */
-function asked(el: Computed<any>): unknown {
+function asked(el: Computed<any>, seen: Set<unknown> = new Set()): unknown {
   for (let s = el._subs; s !== null; s = s._nextSub) {
     const r = s._sub as any;
-    if (r._type ? 0 : (r._x && r._x._inFlight) || asked(r)) return true;
+    // (Each memo between is walked once: a diamond is not walked per path.)
+    if (!r._type && !seen.has(r) && ((r._x && r._x._inFlight) || asked(seen.add(r) && r, seen)))
+      return true;
   }
 }
 GlobalQueue._lane = el => {
