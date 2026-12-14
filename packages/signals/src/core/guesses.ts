@@ -439,11 +439,13 @@ export function readAhead(c: Computed<any>, el: Node, lane?: unknown): void {
   // A pass made by one that read a hold's values, or born into a hold, has no
   // screen to show ahead on: it shows with the frame that made it (D-1, #4341).
   // (Nor has a derivation with no answer yet: its first one shows when it lands.)
+  // (A derivation answering for a pass has that pass's screen: verdict.ts `$of`.)
+  const o: Computed<any> = (c as any).$of || c;
   if (
-    creatorReads(c, 0) ||
-    unshown(c) ||
-    (c._statusFlags & STATUS_UNINITIALIZED && !(c as any)._type) ||
-    (c._config & CONFIG_HELD && c._config & CONFIG_HELD_FRAME)
+    creatorReads(o, 0) ||
+    unshown(o) ||
+    (o._statusFlags & STATUS_UNINITIALIZED && !(o as any)._type) ||
+    (o._config & CONFIG_HELD && o._config & CONFIG_HELD_FRAME)
   )
     return void ledSet(c, el, false);
   const // The hold that has its value, or waits on its request.
