@@ -918,6 +918,13 @@ export class GlobalQueue implements IQueue {
         // which is `t` (or merged into it). Lane work is the lane's (a
         // pending mark propagated onto it queued it here too).
         if (!(n._config & CONFIG_HELD)) {
+          // A node that died in this flush stages nothing, so the hold does not
+          // list it: a read that wakes it derives it again.
+          if ((n as any)._flags & REACTIVE_DISPOSED) {
+            n._pendingValue = NOT_PENDING;
+            n._config &= ~CONFIG_STAGED;
+            continue;
+          }
           // A loading source — pending with nothing staged and no committed
           // value (A16, A19 exc. 1: uninitialized is loading, not pending)
           // that is not an observer — is nobody's frame: not held. Its
