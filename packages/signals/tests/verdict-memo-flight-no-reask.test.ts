@@ -62,13 +62,15 @@ function holder(s: () => number) {
 const expected = {
   // m0's pass is the frame's (R5, #4365): it asks the frame's question
   // (`m0:5`). The flush parks, and m0 re-derives in the verdict lane on
-  // `latest(s)` = 2 beside the screen's `s()` = 1 (`m0:4`). Both flights
-  // land together, so the lane's `m0:4` is behind the frame's `m0:5` by the
-  // time m1 could ask over it: m1 asks only the newest question (X3, F-9).
-  "latest held": ["m0:5", "m0:4", "m1:6"],
-  // Unheld too: `m1` never resolved (`m0:3` rejected), so nothing shows a
-  // lane answer of it before the write lands.
-  "latest unheld": ["m0:5", "m0:4", "m1:6"],
+  // `latest(s)` = 2 beside the screen's `s()` = 1 (`m0:4`). m1 asks over each:
+  // the screen's question (`m1:5`) and the frame's (`m1:6`), each once. The
+  // frame's answer arriving first is not the frame committing first, so it
+  // does not supersede the screen's question (F-6, D-25, S-51). Which of the
+  // two m1 asks first follows which of m0's answers arrives first: the
+  // questions are pinned, not their order.
+  "latest held": ["m0:5", "m0:4", "m1:5", "m1:6"],
+  // Unheld too.
+  "latest unheld": ["m0:5", "m0:4", "m1:5", "m1:6"],
   "plain held": ["m0:5", "m1:6"],
   "plain unheld": ["m0:5", "m1:6"]
 };
@@ -114,7 +116,7 @@ for (const useLatest of [true, false])
       await settle();
       await settle();
       const after = asks.slice(1);
-      expect(after).toEqual(expected[name as keyof typeof expected]);
+      expect(sorted(after)).toEqual(sorted(expected[name as keyof typeof expected]));
       const m1Asks = after.filter(a => a.startsWith("m1"));
       expect(new Set(m1Asks).size).toBe(m1Asks.length);
       expect(out[out.length - 1]).toBe("false");
