@@ -18,6 +18,7 @@ import {
   NOT_PENDING,
   REACTIVE_CHECK,
   REACTIVE_DIRTY,
+  REACTIVE_DISPOSED,
   REACTIVE_IN_HEAP,
   REACTIVE_JOINED,
   REACTIVE_MANUAL_WRITE,
@@ -26,9 +27,12 @@ import {
   STATUS_UNINITIALIZED
 } from "./constants.js";
 import {
+  computed,
   context,
   isSame,
   read,
+  setContextInternal,
+  untrack,
   snapshotCaptureActive,
   tickBase,
   tracking,
@@ -37,10 +41,10 @@ import {
 } from "./core.js";
 import { NotReadyError } from "./error.js";
 import { installStageMark } from "./async.js";
-import { link } from "./graph.js";
+import { link, unobserved } from "./graph.js";
 import { corrected, erredOn, readAhead, waiting } from "./guesses.js";
 import { deleteFromHeap } from "./heap.js";
-import { installProbe, probe, readsAhead, setProbe } from "./lane-hook.js";
+import { installAsked, installProbe, probe, readsAhead, setProbe } from "./lane-hook.js";
 import {
   actionDepth,
   adopter,
@@ -77,7 +81,7 @@ const here = (): unknown => {
 };
 
 /** The newest answer `fn`'s reads have produced (D-22). */
-export function latest<T>(fn: () => T): T {
+function newest<T>(fn: () => T): T {
   const was = setProbe(1),
     outer = scope,
     wasIn = inside;
@@ -93,7 +97,65 @@ export function latest<T>(fn: () => T): T {
   }
 }
 /** Whether anything `fn` reads has a new question the screen has no answer to (D-23). */
+/** A verdict a pass asks for is a derivation of its own: the pass is woken when
+ * the verdict changes, not when what the thunk reads does. */
+const verdicts = new WeakSet<object>();
+/** Passes that read plainly what they also ask about: woken by its every change, they ask inline. */
+const mixed = new WeakSet<object>();
+const slots = new WeakMap<object, [gen: number, i: number, list: any[], asked: number]>();
+installAsked(c => {
+  const r = slots.get(c);
+  return r && r[3] && r[0] >= c._depGen - 1;
+});
+const NONE = {};
+function slot(fn: () => any, body: (fn: () => any) => any): any {
+  const c: any = here();
+  if (c && tracking && c._fn && !verdicts.has(c) && !mixed.has(c)) {
+    // (One a call, by position, kept across the pass's runs.)
+    let r = slots.get(c);
+    if (!r) slots.set(c, (r = [0, 0, [], 0]));
+    if (r[0] !== c._depGen) ((r[0] = c._depGen), (r[1] = r[3] = 0));
+    if (body === verdict) r[3]++;
+    let m: any = r[2][r[1]++];
+    if (!m || m._flags & REACTIVE_DISPOSED || m.$b !== body) {
+      m && unobserved(m);
+      const o = context;
+      setContextInternal(null);
+      m = r[2][r[1] - 1] = computed(() => m.$b(m.$fn), { lazy: true, equals: Object.is } as any);
+      setContextInternal(o);
+      verdicts.add(m);
+      m.$b = body;
+    }
+    m.$fn = fn;
+    const was = setProbe(0);
+    try {
+      // (What it asked about last time is known before the pass subscribes; a first one computes unread.)
+      for (let i = m._deps ? 1 : 0; i < 2 && !mixed.has(c); i++) {
+        i || untrack(() => read(m));
+        for (let d = m._deps; d !== null; d = d._nextDep)
+          for (let k: any = c._deps; k !== null; k = k._nextDep)
+            if (k._dep === d._dep && k._gen >= c._depGen - 1 && body === verdict) mixed.add(c);
+      }
+      if (!mixed.has(c)) return read(m);
+      // (Its verdicts are its own pass's from here: the derivations go.)
+      for (const x of r[2]) x && unobserved(x);
+      slots.delete(c);
+    } finally {
+      setProbe(was);
+    }
+  }
+  return NONE;
+}
 export function isPending(fn: () => any): boolean {
+  const v = slot(fn, verdict);
+  return v === NONE ? verdict(fn) : v;
+}
+/** The newest answer `fn`'s reads have produced (D-22). */
+export function latest<T>(fn: () => T): T {
+  const v = slot(fn, newest);
+  return v === NONE ? newest(fn) : v;
+}
+function verdict(fn: () => any): boolean {
   const was = setProbe(2),
     outer = found,
     wasIn = inside,
@@ -158,23 +220,6 @@ function asked(el: any, own: unknown): unknown {
   for (let d = el._deps; d !== null; d = d._nextDep) if (unanswered(d._dep, own)) return true;
 }
 
-/** What each read ahead of a pass over the screen was served: its newest
- * value, and whether it had a question. By the pass that read (F-9). */
-const served = new WeakMap<object, [pass: number, reads: Map<any, unknown[]>]>();
-/** What a read ahead of `el` is decided by. `isPending` (2): whether it has a
- * question. `latest` (1): its values and its status too (an error a hold has
- * staged is an answer, D-41). */
-const state = (el: any, how: number): unknown[] =>
-  how & 1
-    ? [
-        how,
-        !!unanswered(el),
-        el._value,
-        el._pendingValue,
-        el._statusFlags,
-        el._config & CONFIG_STAGED_ERROR
-      ]
-    : [how, !!unanswered(el)];
 installStageMark();
 /** `c`'s link to `el`, just made or kept by this pass. */
 export const linkOf = (el: any, c: any): any => {
@@ -185,7 +230,7 @@ export const linkOf = (el: any, c: any): any => {
 function mark(el: any, c: any): void {
   const l = linkOf(el, c);
   // (A new pass's mark drops what the last one recorded.)
-  if (l && l._ahead !== l._gen) (l._ahead = l._gen), (l._led = l._newer = undefined);
+  if (l && l._ahead !== l._gen) ((l._ahead = l._gen), (l._led = l._newer = undefined));
   // (`isPending` of it: a question it gets is one this pass asked about.)
   if (l && probe === 2) l._pend = l._gen;
 }
@@ -218,10 +263,9 @@ installProbe(
     if (__OBSERVE__ && c && tracking) (c as any)._devWindows |= probe === 2 ? 1 : 2;
     framed = !screen && !!c;
     if (screen && c) {
-      let r = served.get(c);
-      if (!r || r[0] !== c._depGen) served.set(c, (r = [c._depGen, new Map()]));
-      const was = r[1].get(el);
-      r[1].set(el, state(el, probe | ((was ? was[0] : 0) as number)));
+      // What the read was served, on its link: whether it had a question (F-9). `latest`'s is its values: always asked again.
+      const l = tracking && linkOf(el, c);
+      if (l) l._was = probe === 2 && l._was !== 2 ? !!unanswered(el) : 2;
     }
     if (probe === 2) {
       // A mark's start and end re-derive its verdict readers (affects-marks.ts `repoll`).
@@ -336,11 +380,13 @@ installProbe(
     }
   },
   c => {
-    const r = served.get(c);
-    if (!r) return false;
-    for (const [el, was] of r[1])
-      if (state(el, was[0] as number).some((v, i) => v !== was[i])) return false;
-    return true;
+    let any: unknown;
+    for (let d = c._deps; d !== null; d = d._nextDep)
+      if (d._pend === d._gen || d._ahead === d._gen) {
+        if (d._was !== !!unanswered(d._dep)) return false;
+        any = 1;
+      }
+    return !!any;
   }
 );
 

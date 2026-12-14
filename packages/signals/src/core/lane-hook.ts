@@ -69,12 +69,17 @@ export const installLeftHook = (fn: NonNullable<typeof leftHook>): void => void 
 
 /** `c`'s link `d` was read ahead in its last pass, or the one before when that
  * one is still running or threw (A30: a pass that threw keeps its reads). */
+/** `c`'s last pass asked a verdict through a derivation of its own (verdict.ts). */
+export let askedHook: ((c: any) => unknown) | null = null;
+export const installAsked = (fn: NonNullable<typeof askedHook>): void => void (askedHook = fn);
 export function readsAhead(c: any): boolean {
+  if (askedHook && askedHook(c)) return true;
   const kept =
     c._flags & REACTIVE_RECOMPUTING_DEPS ||
     c._statusFlags & (STATUS_PENDING | STATUS_ERROR) ||
     c._x?._error != null ||
     c._config & CONFIG_STAGED_ERROR;
-  for (let d = c._deps; d; d = d._nextDep) if (d._ahead === c._depGen || (kept && d._ahead >= c._depGen - 1)) return true;
+  for (let d = c._deps; d; d = d._nextDep)
+    if (d._ahead === c._depGen || (kept && d._ahead >= c._depGen - 1)) return true;
   return false;
 }

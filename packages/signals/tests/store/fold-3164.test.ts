@@ -2,9 +2,11 @@
  * #3164 — GabbeV's until-tear, pinned as the fold ruling's regression tests.
  *
  * A discriminated-union session where the truth flight lands a DIFFERENT
- * SHAPE ({status:'authenticated', user} — no account) while the action's
- * transaction is still held open by an unrelated async (vaultKey). Two
- * failure modes ruled out together:
+ * SHAPE ({status:'authenticated', user} — no account) while an unrelated
+ * async (vaultKey) the action started is still out. The screen only asks
+ * about that request with `isPending`, which holds nothing (F-6, re-pinned
+ * 2026-12-14), so the action's hold lands with auth. Two failure modes
+ * ruled out together:
  *
  * - THE TEAR (store path): a speculative recompute composing the retained
  *   override (status='signingIn') with fold-staged truth (account gone,
@@ -115,9 +117,14 @@ describe("#3164: union-shape landing under a held transaction", () => {
     resolveAuth();
     await settle();
     await settle();
-    expect(log.at(-1)).toContain("status=signingIn account=true user=false");
+    // Re-pinned 2026-12-14 (Ryan): `isPending(vaultKey)` alone holds nothing
+    // (F-6), so the action's hold lands with auth and the landed shape shows
+    // whole, beside the vault's verdict.
+    expect(log.at(-1)).toBe(
+      "status=authenticated account=false user=true | Signed in as Gabriel | vaultPending=true"
+    );
 
-    // Vault resolves: the transaction settles, the reveal is atomic.
+    // Vault resolves: only the verdict changes.
     resolveVault();
     await done;
     await settle();
@@ -187,8 +194,11 @@ describe("#3164: union-shape landing under a held transaction", () => {
     resolveAuth();
     await settle();
     await settle();
-    // Whole-value writes: the fold masks the landing; ordinary view holds.
-    expect(log.at(-1)).toContain("status=signingIn account=true user=false");
+    // Re-pinned 2026-12-14 (Ryan): the probe alone holds nothing (F-6); the
+    // landed value shows whole at auth.
+    expect(log.at(-1)).toBe(
+      "status=authenticated account=false user=true | Signed in as Gabriel | vaultPending=true"
+    );
 
     resolveVault();
     await done;

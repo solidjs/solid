@@ -532,6 +532,16 @@ export function cover(
   if (own && !(n as any)._type) stage(n, v, h);
   if (!same || guess) for (let s = n._subs; s !== null; s = s._nextSub) follow(s._sub);
 }
+/** `c` derives from a verdict the lane shows: what it answers the screen still shows. */
+function overVerdict(c: Computed<any>): unknown {
+  for (let d = c._deps; d !== null; d = d._nextDep)
+    if (
+      covers.has(d._dep) &&
+      !guessed.has(d._dep) &&
+      (readsAhead(d._dep) || overVerdict(d._dep as Computed<any>))
+    )
+      return true;
+}
 /** `c` read a lane value: it runs over the screen. Not a reader of the truth (`until`, `refresh`). */
 export function follow(c: Computed<any>): void {
   if (!(c._config & CONFIG_AUTHORITATIVE)) (queue.add(c), (c._config |= CONFIG_FOLLOWS));
@@ -836,6 +846,13 @@ GlobalQueue._mine = (n, pass) => {
     t = n._config & CONFIG_HELD ? txOf(n) : flushTransaction;
   return !!h && !!t && liveTx(t) === h;
 };
+/** A pass that asks reads `el`, itself or through the memos between (D-22). */
+function asked(el: Computed<any>): unknown {
+  for (let s = el._subs; s !== null; s = s._nextSub) {
+    const r = s._sub as any;
+    if (r._type ? 0 : (r._x && r._x._inFlight) || asked(r)) return true;
+  }
+}
 GlobalQueue._lane = el => {
   let h = laneOf(el),
     disp: unknown;
@@ -850,9 +867,8 @@ GlobalQueue._lane = el => {
   ) {
     const d = displayOf(el);
     // (Not one a pass that asks reads: that pass asks its frame's question of it at the write, F-2.)
-    let asker: unknown;
-    for (let s = el._subs; s !== null && !asker; s = s._nextSub) asker = s._sub._x && s._sub._x._inFlight;
-    if (!asker && d && liveTx(flushTransaction) === d && blocked(d)) ((h = d), (disp = displays.add(el)));
+    if (d && liveTx(flushTransaction) === d && blocked(d) && !asked(el))
+      ((h = d), (disp = displays.add(el)));
   }
   // (A store's derive the lane cannot run stays its frame's: see the queue.)
   if (
@@ -1163,7 +1179,7 @@ function seam(early?: number): void {
             ran.has(el) &&
             guessing(h) &&
             !(el as any)._type &&
-            !(probeHook && readsAhead(el))) &&
+            !(probeHook && (readsAhead(el) || overVerdict(el)))) &&
         !blocked(h)
       )
         continue;
