@@ -97,46 +97,41 @@ function newest<T>(fn: () => T): T {
 }
 /** Whether anything `fn` reads has a new question the screen has no answer to (D-23). */
 /** A verdict a pass asks for is a derivation of its own: the pass is woken when
- * the verdict changes, not when what the thunk reads does. */
+ * the verdict changes, not when what the thunk reads does. Each run of the pass
+ * makes its own: none is kept for a later run's thunk. */
 const verdicts = new WeakSet<object>();
 /** Passes that read plainly what they also ask about: woken by its every change, they ask inline. */
 const mixed = new WeakSet<object>();
-const slots = new WeakMap<object, [gen: number, i: number, list: any[], asked: number]>();
+/** Per pass: its run, how many `isPending` that run asked, and the run's derivations. */
+const slots = new WeakMap<object, [gen: number, asked: number, list: any[]]>();
 installAsked(c => {
   const r = slots.get(c);
-  return r && r[3] && r[0] >= c._depGen - 1;
+  return r && r[1] && r[0] >= c._depGen - 1;
 });
 const NONE = {};
 function slot(fn: () => any, body: (fn: () => any) => any): any {
   const c: any = here();
   if (c && tracking && c._fn && !verdicts.has(c) && !mixed.has(c)) {
-    // (One a call, by position, kept across the pass's runs.)
     let r = slots.get(c);
-    if (!r) slots.set(c, (r = [0, 0, [], 0]));
-    if (r[0] !== c._depGen) ((r[0] = c._depGen), (r[1] = r[3] = 0));
-    if (body === verdict) r[3]++;
-    let m: any = r[2][r[1]++];
-    if (!m || m._flags & REACTIVE_DISPOSED || m.$b !== body) {
-      m && unobserved(m);
-      const o = context;
-      setContextInternal(null);
-      m = r[2][r[1] - 1] = computed(() => m.$b(m.$fn), { lazy: true, equals: Object.is } as any);
-      setContextInternal(o);
-      verdicts.add(m);
-      m.$b = body;
-    }
-    m.$fn = fn;
+    if (!r || r[0] !== c._depGen) slots.set(c, (r = [c._depGen, 0, []]));
+    if (body === verdict) r[1]++;
+    const o = context;
+    setContextInternal(null);
+    const m: any = computed(() => body(fn), { lazy: true, equals: Object.is } as any);
+    setContextInternal(o);
+    verdicts.add(m);
+    r[2].push(m);
     const was = setProbe(0);
     try {
-      // (What it asked about last time is known before the pass subscribes; a first one is known after.)
-      const first = !m._deps,
-        v = first ? read(m) : 0;
-      for (let d = m._deps; d !== null; d = d._nextDep)
-        for (let k: any = c._deps; k !== null; k = k._nextDep)
-          if (k._dep === d._dep && k._gen >= c._depGen - 1 && body === verdict) mixed.add(c);
-      if (!mixed.has(c)) return first ? v : read(m);
+      // (What it asks about is known once it ran; the pass subscribes with that read.)
+      const v = read(m);
+      if (body === verdict)
+        for (let d = m._deps; d !== null; d = d._nextDep)
+          for (let k: any = c._deps; k !== null; k = k._nextDep)
+            if (k._dep === d._dep && k._gen >= c._depGen - 1) mixed.add(c);
+      if (!mixed.has(c)) return v;
       // (Its verdicts are its own pass's from here: the derivations go.)
-      for (const x of r[2]) x && unobserved(x);
+      for (const x of r[2]) unobserved(x);
       slots.delete(c);
     } finally {
       setProbe(was);
