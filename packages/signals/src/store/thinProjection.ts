@@ -23,7 +23,7 @@ import {
   STATUS_PENDING,
   STATUS_UNINITIALIZED
 } from "../core/constants.js";
-import { computed } from "../core/core.js";
+import { ahead, computed } from "../core/core.js";
 import { NotReadyError } from "../core/error.js";
 import {
   addPendingSource,
@@ -333,7 +333,8 @@ export function runProjectionComputed<T extends object>(
           // up: the derive keeps its pending (core `recompute`), and so do
           // the readers waiting on it — a boundary keeps its fallback (F-4,
           // #4862, #4927).
-          if (!first || !(owner._statusFlags & STATUS_UNINITIALIZED)) settleFamily(fam);
+          // (Nor a lane's pass: it settles no question the frame asked, F-11.)
+          if (!ahead && (!first || !(owner._statusFlags & STATUS_UNINITIALIZED))) settleFamily(fam);
           // A commit is the derive's change for the readers that observed its
           // flight (linked by `pullFamily`; a settled pull does not link), as
           // a memo's landing is for its readers: one that caught the NotReady

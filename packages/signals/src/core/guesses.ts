@@ -1190,10 +1190,6 @@ const phases: ((t: any, s?: any) => unknown)[] = [
   t => t._config & CONFIG_AHEAD && t._flags & REACTIVE_REASK
 ] as any;
 installAheadHook((phase, t, s) => (phase! > 1 ? phases[phase!](t, s) : seam(phase)));
-/** A pending derive waits on a flight its lane shows nothing over (#5117). */
-const waitsBeside = (el: Computed<any>): unknown =>
-  el._statusFlags & STATUS_PENDING &&
-  ![...(el._x?._pendingSources ?? [])].every(s => s._config & (CONFIG_COVERED | CONFIG_AHEAD));
 /** Every value `el`'s last pass read over the screen is what the screen
  * shows now: a re-run would compute what it showed (D-8, D-9). */
 function served(el: Computed<any>): boolean {
@@ -1323,7 +1319,7 @@ function seam(early?: number): void {
       (el._subs === null &&
         ((el._config & CONFIG_REDERIVE && !laneOf(el)) ||
           // (A store's derive under a guess of its own store waits: `parked`. One still asking, or waiting, is its frame's.)
-          ((el as any)._fam && (parked.has(el) || el._x?._inFlight || waitsBeside(el))))) ||
+          ((el as any)._fam && (parked.has(el) || el._x?._inFlight)))) ||
       replaced(el)
     )
       continue;
@@ -1423,7 +1419,12 @@ function seam(early?: number): void {
       // without them is its hold's to ask before it lands (F-2).
       // (Not as a stale reader: served the committed answer of a request still
       // out, its pass would settle what its readers wait on, F-4.)
-      if ((el as any)._fam) owed.set(el, h);
+      // (Not in another hold's frame while its source asks: the lane would pair that
+      // frame's stagings with the screen's answer, S-57, #4831.)
+      if ((el as any)._fam) {
+        if (frame !== h && el._statusFlags & STATUS_PENDING) continue;
+        owed.set(el, h);
+      }
       screenPass(el, frame === h ? undefined : frame);
       // An effect whose commit computed what the lane already ran it with owes no run (D-8, F-11).
       (el as any)._type &&
