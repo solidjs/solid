@@ -15,6 +15,7 @@
 
 export const NONE = Symbol("none");
 export class NotReady extends Error {}
+const RESTART = new NotReady(); // a pass starts over (thrown through user code like NotReady)
 
 let clock = 0;
 let hid = 0;
@@ -213,7 +214,8 @@ function read(n, obs) {
       throw new NotReady();
     }
     if (n.pv !== NONE && !n.pGuess) {
-      if (n.hold) cur.holds.add(n.hold);
+      if (n.hold)
+          cur.holds.add(n.hold);
       return n.pv;
     }
 
@@ -278,7 +280,7 @@ function pChange(n, lc = true) {
   }
 }
 // The committed value changed. Readers committing in the same step are skipped.
-function vChange(n, landing, lChanged, pFlip) {
+function vChange(n, landing, lChanged, pFlip, fromP) {
   const both = n.pv === NONE; // the proposal moved with it
   for (const l of n.subs) {
     const s = l.sub;
@@ -291,7 +293,7 @@ function vChange(n, landing, lChanged, pFlip) {
   }
   if (both)
     for (const l of n.psubs)
-      if (!(landing && landing.has(l.sub)) && l.obs !== "p" && (l.obs !== "l" || lChanged)) p1(l.sub);
+      if (!(landing && landing.has(l.sub)) && l.obs !== "p" && (l.obs ? lChanged : !fromP)) p1(l.sub); // a landed proposal reads the same to frame readers
 }
 
 // ---- one pass function for both views --------------------------------------------------------
@@ -535,7 +537,7 @@ function land(g) {
   for (const n of changed) {
     let lc = n.v !== n.__old,
       pf = false;
-    vChange(n, landing, lc, pf);
+    vChange(n, landing, lc, pf, true);
   }
 }
 // A frame pass that holds keeps the committed links as the display set (D-10).
@@ -580,7 +582,12 @@ function commitStep() {
         }
   }
   const groups = new Set(openHolds);
-  for (const n of ran) if (n.hold) groups.add(root(n.hold));
+  for (const n of ran)
+    if (
+      n.hold &&
+      1
+    )
+      groups.add(root(n.hold));
   if (F) groups.add(root(F));
   let any = false;
   for (const g0 of groups) {

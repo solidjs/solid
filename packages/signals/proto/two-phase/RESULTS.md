@@ -502,3 +502,53 @@ Arrays and fresh link lists per pass (a real engine needs the positional
 equivalent of parking); no boundaries, stores, hydration, errors; holds wait
 on every flight they stage (no reader-based release); latest/isPending take an
 accessor, not a thunk; effects are leaves (D-3).
+
+## v21: display-ahead posture through extraction and changing dependencies (C2, C3)
+
+The assessment of v20 against main's tests (assess/) found two failure groups
+about posture. Both are fixed by one invariant, stated over the graph's state,
+with no per-reader history and no new scheduling phase:
+
+**A pass reads ahead when it reads an ahead observation, or a node that reads
+ahead. A pass that reads ahead reads a held value plainly as the screen shows
+it, unless it runs for that hold. A proposal that read only ahead is the
+lane's display, not a hold.**
+
+What implements it:
+- `laneWork(n)`: a proposal whose group is a lane (its pass read only ahead).
+  Readers read it as the lane's display in both views, so it never entangles
+  a hold (frame read, D-10 fixpoint), it lands with its lane (`landLane`), and
+  it has no display pass of its own. Its change queues its readers' display
+  passes. `current()` sees it as diverged on the display.
+- `runsFor(h)`: the hold a frame pass runs for is the one whose change reached
+  it (`via`, or a source of its committed computation that hold changed since),
+  or the one its own proposal is in.
+- A frame pass that reads a held value plainly and then reads ahead for the
+  first time starts over (`RESTART`, thrown like NotReady) so both plain reads
+  agree (D-25, #4777).
+- `prepare(g)`: a ready hold reaches readers ahead of its members that hold no
+  pass for it, so their frame's question is asked before it commits (S-51: at
+  the landing when the reader joined a hold already up). Without this a mount
+  during a hold tore at the landing.
+- `vChange`: a landing proposal reads the same to frame readers: they are not
+  told (removed a duplicate frame question when lane work landed).
+- `readsAhead` was already a node flag set at link time; it now also passes
+  through plain reads of nodes that read ahead (so a memo over a latest memo
+  reads as the inline form, D-22).
+
+Results:
+- posture.test.js (new, 68 checks): C2 in four shapes (inline, memo beside a
+  plain read in both orders, two memos), memoOnly, and C3 (#4777 form, latest
+  and isPending, sync and async; branch switch), each built before the hold
+  and while it is up. All green. v20 fails 34 of them.
+- All earlier suites green (accept 84, adversarial 46, review 41, s57 23,
+  pending 42, invalidation 132, base-review 18, base 9).
+- Main's tests (assess, 744): 336 pass (v20 326): gained 12 (#4777 x5,
+  #4776, matrix latest self reversed x4, second-write latest memo cond x2),
+  lost 2 (second-write latest plain/aheadFirst always: the imperative top-level
+  isPending(source) now reads false until the screen's answer; the indicator
+  shows /slow2 with that answer, as on main). Matrix: the 28 frame failures
+  are gone; every remaining matrix failure is request order (ORDER) or count.
+- Size: engine 5,838 B brotli (+263 vs v20), base 3,440 (+11).
+- Removed again after trying: a lazily staged latest face, lane work in
+  sameAsDisplay.

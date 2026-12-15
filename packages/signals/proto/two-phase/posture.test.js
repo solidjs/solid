@@ -1,0 +1,142 @@
+// Display-ahead posture through extraction and changing dependencies (C2, C3).
+// Every case is built before the action and again while its hold is up.
+import { fresh, tick, server, eq, summary } from "./harness.js";
+
+const T = {};
+const test = (n, f) => (T[n] = f);
+const shapes = {
+  inline: (E, id, q) => E.createMemo(() => q(`${id()}/${E.latest(id)}`), "m"),
+  plainPlusMemo: (E, id, q) => {
+    const v = E.createMemo(() => `${E.latest(id)}`, "v");
+    return E.createMemo(() => q(`${id()}/${v()}`), "m");
+  },
+  memoPlusPlain: (E, id, q) => {
+    const v = E.createMemo(() => `${E.latest(id)}`, "v");
+    return E.createMemo(() => { const a = v(); return q(`${id()}/${a}`); }, "m");
+  },
+  twoMemos: (E, id, q) => {
+    const v = E.createMemo(() => `${E.latest(id)}`, "v");
+    const w = E.createMemo(() => v(), "w");
+    return E.createMemo(() => q(`${id()}/${w()}`), "m");
+  }
+};
+// C2 (D-22): the read ahead inline or extracted into memos: the screen's
+// question shows its answer beside the committed id; the frame's lands with id.
+for (const [shape, make] of Object.entries(shapes))
+  for (const when of ["before", "during"])
+    test(`C2 ${shape}, built ${when} the hold`, async E => {
+      const q = server("q");
+      const [id, setId] = E.createSignal(0, "id");
+      const frames = [];
+      const build = () => {
+        const m = make(E, id, q);
+        E.createRenderEffect(() => `${id()}|${m()}`, f => frames.push(f));
+      };
+      if (when === "before") build(), E.flush(), await q.answer("0/0", "0/0");
+      const t = E.action();
+      t.run(() => setId(1));
+      E.flush();
+      if (when === "during") build(), E.flush();
+      await tick();
+      // S-51: the frame's question is asked by the pass the hold reached, or at
+      // the landing when the reader joined a hold already up
+      const asks = q.take().filter(k => k !== "0/0");
+      eq("asks", asks.sort(), when === "before" ? ["0/1", "1/1"] : ["0/1"]);
+      for (const k of q.outstanding()) await q.answerOne(k, k), E.flush();
+      eq("the screen's answer shows ahead of the hold", frames.at(-1), "0|0/1");
+      t.end();
+      await tick();
+      E.flush();
+      eq("landing asks", q.take(), when === "before" ? [] : ["1/1"]);
+      eq("the landing waits on it", frames.at(-1), when === "before" ? "1|1/1" : "0|0/1");
+      for (const k of q.outstanding()) await q.answerOne(k, k), E.flush();
+      eq("lands", frames.at(-1), "1|1/1");
+      eq("never torn", frames.filter(f => f.startsWith("1|") && f !== "1|1/1"), []);
+    });
+// C2: an async reader of a memo over latest only: one question, shown ahead.
+for (const when of ["before", "during"])
+  test(`C2 memoOnly, built ${when} the hold`, async E => {
+    const q = server("q");
+    const [id, setId] = E.createSignal(0, "id");
+    const log = [];
+    const build = () => {
+      const v = E.createMemo(() => `${E.latest(id)}`, "v");
+      const m = E.createMemo(() => q(v()), "m");
+      E.createRenderEffect(() => `${id()}|${m()}`, x => log.push(x));
+    };
+    if (when === "before") build(), E.flush(), await q.answer("0", "0");
+    const t = E.action();
+    t.run(() => setId(1));
+    E.flush();
+    if (when === "during") build(), E.flush();
+    await tick();
+    eq("asks once", q.take().filter(k => k !== "0"), ["1"]);
+    await q.answerOne("1", "1");
+    E.flush();
+    eq("shows ahead", log.at(-1), "0|1");
+    t.end();
+    await tick();
+    E.flush();
+    eq("lands", log.at(-1), "1|1");
+    eq("landing asks nothing", q.take(), []);
+  });
+// C3 (D-25, #4777): a pass that starts reading ahead while a hold is up reads
+// the held source plainly as the screen shows it, before and after the read ahead.
+for (const kind of ["latest", "isPending"])
+  for (const body of ["sync", "async"])
+    test(`C3 ${kind} between plain reads, ${body} body`, async E => {
+      const q = server("q");
+      const [id, setId] = E.createSignal(0, "id");
+      const [on, setOn] = E.createSignal(false, "on");
+      const reqs = [];
+      const data = E.createMemo(() => {
+        if (!on()) return "off";
+        const k = `${id()}/${kind === "latest" ? E.latest(id) : E.isPending(id)}/${id()}`;
+        reqs.push(k);
+        return body === "async" ? q(k) : k;
+      }, "data");
+      const log = [];
+      E.createRenderEffect(() => `${id()} ${data()}`, x => log.push(x));
+      E.flush();
+      const t = E.action();
+      t.run(() => setId(1));
+      E.flush();
+      setOn(true);
+      E.flush();
+      const a = kind === "latest" ? 1 : true;
+      eq("the screen's question", reqs, [`0/${a}/0`]);
+      if (body === "async") await q.answerOne(`0/${a}/0`, `0/${a}/0`), E.flush();
+      eq("shows ahead", log.at(-1), `0 0/${a}/0`);
+    });
+// C3: a branch switch by an unheld write to a reader ahead of an open hold.
+for (const when of ["before", "during"])
+  test(`C3 branch switch to a read ahead, built ${when} the hold`, async E => {
+    const q = server("q");
+    const [id, setId] = E.createSignal(0, "id");
+    const [on, setOn] = E.createSignal(false, "on");
+    let log = [];
+    const build = () => {
+      const m = E.createMemo(() => (on() ? q(`${id()}/${E.latest(id)}`) : "off"), "m");
+      E.createRenderEffect(() => `${id()} ${m()}`, x => log.push(x));
+    };
+    if (when === "before") build(), E.flush();
+    const t = E.action();
+    t.run(() => setId(1));
+    E.flush();
+    if (when === "during") build(), E.flush();
+    setOn(true);
+    E.flush();
+    eq("asks the screen's question", q.take(), ["0/1"]);
+    await q.answerOne("0/1", "0/1");
+    E.flush();
+    eq("shows ahead", log.at(-1), "0 0/1");
+  });
+
+const only = process.argv[2];
+for (const [name, fn] of Object.entries(T)) {
+  if (only && !name.includes(only)) continue;
+  console.log(name);
+  const E = await fresh(process.env.ENGINE || "./engine.js");
+  try { await fn(E); } catch (e) { eq("threw", String(e.stack).split("\n").slice(0, 3).join(" / "), null); }
+}
+summary();

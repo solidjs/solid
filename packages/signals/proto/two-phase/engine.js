@@ -15,6 +15,7 @@
 
 export const NONE = Symbol("none");
 export class NotReady extends Error {}
+const RESTART = new NotReady(); // a pass starts over (thrown through user code like NotReady)
 
 let clock = 0;
 let hid = 0;
@@ -114,6 +115,16 @@ function unwait(n, P) {
   if (P) n.pKey = null;
   else n.dKey = null;
 }
+//@opt
+const laneWork = n => n.hold !== null && root(n.hold).lane; // a proposal that read only ahead: it is the display
+// the hold a frame pass runs for: the one whose change reached it, or the one its proposal is in
+const runsFor = h => {
+  const r = root(h), c = cur, n = c.n;
+  if ((c.via && root(c.via) === r) || (n.hold && root(n.hold) === r)) return true;
+  if (n.rec) for (const l of n.rec) if (!l.obs && l.src.hold && root(l.src.hold) === r && l.src.pt > n.ct) return true; // that hold's change reached it
+  return false;
+};
+//@end
 const root = g => {
   while (g.up) g = g.up;
   return g;
@@ -249,6 +260,12 @@ function read(n, obs) {
   track(n, obs);
   const view = cur ? cur.view : "S";
   //@opt
+  // the first ahead read of a pass that already read a held value plainly for a
+  // hold it does not run for: the pass starts over as the reader ahead it is (D-25)
+  if ((obs || n.readsAhead) && view === "P" && !cur.n.readsAhead) {
+    cur.n.readsAhead = true;
+    for (const h of cur.holds) if (!runsFor(h)) throw RESTART;
+  }
   if (obs === "p") {
     // A frame pass reads a verdict as the hold it runs for lands it (false); any
     // other pass reads the verdict the screen shows. Which hold a pass runs for is
@@ -273,7 +290,10 @@ function read(n, obs) {
   //@end
   let P = view === "P";
   //@opt
-  if (P && n.pvia) {
+  // a reader ahead reads a held value plainly as the screen shows it, unless it
+  // runs for that hold: the frame's question waits for the hold (D-25, S-51)
+  if (P && cur.n.readsAhead && n.hold && !n.pGuess && !laneWork(n) && !runsFor(n.hold)) P = false;
+  else if (P && n.pvia) {
     if (cur.via && root(cur.via) === root(n.pvia)) cur.landing = true; // the landing's result: so is this one
     else P = false; // a landing's result, not this pass's
   }
@@ -295,13 +315,23 @@ function read(n, obs) {
       throw new NotReady();
     }
     if (n.pv !== NONE && !n.pGuess) {
-      if (n.hold) cur.holds.add(n.hold);
+      if (n.hold)
+        //@opt
+        if (laneWork(n)) cur.lanes.add(n.hold); // lane work: read as the lane's display, it holds nothing
+        else
+        //@end
+          cur.holds.add(n.hold);
       return n.pv;
     }
 
   }
   //@opt
   if (view === "D") {
+    if (n.dv === NONE && !n.dPend && laneWork(n)) {
+      cur.lanes.add(n.hold);
+      if (n.pPend) throw new NotReady();
+      if (n.pv !== NONE) return n.pv;
+    }
     if (n.dv !== NONE || n.dPend) cur.lanes.add(n.lane);
     if (n.dPend) throw new NotReady();
     if (n.dv !== NONE) return n.dv;
@@ -386,7 +416,7 @@ function write(n, val) {
 // readers that observe it ahead re-derive in phase 2.
 function pChange(n, lc = true) {
   //@opt
-  const pf = moved(n);
+  const pf = moved(n), lw = laneWork(n);
   //@end
   for (const l of n.psubs) if (!l.obs || (l.obs === "l" && lc)) p1(l.sub, n.hold);
   if (n.csubs) for (const l of n.csubs) {
@@ -418,7 +448,7 @@ function pChange(n, lc = true) {
       //@end
         n.hold = merge(n.hold, s.hold); // D-10: a kept input entangles at once
     //@opt
-    if (l.obs === "l" ? lc : l.obs && pf) p2(s);
+    if (l.obs === "l" ? lc : l.obs ? pf : lw) p2(s);
     //@end
   }
 }
@@ -448,7 +478,7 @@ function moved(n) {
 }
 //@end
 // The committed value changed. Readers committing in the same step are skipped.
-function vChange(n, landing, lChanged, pFlip) {
+function vChange(n, landing, lChanged, pFlip, fromP) {
   const both = n.pv === NONE; // the proposal moved with it
   for (const l of n.subs) {
     const s = l.sub;
@@ -471,7 +501,7 @@ function vChange(n, landing, lChanged, pFlip) {
   }
   if (both)
     for (const l of n.psubs)
-      if (!(landing && landing.has(l.sub)) && l.obs !== "p" && (l.obs !== "l" || lChanged)) p1(l.sub);
+      if (!(landing && landing.has(l.sub)) && l.obs !== "p" && (l.obs ? lChanged : !fromP)) p1(l.sub); // a landed proposal reads the same to frame readers
 }
 
 // ---- one pass function for both views --------------------------------------------------------
@@ -490,6 +520,14 @@ function run(n, view, via) {
   } catch (e) {
     err = e;
   }
+  //@opt
+  if (err === RESTART) {
+    cur = pc;
+    owner = po;
+    disposeKids(n.__kids);
+    return run(n, view, via);
+  }
+  //@end
   cur = pc;
   owner = po;
   ctx.kids = n.__kids || [];
@@ -527,7 +565,7 @@ function current(n, view) {
       if (l.obs !== "p" && (s.pPend || (s.pv !== NONE && (s.pv !== s.v || s.equals === false) && !s.pGuess))) return false;
     }
     //@opt
-    else if (l.obs === "p" ? isPend(s) : l.obs === "l" ? newest(s) !== s.v : s.dv !== NONE || s.dPend)
+    else if (l.obs === "p" ? isPend(s) : l.obs === "l" ? newest(s) !== s.v : s.dv !== NONE || s.dPend || laneWork(s))
       return false;
     //@end
   }
@@ -574,7 +612,8 @@ function pass0(n, view) {
     return drop(n, view);
   //@opt
   if (lands) {
-  } else if (P ? n.ahead && !n.__quiet && (n.dFlight || n.dv !== NONE) && sameAsDisplay(n) : agrees(n))
+  } else if (!P && laneWork(n)) return drop(n, view); // its proposal is the lane's display
+  else if (P ? n.ahead && !n.__quiet && (n.dFlight || n.dv !== NONE) && sameAsDisplay(n) : agrees(n))
     return P ? adoptDisplay(n) : drop(n, view);
   // the frame took the display's question and the display would ask it again: keep the one flight
   if (!P && n.dFlight && n.pFlight === n.dFlight && sameAsDisplay(n)) return;
@@ -980,7 +1019,7 @@ function land(g) {
     //@opt
     if (n.watched) (lc = newest(n) !== n.__nw), (pf = isPend(n) !== n.__pd), (n.pl = isPend(n)), n.pface || (n.cp = n.pl); // the verdict commits with the hold
     //@end
-    vChange(n, landing, lc, pf);
+    vChange(n, landing, lc, pf, true);
   }
   //@opt
   // a landed pass that read ahead of a hold still out shows that verdict again
@@ -1031,6 +1070,16 @@ function endGuesses(g) {
 // nothing, and drop a landing's result for that node rather than adopt it.
 function prepare(g) {
   let any = false;
+  // readers ahead of a member that hold no pass for this landing: the landing
+  // reaches them now, so their frame's question is asked before it commits (S-51)
+  for (const m of [...g.members])
+    if (m.pv !== NONE && m.pv !== m.v)
+      for (const l of [...m.subs, ...(m.csubs || [])]) {
+        const s = l.sub;
+        if (l.obs || !s.readsAhead || s.kind === "e" || (s.hold && root(s.hold) === g) || s.pvia) continue;
+        p1(s, g);
+        any = true;
+      }
   for (const m of [...g.members])
     if (m.watched && m.cp && isPend(m))
       for (const l of [...m.subs, ...m.psubs]) {
@@ -1058,6 +1107,7 @@ function commitStep() {
             !x.pGuess &&
             //@opt
             !x.pvia && // a landing's result entangles nothing
+            !laneWork(x) &&
             //@end
             root(x.hold) !== root(n.hold) &&
             !ready(root(n.hold))
@@ -1066,7 +1116,15 @@ function commitStep() {
         }
   }
   const groups = new Set(openHolds);
-  for (const n of ran) if (n.hold) groups.add(root(n.hold));
+  for (const n of ran)
+    if (
+      n.hold &&
+      //@opt
+      !laneWork(n) && // lane work lands with its lane
+      //@end
+      1
+    )
+      groups.add(root(n.hold));
   if (F) groups.add(root(F));
   let any = false;
   //@opt
@@ -1158,6 +1216,7 @@ function landLane(l) {
     if (n.watched) (pf = isPend(n) !== n.pl), (n.pl = isPend(n)), n.pface || (n.cp = n.pl);
     vChange(n, members, false, pf);
   }
+  if (l.members.size) land(l); // proposals that were the lane's display commit with it
 }
 //@end
 

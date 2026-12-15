@@ -1,0 +1,16 @@
+lost 2
+  - async-reads-ahead-second-write.te | a second write supersedes the frame's question (S-51) latest, aheadFirst, always
+  - async-reads-ahead-second-write.te | a second write supersedes the frame's question (S-51) latest, plainFirst, always
+gained 12
+  + async-reads-ahead-matrix.te | memoPlusPlain, latest self, a sync reader beside it, answers in reverse
+  + async-reads-ahead-matrix.te | memoPlusPlain, latest self, answers in reverse
+  + async-reads-ahead-matrix.te | plainPlusMemo, latest self, a sync reader beside it, answers in reverse
+  + async-reads-ahead-matrix.te | plainPlusMemo, latest self, answers in reverse
+  + async-reads-ahead-second-write.te | a second write supersedes the frame's question (S-51) latest, memoFirst, cond
+  + async-reads-ahead-second-write.te | a second write supersedes the frame's question (S-51) latest, memoLast, cond
+  + latest-between-plain-reads-4777.te | #4777 two plain reads of one signal agree around isPending() (async body)
+  + latest-between-plain-reads-4777.te | #4777 two plain reads of one signal agree around isPending() (sync body)
+  + latest-between-plain-reads-4777.te | #4777 two plain reads of one signal agree around latest() (async body)
+  + latest-between-plain-reads-4777.te | #4777 two plain reads of one signal agree around latest() (sync body)
+  + latest-between-plain-reads-4777.te | a restart gives back every hold the pass joined, merged ones included
+  + memo-over-latest-4776.te | #4776: a memo over latest() only the screen reads shows the ahead value beside the held write (lates
