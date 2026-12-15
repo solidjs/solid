@@ -1,6 +1,14 @@
 import { CONFIG_KEY_BAG, SUPPORTS_PROXY } from "../core/constants.js";
 import { createMemo } from "../signals.js";
-import { $PROXY, $RECORD, $TARGET, $THIN, ownEnumerableKeys, storeKeys } from "./types.js";
+import {
+  $PROXY,
+  $RECORD,
+  $TARGET,
+  $THIN,
+  allEnumerable,
+  ownEnumerableKeys,
+  storeKeys
+} from "./types.js";
 
 function trueFn() {
   return true;
@@ -173,15 +181,18 @@ function leafKeys(leaf: any, kind: SourceKind): (string | symbol)[] {
   return Object.keys(leaf);
 }
 
+function visibleKeys(view: OmitView, keys: (string | symbol)[]) {
+  const out: (string | symbol)[] = [];
+  for (let i = 0; i < keys.length; i++) if (!isHidden(view, keys[i])) out.push(keys[i]);
+  return out;
+}
+
 /** @internal Own string keys of a source entry — every consumer skips
  * symbols itself. */
 export function sourceKeys(s: any, kind: SourceKind): (string | symbol)[] {
   if (kind === SOURCE_OMIT) {
     if (s.kind === SOURCE_MERGE) return mergeKeysOf(s.source, false, s);
-    const keys = leafKeys(viewSource(s), s.kind);
-    const out: (string | symbol)[] = [];
-    for (let i = 0; i < keys.length; i++) if (!isHidden(s, keys[i])) out.push(keys[i]);
-    return out;
+    return visibleKeys(s, leafKeys(viewSource(s), s.kind));
   }
   return leafKeys(leafOf(s, kind), kind);
 }
@@ -735,7 +746,12 @@ function collectKeys(
       leaf = leaf.source;
     }
     leaf = leafOf(leaf, kind);
-    const ks = enumerable ? ownEnumerableKeys(leaf) : leafKeys(leaf, kind);
+    const t = enumerable && kind === SOURCE_PROXY ? leaf[$THIN] : undefined;
+    const ks = !enumerable
+      ? leafKeys(leaf, kind)
+      : t?.p === leaf && allEnumerable(t)
+        ? storeKeys!(t)
+        : ownEnumerableKeys(leaf);
     for (let j = 0; j < ks.length; j++) {
       const key = ks[j];
       if (filter !== undefined && isHidden(filter, key)) continue;
@@ -795,10 +811,7 @@ function mergeEnumerableKeys(view: MergeView, filter?: OmitView): (string | symb
   const table = mergeTable(view);
   if (table === undefined) return mergeKeysOf(view, true, filter);
   const keys = tableOwnKeys(view, table);
-  if (filter === undefined) return keys;
-  const out: (string | symbol)[] = [];
-  for (let i = 0; i < keys.length; i++) if (!isHidden(filter, keys[i])) out.push(keys[i]);
-  return out;
+  return filter === undefined ? keys : visibleKeys(filter, keys);
 }
 
 const mergeTraps: ProxyHandler<MergeView> = {
@@ -917,10 +930,7 @@ const omitTraps: ProxyHandler<OmitView> = {
       return mergeEnumerableKeys(view.source, view);
     }
     if (view.kind === SOURCE_PROXY) return sourceKeys(view, SOURCE_OMIT);
-    const keys = Reflect.ownKeys(viewSource(view));
-    const out: (string | symbol)[] = [];
-    for (let i = 0; i < keys.length; i++) if (!isHidden(view, keys[i])) out.push(keys[i]);
-    return out;
+    return visibleKeys(view, Reflect.ownKeys(viewSource(view)));
   }
 };
 /** @internal The flattened sources behind a `merge()` proxy, or undefined.

@@ -118,8 +118,13 @@ export const $THIN = Symbol(__DEV__ ? "THIN_TARGET" : 0);
  * checks. Installed by the store engine, so a view over plain objects
  * carries none of it. */
 export let storeKeys: ((t: any) => (string | symbol)[]) | null = null;
-export function installStoreKeys(fn: (t: any) => (string | symbol)[]): void {
+export let allEnumerable: (t: any) => boolean;
+export function installStoreKeys(
+  fn: (t: any) => (string | symbol)[],
+  check: (t: any) => boolean
+): void {
   storeKeys = fn;
+  allEnumerable = check;
 }
 
 export function isRawValue(value: any): boolean {
