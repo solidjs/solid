@@ -27,6 +27,7 @@ import {
 } from "./constants.js";
 import {
   context,
+  ext,
   isSame,
   read,
   snapshotCaptureActive,
@@ -38,7 +39,7 @@ import {
 import { NotReadyError } from "./error.js";
 import { installStageMark } from "./async.js";
 import { link } from "./graph.js";
-import { corrected, erredOn, readAhead, waiting } from "./guesses.js";
+import { corrected, erredOn, follow, readAhead, waiting } from "./guesses.js";
 import { deleteFromHeap } from "./heap.js";
 import { installProbe, probe, readsAhead, setProbe } from "./lane-hook.js";
 import {
@@ -185,14 +186,19 @@ export const linkOf = (el: any, c: any): any => {
 function mark(el: any, c: any): void {
   const l = linkOf(el, c);
   // (A new pass's mark drops what the last one recorded.)
-  if (l && l._ahead !== l._gen) (l._ahead = l._gen), (l._led = l._newer = undefined);
+  if (l && l._ahead !== l._gen) ((l._ahead = l._gen), (l._led = l._newer = undefined));
   // (`isPending` of it: a question it gets is one this pass asked about.)
   if (l && probe === 2) l._pend = l._gen;
 }
 installProbe(
   (el, c, screen) => {
     if (c !== scope) return NOT_PENDING;
-    if (c && tracking) link(el, c);
+    // `isPending` of a signal: its reader subscribes to the signal's pending
+    // channel, not to its value (`net` and the landing invalidate it).
+    const p =
+        probe === 2 && !el._fn && c && ((ext(el) as any)._pc ||= { _subs: null, _subsTail: null }),
+      e = p || el;
+    if (c && tracking) link(e, c);
     if (c && tracking) {
       // A first probing pass that already adopted a hold by a plain read
       // starts over as the reader ahead it is: its plain reads are the
@@ -206,13 +212,13 @@ installProbe(
         !(c._x && c._x._inFlight)
       ) {
         dropFlushTx();
-        mark(el, c);
+        mark(e, c);
         readAhead(c, el);
         c._flags = (c._flags & ~REACTIVE_JOINED) | REACTIVE_MISSED_WAKE;
         c._loading = true;
         throw new NotReadyError(null);
       }
-      mark(el, c);
+      mark(e, c);
     }
     // Observe tier: the windows entered (1 `isPending`, 2 `latest`; attribution.ts).
     if (__OBSERVE__ && c && tracking) (c as any)._devWindows |= probe === 2 ? 1 : 2;
@@ -251,7 +257,7 @@ installProbe(
           // (An answer a hold has is an answer, shown or not: nothing to wait for, D-22.)
           if (staged(el)) return el._value;
         }
-        return NOT_PENDING;
+        return p ? el._value : NOT_PENDING;
       }
       if (failedIn(el)) throw (c && readAhead(c, el), el._pendingValue);
       // Its hold asks again after the error this pass shows: nothing newer yet (D-41).
@@ -296,15 +302,15 @@ installProbe(
     if (probe === 2 && unanswered(el, own)) found = true;
     // Something of it may show ahead of its hold: a pass over the screen follows.
     if (tracking && (staged(el) || el._statusFlags & STATUS_PENDING))
-      (readAhead(c, el), staged(el) && ((linkOf(el, c) || {})._newer = 1));
+      (readAhead(c, el), staged(el) && ((linkOf(e, c) || {})._newer = 1));
     // (A node with no answer at all is read as any read: it waits, D-22.)
     if (!own && (staged(el) || !(el._statusFlags & STATUS_UNINITIALIZED))) {
       // Another hold's: read, not joined (D-25). Its landing re-derives the reader (D-9),
       // unless this pass read its flight ahead: a display-ahead reader never holds it, and
       // the answer reaches it (F-6).
       if (tracking) {
-        link(el, c);
-        const l = linkOf(el, c);
+        link(e, c);
+        const l = linkOf(e, c);
         (l && l._ahead === l._gen && l._led && !staged(el)) || staleReader(c, t!);
       }
       if (failedIn(el)) throw el._pendingValue;
@@ -315,7 +321,7 @@ installProbe(
     // (Before a flush, a rewrite is not visible: the reader is served the flushed
     // staging and woken by the flush that carries the rewrite, F-10, X5.)
     if (!el._fn && !snapshotCaptureActive && el._x?._snapshotValue === undefined) {
-      if (tracking) link(el, c);
+      if (tracking) link(e, c);
       const u = unflushedValue(el);
       return u !== NOT_PENDING ? (markLateLinker(c), u) : staged(el) ? el._pendingValue : el._value;
     }
@@ -348,7 +354,19 @@ installProbe(
  * readers with every source unchanged leave the heap and ask nothing (F-9).
  * Here rather than per write: an extra arm in the setter cost it its inlining. */
 function net(): void {
-  for (const n of pendingNodes)
+  for (const n of pendingNodes) {
+    // A write its hold now has: the readers of its pending channel run over the screen (F-6).
+    // (Not held yet: this flush's hold takes it at the settle.)
+    const p = (n._x as any)?._pc,
+      t = n._config & CONFIG_HELD ? txOf(n) : flushTransaction;
+    if (p && t)
+      for (let s = p._subs; s !== null; s = s._nextSub)
+        if (!s._led || s._ahead !== s._gen) {
+          s._ahead = s._gen;
+          s._led = t;
+          follow(s._sub);
+          staleReader(s._sub, t);
+        }
     // Netting writes are staged as the committed value itself, so only those
     // reach the comparator. A derivation's staging is an answer, not a write.
     if (
@@ -356,6 +374,7 @@ function net(): void {
       (!(n as Partial<Computed<any>>)._fn || (n as Computed<any>)._flags & REACTIVE_MANUAL_WRITE)
     )
       unwake(n);
+  }
   if (heldRewrites.length !== 0) for (const n of heldRewrites.splice(0)) unwake(n);
 }
 function unwake(n: Signal<any>): void {

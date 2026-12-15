@@ -428,7 +428,7 @@ function wake(el: Node, seen: Set<Node> = new Set()): void {
 /** `c` read ahead of hold `v` through its link to `el` (`ledIn`). */
 const ledSet = (c: any, el: any, v: Transaction | null | false): void => {
   let k: any = c._deps;
-  while (k !== null && k._dep !== el) k = k._nextDep;
+  while (k !== null && k._dep !== el && k._dep !== el._x?._pc) k = k._nextDep;
   if (!k) return;
   // (One hold a pass: the first it read ahead of; false sticks.)
   k._ahead !== k._gen && ((k._ahead = k._gen), (k._newer = undefined));
