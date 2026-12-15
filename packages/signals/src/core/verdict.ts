@@ -202,7 +202,8 @@ installProbe(
     if (c !== scope) return NOT_PENDING;
     // `isPending` of a signal: its reader subscribes to the signal's pending
     // channel, not to its value (`net` and the landing invalidate it).
-    const p = !el._fn && c && ((ext(el) as any)._pc ||= { _subs: null, _subsTail: null }),
+    const p =
+        probe === 2 && !el._fn && c && ((ext(el) as any)._pc ||= { _subs: null, _subsTail: null }),
       e = p || el;
     // (A thunk's reads steer what it reads next: they are tracked as reads too.)
     if (c && tracking) (p && el !== direct && link(el, c), link(e, c));
@@ -405,9 +406,9 @@ installPublish(t => {
     // (A held one is held already: its readers were told.)
     // (Nor one whose writes net: it is not held, D-8.)
     const p =
-      !(n._config & CONFIG_HELD) && !isSame(n, n._value, n._pendingValue) && (n._x as any)?._pc;
+      (n._x as any)?._pc && !(n._config & CONFIG_HELD) && !isSame(n, n._value, n._pendingValue);
     if (p)
-      for (let s = p._subs; s !== null; s = s._nextSub) {
+      for (let s = n._x!._pc._subs; s !== null; s = s._nextSub) {
         s._ahead = s._gen;
         s._led = t;
         follow(s._sub);
