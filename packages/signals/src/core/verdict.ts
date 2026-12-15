@@ -16,6 +16,7 @@ import {
   CONFIG_STAGED_ERROR,
   CONFIG_VERDICT,
   NOT_PENDING,
+  $REFRESH,
   REACTIVE_CHECK,
   REACTIVE_DIRTY,
   REACTIVE_IN_HEAP,
@@ -72,6 +73,8 @@ let framed = false;
 
 /** The pass whose thunk is running: a pass that thunk pulls reads as its own pass does (#4429). */
 let scope: unknown = null;
+/** The signal of an `isPending(accessor)`: read through its pending channel alone. */
+let direct: unknown;
 const here = (): unknown => {
   const c: any = context;
   return c && c._root ? c._parentComputed : c;
@@ -98,7 +101,10 @@ export function isPending(fn: () => any): boolean {
   const was = setProbe(2),
     outer = found,
     wasIn = inside,
-    wasScope = scope;
+    wasScope = scope,
+    wasDirect = direct;
+  // (A thunk's reads steer what it reads next: they are tracked as reads.)
+  direct = (fn as any)[$REFRESH];
   found = false;
   inside = true;
   scope = here();
@@ -113,6 +119,7 @@ export function isPending(fn: () => any): boolean {
   setProbe(was);
   inside = wasIn;
   scope = wasScope;
+  direct = wasDirect;
   const f = found;
   found = outer;
   // (Once a question is found the verdict is in: a later wait in the thunk does not unsay it.)
@@ -195,10 +202,10 @@ installProbe(
     if (c !== scope) return NOT_PENDING;
     // `isPending` of a signal: its reader subscribes to the signal's pending
     // channel, not to its value (`net` and the landing invalidate it).
-    const p =
-        probe === 2 && !el._fn && c && ((ext(el) as any)._pc ||= { _subs: null, _subsTail: null }),
+    const p = !el._fn && c && ((ext(el) as any)._pc ||= { _subs: null, _subsTail: null }),
       e = p || el;
-    if (c && tracking) link(e, c);
+    // (A thunk's reads steer what it reads next: they are tracked as reads too.)
+    if (c && tracking) (p && el !== direct && link(el, c), link(e, c));
     if (c && tracking) {
       // A first probing pass that already adopted a hold by a plain read
       // starts over as the reader ahead it is: its plain reads are the
@@ -396,7 +403,9 @@ installNetHook(net);
 installPublish(t => {
   for (const n of pendingNodes) {
     // (A held one is held already: its readers were told.)
-    const p = !(n._config & CONFIG_HELD) && (n._x as any)?._pc;
+    // (Nor one whose writes net: it is not held, D-8.)
+    const p =
+      !(n._config & CONFIG_HELD) && !isSame(n, n._value, n._pendingValue) && (n._x as any)?._pc;
     if (p)
       for (let s = p._subs; s !== null; s = s._nextSub) {
         s._ahead = s._gen;
