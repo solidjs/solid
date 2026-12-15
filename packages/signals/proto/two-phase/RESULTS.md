@@ -1,5 +1,30 @@
 # Two-phase prototype: results (12-15)
 
+## v4 (committed dependencies entangle, after the 11:09Z review)
+Rule: the committed computation's links keep the committed frame atomic until
+a pass replaces it. They take part in entanglement, not execution.
+- Same-flush abandonment (S-12 with both writes in one flush, either order):
+  the commit step first merges, for every held pass that dropped committed
+  inputs this flush (`prev`), the groups of those inputs' proposals into its
+  hold (fixpoint, since merging can make another group unready).
+- Committed links no live pass holds (a display pass replaced `deps`, a held
+  pass parked): kept in a third set per source, `csubs`, only while the node
+  is diverged. A proposal on such a source merges into the reader's hold, or
+  re-derives the committed frame when the reader has no hold (D-10). Ahead
+  observations (`latest`/`isPending` links) never entangle the frame.
+  No field on sync links; sync passes never touch `csubs`.
+- The reviewer's original three-relationship memo (`R2b` in review.test.js,
+  plain `a()`): `a1` never shows beside `r(a0)`, nothing asks for `a`, the
+  lane still shows `r(b0)` with `a0`, and `a1 r(c0)` lands together.
+- Re-pinned: adversarial "unrelated input" (tax) is not unrelated: `total`'s
+  committed frame read tax and the action's hold will replace it, so the tax
+  write joins that hold. The frame then asks t:2:5 and does not adopt the
+  stale t:2:0 flight.
+- This reverses my earlier R2 position (zero executions was fine, but a
+  write must still entangle; a stale-check after the commit is too late).
+Size: base 3,220 B br (+156), engine 4,630 B (optimism +1,410). Bench this
+round was dominated by machine noise (main itself varied by up to 50%).
+
 ## v3 (base first, after the 10:59Z review)
 Base reproductions (`base-review.test.js`, 14 checks, both builds green):
 - S-12 verbatim and its render-effect arm; plain `a()` committed input

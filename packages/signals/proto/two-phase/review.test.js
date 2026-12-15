@@ -28,6 +28,36 @@ for (const form of ["inline", "extracted"])
     eq("no request at landing", q.take(), []);
   });
 
+test("R2b original three relationships with a plain a()", async E => {
+  const q = server("r");
+  const [s, setS] = E.createSignal(false, "s");
+  const [a, setA] = E.createSignal("a0", "a");
+  const [b] = E.createSignal("b0", "b");
+  const [c] = E.createSignal("c0", "c");
+  const result = E.createMemo(() => {
+    const next = E.latest(s);
+    return q(s() ? E.latest(c) : next ? E.latest(b) : a());
+  }, "result");
+  await q.answer("a0");
+  q.take();
+  const log = [];
+  E.createRenderEffect(() => `${a()} ${result()}`, v => log.push(v));
+  const t = E.action();
+  t.run(() => setS(true));
+  E.flush();
+  eq("asks", q.take().sort(), ["b0", "c0"]);
+  setA("a1");
+  E.flush();
+  eq("a1 never beside r(a0)", log, ["a0 r(a0)"]);
+  eq("no request for a", q.take(), []);
+  await q.answer("b0");
+  eq("lane shows with a still committed", log.at(-1), "a0 r(b0)");
+  t.end();
+  await q.answer("c0");
+  E.flush();
+  eq("lands together", log.at(-1), "a1 r(c0)");
+});
+
 test("R2 committed-only source write (three relationships)", async E => {
   const q = server("r");
   const [s, setS] = E.createSignal(false, "s");

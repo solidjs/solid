@@ -66,6 +66,28 @@ test("plain committed input written during a hold joins it", async E => {
   eq("lands together", log, ["a0 r(a0)", "a1 r(c0)"]);
 });
 
+for (const order of ["fixed first", "count first"])
+  test(`S-12 both writes in one flush, ${order}`, async E => {
+    const q = server("slow");
+    const [fixed, setFixed] = E.createSignal(false, "fixed");
+    const [count, setCount] = E.createSignal(0, "count");
+    const slow = E.createMemo(() => q(String(fixed())), "slow");
+    const selected = E.createMemo(() => (fixed() ? 2 : count()), "selected");
+    await q.answer("false", 0);
+    const log = [];
+    E.createRenderEffect(() => `${fixed()} | ${count()} | ${selected()}`, v => log.push(v), "p");
+    E.flush();
+    const t = E.action();
+    if (order === "fixed first") t.run(() => setFixed(true)), setCount(1);
+    else setCount(1), t.run(() => setFixed(true));
+    E.flush();
+    eq("no tear", log, ["false | 0 | 0"]);
+    t.end();
+    await q.answer("true", 1);
+    E.flush();
+    eq("lands together", log, ["false | 0 | 0", "true | 1 | 2"]);
+  });
+
 for (const kind of ["memo", "effect"])
   test(`zombie: branch replaced and child ${kind} invalidated in one flush`, async E => {
     const [c, setC] = E.createSignal(true, "c");

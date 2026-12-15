@@ -116,6 +116,7 @@ class Node {
     this.rec = null; // links of the computation behind v (same array unless a display pass replaced deps)
     this.subs = new Set();
     this.psubs = new Set();
+    this.csubs = new Set(); // committed links no live pass holds: entanglement only
     this.owner = owner;
     this.h = owner ? owner.h + 1 : 0; // children run after their owner
     this.q = 0;
@@ -143,12 +144,22 @@ function link(src, sub, obs, role) {
   return l;
 }
 function unlinkAll(list) {
-  if (list) for (const l of list) l.src.subs.delete(l) || l.src.psubs.delete(l);
+  if (list) for (const l of list) l.src.subs.delete(l), l.src.psubs.delete(l), l.src.csubs.delete(l);
+}
+// The committed computation's links keep the committed frame atomic until it is
+// replaced: a link no live pass holds stays subscribed in the committed role.
+function holdRec(n) {
+  if (n.rec) for (const l of n.rec) if (!l.src.subs.has(l) && !l.src.psubs.has(l)) l.src.csubs.add(l);
+}
+function setRec(n, list) {
+  if (n.rec && n.rec !== list) for (const l of n.rec) l.src.csubs.delete(l);
+  n.rec = list;
 }
 const relink = (list, role) => (list ? list.map(l => link(l.src, l.sub, l.obs, role)) : []);
 function toRole(list, role) {
   for (const l of list) {
     (role ? l.src.subs : l.src.psubs).delete(l);
+    l.src.csubs.delete(l);
     (role ? l.src.psubs : l.src.subs).add(l);
   }
   return list;
@@ -222,6 +233,12 @@ function write(n, val) {
 // readers that observe it ahead re-derive in phase 2.
 function pChange(n) {
   for (const l of n.psubs) if (l.obs !== "p") p1(l.sub);
+  for (const l of n.csubs) {
+    const s = l.sub;
+    if (l.obs) continue; // an ahead observation of the committed frame entangles nothing
+    if (s.hold && n.hold) n.hold = merge(n.hold, s.hold); // atomic with the hold that will replace it
+    else p1(s); // the committed frame re-derives (D-10)
+  }
   for (const l of n.subs) {
     const s = l.sub;
     if (s.kind === "e") {
@@ -297,6 +314,10 @@ function zombie(n) {
   return false;
 }
 function pass(n, view) {
+  pass0(n, view);
+  if (n.pdeps !== null) holdRec(n); // diverged: the committed links may be held by no live pass
+}
+function pass0(n, view) {
   if (n.disposed) return;
   if (zombie(n)) return void deferred.add(n);
   const P = view === "P";
@@ -459,7 +480,7 @@ function land(g) {
         n.pdeps = null;
       }
       if (n.prev) unlinkAll(n.prev), (n.prev = null);
-      n.rec = n.deps;
+      setRec(n, n.deps);
       n.ct = n.pt;
       n.cclean = n.pclean;
       if (n.pkids) swapKids(n, n.pkids), (n.pkids = null);
@@ -479,13 +500,14 @@ function park(n) {
   if (n.prev === null) return;
   n.pdeps = toRole(n.deps, 1);
   n.deps = n.prev;
-  for (const l of n.deps) l.src.subs.add(l);
+  for (const l of n.deps) l.src.subs.add(l), l.src.csubs.delete(l);
   n.prev = null;
+  holdRec(n);
 }
 // A frame pass whose value commits in this step: its links are the display set.
 function keep(n) {
   if (n.prev) unlinkAll(n.prev), (n.prev = null);
-  if (n.pdeps === null && n.kind !== "s") (n.rec = n.deps), (n.ct = n.pt), (n.cclean = n.pclean);
+  if (n.pdeps === null && n.kind !== "s") setRec(n, n.deps), (n.ct = n.pt), (n.cclean = n.pclean);
   if (n.pkids) swapKids(n, n.pkids), (n.pkids = null);
 }
 // Zombies whose owner kept them update; those under an effect about to re-run wait for it.
@@ -495,6 +517,18 @@ function wake(all) {
     else if (all || !zombie(n)) deferred.delete(n), p1(n);
 }
 function commitStep() {
+  // A held pass that dropped a committed input this flush keeps that input's
+  // proposal atomic with it until the hold replaces the committed frame (D-10).
+  for (let again = true; again; ) {
+    again = false;
+    for (const n of ran)
+      if (n.prev && n.hold)
+        for (const l of n.prev) {
+          const x = l.src;
+          if (!l.obs && x.pv !== NONE && x.hold && root(x.hold) !== root(n.hold) && !ready(root(n.hold)))
+            (n.hold = merge(n.hold, x.hold)), (again = true);
+        }
+  }
   const groups = new Set(openHolds);
   for (const n of ran) if (n.hold) groups.add(root(n.hold));
   if (F) groups.add(root(F));
