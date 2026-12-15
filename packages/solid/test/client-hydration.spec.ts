@@ -7,6 +7,10 @@ import {
   flush,
   getOwner,
   isPending,
+  setSignalIdentities,
+  setWriteHook,
+  signalName,
+  storeName,
   NotReadyError,
   createSignal as coreSignal,
   createMemo as coreMemo
@@ -70,6 +74,44 @@ function stopHydration() {
   (sharedConfig as any).cleanupFragment = undefined;
   (sharedConfig as any).loadModuleAssets = undefined;
 }
+
+describe("deferred hydration identities (#5430)", () => {
+  afterEach(() => {
+    setWriteHook(null);
+    setSignalIdentities(false);
+    stopHydration();
+  });
+
+  test.each(["client", "hybrid", "server"] as const)(
+    "%s gates preserve the positions of plain signals and store roots",
+    ssrSource => {
+      startHydration({ t0: { s: 1, v: 42 }, t1: { s: 1, v: { n: 42 } } });
+      setSignalIdentities(true);
+      const [dispose, setCount, store] = createRoot(
+        dispose => {
+          createMemo(() => 1, { ssrSource });
+          const [, setCount] = createSignal(0);
+          createProjection(() => ({ n: 1 }), { n: 0 }, { ssrSource });
+          const [store] = createStore({ n: 0 });
+          return [dispose, setCount, store] as const;
+        },
+        { id: "t" }
+      );
+      try {
+        stopHydration();
+        flush();
+        const writes: (string | undefined)[] = [];
+        setWriteHook(node => writes.push(signalName(node)));
+        setCount(1);
+        flush();
+        expect(writes).toEqual(["t~0"]);
+        expect(storeName(store)).toBe("t~1");
+      } finally {
+        dispose();
+      }
+    }
+  );
+});
 
 describe("Error Boundary Hydration", () => {
   afterEach(() => {

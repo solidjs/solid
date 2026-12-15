@@ -34,6 +34,7 @@
 import {
   getOwner,
   peekNextChildId,
+  runWithOwner,
   setSnapshotCapture,
   createSignal as coreSignal
 } from "@solidjs/signals";
@@ -377,7 +378,9 @@ function hydrateStoreLikeFn(
       takeover = h.isAsyncIterable(r);
       return r;
     };
-    const [hydrated, setHydrated] = coreSignal(false, { ownedWrite: true });
+    const [hydrated, setHydrated] = runWithOwner(null, () =>
+      coreSignal(false, { ownedWrite: true })
+    );
     let live = false;
     // A late flip — a queued microtask, or a landing the engine kept for a
     // flight this store has since abandoned — must not run a live store again.

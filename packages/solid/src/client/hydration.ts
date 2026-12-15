@@ -1255,7 +1255,8 @@ function hydrateSignalFromAsyncIterable(coreFn: Function, compute: any, options:
 // hydrateSignalLike's hybrid branch.)
 /** @internal — shared with the store adapter module (store-hydration.ts). */
 export function withHydrationGate(create: (hydrated: () => boolean) => any) {
-  const [hydrated, setHydrated] = coreSignal(false, { ownedWrite: true });
+  // Client-only gates must not consume a deferred signal identity in the caller (#5430).
+  const [hydrated, setHydrated] = runWithOwner(null, () => coreSignal(false, { ownedWrite: true }));
   const result = create(hydrated);
   setHydrated(true);
   return result;
@@ -1328,7 +1329,9 @@ function hydrateSignalLike(coreFn: Function, fn: any, options?: any) {
       takeover = isAsyncIterable(r);
       return r;
     };
-    const [hydrated, setHydrated] = coreSignal(false, { ownedWrite: true });
+    const [hydrated, setHydrated] = runWithOwner(null, () =>
+      coreSignal(false, { ownedWrite: true })
+    );
     let live = false;
     const flip = () => {
       if (!live) setHydrated(true);
