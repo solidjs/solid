@@ -1,150 +1,196 @@
-// Minimal reproductions of the distinct failures found by running main's
-// signals tests against v20 (engine frozen). node assess/repros.mjs
-import { server, tick } from "../harness.js";
-const fresh = () => import("../engine.js?" + Math.random());
-const out = (name, got, main) => console.log(`${name}\n  v20 : ${JSON.stringify(got)}\n  main: ${JSON.stringify(main)}`);
+// Minimal reproductions, written once against main's public API and run on
+// both builds: LIB=<main bundle> or LIB=<v20 adapter>. Each is cut down from
+// the named failing test of main's suite (59c0ad9c), keeping the failing step.
+const S = await import(process.env.LIB);
+const { action, createMemo, createRenderEffect, createRoot, createSignal, createOptimistic, flush, isPending, latest, onCleanup } = S;
+const only = process.env.ONLY;
+const timer = () => new Promise(r => setTimeout(r, 0));
+const ticks = async (n = 4) => { for (let i = 0; i < n; i++) { await timer(); flush(); } };
+const att = f => { try { return f(); } catch (e) { return "throws " + (e?.name || e); } };
+const out = (name, got) => console.log(`${name}: ${JSON.stringify(got)}`);
+const rep = async (name, fn) => { if (only && !name.startsWith(only)) return; try { out(name, await fn()); } catch (e) { out(name, "ERROR " + (e?.message || e).split("\n")[0]); } };
 
-// C2. A memo over latest() beside a plain read of the held source (D-22):
-// inline, the reader tears (screen id 0 beside latest 1) and asks the screen's
-// question; extracted into a memo it does neither.
-for (const form of ["inline", "memo"]) {
-  const E = await fresh(), q = server("q");
-  const [id, setId] = E.createSignal(0);
-  const v = E.createMemo(() => E.latest(id));
-  const m = E.createMemo(() => q(`${id()}/${form === "inline" ? E.latest(id) : v()}`));
-  await q.answer("0/0");
-  const log = [];
-  E.createRenderEffect(() => `${id()}|${m()}`, x => log.push(x));
-  const t = E.action();
-  t.run(() => setId(1));
-  E.flush();
-  out(`C2 ${form}: asks while the action holds id=1`, q.asks.slice(1), ["0/1", "1/1"]);
+// C1 / C2 / ORDER: async-reads-ahead-matrix, one row each. id held by an
+// action; m = async(`${id()}/${v()}`), v = memo(latest(id) | isPending(id)).
+async function matrix(shape, kind) {
+  const asks = [], screen = {}, frames = [], reqs = [];
+  let go, done = () => {};
+  const dispose = createRoot(dispose => {
+    const [id, setId] = createSignal(0);
+    const ahead = () => (kind === "latest" ? latest(id) : isPending(id));
+    const v = shape === "inline" ? null : createMemo(() => `${ahead()}`);
+    const m = createMemo(() => {
+      const k = shape === "inline" ? `${id()}/${ahead()}` : `${id()}/${v()}`;
+      asks.push(k);
+      return new Promise(r => reqs.push(() => r(k)));
+    });
+    createRenderEffect(id, x => void (screen.id = x));
+    createRenderEffect(m, x => void (screen.m = x));
+    go = action(function* () { setId(1); yield new Promise(r => (done = r)); });
+    return dispose;
+  });
+  const snap = () => { const s = `${screen.id}|${screen.m}`; if (frames.at(-1) !== s) frames.push(s); };
+  const landAll = async () => { for (let n = 0; reqs.length && n < 10; n++) { reqs.shift()(); await ticks(6); snap(); } };
+  flush(); await landAll();
+  asks.length = frames.length = 0; snap();
+  go(); flush(); await ticks(6); snap();
+  await landAll(); done(); await ticks(6); snap(); await landAll();
+  dispose();
+  return { asks, frames };
 }
+await rep("ORDER matrix inline latest", () => matrix("inline", "latest"));
+await rep("C2 matrix plainPlusMemo latest", () => matrix("plainPlusMemo", "latest"));
+await rep("C1 matrix plainPlusMemo isPending", () => matrix("plainPlusMemo", "isPending"));
 
-// C3. A reader that starts reading ahead of a hold already open (a branch
-// switch by an unheld write) asks only the frame's question; no screen pass.
-{
-  const E = await fresh(), q = server("q");
-  const [id, setId] = E.createSignal(0);
-  const [on, setOn] = E.createSignal(false);
-  const m = E.createMemo(() => (on() ? q(`${id()}/${E.latest(id)}/${id()}`) : "off"));
-  E.createRenderEffect(m, () => {});
-  const t = E.action();
-  t.run(() => setId(1));
-  E.flush();
-  setOn(true);
-  E.flush();
-  out("C3 new ahead reader mid-hold: asks", q.asks, ["0/1/0"]);
-}
+// C3: latest-between-plain-reads-4777. A memo that starts reading ahead
+// (branch switch by an unheld write) while an action already holds id = 1.
+await rep("C3 4777", async () => {
+  const requests = [];
+  let run, enable;
+  createRoot(() => {
+    const [id, setId] = createSignal(0);
+    const [enabled, setEnabled] = createSignal(false);
+    enable = setEnabled;
+    const data = createMemo(() => {
+      if (!enabled()) return "off";
+      const r = `before=${id()}, latest=${latest(id)}, after=${id()}`;
+      requests.push(r);
+      return r;
+    });
+    createRenderEffect(data, () => {});
+    run = action(function* () { setId(1); yield new Promise(() => {}); });
+  });
+  flush(); run(); await ticks(); enable(true); flush(); await ticks();
+  return requests;
+});
 
-// V1. One reveal lane per verdict: a reader asking on pending holds the
-// reveal for every reader of that verdict, including a top-level read.
-{
-  const E = await fresh(), q = server("q");
-  const [s, setS] = E.createSignal(0);
-  const asker = E.createMemo(() => q(`ask:${E.isPending(s)}`));
-  await q.answer("ask:false");
-  const ind = [];
-  E.createRenderEffect(asker, () => {});
-  E.createRenderEffect(() => E.isPending(s), x => ind.push(x));
-  const t = E.action();
-  t.run(() => setS(1));
-  E.flush();
-  out("V1 indicator + top-level isPending while ask:true is out", [ind, E.isPending(s)], [[false, true], true]);
-}
+// V1 (reclassified): async-reads-ahead-second-write "isPending, plainFirst,
+// always", outside read. Indicator and imperative isPending(source) after the
+// first write, before any answer.
+await rep("V1 second-write outside read", async () => {
+  const gates = {}, ind = [];
+  const gate = k => (gates[k] ||= (() => { let r; const p = new Promise(x => (r = x)); return { p, r }; })()).p;
+  const [source, setSource] = createSignal("/");
+  createRoot(() => {
+    const data = createMemo(() => { const v = source(); return gate(`${v}|${isPending(source)}`); });
+    createRenderEffect(data, () => {});
+    createRenderEffect(() => (isPending(source) ? latest(source) : "-"), v => void ind.push(v));
+  });
+  flush();
+  for (const k in gates) gates[k].r(k);
+  await timer(); flush();
+  setSource("/slow1"); flush();
+  return { indicator: ind, imperative: isPending(source) };
+});
 
-// C1. The landing re-asks a question the frame already asked: an async reader
-// of id() beside a memo over isPending(id), id written by an action
-// (async-reads-ahead-matrix "plainPlusMemo, isPending, action").
-{
-  const E = await fresh(), q = server("q");
-  const [id, setId] = E.createSignal(0);
-  const v = E.createMemo(() => `${E.isPending(id)}`);
-  const m = E.createMemo(() => q(`${id()}/${v()}`));
-  await q.answer("0/false");
-  E.createRenderEffect(m, () => {});
-  E.createRenderEffect(id, () => {});
-  const t = E.action();
-  t.run(() => setId(1));
-  E.flush();
-  await tick();
-  for (const k of q.outstanding()) await q.answerOne(k, k), E.flush();
-  t.end();
-  await tick();
-  E.flush();
-  for (const k of q.outstanding()) await q.answerOne(k, k), E.flush();
-  out("C1 asks after the action's write", q.asks.slice(1), ["0/true", "1/false"]);
-}
+// R1: write-proposals-3494 "removing the last reader releases the write".
+await rep("R1 3494", async () => {
+  const q = [], seen = [];
+  const ask = v => new Promise(r => q.push(() => r(v)));
+  let setCount, details, remove, count;
+  createRoot(() => {
+    const [c, sc] = createSignal(0);
+    count = c; setCount = sc;
+    details = createMemo(() => ask(c()));
+    createRenderEffect(c, v => void seen.push(v));
+    remove = createRoot(r => { createRenderEffect(details, () => {}); return r; });
+  });
+  flush(); q.shift()(); await ticks();
+  setCount(1); await ticks();
+  q.shift()(); setCount(0); setCount(1); await ticks();
+  remove(); att(() => latest(details)); await ticks();
+  return { count: count(), seen };
+});
 
-// R1. A hold waits on a flight nobody reads any more: gating the reader away
-// does not release the write.
-{
-  const E = await fresh(), q = server("q");
-  const [s, setS] = E.createSignal(0);
-  const [gate, setGate] = E.createSignal(true);
-  const m = E.createMemo(() => q(`m:${s()}`));
-  await q.answer("m:0");
-  const log = [];
-  E.createRenderEffect(() => (gate() ? m() : "closed"), () => {});
-  E.createRenderEffect(s, x => log.push(x));
-  setS(1);
-  E.flush();
-  setGate(false);
-  E.flush();
-  await tick();
-  E.flush();
-  out("R1 s shown after its only async reader is gated away", log.at(-1), 1);
-}
+// W1: action-outside-write-ispending-4367 "memo verdict": the opening tick's
+// writes net to committed (act(3); set(2)), then set(3) outside.
+for (const memo of [false, true])
+  await rep(`W1 4367 ${memo ? "memo" : "inline"}`, async () => {
+    const [s, set] = createSignal(2);
+    let release;
+    const act = action(function* (v) { set(v); yield new Promise(r => (release = r)); });
+    const frames = [];
+    const dispose = createRoot(d => {
+      const p = memo ? createMemo(() => isPending(s)) : () => isPending(s);
+      createRenderEffect(() => (p() ? "pending" : "F"), v => void frames.push(v));
+      return d;
+    });
+    flush(); act(3); set(2);
+    for (let i = 0; i < 8; i++) await Promise.resolve(); flush();
+    set(3); flush();
+    const r = frames.slice();
+    release(); await ticks(); dispose();
+    return r;
+  });
 
-// W1. A write outside the action to a node the action holds merges into the
-// action's hold; memo and inline verdict forms disagree.
-for (const form of ["inline", "memo"]) {
-  const E = await fresh();
-  const [s, set] = E.createSignal(2);
-  const pending = form === "memo" ? E.createMemo(() => E.isPending(s)) : () => E.isPending(s);
-  const log = [];
-  E.createRenderEffect(() => (pending() ? "pending" : "F"), x => log.push(x));
-  const t = E.action();
-  t.run(() => set(3));
-  E.flush();
-  set(3); // outside: equals the action's write
-  E.flush();
-  out(`W1 ${form}: screen after an outside write equal to the held one`, log.at(-1), "F");
-}
-
-// T1. An answer resolved before a superseding write in the same tick is
-// dropped: latest() of a memo over it has nothing to show.
-{
-  const E = await fresh();
+// T1: two-sources-answered-reasked-4495 "one source".
+await rep("T1 4495", async () => {
   const asks = [];
-  const [s, setS] = E.createSignal(1);
-  const m1 = E.createMemo(() => { const v = 1 + s(); return new Promise(r => asks.push({ v, r })); });
-  const c = E.createMemo(() => m1());
-  E.createRenderEffect(() => { try { return E.latest(c); } catch { return "NotReady"; } }, () => {});
-  E.flush();
-  await tick();
-  E.flush();
+  const [s, setS] = createSignal(1);
+  const m1 = createMemo(() => { const v = 1 + s(); return new Promise(r => asks.push({ v, r })); });
+  const c = createMemo(() => m1());
+  createRoot(() => createRenderEffect(() => `${att(() => latest(c))}`, () => {}));
+  flush(); await timer(); flush();
   for (const a of asks.splice(0)) a.r(a.v);
-  setS(2);
-  await tick();
-  E.flush();
-  let got;
-  try { got = E.latest(c); } catch { got = "NotReady"; }
-  out("T1 latest(c) after answer-then-reask in one tick", got, 2);
-}
+  setS(2); await timer(); flush();
+  return att(() => latest(c));
+});
 
-// L1. A guess under a memo that creates a child memo on every run livelocks
-// (run in a child process with a time limit).
-{
-  const { spawnSync } = await import("node:child_process");
-  const code = `const E = await import(${JSON.stringify(new URL("../engine.js", import.meta.url).href)});
-const [o] = E.createSignal(false);
-const shown = E.createMemo(() => (E.createMemo(() => !!o())() ? "yes" : "no"));
-E.createRenderEffect(shown, () => {});
-const t = E.action();
-t.run(() => E.setOptimistic(o, true));
-E.flush();
-console.log("ok");`;
-  const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { timeout: 4000, encoding: "utf8" });
-  out("L1 guess under a child-creating memo", r.stdout.trim() || (r.signal ? "hangs (killed after 4 s)" : (r.stderr.match(/RangeError[^\n]*/) || ["error"])[0]), "ok");
-}
+// M: superseded-source-blocks-3462 (control form).
+await rep("M 3462", async () => {
+  const gates = [], frames = [], rendered = {};
+  const fetch = (who, v) => { let r; const p = new Promise(x => (r = x)); gates.push({ who, v, r }); return p; };
+  const land = (who, v) => { const g = gates.find(g => g.who === who && g.v === v); gates.splice(gates.indexOf(g), 1); g.r(v); };
+  const snap = () => { const f = `${rendered.show} | ${rendered.panel}`; if (frames.at(-1) !== f) frames.push(f); };
+  let setA, setB, setShow;
+  createRoot(() => {
+    const [a, sa] = createSignal(0), [b, sb] = createSignal(0), [show, ss] = createSignal(false);
+    setA = sa; setB = sb; setShow = ss;
+    const details = createMemo(() => fetch("details", a()));
+    const selected = createMemo(() => fetch("selected", a() + b() + details()));
+    const c = createMemo(() => !!show());
+    createRenderEffect(() => String(show()), v => void (rendered.show = v));
+    createRenderEffect(() => (c() ? selected() : "hidden"), v => void (rendered.panel = v));
+  });
+  flush(); land("details", 0); await ticks(); land("selected", 0); await ticks(); snap();
+  setB(1); await ticks(); snap();
+  setShow(true); await ticks(); snap();
+  setA(1); await ticks(); snap();
+  land("selected", 1); await ticks(); snap();
+  land("details", 1); await ticks(); snap();
+  land("selected", 3); await ticks(); snap();
+  return frames;
+});
+
+// U: lane-render-effect-grouping-4284 "guess with a downstream async memo
+// (one)": the resolver reads x() outside any owner after the guess.
+await rep("U 4284 top-level read of guessed x", async () => {
+  let resolveD, resolveA, attempt, screen = "", topLevel;
+  createRoot(() => {
+    const [base] = createSignal(1);
+    const [x, set] = createOptimistic(() => base());
+    const derived = createMemo(() => (x() === 1 ? "x1" : new Promise(r => (resolveD = () => r("x" + (topLevel = x()))))));
+    attempt = action(function* () { set(5); yield new Promise(r => (resolveA = r)); });
+    createRenderEffect(() => `${x()} ${derived()} / ${latest(x)}`, v => void (screen = v));
+  });
+  flush(); await ticks(3); attempt(); flush(); await ticks(3);
+  const during = screen;
+  resolveD(); await ticks(3);
+  return { during, topLevel, after: screen };
+});
+
+// L1: optimistic-read-lane-not-transaction-3698: a guess read by a memo that
+// creates a child memo on every pass (Show's compiled condition).
+await rep("L1 3698", async () => {
+  const log = [];
+  let move, resolveMove;
+  createRoot(() => {
+    const [src] = createSignal(false);
+    const [opt, setOpt] = createOptimistic(() => src());
+    move = action(function* () { setOpt(true); yield new Promise(r => (resolveMove = r)); });
+    const shown = createMemo(() => (createMemo(() => !!opt())() ? "yes" : "no"));
+    createRenderEffect(shown, v => void log.push(v));
+  });
+  flush(); move(); await ticks(3);
+  return log;
+});

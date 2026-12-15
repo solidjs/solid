@@ -1,0 +1,24 @@
+main  ORDER matrix inline latest: {"asks":["0/1","1/1"],"frames":["0|0/0","0|0/1","1|1/1"]}
+main  C2 matrix plainPlusMemo latest: {"asks":["0/1","1/1"],"frames":["0|0/0","0|0/1","1|1/1"]}
+main  C1 matrix plainPlusMemo isPending: {"asks":["0/true","1/false"],"frames":["0|0/false","0|0/true","1|1/false"]}
+main  C3 4777: ["before=0, latest=1, after=0"]
+main  V1 second-write outside read: {"indicator":["-"],"imperative":true}
+main  R1 3494: {"count":1,"seen":[0,1]}
+main  W1 4367 inline: ["F","F","F"]
+W1 4367 memo: ["F","F"]
+main  T1 4495: 2
+main  M 3462: ["false | hidden","true | 3"]
+main  U 4284 top-level read of guessed x: {"during":"1 x1 / 5","topLevel":5,"after":"5 x5 / 5"}
+main  L1 3698: ["no","yes"]
+v20  ORDER matrix inline latest: {"asks":["1/1","0/1"],"frames":["0|0/0","0|0/1","1|1/1"]}
+v20  C2 matrix plainPlusMemo latest: {"asks":["1/1"],"frames":["0|0/0","1|1/1"]}
+v20  C1 matrix plainPlusMemo isPending: {"asks":["1/false","0/true","1/false"],"frames":["0|0/false","0|0/true","1|1/false"]}
+v20  C3 4777: ["before=1, latest=1, after=1"]
+v20  V1 second-write outside read: {"indicator":["-"],"imperative":false}
+v20  R1 3494: {"count":0,"seen":[0]}
+v20  W1 4367 inline: ["F","pending"]
+W1 4367 memo: ["F","pending"]
+v20  T1 4495: "throws Error"
+v20  M 3462: ["false | hidden","true | 0","true | 3"]
+v20  U 4284 top-level read of guessed x: {"during":"1 x1 / 5","topLevel":1,"after":"5 x1 / 5"}
+v20  L1: HANGS (killed after 8 s)
