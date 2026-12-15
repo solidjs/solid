@@ -22,6 +22,7 @@ let nid = 0;
 let cur = null; // running pass {n, view, links, holds, lanes, kids, clean, loud}
 let owner = null;
 let curHold = null; // hold of the running action body
+let curAct = null; // the running action body itself (its guesses end when it and every co-guesser end)
 let F = null; // this flush's frame group
 let flushing = false;
 let scheduled = false;
@@ -89,6 +90,20 @@ class Group {
     this.lane = lane;
   }
 }
+// A group waits on executions, not nodes: one key per outstanding question.
+function wait(n, P, g) {
+  unwait(n, P);
+  const k = { n, g };
+  root(g).pending.add(k);
+  if (P) n.pKey = k;
+  else n.dKey = k;
+}
+function unwait(n, P) {
+  const k = P ? n.pKey : n.dKey;
+  if (k) root(k.g).pending.delete(k);
+  if (P) n.pKey = null;
+  else n.dKey = null;
+}
 const root = g => {
   while (g.up) g = g.up;
   return g;
@@ -143,6 +158,8 @@ class Node {
     this.pclean = false;
     this.pPend = false;
     this.pq = 0;
+    this.pKey = null;
+    this.dKey = null;
     //@opt
     this.dv = NONE;
     this.lane = null;
@@ -473,6 +490,11 @@ function pass0(n, view) {
     n.pclean = ctx.clean;
     n.hold = g;
     ran.add(n);
+    //@opt
+    // the frame pass now lands with the node's lane: it is the lane's question
+    if (n.lane && root(n.lane) === root(g) && (n.dPend || n.dv !== NONE))
+      unwait(n, false), n.dq++, (n.dPend = false), (n.dFlight = null), (n.dv = NONE);
+    //@end
   }
   //@opt
   else {
@@ -511,7 +533,7 @@ function pass0(n, view) {
     return;
   }
   if (thenable(value)) {
-    g.pending.add(n);
+    wait(n, P, g);
     if (P) {
       const q = ++n.pq;
       n.pPend = true;
@@ -565,8 +587,7 @@ function settle(n, P, value) {
 }
 function answer(n, P, q, a) {
   if (n.disposed || q !== (P ? n.pq : n.dq)) return; // superseded question (D-34)
-  const g = P ? n.hold : n.lane;
-  if (g) root(g).pending.delete(n);
+  unwait(n, P);
   if (P) n.pt = ++clock;
   settle(n, P, a);
   schedule();
@@ -579,8 +600,8 @@ function drop(n, view) {
     if (n.hold && root(n.hold) !== (n.lane && root(n.lane))) {
       const h = root(n.hold);
       h.members.delete(n);
-      h.pending.delete(n);
     }
+    unwait(n, true);
     const was = n.pv !== NONE ? n.pv : n.v;
     n.pv = NONE;
     n.pPend = false;
@@ -600,8 +621,8 @@ function drop(n, view) {
   if (n.lane && root(n.lane) !== (n.hold && root(n.hold))) {
     const l = root(n.lane);
     l.members.delete(n);
-    l.pending.delete(n);
   }
+  unwait(n, false);
   const had = n.dv !== NONE || n.dPend;
   n.dv = NONE;
   n.dPend = false;
@@ -657,7 +678,7 @@ function adoptDisplay(n) {
   if (n.dPend) {
     const q = ++n.pq;
     n.pPend = true;
-    h.pending.add(n);
+    wait(n, true, h);
     n.dFlight.then(a => answer(n, true, q, a));
     return pChange(n);
   }
@@ -712,9 +733,11 @@ function dispose(n) {
   //@end
   unlinkAll(n.rec);
   n.rec = null;
-  if (n.hold) root(n.hold).members.delete(n), root(n.hold).pending.delete(n);
+  if (n.hold) root(n.hold).members.delete(n);
+  unwait(n, true);
   //@opt
-  if (n.lane) root(n.lane).members.delete(n), root(n.lane).pending.delete(n);
+  if (n.lane) root(n.lane).members.delete(n);
+  unwait(n, false);
   //@end
   n.q = 0;
   fx.delete(n);
@@ -741,7 +764,7 @@ function ready(g) {
   for (const m of g.members)
     if (m.face) {
       const l = root(m.face.lane);
-      if (l !== g && (l.open || [...l.pending].some(p => !g.members.has(p)))) return false; // landing g supersedes its own members' display flights
+      if (l !== g && (l.open || [...l.pending].some(k => !g.members.has(k.n)))) return false; // landing g supersedes its own members' display flights
     }
   //@end
   return true;
@@ -792,7 +815,7 @@ function land(g) {
     if (n.lane) {
       const l = root(n.lane);
       l.members.delete(n);
-      l.pending.delete(n);
+      unwait(n, false);
       n.lane = null;
     }
     n.dv = NONE;
@@ -1016,12 +1039,15 @@ export function action() {
   return {
     hold: h,
     run(fn) {
-      const p = curHold;
+      const p = curHold,
+        pa = curAct;
       curHold = root(h);
+      curAct = h;
       try {
         fn();
       } finally {
         curHold = p;
+        curAct = pa;
       }
     },
     end() {
@@ -1029,7 +1055,7 @@ export function action() {
       //@opt
       // the body is done: each guess it made ends, and its truth is an ordinary proposal
       for (const n of root(h).members)
-        if (n.pGuess && n.hold && root(n.hold) === root(h)) {
+        if (n.pGuess && n.hold && root(n.hold) === root(h) && (!n.guessBy || (n.guessBy.delete(h), !n.guessBy.size))) {
           n.pGuess = false;
           if (n.pv !== n.v) (n.pt = ++clock), pChange(n);
         }
@@ -1053,6 +1079,7 @@ export function setOptimistic(g, val) {
   }
   n.hold = merge(h, n.hold);
   root(n.hold).members.add(n);
+  if (curAct) (n.guessBy ||= new Set()).add(curAct);
   n.lane = merge(getG(), n.lane);
   root(n.lane).members.add(n);
   if (n.pdeps === null && n.kind !== "s") {

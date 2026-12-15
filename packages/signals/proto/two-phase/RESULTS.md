@@ -1,5 +1,20 @@
 # Two-phase prototype: results (12-15)
 
+## v6 (lifecycle, after the 11:29Z review)
+- A group waits on executions, not nodes: `pending` holds one key per
+  outstanding question (`wait`/`unwait`, the node keeps its current key per
+  view). An obsolete answer can no longer release the current question's
+  wait. When a node's frame pass joins the node's own lane, the frame's
+  question is the lane's: the display flight is superseded. S-57 with the
+  superseded `6` answered first: nothing shows, nothing re-asks, `5 10 16`
+  together.
+- A guess ends when the last action body that guessed it returns (D-33,
+  D-34): the guessed node keeps the set of action bodies that guessed it
+  (lifecycle, not a value). Two actions guess 5 then 8; ending the first
+  keeps `8`, ending the second asks the revert.
+Size: base 3,343 B br (+49: execution keys are base), engine 4,910 B
+(optimism +1,567, +49).
+
 ## v5 checkpoint (after the 11:20Z review)
 - Disposal (D-9): `dispose` unlinks the committed record (`rec`) and leaves
   its lane. `R2c` in review.test.js: disposing the three-relationship reader

@@ -61,6 +61,64 @@ test("S-57 case ': sync derivation of a guess", async E => {
   eq("4: A ends: the guess reverts", log.at(-1), "1 2 4");
 });
 
+test("S-57 case 1, superseded answer first", async E => {
+  const q = server("label");
+  const [ordinary, setOrdinary] = E.createSignal(0, "ordinary");
+  const [view] = E.createSignal(1, "view");
+  const label = E.createMemo(() => q(String(1 + view() + ordinary())), "label");
+  await q.answer("2", 2);
+  q.take();
+  const log = [];
+  E.createRenderEffect(() => `${view()} ${ordinary()} ${label()}`, v => log.push(v), "span");
+  E.flush();
+  const act = E.action();
+  act.run(() => E.setOptimistic(view, 5));
+  E.flush();
+  setOrdinary(10);
+  E.flush();
+  eq("asks", q.take(), ["6", "16"]);
+  await q.answer("6", 6).catch(() => {});
+  E.flush();
+  eq("superseded answer reveals nothing", log, ["1 0 2"]);
+  eq("and asks nothing", q.take(), []);
+  await q.answer("16", 16);
+  E.flush();
+  eq("write and lane reveal as one frame", log.at(-1), "5 10 16");
+});
+
+test("two actions guess one slot: the guess lasts until the last body returns (D-33, D-34)", async E => {
+  const q = server("label");
+  const [view] = E.createSignal(1, "view");
+  const label = E.createMemo(() => q(String(view())), "label");
+  await q.answer("1", "L1");
+  q.take();
+  const log = [];
+  E.createRenderEffect(() => `${E.latest(view)} ${label()}`, v => log.push(v), "span");
+  E.flush();
+  const a = E.action();
+  const b = E.action();
+  a.run(() => E.setOptimistic(view, 5));
+  E.flush();
+  await q.answer("5", "L5");
+  b.run(() => E.setOptimistic(view, 8));
+  E.flush();
+  await q.answer("8", "L8");
+  E.flush();
+  eq("both guesses revealed", log.at(-1), "8 L8");
+  q.take();
+  a.end();
+  await tick();
+  E.flush();
+  eq("ending one action keeps the guess", [log.at(-1), q.take()], ["8 L8", []]);
+  b.end();
+  await tick();
+  E.flush();
+  eq("the last body returns: the revert asks", q.take(), ["1"]);
+  await q.answer("1", "L1");
+  E.flush();
+  eq("reverts", log.at(-1), "1 L1");
+});
+
 const only = process.argv[2];
 for (const [name, fn] of Object.entries(T)) {
   if (only && !name.includes(only)) continue;
