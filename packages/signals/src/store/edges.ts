@@ -11,8 +11,8 @@
  */
 import { CONFIG_SLOT_NODE } from "../core/constants.js";
 import { signalName } from "../core/identities.js";
-import { $THIN } from "./types.js";
-import { thinParents } from "./thinParents.js";
+import { $STORE } from "./types.js";
+import { storeParents } from "./parents.js";
 
 /**
  * @internal The name of the store `x` belongs to — `x` a store proxy (a
@@ -27,9 +27,9 @@ export function storeName(x: object | undefined): string | undefined {
   // A target keeps no parent link of its own: walk the noted parents, up to
   // the root; a target on the way named as a root of its own is one object
   // in two stores.
-  let t: any = (x as any)._config & CONFIG_SLOT_NODE ? (x as any)._host : (x as any)[$THIN];
+  let t: any = (x as any)._config & CONFIG_SLOT_NODE ? (x as any)._host : (x as any)[$STORE];
   if (t === undefined) return undefined;
-  for (let p; (p = thinParents.get(t)) !== undefined; t = p[0])
+  for (let p; (p = storeParents.get(t)) !== undefined; t = p[0])
     if (t._fam !== null || t.c !== null || signalName(t) !== undefined) return undefined;
   return t._fam !== null || t.c !== null ? undefined : signalName(t) || undefined;
 }

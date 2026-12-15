@@ -40,20 +40,20 @@ import {
 } from "../core/scheduler.js";
 import type { Computed, Signal } from "../core/types.js";
 import {
-  $THIN,
-  installThinGuesses,
-  installThinList,
-  installThinStands,
+  $STORE,
+  installGuesses,
+  installList,
+  installStands,
   chainedRaw,
   linkedTo,
   releaseSettled,
-  thinSetter as storeSetter,
-  unwrapThin
-} from "./thin.js";
-import { onListGuess, thinList } from "./thinList.js";
+  storeSetter as storeSetter,
+  unwrapStore
+} from "./store.js";
+import { onListGuess, listEngine } from "./list.js";
 import { isWrappable } from "./types.js";
 
-import { createProjectionInternal, installThinAsk } from "./thinProjection.js";
+import { createProjectionInternal, installAsk } from "./projection.js";
 import type { ProjectionOptions, Store } from "./types.js";
 
 /** store/optimistic.ts `echoes`: reconcile would write nothing into `a`
@@ -61,8 +61,8 @@ import type { ProjectionOptions, Store } from "./types.js";
 function echoes(a: any, b: any): boolean {
   if (a === b) return true;
   if (!isWrappable(a) || !isWrappable(b)) return false;
-  a = unwrapThin(a);
-  b = unwrapThin(b);
+  a = unwrapStore(a);
+  b = unwrapStore(b);
   if (a === b) return true;
   if (chainedRaw(a) || chainedRaw(b)) return false;
   const ak = Object.keys(a);
@@ -79,7 +79,7 @@ const echo = (a: unknown, b: unknown): boolean => {
   }
 };
 GlobalQueue._echoes = echo;
-installThinGuesses(optimisticWrite as any, guessedValueOf, underOf, echo);
+installGuesses(optimisticWrite as any, guessedValueOf, underOf, echo);
 
 /** A setter that read another action's live guess and wrote nothing (the
  * row it would remove is already gone) still depends on that guess landing:
@@ -90,7 +90,7 @@ function settle(store: any, fn: (draft: any) => any): void {
   const w = guessesWaiting();
   storeSetter(store, fn);
   if (actionDepth && readGuesses.length > r && guessesWaiting() === w) {
-    const fam = store[$THIN]._fam;
+    const fam = store[$STORE]._fam;
     optimisticWrite((fam.tn ??= signal(0)), (x: number) => x + 1);
   }
 }
@@ -117,7 +117,7 @@ const sameAction = (a: Transaction, b: Transaction): boolean =>
   resolveTx(a._parent!) === resolveTx(b._parent!);
 // store/optimistic.ts `ask`: a new question over guesses that answer the
 // old one (D-34, #4336) — stamped with this flush's clock.
-installThinAsk(fam => {
+installAsk(fam => {
   const g = live(fam);
   if (g.length === 0) return;
   if (reasked(fam.node!)) return (n: any) => n._subs._sub._x?._transaction?._lane;
@@ -144,7 +144,7 @@ GlobalQueue._slotMerge = (n: any) => {
 // guess stays the screen's until its hold commits, where rows pair by key;
 // the graph outside the lane re-derives from the truth now (`foldedRead`).
 // An older question's answer waits beneath (D-34 provenance).
-installThinList(thinList);
+installList(listEngine);
 // A keyed list guess is kept as its edit: the rows it added and the keys it
 // removed. The answer to a question it was not written over is not its
 // truth (D-34): the edit is made again over that answer when it lands.
@@ -341,7 +341,7 @@ const standsOf = (t: any): boolean | 2 | 3 => {
   else if (foreignReask()) return keep(3);
   return reasked(d) ? 3 : true;
 };
-installThinStands(
+installStands(
   t => {
     const st = standsOf(t);
     if (st === 3) {
@@ -356,7 +356,7 @@ installThinStands(
     (node._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD
 );
 
-export function createThinOptimisticStore<T extends object = {}>(
+export function makeOptimisticStore<T extends object = {}>(
   first: any,
   second?: any,
   third?: any
@@ -375,8 +375,8 @@ export function createThinOptimisticStore<T extends object = {}>(
     (fn: (draft: T) => T | void) => (
       __DEV__ &&
         derived &&
-        (devGuardOptimisticBeforeLoad((store as any)[$THIN]._fam.node),
-        devWarnOptimisticWhileLoading((store as any)[$THIN]._fam.node)),
+        (devGuardOptimisticBeforeLoad((store as any)[$STORE]._fam.node),
+        devWarnOptimisticWhileLoading((store as any)[$STORE]._fam.node)),
       settle(store, fn)
     )
   ];

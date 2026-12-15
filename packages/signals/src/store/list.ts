@@ -2,7 +2,7 @@
  * An optimistic family's lists. A list's rows in order (its arrangement)
  * are one core node, `k`: a setter's structural writes are one guess on it,
  * and the derive's landing is one truth beneath (D-33, D-34). A row keeps
- * its own field nodes. Installed by thinOptimistic.ts, so a bundle without
+ * its own field nodes. Installed by optimistic.ts, so a bundle without
  * optimistic stores carries none of this.
  */
 import {
@@ -19,8 +19,8 @@ import { signalHook } from "../core/identities.js";
 import { resolveTx, txOf } from "../core/scheduler.js";
 import type { Signal } from "../core/types.js";
 import {
-  $THIN,
-  ABSENT_THIN as ABSENT,
+  $STORE,
+  ABSENT,
   CHAINED,
   DELEGATE,
   carries,
@@ -28,31 +28,31 @@ import {
   chainRaws,
   frameRead,
   inDraft,
-  isThin,
+  isStoreProxy,
   keyNode,
   noteParent,
   placed,
   stageRow,
   subChain,
-  thinChain,
-  thinChild as child,
-  thinEcho as echo,
-  thinGuess as guess,
-  thinGuessed as guessed,
-  thinInner as inner,
-  thinKeyOf as keyOf,
-  thinNodeOf as nodeOf,
-  thinPeek as peek,
-  thinPut as put,
-  thinReplace as replace,
-  thinUnder as under,
-  thinUserWrite as userWrite,
-  thinWrap as wrap,
-  thinWriting as writing,
-  unwrapThin,
-  type ThinList,
-  type ThinTarget as Target
-} from "./thin.js";
+  chainStore,
+  storeChild as child,
+  storeEcho as echo,
+  storeGuess as guess,
+  storeGuessed as guessed,
+  storeInner as inner,
+  storeKeyOf as keyOf,
+  storeNodeOf as nodeOf,
+  storePeek as peek,
+  storePut as put,
+  storeReplace as replace,
+  storeUnder as under,
+  storeUserWrite as userWrite,
+  wrapStore as wrap,
+  storeWriting as writing,
+  unwrapStore,
+  type ListEngine,
+  type Target as Target
+} from "./store.js";
 import { isWrappable } from "./types.js";
 
 const isObj = (v: any): boolean => v !== null && typeof v === "object";
@@ -81,7 +81,7 @@ function rowAt(t: Target, r: any[], i: number): any {
   if (r === CHAINED && t.c !== null) {
     if (i < 0) return inner(t, () => t.c.length);
     const iv = inner(t, () => (i in t.c ? t.c[i] : ABSENT));
-    return isThin(iv) && iv[$THIN]._fam !== t._fam ? unwrapThin(subChain(t, i, iv)) : iv;
+    return isStoreProxy(iv) && iv[$STORE]._fam !== t._fam ? unwrapStore(subChain(t, i, iv)) : iv;
   }
   if (i < 0) return r.length;
   const v = r[i];
@@ -155,7 +155,7 @@ function has(t: Target, i: number, tracked: boolean): boolean {
   return i < 0 || rowAt(t, tracked ? read(keyNode(t)) : rowsOf(t), i) !== ABSENT;
 }
 
-/** A user's guess on a list (thinOptimistic.ts keeps its edit, D-34). */
+/** A user's guess on a list (optimistic.ts keeps its edit, D-34). */
 let listGuess:
   | ((t: Target, view: any[], rows: any[], committed: any[], carried: boolean) => void)
   | null = null;
@@ -184,8 +184,8 @@ function write(t: Target, i: number, v: any): void {
       // value that is no row is its index's: neither moves the list (D-33).
       const kf = t._fam!.key;
       const pk = kf && isWrappable(p) ? keyOf(t._fam!.map as any, kf, p) : undefined;
-      if (pk !== undefined && p !== v && isWrappable(v) && !isThin(v) && kf!(v) === pk)
-        return replace(wrap(p, t._fam, t)[$THIN], v);
+      if (pk !== undefined && p !== v && isWrappable(v) && !isStoreProxy(v) && kf!(v) === pk)
+        return replace(wrap(p, t._fam, t)[$STORE], v);
       if (t.da === null && !isObj(p) && !isObj(v) && p !== ABSENT && v !== ABSENT) {
         let c = t.n?.[i];
         if (Object.is(c !== undefined ? peek(c, t, 1) : p, v)) return;
@@ -325,11 +325,11 @@ function pair(t: Target, row: any, rows: WeakMap<object, Target>): Target | unde
   if (shown === null) return;
   const k = untrack(() => kf!(row));
   if (k === undefined) return;
-  const raw = unwrapThin(row);
+  const raw = unwrapStore(row);
   for (const g of shown) {
-    if (!isObj(g) || isThin(g) || chainRaws.has(g) || protoOf(g) !== protoOf(raw)) continue;
+    if (!isObj(g) || isStoreProxy(g) || chainRaws.has(g) || protoOf(g) !== protoOf(raw)) continue;
     if (keyOf(fam.map as any, kf!, g) !== k) continue;
-    const e: Target = wrap(g, fam, t)[$THIN];
+    const e: Target = wrap(g, fam, t)[$STORE];
     if (e.c !== null || e._fam !== fam) continue;
     chainRaws.add(g);
     rows.set(row, e);
@@ -343,22 +343,23 @@ function pair(t: Target, row: any, rows: WeakMap<object, Target>): Target | unde
         if (
           c._pendingValue !== NOT_PENDING ||
           c._config & (CONFIG_GUESS | CONFIG_HELD) ||
-          !Object.is(c._value, isThin(sv) ? unwrapThin(sv) : sv)
+          !Object.is(c._value, isStoreProxy(sv) ? unwrapStore(sv) : sv)
         )
           continue;
         c._value = DELEGATE;
         c._equals = chainEq(e, key);
         for (let s = c._subs; s !== null; s = s._nextSub)
           if (!(s._sub._flags & REACTIVE_RECOMPUTING_DEPS))
-            for (let p = row; isThin(p); p = p[$THIN].c) link(nodeOf(p[$THIN], key), s._sub);
+            for (let p = row; isStoreProxy(p); p = p[$STORE].c)
+              link(nodeOf(p[$STORE], key), s._sub);
       }
-    thinChain(e.p, row);
+    chainStore(e.p, row);
     return e;
   }
 }
 const hold = (t: Target): any => resolveTx(txOf(t.k!)._parent ?? txOf(t.k!));
 
-export const thinList: ThinList = {
+export const listEngine: ListEngine = {
   ix,
   eq,
   unchain,
