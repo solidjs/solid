@@ -1,5 +1,30 @@
 # Two-phase prototype: results (12-15)
 
+## v14 (source-side observation invalidation; reviewer 12:51Z)
+Harness: every outstanding request for a key is answered with its own value
+(`v`, `v#2`, ...) and `answerOne` answers only the oldest, so mixed flights
+show on screen. invalidation.test.js 25 checks; DUP count across all suites 0.
+- The source tells an observation's readers only when that observation
+  changed. latest() readers: the caller says whether the newest value moved
+  (a flight starting or dropping does not). isPending() readers: the live
+  verdict flipped against `pl`, one more source bit (the verdict last told).
+  No per-reader state. `fetch(isPending(s))` over held writes 0->1->2->3 asks
+  `false, true` in the direct and memo forms alike (v13 direct: false, true,
+  true, true; answering the first true revealed nothing). `fetch(latest(M))`
+  while M re-asks: R asks nothing until latest(M) moves (v13 direct re-asked
+  r1 per re-ask).
+- Landing tear (both forms, pre-existing): after the verdict's lane landed
+  B(true), the hold landed `false` beside it and re-asked afterwards. A hold
+  about to land with a member whose revealed verdict (`cp`) turns back first
+  re-derives that member's verdict readers in its own frame (one pass per
+  hold, `tellVerdicts`), so it lands with `false B(false)` (F-1).
+- Checkout A->B->A (reviewer: 20 then 21, commit 20): the frame adopted the
+  display flight, then the display re-ran (its plain input went 2->3->2) and
+  replaced it. A display pass is skipped when the frame took its flight and
+  it would ask the same question (`pFlight` = the flight the frame adopted,
+  the node's own state). One t:2 request, screen and commit agree.
+- Size: engine 5,249 B br (+163 vs v13), base 3,409 (+12). Bench noise.
+
 ## v13 (each observation its own lane, staged before propagation; reviewer 12:42Z)
 - Shared face split: `face` reveals latest(), `pface` reveals isPending().
   Extended S-54 (`latest(left)` beside `left()` and `isPending(left)`): after

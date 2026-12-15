@@ -248,8 +248,8 @@ function write(n, val) {
 // ---- notification ------------------------------------------------------------------------
 // The proposal changed (value or flight): proposal readers re-derive; display
 // readers that observe it ahead re-derive in phase 2.
-function pChange(n) {
-  for (const l of n.psubs) if (l.obs !== "p") p1(l.sub);
+function pChange(n, lc = true) {
+  for (const l of n.psubs) if (!l.obs || (l.obs === "l" && lc)) p1(l.sub);
   if (n.csubs) for (const l of n.csubs) {
     const s = l.sub;
     if (l.obs) continue; // an ahead observation of the committed frame entangles nothing
@@ -262,7 +262,7 @@ function pChange(n) {
       stale.add(s);
       continue;
     }
-    if (s.pdeps === null && l.obs !== "p") p1(s); // undiverged: display links are proposal links
+    if (s.pdeps === null && (!l.obs || (l.obs === "l" && lc))) p1(s); // undiverged: display links are proposal links
     else if (!l.obs && !s.ahead && s.hold && n.hold) n.hold = merge(n.hold, s.hold); // D-10: a kept input entangles at once
   }
 }
@@ -377,7 +377,7 @@ function pass0(n, view) {
       const q = ++n.pq;
       n.pPend = true;
       value.then(a => answer(n, true, q, a));
-      return pChange(n);
+      return pChange(n, false);
     }
   }
   settle(n, P, value);
@@ -397,7 +397,7 @@ function settle(n, P, value) {
 function answer(n, P, q, a) {
   if (n.disposed || q !== (P ? n.pq : n.dq)) return; // superseded question (D-34)
   unwait(n, P);
-  if (P) n.pt = ++clock;
+  if (P) (n.pt = ++clock), (n.pFlight = null);
   settle(n, P, a);
   schedule();
 }

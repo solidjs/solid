@@ -175,6 +175,7 @@ class Node {
     this.pface = null; // the lane that reveals its verdict to isPending() readers
     this.lv = NONE; // the value latest() last revealed, while it differs from v (S-30)
     this.cp = false; // the verdict isPending() last revealed (committed pending bit)
+    this.pl = false; // the verdict last told to its readers (live)
     //@end
     if (owner) (owner.__kids ||= []).push(this);
   }
@@ -183,7 +184,7 @@ class Node {
 function link(src, sub, obs, role) {
   const l = { src, sub };
   //@opt
-  if (obs) (l.obs = obs), src.watched || (src.cp = isPend(src)), (src.watched = sub.readsAhead = true);
+  if (obs) (l.obs = obs), src.watched || (src.cp = src.pl = isPend(src)), (src.watched = sub.readsAhead = true);
   //@end
   (role ? src.psubs : src.subs).add(l);
   if (sub.h <= src.h) sub.h = src.h + 1;
@@ -358,11 +359,11 @@ function write(n, val) {
 // ---- notification ------------------------------------------------------------------------
 // The proposal changed (value or flight): proposal readers re-derive; display
 // readers that observe it ahead re-derive in phase 2.
-function pChange(n) {
+function pChange(n, lc = true) {
   //@opt
-  stageVerdict(n);
+  const pf = moved(n);
   //@end
-  for (const l of n.psubs) if (l.obs !== "p") p1(l.sub);
+  for (const l of n.psubs) if (!l.obs || (l.obs === "l" && lc)) p1(l.sub);
   if (n.csubs) for (const l of n.csubs) {
     const s = l.sub;
     if (l.obs) continue; // an ahead observation of the committed frame entangles nothing
@@ -375,23 +376,33 @@ function pChange(n) {
       stale.add(s);
       continue;
     }
-    if (s.pdeps === null && l.obs !== "p") p1(s); // undiverged: display links are proposal links
+    if (s.pdeps === null && (!l.obs || (l.obs === "l" && lc))) p1(s); // undiverged: display links are proposal links
     else if (!l.obs && !s.ahead && s.hold && n.hold) n.hold = merge(n.hold, s.hold); // D-10: a kept input entangles at once
     //@opt
-    if (l.obs) p2(s);
+    if (l.obs === "l" ? lc : l.obs && pf) p2(s);
     //@end
   }
 }
 //@opt
 // The display proposal changed (phase 2).
-function dChange(n) {
-  stageVerdict(n);
+function dChange(n, lc = true) {
+  const pf = moved(n);
   for (const l of n.subs) {
     const s = l.sub;
-    if (s.kind === "e") {
-      if (l.obs === "l") fx.add(s);
-    } else p2(s);
+    if (!(l.obs === "l" ? lc : l.obs ? pf : 1)) continue; // only readers of what changed
+    if (s.kind !== "e") p2(s);
+    else if (l.obs === "l") fx.add(s);
   }
+}
+// The source tells an observation's readers only when that observation changed:
+// latest() readers when the newest value moved (`lc` from the caller), isPending()
+// readers when the live verdict flipped (`pl`, the verdict last told). A moved
+// verdict gets its reveal lane first, so its readers join it on their first pass.
+function moved(n) {
+  if (!n.watched || isPend(n) === n.pl) return false;
+  n.pl = !n.pl;
+  stageVerdict(n);
+  return true;
 }
 //@end
 // The committed value changed. Readers committing in the same step are skipped.
@@ -484,6 +495,8 @@ function pass0(n, view) {
   //@opt
   if (P ? n.ahead && !n.__quiet && (n.dFlight || n.dv !== NONE) && sameAsDisplay(n) : agrees(n))
     return P ? adoptDisplay(n) : drop(n, view);
+  // the frame took the display's question and the display would ask it again: keep the one flight
+  if (!P && n.dFlight && n.pFlight === n.dFlight && sameAsDisplay(n)) return;
   //@end
   count(n, P ? "p" : "d");
   const { ctx, value, err } = run(n, view);
@@ -563,14 +576,14 @@ function pass0(n, view) {
       n.__quiet = false;
       //@end
       value.then(a => answer(n, true, q, a));
-      return pChange(n);
+      return pChange(n, false);
     }
     //@opt
     const q = ++n.dq;
     n.dPend = true;
     n.dFlight = value;
     value.then(a => answer(n, false, q, a));
-    return dChange(n);
+    return dChange(n, false);
     //@end
   }
   settle(n, P, value);
@@ -609,7 +622,7 @@ function settle(n, P, value) {
 function answer(n, P, q, a) {
   if (n.disposed || q !== (P ? n.pq : n.dq)) return; // superseded question (D-34)
   unwait(n, P);
-  if (P) n.pt = ++clock;
+  if (P) (n.pt = ++clock), (n.pFlight = null);
   settle(n, P, a);
   schedule();
 }
@@ -640,7 +653,7 @@ function drop(n, view) {
     //@end
     if (was !== n.v) pChange(n);
     //@opt
-    else if (flight && n.watched) pChange(n); // the question went away: the verdict moved
+    else if (flight && n.watched) pChange(n, false); // the question went away: the verdict moved
     //@end
     return;
   }
@@ -650,7 +663,8 @@ function drop(n, view) {
     l.members.delete(n);
   }
   unwait(n, false);
-  const had = n.dv !== NONE || n.dPend;
+  const had = n.dv !== NONE || n.dPend,
+    hadV = n.dv !== NONE;
   n.dv = NONE;
   n.dPend = false;
   n.dq++;
@@ -669,7 +683,7 @@ function drop(n, view) {
       n.pv = NONE;
     }
   }
-  if (had) dChange(n);
+  if (had) dChange(n, hadV);
   //@end
 }
 
@@ -706,8 +720,8 @@ function adoptDisplay(n) {
     const q = ++n.pq;
     n.pPend = true;
     wait(n, true, h);
-    n.dFlight.then(a => answer(n, true, q, a));
-    return pChange(n);
+    (n.pFlight = n.dFlight).then(a => answer(n, true, q, a));
+    return pChange(n, false);
   }
   n.pPend = false;
   n.pv = n.dv !== NONE ? n.dv : n.v;
@@ -865,7 +879,7 @@ function land(g) {
     let lc = n.v !== n.__old,
       pf = false;
     //@opt
-    if (n.watched) (lc = newest(n) !== n.__nw), (pf = isPend(n) !== n.__pd), n.pface || (n.cp = isPend(n)); // the verdict commits with the hold
+    if (n.watched) (lc = newest(n) !== n.__nw), (pf = isPend(n) !== n.__pd), (n.pl = isPend(n)), n.pface || (n.cp = n.pl); // the verdict commits with the hold
     //@end
     vChange(n, landing, lc, pf);
   }
@@ -910,6 +924,25 @@ function endGuesses(g) {
     }
   return changed;
 }
+// A hold about to land turns a revealed verdict back: its readers re-derive in the
+// hold's frame first, so the landing waits for their questions (F-1). The source
+// knows: a revealed `cp` is what readers that landed with the verdict's lane read.
+function tellVerdicts(g) {
+  if (g.told) return false;
+  g.told = true;
+  let any = false;
+  for (const m of [...g.members])
+    if (m.watched && m.cp && isPend(m) && m.hold && root(m.hold) === g)
+      for (const l of m.subs) {
+        const s = l.sub;
+        if (l.obs !== "p" || s.kind === "e" || s.pv !== NONE || s.pPend || (s.hold && root(s.hold) === g)) continue;
+        s.hold = merge(g, s.hold);
+        root(s.hold).members.add(s);
+        p1(s);
+        any = true;
+      }
+  return any;
+}
 //@end
 function commitStep() {
   // A held pass that dropped a committed input this flush keeps that input's
@@ -932,7 +965,7 @@ function commitStep() {
     const g = root(g0);
     openHolds.delete(g0);
     //@opt
-    if (ready(g) && endGuesses(g)) {
+    if (ready(g) && (endGuesses(g) || tellVerdicts(g))) {
       openHolds.add(g); // its readers re-derive the truth first; the hold lands after them
       revisit = true; // landing continues next round even if propagation queued nothing
       continue;
@@ -992,8 +1025,9 @@ function landLane(l) {
     changed.push(n);
   }
   for (const n of changed) {
-    if (n.watched && !n.pface) n.cp = isPend(n);
-    vChange(n, members, false, false);
+    let pf = false;
+    if (n.watched) (pf = isPend(n) !== n.pl), (n.pl = isPend(n)), n.pface || (n.cp = n.pl);
+    vChange(n, members, false, pf);
   }
 }
 //@end

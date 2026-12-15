@@ -14,14 +14,29 @@ export function server(name = "q") {
   fn.asks = asks;
   fn.answer = async (key, val) => {
     const kk = typeof key === "string" ? key : JSON.stringify(key);
-    let hit = false;
-    for (const p of pend) if (p.kk === kk && !p.done) (p.done = true), p.r(val ?? `${name}(${kk})`), (hit = true);
-    const n = pend.filter(p => p.kk === kk && p.done && !p.seen).length;
-    pend.forEach(p => p.kk === kk && (p.seen = true));
-    if (n > 1) dups++, console.log(`  DUP  ${name} ${kk} answered ${n} outstanding requests`);
+    // every outstanding request for the key is answered, each with its own value:
+    // the first gets `val`, a duplicate gets `val#2`, `val#3` ... so an engine
+    // that mixes two flights of one question shows it
+    let n = 0;
+    for (const p of pend)
+      if (p.kk === kk && !p.done) {
+        const v = val ?? `${name}(${kk})`;
+        (p.done = true), p.r(++n === 1 ? v : `${v}#${n}`);
+      }
+    const hit = n > 0;
+    if (n > 1) dups++, console.log(`  DUP  ${name} ${kk} answered ${n} outstanding requests (distinct values)`);
     if (!hit) throw new Error(`no pending ${kk}; asks ${asks.join(" ")}`);
     await tick();
   };
+  // answer only the oldest outstanding request for the key
+  fn.answerOne = async (key, val) => {
+    const kk = typeof key === "string" ? key : JSON.stringify(key);
+    const p = pend.find(p => p.kk === kk && !p.done);
+    if (!p) throw new Error(`no pending ${kk}; asks ${asks.join(" ")}`);
+    (p.done = true), p.r(val);
+    await tick();
+  };
+  fn.outstanding = () => pend.filter(p => !p.done).map(p => p.kk);
   fn.take = () => asks.splice(0);
   return fn;
 }
