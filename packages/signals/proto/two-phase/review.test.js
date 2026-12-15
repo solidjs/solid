@@ -58,6 +58,44 @@ test("R2b original three relationships with a plain a()", async E => {
   eq("lands together", log.at(-1), "a1 r(c0)");
 });
 
+test("R2c disposing the three-relationship reader releases its committed links (D-9)", async E => {
+  const q = server("r");
+  const [s, setS] = E.createSignal(false, "s");
+  const [a, setA] = E.createSignal("a0", "a");
+  const [b] = E.createSignal("b0", "b");
+  const [c] = E.createSignal("c0", "c");
+  let dispose;
+  const log = [];
+  E.createRoot(d => {
+    dispose = d;
+    const result = E.createMemo(() => {
+      const next = E.latest(s);
+      return q(s() ? E.latest(c) : next ? E.latest(b) : a());
+    }, "result");
+    E.createRenderEffect(() => `${a()} ${result()}`, v => log.push(v));
+  });
+  await q.answer("a0");
+  q.take();
+  const t = E.action();
+  t.run(() => setS(true));
+  E.flush();
+  eq("asks", q.take().sort(), ["b0", "c0"]);
+  dispose();
+  eq("no committed link left on a", (a.node.csubs ? a.node.csubs.size : 0) + a.node.subs.size + a.node.psubs.size, 0);
+  const aLog = [];
+  E.createRenderEffect(a, v => aLog.push(v));
+  E.flush();
+  setA("a1");
+  E.flush();
+  eq("independent write commits at once", aLog, ["a0", "a1"]);
+  await q.answer("b0").catch(() => {});
+  await q.answer("c0").catch(() => {});
+  t.end();
+  await tick();
+  E.flush();
+  eq("still committed", aLog.at(-1), "a1");
+});
+
 test("R2 committed-only source write (three relationships)", async E => {
   const q = server("r");
   const [s, setS] = E.createSignal(false, "s");

@@ -116,7 +116,7 @@ class Node {
     this.rec = null; // links of the computation behind v (same array unless a display pass replaced deps)
     this.subs = new Set();
     this.psubs = new Set();
-    this.csubs = new Set(); // committed links no live pass holds: entanglement only
+    this.csubs = null; // made on first use: committed links no live pass holds: entanglement only
     this.owner = owner;
     this.h = owner ? owner.h + 1 : 0; // children run after their owner
     this.q = 0;
@@ -144,22 +144,22 @@ function link(src, sub, obs, role) {
   return l;
 }
 function unlinkAll(list) {
-  if (list) for (const l of list) l.src.subs.delete(l), l.src.psubs.delete(l), l.src.csubs.delete(l);
+  if (list) for (const l of list) l.src.subs.delete(l), l.src.psubs.delete(l), l.src.csubs && l.src.csubs.delete(l);
 }
 // The committed computation's links keep the committed frame atomic until it is
 // replaced: a link no live pass holds stays subscribed in the committed role.
 function holdRec(n) {
-  if (n.rec) for (const l of n.rec) if (!l.src.subs.has(l) && !l.src.psubs.has(l)) l.src.csubs.add(l);
+  if (n.rec) for (const l of n.rec) if (!l.src.subs.has(l) && !l.src.psubs.has(l)) (l.src.csubs ||= new Set()).add(l);
 }
 function setRec(n, list) {
-  if (n.rec && n.rec !== list) for (const l of n.rec) l.src.csubs.delete(l);
+  if (n.rec && n.rec !== list) for (const l of n.rec) l.src.csubs && l.src.csubs.delete(l);
   n.rec = list;
 }
 const relink = (list, role) => (list ? list.map(l => link(l.src, l.sub, l.obs, role)) : []);
 function toRole(list, role) {
   for (const l of list) {
     (role ? l.src.subs : l.src.psubs).delete(l);
-    l.src.csubs.delete(l);
+    l.src.csubs && l.src.csubs.delete(l);
     (role ? l.src.psubs : l.src.subs).add(l);
   }
   return list;
@@ -192,10 +192,11 @@ function read(n, obs) {
       if (n.hold) cur.holds.add(n.hold);
       throw new NotReady();
     }
-    if (n.pv !== NONE) {
+    if (n.pv !== NONE && !n.pGuess) {
       if (n.hold) cur.holds.add(n.hold);
       return n.pv;
     }
+
   }
   if (!n.init) throw new NotReady();
   return n.v;
@@ -233,7 +234,7 @@ function write(n, val) {
 // readers that observe it ahead re-derive in phase 2.
 function pChange(n) {
   for (const l of n.psubs) if (l.obs !== "p") p1(l.sub);
-  for (const l of n.csubs) {
+  if (n.csubs) for (const l of n.csubs) {
     const s = l.sub;
     if (l.obs) continue; // an ahead observation of the committed frame entangles nothing
     if (s.hold && n.hold) n.hold = merge(n.hold, s.hold); // atomic with the hold that will replace it
@@ -367,7 +368,7 @@ function pass0(n, view) {
 }
 function settle(n, P, value) {
   if (P) {
-    const was = n.pv !== NONE ? n.pv : n.v;
+    let was = n.pv !== NONE ? n.pv : n.v;
     n.pPend = false;
     if (n.init && n.equals && n.equals(was, value)) value = was; // equal: keep the value it has
     n.pv = value;
@@ -436,6 +437,8 @@ function dispose(n) {
   unlinkAll(n.prev);
   disposeKids(n.kids);
   disposeKids(n.pkids);
+  unlinkAll(n.rec);
+  n.rec = null;
   if (n.hold) root(n.hold).members.delete(n), root(n.hold).pending.delete(n);
   n.q = 0;
   fx.delete(n);
@@ -459,13 +462,19 @@ function ready(g) {
   if (g.up || g.open || g.pending.size) return false;
   return true;
 }
+// One landing time per group per flush round: what lands together is current together.
+let round = 0;
+const stamp = g => (g.r === round ? g.t : ((g.r = round), (g.t = ++clock)));
 function land(g) {
+  stamp(g);
   const landing = g.members;
   const changed = [];
   g.members = new Set();
   for (const n of landing) {
     if (n.disposed || n.pPend) continue;
-    if (n.hold && root(n.hold) !== g) continue;
+    if (n.hold && root(n.hold) !== g) {
+      continue;
+    }
     if (n.pv === NONE) continue;
     const old = n.v;
     n.v = n.pv;
@@ -481,12 +490,12 @@ function land(g) {
       }
       if (n.prev) unlinkAll(n.prev), (n.prev = null);
       setRec(n, n.deps);
-      n.ct = n.pt;
+      n.ct = g.t; // a group's members computed together: current as of its landing
       n.cclean = n.pclean;
       if (n.pkids) swapKids(n, n.pkids), (n.pkids = null);
     }
     n.__old = old;
-    if (old !== n.v || n.equals === false) n.vt = ++clock;
+    if (old !== n.v || n.equals === false) n.vt = g.t;
     changed.push(n);
   }
   for (const n of changed) {
@@ -500,7 +509,7 @@ function park(n) {
   if (n.prev === null) return;
   n.pdeps = toRole(n.deps, 1);
   n.deps = n.prev;
-  for (const l of n.deps) l.src.subs.add(l), l.src.csubs.delete(l);
+  for (const l of n.deps) l.src.subs.add(l), l.src.csubs && l.src.csubs.delete(l);
   n.prev = null;
   holdRec(n);
 }
@@ -519,7 +528,7 @@ function wake(all) {
 function commitStep() {
   // A held pass that dropped a committed input this flush keeps that input's
   // proposal atomic with it until the hold replaces the committed frame (D-10).
-  for (let again = true; again; ) {
+  for (let again = openHolds.size > 0 || (F && !ready(root(F))); again; ) {
     again = false;
     for (const n of ran)
       if (n.prev && n.hold)
@@ -558,6 +567,7 @@ export function flush() {
   scheduled = false;
   try {
     for (let i = 0; i < 1000; i++) {
+      round++;
       drain(1, n => pass(n, "P")); // phase 1: the frame
       commitStep(); // commit what is ready; a landing can re-derive held readers (D-10)
       if (queued(1)) continue;

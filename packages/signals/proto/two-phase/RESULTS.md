@@ -1,5 +1,32 @@
 # Two-phase prototype: results (12-15)
 
+## v5 checkpoint (after the 11:20Z review)
+- Disposal (D-9): `dispose` unlinks the committed record (`rec`) and leaves
+  its lane. `R2c` in review.test.js: disposing the three-relationship reader
+  mid-hold leaves nothing on `a`, and an independent write commits at once.
+- `csubs` is created on first use (null on every node until a committed link
+  loses its live pass); the commit-step fixpoint runs only when a hold is
+  open or the flush's own group is not ready. Sync still pays: `pChange`
+  checks `csubs`, `unlinkAll` tests it, and the fixpoint walks `ran` whenever
+  any hold is open.
+- S-57 (`s57.test.js`, case 1 and case ′) passes. Changes:
+  - A guessed slot is inert in the frame: a frame pass reads it as shown
+    (the guess), and while its lane still carries it the pass waits with that
+    lane. So an ordinary write that reaches the guess's derivation joins the
+    LANE (S-57 case 1: one ask, label(5,10); `5 10 16` reveals together),
+    and with the lane landed a later hold combines with the shown guess
+    (case ′: `11 2 14`).
+  - When an action's body ends, each guess it made ends: its truth becomes
+    an ordinary proposal, so the revert waits for its derivations (`1 10 12`,
+    never `1 10 16`).
+  - A guess settling to the value frame readers saw (the guess) is no
+    change for them (confirming refresh asks nothing).
+  - One landing time per group per flush round, shared by the frame and lane
+    landings of a merged group.
+  - The v4 tax re-pin is reverted: the tax write joins the lane, the display
+    re-asks t:2:5, and the frame adopts it (S-57).
+Size: base 3,294 B br, engine 4,812 B (optimism +1,518).
+
 ## v4 (committed dependencies entangle, after the 11:09Z review)
 Rule: the committed computation's links keep the committed frame atomic until
 a pass replaces it. They take part in entanglement, not execution.

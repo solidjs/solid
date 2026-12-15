@@ -173,11 +173,9 @@ test("adopt: display flight from before an unrelated input changed", async E => 
   eq("asks", api.take(), ["t:2:0", "qty"]);
   setTax(5);
   E.flush();
-  // D-10/S-12: total's committed frame read tax, and the action's hold will
-  // replace it, so the tax write joins that hold; the screen keeps tax 0.
-  eq("tax joins the hold: nothing asks yet", api.take(), []);
+  eq("tax changes both views: display re-asks", api.take(), ["t:2:5"]);
   await api.answer("qty", 2);
-  eq("frame asks t:2:5; it does not adopt the stale t:2:0 flight", api.take(), ["t:2:5"]);
+  eq("frame adopts the display's current t:2:5, not t:2:0", api.take(), []);
   await api.answer("t:2:0", 20).catch(() => {});
   await api.answer("t:2:5", 25);
   act.end();
