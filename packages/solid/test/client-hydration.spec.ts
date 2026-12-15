@@ -90,7 +90,7 @@ describe("deferred hydration identities (#5430)", () => {
       const [dispose, setCount, store] = createRoot(
         dispose => {
           createMemo(() => 1, { ssrSource });
-          const [, setCount] = createSignal(0);
+          const [, setCount] = createSignal(0, { ownedWrite: true });
           createProjection(() => ({ n: 1 }), { n: 0 }, { ssrSource });
           const [store] = createStore({ n: 0 });
           return [dispose, setCount, store] as const;
