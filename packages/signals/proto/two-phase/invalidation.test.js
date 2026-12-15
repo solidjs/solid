@@ -1,7 +1,7 @@
 // Source-side observation invalidation (reviewer via Ryan 12:51Z): a reader of an
 // observation re-runs only when that observation changed; direct and memo forms ask
 // the same requests; duplicate flights answered separately with distinct values.
-import { fresh, tick, server, eq, summary } from "./harness.js";
+import { known, fresh, tick, server, eq, summary } from "./harness.js";
 const T = {};
 const test = (n, f) => (T[n] = f);
 
@@ -208,14 +208,18 @@ test("verdict revealed after the hold is otherwise ready", async E => {
 });
 
 // The same two cases while the hold is LANDING (its badge(false) request out).
-async function landingWindow(E) {
+// The graph under test is built by `build(w)` either BEFORE the action (an existing
+// graph, on screen when the hold opens) or DURING the landing window (a new mount).
+// Both must give the same screens.
+async function landingWindow(E, when, build) {
   const q = server("f");
   const [s, setS] = E.createSignal(0, "s");
   const [u, setU] = E.createSignal(0, "u");
+  const w = { q, s, u, setU, log: [], E };
   const b = E.createMemo(() => q("b:" + E.isPending(s)), "b");
   await q.answer("b:false", "Bf");
-  const log = [];
-  E.createRenderEffect(() => `${E.isPending(s)} ${b()}`, v => log.push(v), "badge-screen");
+  E.createRenderEffect(() => `${E.isPending(s)} ${b()}`, v => w.log.push(v), "badge-screen");
+  if (when === "before") Object.assign(w, await build(w));
   const t = E.action();
   t.run(() => setS(1));
   E.flush();
@@ -224,55 +228,103 @@ async function landingWindow(E) {
   t.end();
   await tick();
   E.flush();
-  return { q, s, u, setU, log };
+  if (when === "during") Object.assign(w, await build(w));
+  return w;
 }
-test("during landing: an unrelated write is not held", async E => {
-  const w = await landingWindow(E);
-  eq("landing waits on badge(false)", w.q.outstanding(), ["b:false"]);
-  const r = E.createMemo(() => `${E.isPending(w.s)} ${w.u()}`, "r");
-  const log = [], only = [];
-  E.createRenderEffect(r, v => log.push(v), "r-screen");
-  E.createRenderEffect(() => `${w.u()}`, v => only.push(v), "u-screen");
-  w.setU(1);
-  E.flush();
-  eq("u updates at once", only, ["0", "1"]);
-  eq("r: pending beside the new u", log.at(-1), "true 1");
-  await w.q.answerOne("b:false", "Bf2");
-  E.flush();
-  eq("landing", [log.at(-1), w.log.at(-1)], ["false 1", "false Bf2"]);
-});
-test("during landing: a mounted verdict memo shows what the direct read shows", async E => {
-  const w = await landingWindow(E);
-  const pm = E.createMemo(() => E.isPending(w.s), "pm");
-  const d = [], m = [];
-  E.createRenderEffect(() => `${E.isPending(w.s)}`, v => d.push(v), "direct");
-  E.createRenderEffect(() => `${pm()}`, v => m.push(v), "memo");
-  eq("same", [d.at(-1), m.at(-1)], ["true", "true"]);
-  await w.q.answerOne("b:false", "Bf2");
-  E.flush();
-  eq("both land", [d.at(-1), m.at(-1)], ["false", "false"]);
-});
-
-test("during landing: memo chain over the verdict and u", async E => {
-  const w = await landingWindow(E);
-  const pm = E.createMemo(() => E.isPending(w.s), "pm");
-  const r = E.createMemo(() => `${pm()} ${w.u()}`, "r");
-  const rr = E.createMemo(() => `[${r()}]`, "rr");
-  const log = [], only = [];
-  E.createRenderEffect(rr, v => log.push(v), "rr-screen");
-  E.createRenderEffect(() => `${w.u()}`, v => only.push(v), "u-screen");
-  eq("mounted", log, ["[true 0]"]);
-  w.setU(1);
-  E.flush();
-  eq("u updates at once", only, ["0", "1"]);
-  eq("chain shows pending beside the new u", log.at(-1), "[true 1]");
-  await w.q.answerOne("b:false", "Bf2");
-  E.flush();
-  eq("landing", [log.at(-1), w.log.at(-1)], ["[false 1]", "false Bf2"]);
-  w.setU(2);
-  E.flush();
-  eq("after", log.at(-1), "[false 2]");
-});
+for (const when of ["before", "during"]) {
+  test(`landing window (graph built ${when}): an unrelated write is not held`, async E => {
+    const w = await landingWindow(E, when, w => {
+      const r = E.createMemo(() => `${E.isPending(w.s)} ${w.u()}`, "r");
+      const rl = [], only = [];
+      E.createRenderEffect(r, v => rl.push(v), "r-screen");
+      E.createRenderEffect(() => `${w.u()}`, v => only.push(v), "u-screen");
+      return { rl, only };
+    });
+    eq("landing waits on badge(false)", w.q.outstanding(), ["b:false"]);
+    eq("r before the write", w.rl.at(-1), "true 0");
+    w.setU(1);
+    E.flush();
+    eq("u updates at once", w.only.at(-1), "1");
+    eq("r: pending beside the new u", w.rl.at(-1), "true 1");
+    await w.q.answerOne("b:false", "Bf2");
+    E.flush();
+    eq("landing", [w.rl.at(-1), w.log.at(-1)], ["false 1", "false Bf2"]);
+  });
+  test(`landing window (graph built ${when}): a verdict memo shows what the direct read shows`, async E => {
+    const w = await landingWindow(E, when, w => {
+      const pm = E.createMemo(() => E.isPending(w.s), "pm");
+      const d = [], m = [];
+      E.createRenderEffect(() => `${E.isPending(w.s)}`, v => d.push(v), "direct");
+      E.createRenderEffect(() => `${pm()}`, v => m.push(v), "memo");
+      return { d, m };
+    });
+    eq("same", [w.d.at(-1), w.m.at(-1)], ["true", "true"]);
+    await w.q.answerOne("b:false", "Bf2");
+    E.flush();
+    eq("both land", [w.d.at(-1), w.m.at(-1)], ["false", "false"]);
+  });
+  test(`landing window (graph built ${when}): memo chain over the verdict and u`, async E => {
+    const w = await landingWindow(E, when, w => {
+      const pm = E.createMemo(() => E.isPending(w.s), "pm");
+      const r = E.createMemo(() => `${pm()} ${w.u()}`, "r");
+      const rr = E.createMemo(() => `[${r()}]`, "rr");
+      const cl = [], only = [];
+      E.createRenderEffect(rr, v => cl.push(v), "rr-screen");
+      E.createRenderEffect(() => `${w.u()}`, v => only.push(v), "u-screen");
+      return { cl, only };
+    });
+    eq("before the write", w.cl.at(-1), "[true 0]");
+    w.setU(1);
+    E.flush();
+    eq("u updates at once", w.only.at(-1), "1");
+    eq("chain shows pending beside the new u", w.cl.at(-1), "[true 1]");
+    await w.q.answerOne("b:false", "Bf2");
+    E.flush();
+    eq("landing", [w.cl.at(-1), w.log.at(-1)], ["[false 1]", "false Bf2"]);
+    w.setU(2);
+    E.flush();
+    eq("after", w.cl.at(-1), "[false 2]");
+  });
+  test(`landing window (graph built ${when}): a second badge asks the landing's question once`, async E => {
+    const w = await landingWindow(E, when, async w => {
+      const b2 = E.createMemo(() => w.q("two:" + E.isPending(w.s)), "b2");
+      const l2 = [];
+      E.createRenderEffect(() => `${E.isPending(w.s)} ${b2()}`, v => l2.push(v), "b2-screen");
+      if (when === "before") await w.q.answer("two:false", "F0"), E.flush();
+      return { l2 };
+    });
+    // b2 is on screen before the action: its pending question two:true must answer
+    // before pending shows (S-51); by then the action's hold is ready, so the landing
+    // overtakes the reveal. Built during the landing it reads the screen's pending.
+    const asks0 = w.q.asks.length;
+    for (const k of w.q.outstanding()) if (k.startsWith("two:")) await w.q.answerOne(k, k === "two:true" ? "T" : "F"), E.flush();
+    await w.q.answerOne("b:false", "Bf2").catch(() => {});
+    E.flush();
+    for (const k of w.q.outstanding()) if (k.startsWith("two:")) await w.q.answerOne(k, k === "two:true" ? "T" : "F2"), E.flush();
+    eq("nothing outstanding", w.q.outstanding(), []);
+    eq("screen never pairs a verdict with the other answer", w.l2.filter(v => (v[0] === "t") !== /T/.test(v)), []);
+    eq("lands settled", [w.l2.at(-1).split(" ")[0], w.log.at(-1).split(" ")[0]], ["false", "false"]);
+    if (when === "before")
+      known("the landing does not re-ask questions whose answers are committed (two:false F0, b:false Bf)", w.q.asks.slice(asks0), []);
+    else eq("the landing asks its own question once", w.q.asks.slice(asks0).filter(k => k.startsWith("two:")), ["two:false"]);
+  });
+  test(`landing window (graph built ${when}): direct memo over the verdict and u`, async E => {
+    const w = await landingWindow(E, when, w => {
+      const pm = E.createMemo(() => E.isPending(w.s), "pm");
+      const r = E.createMemo(() => `${pm()} ${w.u()}`, "r");
+      const cl = [];
+      E.createRenderEffect(r, v => cl.push(v), "r-screen");
+      E.createRenderEffect(() => `${E.isPending(w.s)} ${w.u()}`, v => (w.dl ||= []).push(v), "direct");
+      return { cl };
+    });
+    w.setU(1);
+    E.flush();
+    eq("memo and direct agree", [w.cl.at(-1), w.dl.at(-1)], ["true 1", "true 1"]);
+    await w.q.answerOne("b:false", "Bf2");
+    E.flush();
+    eq("landing", [w.cl.at(-1), w.dl.at(-1)], ["false 1", "false 1"]);
+  });
+}
 
 const only = process.argv[2];
 for (const [name, fn] of Object.entries(T)) {

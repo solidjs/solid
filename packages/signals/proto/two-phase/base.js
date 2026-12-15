@@ -257,7 +257,13 @@ function pChange(n, lc = true) {
   if (n.csubs) for (const l of n.csubs) {
     const s = l.sub;
     if (l.obs) continue; // an ahead observation of the committed frame entangles nothing
-    if (s.hold && n.hold) n.hold = merge(n.hold, s.hold); // atomic with the hold that will replace it
+    // atomic with the hold that will replace it; a landing's result is not a
+    // replacement a write can join: the reader starts over for the write (D-25)
+    if (
+      s.hold &&
+      n.hold
+    )
+      n.hold = merge(n.hold, s.hold);
     else p1(s); // the committed frame re-derives (D-10)
   }
   for (const l of n.subs) {
@@ -267,7 +273,8 @@ function pChange(n, lc = true) {
       continue;
     }
     if (s.pdeps === null && (!l.obs || (l.obs === "l" && lc))) p1(s, n.hold); // undiverged: display links are proposal links
-    else if (!l.obs && !s.ahead && s.hold && n.hold) n.hold = merge(n.hold, s.hold); // D-10: a kept input entangles at once
+    else if (!l.obs && !s.ahead && s.hold && n.hold)
+        n.hold = merge(n.hold, s.hold); // D-10: a kept input entangles at once
   }
 }
 // The committed value changed. Readers committing in the same step are skipped.
@@ -312,7 +319,6 @@ function run(n, view, via) {
   if (err && !(err instanceof NotReady)) throw err;
   return { ctx, value, err };
 }
-
 // The committed computation is right for this view: it read only undiverged
 // sources, and they are unchanged and undiverged now (ordinary CHECK).
 function current(n, view) {
@@ -334,16 +340,19 @@ function zombie(n) {
     if (o.kind === "e" ? stale.has(o) || fx.has(o) : ran.has(o) && o.pkids && !o.pkids.includes(k)) return true;
   return false;
 }
-function pass(n, view, probe) {
-  pass0(n, view, probe);
+function pass(n, view) {
+  pass0(n, view);
   if (n.pdeps !== null) holdRec(n); // diverged: the committed links may be held by no live pass
 }
-function pass0(n, view, probe) {
+function pass0(n, view) {
   if (n.disposed) return;
   if (zombie(n)) return void deferred.add(n);
   const P = view === "P";
   let via = null;
-  if (!probe && current(n, view)) return drop(n, view);
+  if (
+    current(n, view)
+  )
+    return drop(n, view);
   count(n, P ? "p" : "d");
   const { ctx, value, err } = run(n, view, via);
   let g = null;

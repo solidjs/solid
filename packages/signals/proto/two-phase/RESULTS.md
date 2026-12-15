@@ -1,5 +1,35 @@
 # Two-phase prototype: results (12-15)
 
+## v18 (one landing origin through propagation; reviewer 17:47Z)
+v17 marked only the pass the landing invoked directly (`probe`); a memo
+downstream of it computed for the landing but kept no origin, so with the
+chain `pm = isPending(s)`, `r = \`${pm()} ${u()}\`` built BEFORE the action, a
+write to u joined the landing (r showed `true 0`, a u-only effect was blocked).
+Graphs built during the landing passed, which is why v17's tests missed it.
+- `probe` is gone. A ready hold queues its verdict readers with an ordinary
+  `p1(reader, hold)`: the same `via` every frame pass carries.
+- A result's origin is decided by what the pass read, the same rule at every
+  depth: a pass is the landing's when it reads a verdict as that landing turns
+  it (its hold is `via` and the screen shows it pending) or reads a result that
+  is already the landing's (`pvia` = `via`). Then it lands with `via` and keeps
+  `pvia`. `landsFor` makes a pass reached by the landing run instead of
+  counting as current. State: `via` (transient) and `pvia` (origin of a staged
+  result), nothing else; `ctx.landing` lives only for one run.
+- The two D-10 entanglement sites (a written source's committed reader with a
+  hold, and a kept input) skip a reader whose staged result is a landing's:
+  that reader starts over for the write instead of merging the write into the
+  landing. Ordinary proposals still entangle.
+- Tests: every landing-window test runs twice, graph built before the action
+  and during the landing: unrelated write (memo r + u-only effect), verdict
+  memo vs direct read, chain pm -> r -> rr, memo vs direct `[isPending, u]`,
+  second badge. All pass in both forms.
+- Known gap, printed as KNOWN (also on v17): a second badge on screen before
+  the action makes the landing overtake an unrevealed verdict; the landing then
+  re-asks b:false and two:false although their answers are committed (screen
+  stays untorn). Cause: `current()` treats the source's landing time as a change
+  for an `isPending` link though the committed verdict never moved.
+- Size: engine 5,490 B br (+66 vs v17), base 3,429 (-6: probe gone).
+
 ## v17 (posture by the propagation that reached a pass; reviewer 17:39Z)
 v16's landing window still blocked unrelated writes and mounted memos (a
 landing can wait arbitrarily long). The `landing` read rule is gone. A

@@ -249,7 +249,11 @@ function read(n, obs) {
     // A frame pass reads a verdict as the hold it runs for lands it (false); any
     // other pass reads the verdict the screen shows. Which hold a pass runs for is
     // the propagation that reached it, not the read. It joins nothing (D-25).
-    if (view === "P") return cur.via && n.hold && root(n.hold) === root(cur.via) ? false : n.pface ? n.cp : isPend(n);
+    if (view === "P") {
+      if (!(cur.via && n.hold && root(n.hold) === root(cur.via))) return n.pface ? n.cp : isPend(n);
+      if (n.cp) cur.landing = true; // read as the landing turns it: the result is the landing's
+      return false;
+    }
     if (n.pface && view === "S") return n.cp; // every screen reader sees the committed verdict until its lane lands
     if (n.pface && cur) cur.lanes.add(n.pface);
     return isPend(n);
@@ -265,7 +269,10 @@ function read(n, obs) {
   //@end
   let P = view === "P";
   //@opt
-  if (P && n.pvia && !(cur.via && root(cur.via) === root(n.pvia))) P = false; // a landing's result, not this pass's
+  if (P && n.pvia) {
+    if (cur.via && root(cur.via) === root(n.pvia)) cur.landing = true; // the landing's result: so is this one
+    else P = false; // a landing's result, not this pass's
+  }
   //@end
   if (P) {
     //@opt
@@ -381,7 +388,16 @@ function pChange(n, lc = true) {
   if (n.csubs) for (const l of n.csubs) {
     const s = l.sub;
     if (l.obs) continue; // an ahead observation of the committed frame entangles nothing
-    if (s.hold && n.hold) n.hold = merge(n.hold, s.hold); // atomic with the hold that will replace it
+    // atomic with the hold that will replace it; a landing's result is not a
+    // replacement a write can join: the reader starts over for the write (D-25)
+    if (
+      s.hold &&
+      //@opt
+      !s.pvia &&
+      //@end
+      n.hold
+    )
+      n.hold = merge(n.hold, s.hold);
     else p1(s); // the committed frame re-derives (D-10)
   }
   for (const l of n.subs) {
@@ -391,7 +407,12 @@ function pChange(n, lc = true) {
       continue;
     }
     if (s.pdeps === null && (!l.obs || (l.obs === "l" && lc))) p1(s, n.hold); // undiverged: display links are proposal links
-    else if (!l.obs && !s.ahead && s.hold && n.hold) n.hold = merge(n.hold, s.hold); // D-10: a kept input entangles at once
+    else if (!l.obs && !s.ahead && s.hold && n.hold)
+      //@opt
+      if (s.pvia) p1(s, n.hold); // a landing's result starts over
+      else
+      //@end
+        n.hold = merge(n.hold, s.hold); // D-10: a kept input entangles at once
     //@opt
     if (l.obs === "l" ? lc : l.obs && pf) p2(s);
     //@end
@@ -475,6 +496,16 @@ function run(n, view, via) {
   return { ctx, value, err };
 }
 
+//@opt
+// A pass reached by a landing whose committed read differs from what that landing
+// makes it (a verdict the screen shows pending, or a value the landing re-derived)
+function landsFor(n, via) {
+  if (!via || !n.rec) return false;
+  const g = root(via);
+  for (const { src: s, obs } of n.rec) if (obs === "p" ? s.cp && s.hold && root(s.hold) === g : s.pvia && root(s.pvia) === g) return true;
+  return false;
+}
+//@end
 // The committed computation is right for this view: it read only undiverged
 // sources, and they are unchanged and undiverged now (ordinary CHECK).
 function current(n, view) {
@@ -500,25 +531,34 @@ function zombie(n) {
     if (o.kind === "e" ? stale.has(o) || fx.has(o) : ran.has(o) && o.pkids && !o.pkids.includes(k)) return true;
   return false;
 }
-function pass(n, view, probe) {
-  pass0(n, view, probe);
+function pass(n, view) {
+  pass0(n, view);
   if (n.pdeps !== null) holdRec(n); // diverged: the committed links may be held by no live pass
 }
-function pass0(n, view, probe) {
+function pass0(n, view) {
   if (n.disposed) return;
   if (zombie(n)) return void deferred.add(n);
   const P = view === "P";
   let via = null;
   //@opt
-  if (P) (via = probe || n.via), (n.via = null);
+  if (P) (via = n.via), (n.via = null);
   //@end
   //@opt
-  // a pass for another hold does not see or join a landing's probe result: it starts over
+  // a pass for another hold does not see or join a landing's result: it starts over
   if (P && n.pvia && !(via && root(via) === root(n.pvia))) drop(n, view);
   //@end
-  if (!probe && current(n, view)) return drop(n, view);
   //@opt
-  if (probe) {
+  const lands = P && landsFor(n, via);
+  //@end
+  if (
+    //@opt
+    !lands &&
+    //@end
+    current(n, view)
+  )
+    return drop(n, view);
+  //@opt
+  if (lands) {
   } else if (P ? n.ahead && !n.__quiet && (n.dFlight || n.dv !== NONE) && sameAsDisplay(n) : agrees(n))
     return P ? adoptDisplay(n) : drop(n, view);
   // the frame took the display's question and the display would ask it again: keep the one flight
@@ -529,9 +569,9 @@ function pass0(n, view, probe) {
   let g = null;
   for (const x of ctx.holds) g = merge(g, x);
   //@opt
-  // a landing's probe: what it computes is the landing's (F-1), and only passes
-  // that run for that landing see it
-  if (probe) g = merge(g, probe);
+  // it read something as a landing makes it: what it computes is the landing's
+  // (F-1), and only passes that run for that landing see it
+  if (ctx.landing) g = merge(g, via);
   //@end
   //@opt
   if (!g) for (const x of ctx.lanes) g = merge(g, x); // read only ahead: lane work (F-6)
@@ -555,7 +595,7 @@ function pass0(n, view, probe) {
     n.pclean = ctx.clean;
     n.hold = g;
     //@opt
-    n.pvia = probe ? root(probe) : null;
+    n.pvia = ctx.landing ? root(via) : null;
     //@end
     ran.add(n);
     //@opt
@@ -981,7 +1021,7 @@ function prepare(g) {
       for (const l of [...m.subs, ...m.psubs]) {
         const s = l.sub;
         if (l.obs !== "p" || s.kind === "e" || (s.hold && root(s.hold) === g)) continue; // a question it has out read the screen's verdict
-        pass(s, "P", g); // runs for this landing: reads the verdict as it lands
+        p1(s, g); // reached by this landing: reads the verdict as it lands
         any = true; // its readers re-derive for the landing before it commits
       }
   return any;

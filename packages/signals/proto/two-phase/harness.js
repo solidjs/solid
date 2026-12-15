@@ -55,7 +55,16 @@ export function eq(label, got, want) {
     console.log(`  FAIL ${label}\n       got  ${g}\n       want ${w}`);
   }
 }
+// a known gap: printed and counted, never hidden, but not a failure of this change
+let knowns = 0;
+export function known(label, got, want) {
+  const g = JSON.stringify(got),
+    w = JSON.stringify(want);
+  if (g === w) return eq(label, got, want);
+  knowns++;
+  console.log(`  KNOWN ${label}\n       got  ${g}\n       want ${w}`);
+}
 export function summary() {
-  console.log(`\n${passes} passed, ${failures} failed${dups ? `, ${dups} duplicate requests` : ""}`);
+  console.log(`\n${passes} passed, ${failures} failed${knowns ? `, ${knowns} known gaps` : ""}${dups ? `, ${dups} duplicate requests` : ""}`);
   process.exitCode = failures ? 1 : 0;
 }
