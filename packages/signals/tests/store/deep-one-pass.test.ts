@@ -85,6 +85,33 @@ it("stays subscribed below a non-enumerable symbol key of an owned record", () =
   }
 });
 
+it("shares a child across plain and descriptor-backed branches and tracks replacements", () => {
+  const shared = { count: 0 };
+  const branch = Object.defineProperty({ shared }, "hidden", { value: 1 });
+  const s = setup({ list: [shared], branch });
+  try {
+    s.setStore(d => {
+      d.branch.shared.count++;
+    });
+    flush();
+    expect(s.last().list[0]).toBe(s.last().branch.shared);
+    expect(s.last().list[0].count).toBe(1);
+    s.setStore(d => {
+      d.list[0] = { count: 2 };
+    });
+    flush();
+    s.setStore(d => {
+      d.list[0].count++;
+    });
+    flush();
+    expect(s.last().list[0].count).toBe(3);
+    expect(s.last().branch.shared.count).toBe(1);
+    expect(s.last()).toEqual(snapshot(s.store));
+  } finally {
+    s.dispose();
+  }
+});
+
 it("re-runs for writes to a record reached only through a shared subtree", () => {
   const leaf = { deep: { count: 0 } };
   const s = setup({ left: { leaf }, right: { leaf } });

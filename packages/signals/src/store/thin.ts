@@ -2057,28 +2057,10 @@ export function thinSnapshot(
     }
     return copy;
   }
+  const keys = keysOf(t);
+  if ((t.pl ??= plainData(raw, t.r))) return snapshotPlain(t, keys, seen, fam);
   seen.set(raw, raw);
   let copy: any = null;
-  const keys = keysOf(t);
-  // A raw of plain data copies by assignment: no descriptor per key.
-  if ((t.pl ??= plainData(raw, t.r))) {
-    const w = t.w;
-    if (w) copy = copyOf(t, raw, keys, seen, 0); // unwritten: every node holds the raw
-    for (let i = 0; i < keys.length; i++) {
-      const k = keys[i];
-      if (t.r && k === "length") continue;
-      const v = w ? valueOf(t, k) : raw[k];
-      if (v instanceof Box) {
-        if (copy === null) copy = copyOf(t, raw, keys, seen, i);
-        setProp(copy, raw, k, v);
-        continue;
-      }
-      const c = v !== null && typeof v === "object" ? thinSnapshot(v, seen, fam) : v;
-      if (copy === null && c !== v) copy = copyOf(t, raw, keys, seen, i);
-      if (copy !== null) copy[k] = c;
-    }
-    return copy ?? raw;
-  }
   const start = () => {
     if (copy === null) {
       copy = t.r ? [] : Object.create(protoNow(t));
@@ -2095,6 +2077,35 @@ export function thinSnapshot(
     const v = d.value;
     const s = thinSnapshot(v, seen, fam);
     if (s !== v) (start(), Object.defineProperty(copy, k, { ...d, value: s }));
+  }
+  return copy ?? raw;
+}
+function snapshotPlain(
+  t: Target,
+  keys: PropertyKey[],
+  seen: Map<object, any>,
+  fam: StoreFamily | null,
+  descend?: (v: any, parent: Target) => any
+): any {
+  const raw = t.v;
+  const w = t.w;
+  let copy = w ? copyOf(t, raw, keys, seen, 0) : null;
+  if (!w) seen.set(raw, raw);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (t.r && k === "length") continue;
+    const v = w ? valueOf(t, k) : raw[k];
+    let c = v;
+    if (isObj(v)) {
+      if (v instanceof Box) {
+        if (copy === null) copy = copyOf(t, raw, keys, seen, i);
+        setProp(copy, raw, k, v);
+        continue;
+      }
+      c = descend ? descend(v, t) : thinSnapshot(v, seen, fam);
+    }
+    if (copy === null && c !== v) copy = copyOf(t, raw, keys, seen, i);
+    if (copy !== null) copy[k] = c;
   }
   return copy ?? raw;
 }
@@ -2153,9 +2164,39 @@ export function thinDeep(value: any): any {
     const shell = { [$S]: t };
     for (const k of ownKeysOf(t)) walk(BASE.get!(shell, k, t.p));
   };
-  walk(value);
-  // One untracked frame for the copy, not one per value read.
-  return untrack(() => thinSnapshot(value));
+  if (writing || getObserver() === null) {
+    walk(value);
+    return untrack(() => thinSnapshot(value));
+  }
+  const copies = new Map<object, any>();
+  const visit = (v: any, parent?: Target): any => {
+    // Reuse an existing child target without a round trip through its proxy.
+    // Dev needs child() to register the diagnostic root.
+    const t: Target | undefined =
+      parent === undefined
+        ? v[$THIN]
+        : (!__DEV__ && isWrappable(v) && !isRawValue(v) && targets.get(v)) ||
+          child(parent, v)[$THIN];
+    // A shallow or chained view can track different children from the ones
+    // its snapshot copies. Only fuse the walks where both follow the raw.
+    if (
+      t !== undefined &&
+      t._fam === null &&
+      t.c === null &&
+      !t.s &&
+      !seen.has(t) &&
+      !copies.has(t.v) &&
+      (t.pl ??= plainData(t.v, t.r))
+    ) {
+      seen.add(t);
+      read((t.dv ??= slot(t, 0, isEqual, $DEEP)) as any);
+      const keys = !t.r && !t.gone && !t.x && t.mk !== null ? t.mk : keysOf(t);
+      return snapshotPlain(t, keys, copies, null, visit);
+    }
+    walk(t === undefined ? v : t.p);
+    return untrack(() => thinSnapshot(v, copies));
+  };
+  return visit(value);
 }
 
 // Devtools `DEV.setSignal` on a store slot node goes through the setter.
