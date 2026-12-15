@@ -96,6 +96,42 @@ test("R2c disposing the three-relationship reader releases its committed links (
   eq("still committed", aLog.at(-1), "a1");
 });
 
+test("R5 successive held writes 0 -> 1 -> 2: the face keeps no stored value", async E => {
+  const q = server("r");
+  const [s, setS] = E.createSignal(0, "s");
+  const [u, setU] = E.createSignal(0, "u");
+  const result = E.createMemo(() => q(E.latest(s)), "result");
+  await q.answer(0);
+  q.take();
+  const log = [];
+  E.createRenderEffect(() => `${E.latest(s)} ${result()} u${u()}`, v => log.push(v));
+  const t = E.action();
+  t.run(() => setS(1));
+  E.flush();
+  await q.answer(1);
+  E.flush();
+  eq("first lane revealed", log, ["0 r(0) u0", "1 r(1) u0"]);
+  t.run(() => setS(2));
+  E.flush();
+  eq("second lane out: screen keeps 1", log.at(-1), "1 r(1) u0");
+  eq("node holds no shown value", Object.keys(s.node).includes("shown") || (s.node.face && "shown" in s.node.face), false);
+  setU(1);
+  E.flush();
+  eq("an unrelated wake of that effect waits with the lane", log.at(-1), "1 r(1) u0");
+  const mount = [];
+  E.createRenderEffect(() => `${E.latest(s)}`, v => mount.push(v));
+  E.flush();
+  eq("a new mount shows the newest at once", mount, ["2"]);
+  await q.answer(2);
+  E.flush();
+  eq("lane lands", log.at(-1), "2 r(2) u1");
+  t.end();
+  await tick();
+  E.flush();
+  eq("commit changes nothing on screen", log.at(-1), "2 r(2) u1");
+  eq("asks", q.take(), ["1", "2"]);
+});
+
 test("R2 committed-only source write (three relationships)", async E => {
   const q = server("r");
   const [s, setS] = E.createSignal(false, "s");

@@ -1,5 +1,20 @@
 # Two-phase prototype: results (12-15)
 
+## v7 (face without a stored value)
+`face` is now only a pointer to the lane that reveals the node's newest value
+to `latest()` readers. The stored `shown` value is gone. What replaced it:
+- An effect keeps showing its last output (which every effect already has)
+  because it does not re-run while the lane is out: a change that would
+  re-run an effect observing such a face joins that lane (S-57's rule,
+  applied to effects). When the lane lands, its `latest()` effects re-run and
+  compare their output.
+- Effects read `latest()` as the newest value; a new mount shows the newest
+  at once (engine guess = optimistic write, ruled 12-12).
+- `R5` in review.test.js: 0 -> 1 -> 2 with the first lane revealed and the
+  second out: screen keeps `1 r(1)`, an unrelated wake of that effect waits
+  with the lane, `2 r(2) u1` lands together, no stored shown value.
+Size: engine 4,900 B br (optimism +1,557, -10).
+
 ## v6 (lifecycle, after the 11:29Z review)
 - A group waits on executions, not nodes: `pending` holds one key per
   outstanding question (`wait`/`unwait`, the node keeps its current key per

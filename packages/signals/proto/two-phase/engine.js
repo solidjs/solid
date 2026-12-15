@@ -172,7 +172,7 @@ class Node {
     this.pQuiet = false;
     this.pGuess = false;
     this.ahead = false; // has a display pass of its own
-    this.face = null; // latest() face staged in a lane: {shown, lane}
+    this.face = null; // the lane that reveals this node's newest value to latest() readers
     //@end
     if (owner) (owner.__kids ||= []).push(this);
   }
@@ -237,8 +237,7 @@ function read(n, obs) {
   //@opt
   if (obs === "p") return view === "P" ? false : isPend(n); // the frame reads every hold as landed
   if (obs === "l") {
-    if (view === "S" && n.face) return n.face.shown; // effects: with the lane carrying it
-    if (n.face && cur) cur.lanes.add(n.face.lane);
+    if (n.face && cur && view !== "S") cur.lanes.add(n.face);
     const x = newest(n);
     if (x === NONE) throw new NotReady();
     return x;
@@ -288,11 +287,15 @@ function isPend(n) {
 }
 // A source's newest value changed: readers of latest() see it with the lane that
 // carries what derives from it.
-function stageFace(n, oldNewest) {
+function stageFace(n) {
   if (!n.watched) return;
-  if (!n.face) n.face = { shown: oldNewest, lane: null };
-  n.face.lane = merge(getG(), n.face.lane);
-  root(n.face.lane).members.add(n);
+  n.face = merge(getG(), n.face);
+  n.face.members.add(n);
+}
+// An effect that shows a latest() whose lane is still out re-runs with that
+// lane: a change it would show joins the lane (S-57's rule, for effects).
+function joinFaces(e, n) {
+  for (const l of e.deps) if (l.obs === "l" && l.src.face && n.hold) n.hold = merge(l.src.face, n.hold);
 }
 //@end
 
@@ -350,6 +353,9 @@ function pChange(n) {
     const s = l.sub;
     if (s.kind === "e") {
       stale.add(s);
+      //@opt
+      if (!l.obs) joinFaces(s, n);
+      //@end
       //@opt
       if (l.obs === "p") fx.add(s);
       //@end
@@ -763,7 +769,7 @@ function ready(g) {
   // a lane that derives from a member's staged value keeps it (a blocked lane blocks its parent)
   for (const m of g.members)
     if (m.face) {
-      const l = root(m.face.lane);
+      const l = root(m.face);
       if (l !== g && (l.open || [...l.pending].some(k => !g.members.has(k.n)))) return false; // landing g supersedes its own members' display flights
     }
   //@end
@@ -906,10 +912,9 @@ function commitStep() {
 //@opt
 // The group carrying a staged latest() face landed: effects read the newest now.
 function releaseFace(n, g) {
-  if (!n.face || root(n.face.lane) !== g) return;
-  const was = n.face.shown;
+  if (!n.face || root(n.face) !== g) return;
   n.face = null;
-  if (was !== newest(n)) for (const x of n.subs) if (x.obs === "l" && x.sub.kind === "e") fx.add(x.sub);
+  for (const x of n.subs) if (x.obs === "l" && x.sub.kind === "e") fx.add(x.sub); // effects compare their output
 }
 function landLane(l) {
   const changed = [];
