@@ -358,7 +358,7 @@ export interface Transaction {
   /** Lane: a current truth that differs folded beneath one of its keyed
    * guesses (lanes.ts `laneWrite`, D-34) — the store's reader of it: a
    * deriving pass outside the lane is served the hold's world from its
-   * guesses; NOT_PENDING otherwise (store/thinOptimistic.ts `foldedRead`).
+   * guesses; NOT_PENDING otherwise (store/optimistic.ts `foldedRead`).
    * Unset until then; not `_`-prefixed: a new mangled name shifts every
    * later one (scripts/mangle-props.mjs), which costs the floors bytes for a
    * path only optimistic stores reach. */
@@ -1053,7 +1053,7 @@ export class GlobalQueue implements IQueue {
   declare static _truth: ((el: any) => unknown) | undefined;
   declare static _confirmed: ((l: Transaction) => void) | undefined;
   /** `affects()` on a store (store/affects.ts): a store's node for a key
-   * (store/thin.ts `_storeEngine`); a bare registration (birth inheritance); a
+   * (store/store.ts `_storeEngine`); a bare registration (birth inheritance); a
    * witnessed mark on an untracked probe (verdict.ts). */
   declare static _storeEngine:
     | {

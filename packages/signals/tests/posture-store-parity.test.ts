@@ -1,4 +1,4 @@
-import { targetOf } from "./_thin/target.js";
+import { targetOf } from "./_store/target.js";
 /**
  * Posture matrix — store / signal PARITY pins (2026-09-16). Discovery source:
  * visibility-oracle-posture.test.ts over the store oracle's states

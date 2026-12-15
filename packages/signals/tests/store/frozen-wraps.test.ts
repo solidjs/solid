@@ -13,7 +13,7 @@ import {
   reconcile,
   snapshot
 } from "../../src/index.js";
-import { targetOf } from "../_thin/target.js";
+import { targetOf } from "../_store/target.js";
 
 const deepFreeze = <T>(o: T): T => {
   if (o && typeof o === "object") {

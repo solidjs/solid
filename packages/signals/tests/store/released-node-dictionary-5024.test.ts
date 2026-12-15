@@ -3,7 +3,7 @@
 // after its readers are disposed.
 import { test, expect } from "vitest";
 import { createEffect, createRoot, createStore, flush } from "../../src/index.js";
-import { targetOf } from "../_thin/target.js";
+import { targetOf } from "../_store/target.js";
 
 test("#5024 releasing the last node of a target drops its dictionaries", () => {
   const [store] = createStore([

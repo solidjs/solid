@@ -8,7 +8,7 @@ import {
   createMemo
 } from "../../src/index.js";
 import { expect, it } from "vitest";
-it("thin smoke", () => {
+it("store smoke", () => {
   const [s, set] = createStore({
     a: 1,
     list: [
@@ -105,7 +105,7 @@ it("thin smoke", () => {
   expect(snapshot(s).n).toBe((snapshot(s) as any).n);
 });
 import { createProjection, createSignal, isPending, action, refresh } from "../../src/index.js";
-it("thin derive: sync draft + returned keyed list", () => {
+it("derived store: sync draft + returned keyed list", () => {
   const [src, setSrc] = createSignal([
     { id: 1, t: "a" },
     { id: 2, t: "b" }
@@ -147,7 +147,7 @@ it("thin derive: sync draft + returned keyed list", () => {
   flush();
   expect([q[1], q[2]]).toEqual([false, true]);
 });
-it("thin derive: async", async () => {
+it("derived store: async", async () => {
   const [id, setId] = createSignal(1);
   const log: any[] = [];
   createRoot(() => {

@@ -374,7 +374,7 @@ The findings that used to follow here (§5a–§5h, 2026-07-06 → 2026-07-16) a
   (decision 3, #5234). verdict.ts's guess arm served `latest` of a lane a
   correction folded under (`Transaction.folded`) the truth beneath, because
   keeping the guess per leaf tore. Since #4906 a keyed list's arrangement
-  (its rows in order, its length: every index read is `t.k`, thin.ts
+  (its rows in order, its length: every index read is `t.k`, store.ts
   `keyNode`) is one node, so the general guess arm (`latestOf`) keeps it
   whole; the special case is gone. The rows' fields are their own slots
   (D-33) and `latest` of them reads the newest answer, the truth (D-22), as

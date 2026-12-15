@@ -796,7 +796,7 @@ describe("latest() over a folded keyed optimistic store: the guess's scope (#523
 
 describe("latest() over a folded keyed optimistic store: a record's key node in the lane (#5234)", () => {
   // A record's structure-version node is guessed in the folded lane when the
-  // same setter adds a key to it (thin.ts `put`): it is not a list, so no
+  // same setter adds a key to it (store.ts `put`): it is not a list, so no
   // read through it is a read through a shown arrangement.
   type Kid = { id: string; label: string };
   type Doc = { rows: Kid[]; other: Kid[]; extra?: number };
