@@ -167,19 +167,6 @@ function asked(el: any, own: unknown): unknown {
   for (let d = el._deps; d !== null; d = d._nextDep) if (unanswered(d._dep, own)) return true;
 }
 
-/** What each read ahead of a pass over the screen was served: its newest
- * value, and whether it had a question. By the pass that read (F-9). */
-const served = new WeakMap<object, [pass: number, reads: Map<any, unknown[]>]>();
-/** What a read ahead of `el` is decided by. `isPending` (2): whether it has a
- * question. `latest` (1): its values and its status too (an error a hold has
- * staged is an answer, D-41). */
-const state = (el: any): unknown[] => [
-  !!unanswered(el),
-  el._value,
-  el._pendingValue,
-  el._statusFlags,
-  el._config & CONFIG_STAGED_ERROR
-];
 installStageMark();
 /** `c`'s link to `el`, just made or kept by this pass. */
 export const linkOf = (el: any, c: any): any => {
@@ -286,11 +273,6 @@ function probed(el: any, c: any, screen: boolean): unknown {
   if (__OBSERVE__ && c && tracking) (c as any)._devWindows |= 2;
   framed = !screen && !!c;
   // (`isPending` reads are told of changes by their channels: nothing to serve.)
-  if (screen && c) {
-    let r = served.get(c);
-    if (!r || r[0] !== c._depGen) served.set(c, (r = [c._depGen, new Map()]));
-    r[1].set(el, state(el));
-  }
   // `isPending(() => latest(x))`: the newest answer is read, and the question is x's request alone.
   // (A declared mark is its request too, F-9.)
   if (inside && (flying(el) || GlobalQueue._marked?.(el)))
@@ -368,12 +350,7 @@ function probed(el: any, c: any, screen: boolean): unknown {
     setProbe(was);
   }
 }
-installProbe(probed, c => {
-  const r = served.get(c);
-  if (!r) return false;
-  for (const [el, was] of r[1]) if (state(el).some((v, i) => v !== was[i])) return false;
-  return true;
-});
+installProbe(probed);
 
 /** At the flush: writes that net to the tick's start made no change (D-8), so
  * readers with every source unchanged leave the heap and ask nothing (F-9).

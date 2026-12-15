@@ -52,14 +52,8 @@ export function setProbe(p: number): number {
  * for what its reads wait on is not its own wait (D-23). Recorded on the link
  * it read through (`_ahead`, its pass's `_depGen`); a pass that threw, or is
  * running, keeps its last pass's marks (A30). Null until verdicts install. */
-/** A pass that reads ahead would be served what its last pass over the screen was (verdict.ts). */
-export let stillHook: ((c: any) => unknown) | null = null;
-export function installProbe(
-  hook: NonNullable<typeof probeHook>,
-  still: NonNullable<typeof stillHook>
-): void {
+export function installProbe(hook: NonNullable<typeof probeHook>): void {
   probeHook = hook;
-  stillHook = still;
 }
 
 /** A node stopped showing a lane's value: its hold landed, or its guess went

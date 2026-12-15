@@ -60,15 +60,7 @@ import {
 } from "./core.js";
 import { deleteFromHeap, enqueueSub } from "./heap.js";
 import { unlinkSubs } from "./graph.js";
-import {
-  installAheadHook,
-  leftHook,
-  probe,
-  probeHook,
-  readsAhead,
-  setProbe,
-  stillHook
-} from "./lane-hook.js";
+import { installAheadHook, leftHook, probe, probeHook, readsAhead, setProbe } from "./lane-hook.js";
 import {
   actionDepth,
   blocked,
@@ -555,16 +547,6 @@ function overVerdict(c: Computed<any>, seen: Set<unknown> = new Set()): unknown 
 /** Pending channels (verdict.ts): told which hold this flush's writes go to. */
 let publish: ((t: Transaction) => void) | undefined;
 export const installPublish = (f: (t: Transaction) => void): void => void (publish = f);
-/** `c`'s last pass read ahead through pending channels only (verdict.ts). */
-function byChannel(c: Computed<any>): unknown {
-  let ch;
-  for (let d: any = c._deps; d !== null; d = d._nextDep)
-    if (d._ahead === c._depGen) {
-      if (d._dep._config !== undefined) return;
-      ch = 1;
-    }
-  return ch;
-}
 export function follow(c: Computed<any>): void {
   if (!(c._config & CONFIG_AUTHORITATIVE)) (queue.add(c), (c._config |= CONFIG_FOLLOWS));
 }
@@ -1094,9 +1076,6 @@ function seam(early?: number): void {
     if (!h || el._flags & REACTIVE_DISPOSED) deferred.delete(el);
     else if (!asking(h)) (deferred.delete(el), queue.add(el));
   }
-  // A reader its hold is about to remove is on the screen until then: what
-  // it reads ahead it shows (D-25).
-  if (probeHook) for (const z of deferredZombies) readsAhead(z) && followers.push(z);
   ran.clear();
   for (const c of followers.splice(0)) {
     ran.add(c);
@@ -1109,25 +1088,10 @@ function seam(early?: number): void {
       d._led !== undefined &&
         d._ahead === c._depGen &&
         ((l = 1), d._led === null && (d._led = frame || undefined));
-    const q = (c as any)._lead;
-    if (q === null) (c as any)._lead = frame || undefined;
-    // A pass that reads ahead and stopped at a wait before it did follows this frame (D-25).
-    else if (
-      frame &&
-      probeHook &&
-      readsAhead(c) &&
-      !l &&
-      !(c._statusFlags & STATUS_UNINITIALIZED) &&
-      !unshown(c)
-    )
-      // (On the links it read ahead through last time: they still lead it, A30.)
-      for (let d: any = c._deps; d !== null; d = d._nextDep)
-        d._ahead !== undefined &&
-          d._ahead >= d._gen - 1 &&
-          ((d._ahead = c._depGen), (d._led = frame));
+    if ((c as any)._lead === null) (c as any)._lead = frame || undefined;
     owed.delete(c);
-    // (One that reads ahead through pending channels alone: their hold tells it, `publish`.)
-    if (byChannel(c)) continue;
+    // (A reader ahead is told by its channels' holds: `publish`.)
+    if (probeHook && readsAhead(c)) continue;
     if (!confirmed(c)) {
       // The lane has its value of it, and only a guess sets it apart from its hold's: no second pass (F-9).
       // Nor a pass that reads ahead, served now what its pass over the screen
@@ -1147,7 +1111,8 @@ function seam(early?: number): void {
                 // (One that reads ahead of nothing itself is served lane values
                 // alone, and a change of one of those queues it. Only where the
                 // pass asks: a store's rows change beneath their readers.)
-                (readsAhead(c) ? stillHook!(c) : c._x && c._x._inFlight))
+                c._x &&
+                c._x._inFlight)
             )
       )
         queue.add(c);

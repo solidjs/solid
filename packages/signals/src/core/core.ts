@@ -937,8 +937,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   }
 
   // (A pass a pass over the screen made is not its hold's.)
-  if (aheadHook && !ahead && (el._config & CONFIG_FOLLOWS || (probeHook && readsAhead(el))))
-    followers.push(el);
+  if (aheadHook && !ahead && el._config & CONFIG_FOLLOWS) followers.push(el);
   // Missed wake: values read before the nested commit are stale, so run again.
   // Equality gates keep it convergent.
   if (missedWake) {
