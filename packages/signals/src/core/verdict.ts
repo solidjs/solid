@@ -227,9 +227,16 @@ function probed(el: any, c: any, screen: boolean): unknown {
     const p = ((ext(el) as any)._pc ||= { _subs: null, _subsTail: null });
     if (tracking) {
       link(p, c);
+      const l = linkOf(p, c),
+        pub = screen && l._pub;
+      if (screen) l._pub = undefined;
       mark(p, c);
+      // (A pass over the screen its channel's hold asked for shows with that
+      // hold, pending or not: what it found is what the screen shows of it, F-6, D-23.)
+      if (pub && liveTx(pub)) l._led = pub;
       // (What the screen shows of it: `publish` tells the reader when that changes.)
-      if (screen || !flushTransaction) linkOf(p, c)._was = !!v;
+      // (A pass over the screen that shows nothing of it leaves it as it shows.)
+      if (screen ? pub || v : !flushTransaction) l._was = !!v;
     }
     // (What a pass over the screen found shows ahead of its hold, F-6.)
     if (screen && found) readAhead(c, el);
@@ -365,7 +372,12 @@ function net(): void {
       (!(n as Partial<Computed<any>>)._fn || (n as Computed<any>)._flags & REACTIVE_MANUAL_WRITE)
     )
       unwake(n);
-  if (heldRewrites.length !== 0) for (const n of heldRewrites.splice(0)) unwake(n);
+  if (heldRewrites.length !== 0)
+    for (const n of heldRewrites.splice(0)) {
+      unwake(n);
+      // (A held rewrite is no write of the flush's: its channel is told at the seam.)
+      (n._x as any)?._pc && rewritten.push(n);
+    }
 }
 function unwake(n: Signal<any>): void {
   if (n._pendingValue === NOT_PENDING || !isSame(n, tickBase(n), n._pendingValue)) return;
@@ -396,17 +408,18 @@ function unwake(n: Signal<any>): void {
 installNetHook(net);
 // At the seam, the flush's writes go to the hold it found (an action's, or one a
 // suspending derivation opened): the readers of their pending channels run over the screen (F-6).
+const rewritten: Signal<any>[] = [];
 installPublish(t => {
   framed = false;
-  for (const n of pendingNodes) {
+  for (const n of [...pendingNodes, ...rewritten.splice(0)]) {
     const p = (n._x as any)?._pc;
     // What the screen shows of its question changed: its readers run over the screen (F-6, D-23).
     if (p)
       for (let s = p._subs, v = !!question(n, 1); s !== null; s = s._nextSub)
-        if (s._was !== v) {
+        if (!s._was !== !v) {
           s._was = v;
           s._ahead = s._gen;
-          s._led = t;
+          s._led = s._pub = t;
           follow(s._sub);
           staleReader(s._sub, t);
         }
