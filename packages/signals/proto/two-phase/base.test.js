@@ -39,8 +39,10 @@ test("D-10: plain write to an input the held pass stopped reading", async E => {
   t.run(() => setC(true)); E.flush();
   E.resetStats();
   setB("b1"); E.flush();
-  eq("sel re-derives once, joins the hold", E.stats.byName.sel, { p: 1, d: 0, e: 0 });
-  eq("screen: b shows, sel held", log, ["b0 b0", "b1 b0"]);
+  // S-12: the write entangles through the kept input before it commits; the
+  // held proposal did not read b, so it stays right without a pass.
+  eq("sel joins the hold without a pass", E.stats.byName.sel, undefined);
+  eq("screen: b1 never beside the old sel", log, ["b0 b0"]);
   t.end(); await tick(); await q.answer("a");
   eq("lands", log.at(-1), "b1 a");
 });

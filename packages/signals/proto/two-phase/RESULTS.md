@@ -1,5 +1,43 @@
 # Two-phase prototype: results (12-15)
 
+## v3 (base first, after the 10:59Z review)
+Base reproductions (`base-review.test.js`, 14 checks, both builds green):
+- S-12 verbatim and its render-effect arm; plain `a()` committed input
+  written during a hold. Fix: a write that reaches a held node through a kept
+  (committed) link merges its group into that node's hold in `pChange`,
+  before the commit step. No pass: the held proposal did not read the input.
+  This re-pins two counts (base D-10 test: `sel` 0 passes and no `b1 b0`
+  tear; worked example `selected` 4 passes, not 5).
+- Zombies with child memos, and an outgoing child memo that would return an
+  unresolved promise. Fix: real deferral. A pass whose owner may replace it in
+  this flush (owner effect with a proposed input, or owner memo whose frame
+  pass this flush dropped it) goes on a deferred list. After the commit step,
+  children of a held owner run (zombies update); after effects, survivors
+  run; replaced ones are disposed without running, so an outgoing async child
+  never blocks its replacement.
+- Also: pull (a pass reading a node at or above its height settles it
+  first), re-queue when a source changes after the pass read it, `equals`
+  (signals and memos), `createRoot`, `onCleanup` (owned like a child).
+
+Ported existing tests (adapter in `ported/`): graph 100%, propagation-
+isolation, recompute-missed-wake, held-conditional-memo, held-frame-
+dependencies, getOwner all pass. Sync failures left are features the
+prototype does not have: lazy/unobserved memos (3 createMemo + 1 untrack),
+writable memos (2 + #4991), unobserved callbacks (2), error boundary (1).
+Not counted: async/refresh/boundary tests in createMemo and the user-effect
+suite in createEffect (no user effects in the prototype).
+
+Cost: base 3,064 B br (+399 over v2: deferral, pull, equals, root, cleanup),
+engine 4,471 B (optimism +1,407). Sync (us/iter, main / base / engine):
+chain100 26 / 69 / 89, fan100 46 / 121 / 152, diamond20 9 / 24 / 25,
+branch20 31 / 263 / 282. Zombie deferral roughly 1.6x'd the base's
+branch20. The prototype base is far from main's speed; it is evidence for
+semantics, not performance.
+
+Open: the `face` slot (shown value of latest) is outside the agreed value
+model; plan is to fold it into `dv` (the shown-ahead slot) with the lane
+carrying the next value, after the base.
+
 ## v2 (after the reviewer's four reproductions)
 All green: accept 84, adversarial 46, review 18, base 9 (both builds).
 

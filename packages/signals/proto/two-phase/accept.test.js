@@ -277,7 +277,7 @@ test("worked example: selected / result", async E => {
   eq("stale answers do not show", log, ["r(b0)"]);
   await w.q.answer("b1");
   eq("landing", log, ["r(b0)", "r(b1)"]);
-  eq("selected computes (step 3 is the D-10 re-derive)", E.stats.byName.selected, { p: 5, d: 0, e: 0 });
+  eq("selected computes (step 3 joins through the kept input without a pass)", E.stats.byName.selected, { p: 4, d: 0, e: 0 });
 });
 test("variant 1: b() replaced by latest(b) (hole 1)", async E => {
   const w = setupWorked(E, { latestB: true });

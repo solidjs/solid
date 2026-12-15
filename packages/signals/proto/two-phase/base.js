@@ -28,6 +28,8 @@ let scheduled = false;
 const fx = new Set(); // render effects to re-run
 const openHolds = new Set();
 const ran = new Set(); // nodes whose frame pass ran this flush
+const stale = new Set(); // render effects whose inputs have a proposal this flush
+const deferred = new Set(); // zombies: children whose owner may replace them in this flush
 
 export const stats = { p: 0, d: 0, e: 0, byName: {} };
 function count(n, k) {
@@ -161,7 +163,15 @@ function track(n, obs) {
   if (!cur) return;
   if (obs && diverged(n)) cur.clean = false; // a plain read joins the group that lands what it read
   for (const l of cur.links) if (l.src === n && l.obs === obs) return;
-  cur.links.push({ src: n, sub: cur.n, obs });
+  if (n.h >= cur.n.h && cur.view !== "S") pull(n, cur.view === "P" ? 1 : 2, cur.n.h);
+  cur.links.push({ src: n, sub: cur.n, obs, at: clock });
+}
+// A pass reads a node not yet settled in this order (a new or moved dependency):
+// settle it first, as a height-ordered pull would.
+function pull(x, bit, h) {
+  if (x.h < h || x.kind === "e") return;
+  for (const l of (bit === 1 && x.pdeps) || x.deps) pull(l.src, bit, h);
+  if (x.q & bit) (x.q &= ~bit), pass(x, bit === 1 ? "P" : "D");
 }
 function read(n, obs) {
   track(n, obs);
@@ -181,9 +191,10 @@ function read(n, obs) {
 }
 
 // ---- writes ----------------------------------------------------------------------------
+const same = (n, a, b) => (n.equals === false ? false : n.equals ? n.equals(a, b) : a === b);
 function write(n, val) {
   const h = curHold || getF();
-  if (val === n.v && (n.pv === NONE || (n.hold && root(n.hold) === root(h)))) {
+  if (same(n, n.v, val) && (n.pv === NONE || (n.hold && root(n.hold) === root(h)))) {
     // D-8: a write that nets to the committed value proposes nothing
     if (n.pv !== NONE) {
       root(n.hold).members.delete(n);
@@ -200,7 +211,7 @@ function write(n, val) {
   n.hold = g;
   g.members.add(n);
   n.pt = ++clock;
-  if (was !== val) {
+  if (!same(n, was, val)) {
     pChange(n);
   }
   schedule();
@@ -214,9 +225,11 @@ function pChange(n) {
   for (const l of n.subs) {
     const s = l.sub;
     if (s.kind === "e") {
+      stale.add(s);
       continue;
     }
     if (s.pdeps === null && l.obs !== "p") p1(s); // undiverged: display links are proposal links
+    else if (!l.obs && !s.ahead && s.hold && n.hold) n.hold = merge(n.hold, s.hold); // D-10: a kept input entangles at once
   }
 }
 // The committed value changed. Readers committing in the same step are skipped.
@@ -256,6 +269,8 @@ function run(n, view) {
   owner = po;
   ctx.kids = n.__kids || [];
   n.__kids = null;
+  // a source that changed after this pass read it re-queues the pass
+  for (const l of ctx.links) if (l.src.pt > l.at || l.src.vt > l.at) enqueue(n, view === "P" ? 1 : 2);
   if (err && !(err instanceof NotReady)) throw err;
   return { ctx, value, err };
 }
@@ -268,14 +283,22 @@ function current(n, view) {
     const s = l.src;
     if (s.vt > n.ct) return false;
     if (view === "P") {
-      if (l.obs !== "p" && (s.pPend || (s.pv !== NONE && s.pv !== s.v && !s.pGuess))) return false;
+      if (l.obs !== "p" && (s.pPend || (s.pv !== NONE && (s.pv !== s.v || s.equals === false) && !s.pGuess))) return false;
     }
   }
   return true;
 }
 
+// A child whose owner may replace it in this flush waits (REACTIVE_ZOMBIE): it runs
+// only if the owner keeps it, and never if the replacement commits (D-9).
+function zombie(n) {
+  for (let k = n, o = n.owner; o; k = o, o = o.owner)
+    if (o.kind === "e" ? stale.has(o) || fx.has(o) : ran.has(o) && o.pkids && !o.pkids.includes(k)) return true;
+  return false;
+}
 function pass(n, view) {
   if (n.disposed) return;
+  if (zombie(n)) return void deferred.add(n);
   const P = view === "P";
   if (current(n, view)) return drop(n, view);
   count(n, P ? "p" : "d");
@@ -325,8 +348,9 @@ function settle(n, P, value) {
   if (P) {
     const was = n.pv !== NONE ? n.pv : n.v;
     n.pPend = false;
+    if (n.init && n.equals && n.equals(was, value)) value = was; // equal: keep the value it has
     n.pv = value;
-    if (value !== was || !n.init) {
+    if (!same(n, was, value) || !n.init) {
       pChange(n);
     }
     return;
@@ -385,6 +409,7 @@ function execE(n) {
 function dispose(n) {
   if (n.disposed) return;
   n.disposed = true;
+  if (n.kind === "c") return n.fn(); // onCleanup: owned like a child, runs when its run is replaced
   unlinkAll(n.deps);
   unlinkAll(n.pdeps);
   unlinkAll(n.prev);
@@ -440,7 +465,7 @@ function land(g) {
       if (n.pkids) swapKids(n, n.pkids), (n.pkids = null);
     }
     n.__old = old;
-    if (old !== n.v) n.vt = ++clock;
+    if (old !== n.v || n.equals === false) n.vt = ++clock;
     changed.push(n);
   }
   for (const n of changed) {
@@ -463,6 +488,12 @@ function keep(n) {
   if (n.pdeps === null && n.kind !== "s") (n.rec = n.deps), (n.ct = n.pt), (n.cclean = n.pclean);
   if (n.pkids) swapKids(n, n.pkids), (n.pkids = null);
 }
+// Zombies whose owner kept them update; those under an effect about to re-run wait for it.
+function wake(all) {
+  for (const n of deferred)
+    if (n.disposed) deferred.delete(n);
+    else if (all || !zombie(n)) deferred.delete(n), p1(n);
+}
 function commitStep() {
   const groups = new Set(openHolds);
   for (const n of ran) if (n.hold) groups.add(root(n.hold));
@@ -482,6 +513,8 @@ function commitStep() {
   }
   for (const n of ran) if (!n.hold && n.prev) keep(n); // pass dropped back to the committed value
   ran.clear();
+  stale.clear(); // an effect whose input committed is in fx now; a held one keeps its frame
+  wake(false);
   return any;
 }
 
@@ -497,7 +530,13 @@ export function flush() {
       break;
     }
     F = null;
-    for (const e of [...fx].sort((a, b) => a.id - b.id)) fx.delete(e), execE(e);
+    while (fx.size) {
+      let e = null;
+      for (const x of fx) if (!e || x.id < e.id) e = x;
+      fx.delete(e);
+      execE(e);
+    }
+    wake(true);
   } finally {
     flushing = false;
   }
@@ -532,6 +571,25 @@ export function createRenderEffect(fn, cb, name) {
   if (!cur || cur.view === "S") fx.add(n);
   if (!flushing) flush();
   return n;
+}
+export function createRoot(fn) {
+  const r = new Node("r", null, NONE, "root");
+  const pc = cur,
+    po = owner;
+  cur = null;
+  owner = r;
+  try {
+    return fn(() => (disposeKids(r.kids), (r.kids = null)));
+  } finally {
+    cur = pc;
+    owner = po;
+    r.kids = r.__kids || [];
+    r.__kids = null;
+  }
+}
+export const getOwner = () => owner;
+export function onCleanup(fn) {
+  if (owner) (owner.__kids ||= []).push({ kind: "c", fn, disposed: false });
 }
 export function untrack(fn) {
   const c = cur;
