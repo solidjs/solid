@@ -49,23 +49,23 @@ import {
 } from "../core/scheduler.js";
 import type { Computed, Signal } from "../core/types.js";
 import type { Refreshable } from "../core/index.js";
-/** The optimistic engine's re-ask judgement (thinOptimistic.ts installs it). */
-let thinAsk: ((fam: any) => ((n: any) => any) | void) | null = null;
-export function installThinAsk(fn: typeof thinAsk): void {
-  thinAsk = fn;
+/** The optimistic engine's re-ask judgement (optimistic.ts installs it). */
+let storeAsk: ((fam: any) => ((n: any) => any) | void) | null = null;
+export function installAsk(fn: typeof storeAsk): void {
+  storeAsk = fn;
 }
 const protoOf = Object.getPrototypeOf;
 import {
-  $THIN,
-  isThin,
-  thinChain,
-  thinListRoot,
-  thinReconcile,
-  thinRunDirect as runDirect,
-  thinSetter as storeSetter,
-  thinWrap,
-  thinNameStore as nameStore
-} from "./thin.js";
+  $STORE,
+  isStoreProxy,
+  chainStore,
+  listRoot,
+  reconcileStore,
+  storeRunDirect as runDirect,
+  storeSetter as storeSetter,
+  wrapStore,
+  nameStore as nameStore
+} from "./store.js";
 import { storeOwners, type StoreFamily, type StoreTarget } from "./target.js";
 import {
   $TARGET,
@@ -127,7 +127,7 @@ function wrapDraft(
   const traps: ProxyHandler<any> = {
     get(_, prop) {
       const value = read(() => inner[prop]);
-      return !shallow && prop !== $THIN && isWrappable(value)
+      return !shallow && prop !== $STORE && isWrappable(value)
         ? wrapDraft(value, isActive, aroundWrite, false, afterWrite, asking)
         : value;
     },
@@ -179,7 +179,7 @@ function wakeFamily(fam: StoreFamily): void {
   const error = new NotReadyError(fw);
   fam._woke = true;
   // A leaf the optimistic engine keeps off the wake (`ask`).
-  const skip = thinAsk?.(fam);
+  const skip = storeAsk?.(fam);
   forEachFamilyNode(fam, n => {
     if (n._subs === null || skip?.(n)) return;
     // The leaf carries the derive's pending as a propagated copy, as a memo
@@ -279,7 +279,7 @@ export function runProjectionComputed<T extends object>(
   aroundDraftWrite?: (op: () => void) => void
 ): Computed<void | T> {
   const owner = getOwner() as Computed<void | T>;
-  const target: StoreTarget = (wrappedStore as any)[$THIN];
+  const target: StoreTarget = (wrappedStore as any)[$STORE];
   const fam = target._fam!;
   const run = (fam.run = (fam.run || 0) + 1);
   // A verdict reader's pass that is the hold's work reads plainly, as a
@@ -346,8 +346,8 @@ export function runProjectionComputed<T extends object>(
                 storeSetter(
                   wrappedStore,
                   st => (
-                    Array.isArray(v) && !isThin(v) && thinListRoot(st),
-                    thinReconcile(st, v, fam.key ?? null)
+                    Array.isArray(v) && !isStoreProxy(v) && listRoot(st),
+                    reconcileStore(st, v, fam.key ?? null)
                   ),
                   false
                 );
@@ -442,9 +442,9 @@ export function createProjectionInternal<T extends object = {}>(
   seed ||= {} as T;
   // A store as the seed: the derived store chains to it (#2941).
   let seedStore: any = null;
-  if (isThin(seed)) {
+  if (isStoreProxy(seed)) {
     seedStore = seed;
-    const raw = (seed as any)[$THIN].v;
+    const raw = (seed as any)[$STORE].v;
     seed = (Array.isArray(raw) ? [] : Object.create(Object.getPrototypeOf(raw))) as T;
   }
   const keyOption = options?.key === undefined ? "id" : options.key;
@@ -464,10 +464,10 @@ export function createProjectionInternal<T extends object = {}>(
           ? null
           : (row: any) => (isWrappable(row) ? row[keyOption] : undefined)
   };
-  const store = thinWrap(seed as any, fam) as Store<T>;
-  if (seedStore !== null) thinChain(store, seedStore);
+  const store = wrapStore(seed as any, fam) as Store<T>;
+  if (seedStore !== null) chainStore(store, seedStore);
   if (fam._shallow) {
-    ((store as any)[$THIN] as StoreTarget).s = true;
+    ((store as any)[$STORE] as StoreTarget).s = true;
     markRawIngest(seed);
   }
   let nodeOptions: { name?: string; loc?: string; loadingValue?: void } | undefined;
@@ -475,7 +475,7 @@ export function createProjectionInternal<T extends object = {}>(
   if (__OBSERVE__ && attrHooks !== null)
     // As createStore: the owner in scope stamps the projection's property
     // nodes, so attribution places them under it (#4035).
-    storeOwners!.set((store as any)[$THIN] as StoreTarget, getOwner());
+    storeOwners!.set((store as any)[$STORE] as StoreTarget, getOwner());
   if (__OBSERVE__ && (options?.name || options?.loc)) {
     nodeOptions = { ...nodeOptions, name: options.name, loc: options.loc };
     nameStore(store, options.name, options.loc);
@@ -501,17 +501,17 @@ export function createProjectionInternal<T extends object = {}>(
  * firewall). `fn` may be async or an async iterator; the seed is a draft,
  * never an observable value, until the first landing (A25).
  */
-export function createThinProjection<T extends object = {}>(
+export function makeProjection<T extends object = {}>(
   fn: (() => T | Promise<T> | AsyncIterable<T>) & NoArray<T>,
   seed?: null,
   options?: Omit<ProjectionOptions, "seedLoadingValue">
 ): Refreshable<Store<T>>;
-export function createThinProjection<T extends object = {}>(
+export function makeProjection<T extends object = {}>(
   fn: (draft: T) => void | T | Promise<void | T> | AsyncIterable<void | T>,
   seed: NoFn<T> | Store<NoFn<T>>,
   options?: ProjectionOptions
 ): Refreshable<Store<T>>;
-export function createThinProjection<T extends object = {}>(
+export function makeProjection<T extends object = {}>(
   fn: (draft: T) => void | T | Promise<void | T> | AsyncIterable<void | T>,
   seed?: T | null,
   options?: ProjectionOptions
@@ -520,13 +520,13 @@ export function createThinProjection<T extends object = {}>(
 }
 
 /** `createStore(fn, seed, options)`: a projection with a user setter. */
-export function createThinStoreDerived<T extends object = {}>(
+export function makeDerivedStore<T extends object = {}>(
   fn: (draft: T) => void | T | Promise<void | T> | AsyncIterable<void | T>,
   seed: T | null | undefined,
   options?: ProjectionOptions
 ): [Refreshable<Store<T>>, (f: (draft: T) => T | void) => void] {
   const store = createProjectionInternal(fn, seed, options);
-  (store as any)[$THIN]._fam.ow = true;
+  (store as any)[$STORE]._fam.ow = true;
   return [store, (f: (draft: T) => T | void): void => storeSetter(store, f)];
 }
 

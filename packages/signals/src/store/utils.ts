@@ -4,7 +4,7 @@ import {
   $PROXY,
   $RECORD,
   $TARGET,
-  $THIN,
+  $STORE,
   allEnumerable,
   ownEnumerableKeys,
   storeKeys
@@ -175,7 +175,7 @@ function leafKeys(leaf: any, kind: SourceKind): (string | symbol)[] {
   if (kind === SOURCE_PROXY || leaf[$PROXY] === leaf) {
     // A store's trap answers directly: the Proxy `ownKeys` invariant checks
     // cost twice the trap.
-    const t = leaf[$THIN];
+    const t = leaf[$STORE];
     return t?.p === leaf ? storeKeys!(t) : Reflect.ownKeys(leaf);
   }
   return Object.keys(leaf);
@@ -746,7 +746,7 @@ function collectKeys(
       leaf = leaf.source;
     }
     leaf = leafOf(leaf, kind);
-    const t = enumerable && kind === SOURCE_PROXY ? leaf[$THIN] : undefined;
+    const t = enumerable && kind === SOURCE_PROXY ? leaf[$STORE] : undefined;
     const ks = !enumerable
       ? leafKeys(leaf, kind)
       : t?.p === leaf && allEnumerable(t)
@@ -822,7 +822,7 @@ const mergeTraps: ProxyHandler<MergeView> = {
     if (typeof property === "symbol") {
       if (property === $PROXY) return receiver;
       if (property === $RECORD) return view;
-      if (property === $TARGET || property === $THIN) return undefined;
+      if (property === $TARGET || property === $STORE) return undefined;
     }
     // A trap read counts toward the table (see `mergeReadTable`); the walk
     // itself is the record's. `mergeReadTable` and the plain walk of
@@ -887,7 +887,7 @@ const omitTraps: ProxyHandler<OmitView> = {
     // omitted keys (#3014). A consumer walks the omit record as ONE filtered
     // entry (`recordOf` tells the two records apart by class).
     if (property === $RECORD) return view;
-    if (property === $TARGET || property === $THIN) return undefined;
+    if (property === $TARGET || property === $STORE) return undefined;
     if (view.kind === SOURCE_MERGE) {
       const table = omitReadTable(view);
       if (table !== undefined) {
