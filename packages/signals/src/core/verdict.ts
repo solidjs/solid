@@ -220,19 +220,47 @@ function quiet(el: any): unknown {
 function probed(el: any, c: any, screen: boolean): unknown {
   // (Another pass's read inside the probe: an ordinary read of it.)
   if (c !== scope) return (screen && c && tracking && link(el, c), NOT_PENDING);
-  // `isPending` of a signal, or of the node an accessor reads: its reader
-  // subscribes to that node's pending channel, not to its value (`publish`).
-  const p =
-      probe === 2 &&
-      c &&
-      (!el._fn || el === direct) &&
-      ((ext(el) as any)._pc ||= { _subs: null, _subsTail: null }),
-    e = p || el;
-  // (A thunk's reads steer what it reads next: they are tracked as reads too.)
-  if (c && tracking) (p && el !== direct && link(el, c), link(e, c));
-  // (The link its wait for a first answer made ends with the wait: D-22.)
-  if (p && el === direct && tracking && !(el._statusFlags & STATUS_UNINITIALIZED && !staged(el)))
-    unwait(el, c);
+  if (probe === 2) {
+    const t = el._config & CONFIG_HELD ? liveTx(txOf(el)) : null,
+      own = !t || (flushTransaction && liveTx(flushTransaction) === t);
+    // Whether it has a question the screen has no answer to (D-23). A guess
+    // is none; a new question asked beneath it is one (D-22, D-34).
+    if (
+      GlobalQueue._marked?.(el) ||
+      (el._config & (CONFIG_COVERED | CONFIG_AHEAD)
+        ? asksNew(el) ||
+          (corrected(el) &&
+            (screen || !(flushTransaction && liveTx(flushTransaction) === corrected(el))))
+        : c
+          ? unanswered(el, !screen && own)
+          : t
+            ? unanswered(el)
+            : el._fn && unanswered(el, true))
+    )
+      found = true;
+    if (!c) return NOT_PENDING;
+    // Its reader subscribes to its pending channel (`publish`), and a
+    // thunk's reads, which steer what it reads next, are reads as well.
+    const p = ((ext(el) as any)._pc ||= { _subs: null, _subsTail: null });
+    if (tracking) (link(p, c), mark(p, c));
+    // (What a pass over the screen found shows ahead of its hold, F-6.)
+    if (screen && found) readAhead(c, el);
+    if (el !== direct) {
+      const was = setProbe(0);
+      try {
+        return read(el);
+      } catch (e) {
+        // A request out for a node that has an answer: the answer (D-22).
+        if (!(e instanceof NotReadyError) || el._statusFlags & STATUS_UNINITIALIZED) throw e;
+        return el._value;
+      } finally {
+        setProbe(was);
+      }
+    }
+    // (The link its wait for a first answer made ends with the wait: D-22.)
+    if (tracking && !(el._statusFlags & STATUS_UNINITIALIZED && !staged(el))) unwait(el, c);
+    return quiet(el);
+  }
   if (c && tracking) {
     // A first probing pass that already adopted a hold by a plain read
     // starts over as the reader ahead it is: its plain reads are the
@@ -246,50 +274,34 @@ function probed(el: any, c: any, screen: boolean): unknown {
       !(c._x && c._x._inFlight)
     ) {
       dropFlushTx();
-      mark(e, c);
+      mark(el, c);
       readAhead(c, el);
       c._flags = (c._flags & ~REACTIVE_JOINED) | REACTIVE_MISSED_WAKE;
       c._loading = true;
       throw new NotReadyError(null);
     }
-    mark(e, c);
+    mark(el, c);
   }
   // Observe tier: the windows entered (1 `isPending`, 2 `latest`; attribution.ts).
-  if (__OBSERVE__ && c && tracking) (c as any)._devWindows |= probe === 2 ? 1 : 2;
+  if (__OBSERVE__ && c && tracking) (c as any)._devWindows |= 2;
   framed = !screen && !!c;
   // (`isPending` reads are told of changes by their channels: nothing to serve.)
-  if (screen && c && probe === 1) {
+  if (screen && c) {
     let r = served.get(c);
     if (!r || r[0] !== c._depGen) served.set(c, (r = [c._depGen, new Map()]));
     r[1].set(el, state(el));
   }
-  if (probe === 2) {
-    // An `affects()` mark is a declared new question (F-9). Its reader shows
-    // it now: a mark holds nothing.
-    if (GlobalQueue._marked?.(el)) ((found = true), c && tracking && readAhead(c, el));
-  }
   // `isPending(() => latest(x))`: the newest answer is read, and the question is x's request alone.
   // (A declared mark is its request too, F-9.)
-  if (probe === 1 && inside && (flying(el) || GlobalQueue._marked?.(el)))
+  if (inside && (flying(el) || GlobalQueue._marked?.(el)))
     ((found = true), c && tracking && readAhead(c, el));
   if (screen) {
     // A pass over the screen: the newest value, where a plain read is served the screen's.
     // What a lane has of it is its value here; the question is whether that lane can show it (S-54).
     if (el._config & (CONFIG_COVERED | CONFIG_AHEAD)) {
       // `latest` of a value its lane has not shown: read ahead of that lane (D-22, S-33).
-      if (probe === 1) el._config & CONFIG_COVERED && c && readAhead(c, el, 1);
-      else if (asksNew(el) || corrected(el)) ((found = true), c && readAhead(c, el, 1));
+      el._config & CONFIG_COVERED && c && readAhead(c, el, 1);
       return NOT_PENDING;
-    }
-    if (probe === 2) {
-      if (unanswered(el)) {
-        found = true;
-        c && readAhead(c, el);
-        // The screen's value, read knowing a newer one is held: not a plain read of it.
-        // (An answer a hold has is an answer, shown or not: nothing to wait for, D-22.)
-        if (staged(el)) return el._value;
-      }
-      return p ? el._value : NOT_PENDING;
     }
     if (failedIn(el)) throw (c && readAhead(c, el), el._pendingValue);
     // Its hold asks again after the error this pass shows: nothing newer yet (D-41).
@@ -301,48 +313,31 @@ function probed(el: any, c: any, screen: boolean): unknown {
   }
   // A guess is its slot's newest value, and no question (D-22, D-23): read as any read.
   // (A new question asked beneath it is one, D-34.)
-  if (el._config & (CONFIG_COVERED | CONFIG_AHEAD)) {
-    // (What it found ends with the guess's hold: the landing re-derives it, D-9.
-    // Not to that hold's own pass: its frame's staging is no question to it.)
-    if (
-      probe === 2 &&
-      // (A derivation's new question under a guess is one too: only the guessed slot is inert.)
-      (asksNew(el) ||
-        (corrected(el) && !(flushTransaction && liveTx(flushTransaction) === corrected(el))))
-    )
-      ((found = true), c && tracking && readAhead(c, el, 1));
-    return NOT_PENDING;
-  }
+  if (el._config & (CONFIG_COVERED | CONFIG_AHEAD)) return NOT_PENDING;
   const t = el._config & CONFIG_HELD ? liveTx(txOf(el)) : null,
     // Its frame's own pass reads its frame's world, as any read does.
     own = !t || (flushTransaction && liveTx(flushTransaction) === t);
   if (!c) {
     // An action body that reads a hold's value is tied to it: the two settle
     // as one (X4, A15).
-    if (probe === 1 && t && !own && actionDepth) joinFuture(t);
+    if (t && !own && actionDepth) joinFuture(t);
     // No pass: a write is visible from the flush that carries it (F-10, S-25).
-    if (!t) {
-      if (probe === 2 && el._fn && unanswered(el, true)) found = true;
-      return NOT_PENDING;
-    }
-    if (probe === 2 && unanswered(el)) found = true;
+    if (!t) return NOT_PENDING;
     const u = unflushedValue(el);
     if (u === NOT_PENDING && failedIn(el)) throw el._pendingValue;
     return u !== NOT_PENDING ? u : staged(el) ? el._pendingValue : NOT_PENDING;
   }
-  // Its reads' requests are not its own wait: a status reaching it re-derives it (D-23).
-  if (probe === 2 && unanswered(el, own)) found = true;
   // Something of it may show ahead of its hold: a pass over the screen follows.
   if (tracking && (staged(el) || el._statusFlags & STATUS_PENDING))
-    (readAhead(c, el), staged(el) && ((linkOf(e, c) || {})._newer = 1));
+    (readAhead(c, el), staged(el) && ((linkOf(el, c) || {})._newer = 1));
   // (A node with no answer at all is read as any read: it waits, D-22.)
   if (!own && (staged(el) || !(el._statusFlags & STATUS_UNINITIALIZED))) {
     // Another hold's: read, not joined (D-25). Its landing re-derives the reader (D-9),
     // unless this pass read its flight ahead: a display-ahead reader never holds it, and
     // the answer reaches it (F-6).
     if (tracking) {
-      link(e, c);
-      const l = linkOf(e, c);
+      link(el, c);
+      const l = linkOf(el, c);
       (l && l._ahead === l._gen && l._led && !staged(el)) || staleReader(c, t!);
     }
     if (failedIn(el)) throw el._pendingValue;
@@ -353,14 +348,13 @@ function probed(el: any, c: any, screen: boolean): unknown {
   // (Before a flush, a rewrite is not visible: the reader is served the flushed
   // staging and woken by the flush that carries the rewrite, F-10, X5.)
   if (!el._fn && !snapshotCaptureActive && el._x?._snapshotValue === undefined) {
-    if (tracking) link(e, c);
+    if (tracking) link(el, c);
     const u = unflushedValue(el);
     return u !== NOT_PENDING ? (markLateLinker(c), u) : staged(el) ? el._pendingValue : el._value;
   }
   const was = setProbe(0);
   try {
-    // (Through its pending channel: its value is not this reader's dependency.)
-    return p ? pass(el) : read(el);
+    return read(el);
   } catch (e) {
     // A request out for a node that has an answer: the answer (D-22).
     if (
@@ -374,18 +368,12 @@ function probed(el: any, c: any, screen: boolean): unknown {
     setProbe(was);
   }
 }
-installProbe(
-  (el, c, screen) => {
-    const v = probed(el, c, screen);
-    return v === NOT_PENDING && c && c === scope && el === direct ? quiet(el) : v;
-  },
-  c => {
-    const r = served.get(c);
-    if (!r) return false;
-    for (const [el, was] of r[1]) if (state(el).some((v, i) => v !== was[i])) return false;
-    return true;
-  }
-);
+installProbe(probed, c => {
+  const r = served.get(c);
+  if (!r) return false;
+  for (const [el, was] of r[1]) if (state(el).some((v, i) => v !== was[i])) return false;
+  return true;
+});
 
 /** At the flush: writes that net to the tick's start made no change (D-8), so
  * readers with every source unchanged leave the heap and ask nothing (F-9).
