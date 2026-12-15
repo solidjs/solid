@@ -441,6 +441,10 @@ function peek(node: Signal<any>, t: Target, mode = 0): any {
       draftRead = txOf(node);
     return node._pendingValue;
   }
+  // A pass standing in for a refresh's re-ask (D-34) sees the committed value
+  // of a held node in its untracked reads too (e.g. mapArray's row lookup),
+  // matching `frameRead` so length and slots never tear (F-1).
+  if (standing !== null && stoodIn(node, context)) return node._value;
   // Dev: a read after an await is reported by the trap, once per store
   // (core's per-node report is skipped under untrack).
   return tracking || (__DEV__ && asyncTailFlights !== 0) ? untrack(() => read(node)) : read(node);
@@ -450,7 +454,7 @@ function seed(t: Target, key: PropertyKey): any {
 }
 /** A chained target's node compares a read-through as the chain's value:
  * a guess the chain now says ends silently (A17, #3672). */
-const chainEq =
+export const chainEq =
   (t: Target, key: PropertyKey) =>
   (a: any, b: any): boolean => {
     const through = (v: any) => (v === DELEGATE ? untrack(() => innerValue(t, key)) : v);
@@ -639,6 +643,7 @@ export interface ThinList {
   mark(): number;
   close(from: number): void;
   screen(t: Target): any[] | null;
+  pair(t: Target, row: any, rows: WeakMap<object, Target>): Target | undefined;
 }
 export const installThinList = (l: ThinList): void => void (L = l);
 function keyNode(t: Target): Signal<any> {
@@ -810,8 +815,12 @@ let stands: (t: Target) => boolean | 2 | 3 = () => false;
  * (#4561): its reads of guessed leaves this pass are the guess. */
 let serving: unknown = null;
 let standing: unknown = null;
-export function installThinStands(fn: typeof stands): void {
+/** thinOptimistic.ts: `node` is a held leaf the pass `c` reads as committed,
+ * standing in for a refresh's re-ask (D-34). Asked only while `standing`. */
+let stoodIn: (node: Signal<any>, c: unknown) => unknown;
+export function installThinStands(fn: typeof stands, inFn: typeof stoodIn): void {
   stands = fn;
+  stoodIn = inFn;
 }
 function pullFamily(t: Target): void {
   const fw = t._fam!.node;
@@ -1050,12 +1059,7 @@ function frameRead(t: Target, node: Signal<any>, tracked: boolean): any {
   // A pass a refresh's re-ask holds while guesses stand in (D-34 ¶3, A17)
   // sees the screen plus the guesses: a leaf another write holds is its
   // committed value, read as a stale reader of that hold (A15, #4887).
-  if (
-    standing !== null &&
-    standing === context &&
-    tracked &&
-    (node._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD
-  )
+  if (standing !== null && tracked && stoodIn(node, context))
     (link(node, context as any), staleReader(context as any, txOf(node)), (v = node._value));
   else v = tracked ? read(node) : peek(node, t, 1);
   if (serving !== null && serving === context && node._config & CONFIG_GUESS) v = guessed!(node);
@@ -1429,7 +1433,7 @@ const subChains = new WeakMap<Target, Map<PropertyKey, Target>>();
 const rowChains = new WeakMap<Target, WeakMap<object, Target>>();
 /** The raws a chain reads through: no data of their own (an echo compares
  * them by identity, thinOptimistic.ts). */
-const chainRaws = new WeakSet<object>();
+export const chainRaws = new WeakSet<object>();
 export const chainedRaw = (v: any): boolean => v === DELEGATE || chainRaws.has(v);
 const subKeys = __DEV__ ? new WeakMap<Target, PropertyKey>() : null;
 function devWriteThroughLoading(key: PropertyKey | undefined): void {
@@ -1459,6 +1463,8 @@ function subChain(t: Target, key: PropertyKey, iv: any): any {
   let rows: WeakMap<object, Target> | undefined;
   if (t.r && (rows = rowChains.get(t)) === undefined) rowChains.set(t, (rows = new WeakMap()));
   let e = rows !== undefined ? rows.get(iv) : m.get(key);
+  // A guessed row of the source row's key becomes its view (#5136).
+  if (!e && t.l && rows) e = L!.pair(t, iv, rows);
   if (e === undefined || e.r !== r) {
     const raw = r ? [] : {};
     chainRaws.add(raw);
