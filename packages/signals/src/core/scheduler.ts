@@ -341,6 +341,8 @@ export interface Transaction {
    * supersedes the guesses still in force whose own truth is not in flight
    * (A18 body-end corollary, #3427; lanes.ts). */
   _acted: boolean;
+  /** A guess opened a lane under it (guesses.ts): its re-asks are not quiet (Q-8). */
+  _guessed?: boolean;
   /** Lane: the lanes a frame derives from together with this one (a pass
    * read two lanes' work — #3335): one reveal unit, each blocked while any
    * is; shared array. Lifetimes stay their own (#2912). */
@@ -355,13 +357,12 @@ export interface Transaction {
   _held: boolean;
   /** Lane: a current truth that differs folded beneath one of its keyed
    * guesses (lanes.ts `laneWrite`, D-34) — the store's reader of it: a
-   * deriving pass outside the lane, or `latest()` (`c` null), is served
-   * the hold's world from its guesses; NOT_PENDING otherwise
-   * (store/optimistic.ts `foldedRead`). Unset until then; not
-   * `_`-prefixed: a new mangled name shifts every later one
-   * (scripts/mangle-props.mjs), which costs the floors bytes for a path
-   * only optimistic stores reach. */
-  folded?: (c: Computed<any> | null, el: Signal<any> | Computed<any>) => unknown;
+   * deriving pass outside the lane is served the hold's world from its
+   * guesses; NOT_PENDING otherwise (store/optimistic.ts `foldedRead`).
+   * Unset until then; not `_`-prefixed: a new mangled name shifts every
+   * later one (scripts/mangle-props.mjs), which costs the floors bytes for a
+   * path only optimistic stores reach. */
+  folded?: (c: Computed<any>, el: Signal<any> | Computed<any>) => unknown;
   /** Opened by a `latest()` read of an unheld flight (verdict.ts
    * `pendingVerdict`): it holds nothing of that flight, and a probe in it is
    * its verdict lane's with no re-run at its landing (F-6, D-23). Unset
@@ -530,6 +531,7 @@ export function merge(t: Transaction, f: Transaction): void {
   t._into = f;
   f._open += t._open;
   f._acted ||= t._acted;
+  f._guessed ||= t._guessed;
   append(f._nodes, t._nodes);
   append(f._queues[0], t._queues[0]);
   append(f._queues[1], t._queues[1]);
@@ -587,8 +589,12 @@ export function blockersOf(t: Transaction): Computed<any>[] {
  * not (lanes.ts, the body-end corollary). A pending reader counts only if
  * one of the sources it waits on is `t`'s (a render effect marked pending
  * by a lane flight, never re-run, is the lane's wait, not the frame's). */
-export function ownFlights(t: Transaction): boolean {
-  return blockedBy(t._nodes, t, ownSource);
+export function ownFlights(t: Transaction, memosOnly?: boolean): boolean {
+  return blockedBy(t._nodes, t, memosOnly ? ownMemoSource : ownSource);
+}
+
+function ownMemoSource(n: Computed<any>, t: Transaction): boolean {
+  return !(n as any)._type && ownSource(n, t);
 }
 /** A source the pending node waits on that is `t`'s (held by it, or by no
  * one) — not another transaction's or lane's work. Itself, when it is the
@@ -1047,7 +1053,7 @@ export class GlobalQueue implements IQueue {
   declare static _truth: ((el: any) => unknown) | undefined;
   declare static _confirmed: ((l: Transaction) => void) | undefined;
   /** `affects()` on a store (store/affects.ts): a store's node for a key
-   * (store/thin.ts `_storeEngine`); a bare registration (birth inheritance); a
+   * (store/store.ts `_storeEngine`); a bare registration (birth inheritance); a
    * witnessed mark on an untracked probe (verdict.ts). */
   declare static _storeEngine:
     | {
@@ -1204,12 +1210,15 @@ export class GlobalQueue implements IQueue {
             // A NotReady read there is a change (`isSame`).
             isSame(n, n._value, n._pendingValue)
           ) {
+            if (n._x != null) n._x._reask = false;
             n._pendingValue = NOT_PENDING;
             n._config &= ~CONFIG_STAGED;
             continue;
           }
           holdNode(n, t);
-        }
+        } else if (guessing && n._config & CONFIG_GUESS)
+          // A re-ask in a hold over a guess merges the holds (D-31, D-33).
+          merge(txOf(n)._parent!, t);
         // A held pass's frame is held with it (ruling A, O2): the children it
         // created are the transaction's — they compute, and a pass over them
         // or a write that reaches them joins; they effect at the landing.

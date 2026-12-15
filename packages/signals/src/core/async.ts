@@ -771,9 +771,10 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
 
   // A guess is verdict-inert: its own flight is the hold's to wait on, not its
   // readers' (F-9, F-11). An input changed outside the guess's hold asks a
-  // new question, held with that hold (D-34, #4336); a `refresh()` does not.
+  // new question, held with that hold (D-34, #4336); a `refresh()` opens no
+  // hold of its own, and joins a running hold at the seam (D-31, D-33).
   if (guessing && status === STATUS_PENDING && el._config & CONFIG_GUESS) {
-    if (passLane === null) joinFuture(el._flags & REACTIVE_REASK ? null : txOf(el)._parent);
+    if (passLane === null && !(el._flags & REACTIVE_REASK)) joinFuture(txOf(el)._parent);
     return;
   }
 

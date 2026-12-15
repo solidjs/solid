@@ -3452,9 +3452,13 @@ export function createProjection<T extends object = {}>(
   return state;
 }
 
-export function reconcile<T extends U, U extends object>(value: T): (state: U) => T {
+/**
+ * Server `reconcile`: writes `value`'s keys into the given state in place and
+ * returns nothing, like the client transform (#5379).
+ */
+export function reconcile<T extends U, U extends object>(value: T): (state: U) => void {
   return state => {
-    if (!isWrappable(state) || !isWrappable(value)) return value;
+    if (!isWrappable(state) || !isWrappable(value)) return;
     const targetKeys = Object.keys(value) as (keyof T)[];
     const previousKeys = Object.keys(state) as (keyof T)[];
     for (let i = 0, len = targetKeys.length; i < len; i++) {
@@ -3464,7 +3468,6 @@ export function reconcile<T extends U, U extends object>(value: T): (state: U) =
     for (let i = 0, len = previousKeys.length; i < len; i++) {
       if (value[previousKeys[i]] === undefined) setProperty(state, previousKeys[i], undefined);
     }
-    return state as T;
   };
 }
 

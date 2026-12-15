@@ -721,7 +721,11 @@ export function setProperty(node: Element, name: string, value: any): void;
 
 export function setProperty(node, name, value) {
   if ("_SOLID_DEV_") tagElement(node);
-  if (isHydrating(node)) return;
+  if (
+    isHydrating(node) &&
+    !(name === "value" && value != null && node.nodeName === "SELECT" && !node.length)
+  )
+    return;
   // Stateful DOM properties (DOMWithState) route through here in hydratable
   // builds so the claim pass adopts pre-hydration user state instead of
   // clobbering it (#3182). <select value> remembers the value and
@@ -1541,6 +1545,9 @@ const SCOPE_OPTIONS = { scope: true };
 let unscopedByDesign = null;
 let reportedHoleSites = null;
 let hydrationKeyMisses = 0;
+// Dev: whether any hydration walk asked for a key (claim or miss) since the
+// last hydrate() — non-hydratable client code never does.
+let hydrationWalked = false;
 function unscopedHoleSnapshot(accessor, parent) {
   if (
     accessor.$s ||
@@ -2624,20 +2631,13 @@ export function hydrate(code, element, options = {}) {
   sharedConfig.has = id => id in globalThis._$HY.r;
   sharedConfig.gather = root => gatherHydratable(element, root);
   sharedConfig.loadModuleAssets = loadModuleAssets;
+  // Removes the placeholder template and everything after it through its
+  // `<!--pl-id-->` end marker.
   sharedConfig.cleanupFragment = id => {
-    const tpl = document.getElementById("pl-" + id);
-    if (tpl) {
-      let node = tpl.nextSibling;
-      while (node) {
-        const next = node.nextSibling;
-        if (node.nodeType === 8 && node.nodeValue === "pl-" + id) {
-          node.remove();
-          break;
-        }
-        node.remove();
-        node = next;
-      }
-      tpl.remove();
+    for (let node = document.getElementById("pl-" + id), next; node; node = next) {
+      next = node.nextSibling;
+      node.remove();
+      if (node.nodeType === 8 && node.nodeValue === "pl-" + id) break;
     }
   };
   sharedConfig.registry = new Map();
@@ -2659,7 +2659,25 @@ export function hydrate(code, element, options = {}) {
   };
   sharedConfig.hydrating = true;
   if ("_SOLID_DEV_") {
+    hydrationWalked = false;
     sharedConfig.verifyHydration = () => {
+      // Hydration ended, the walk never asked for a key, and the root holds
+      // server elements, none of them keyed (a server-component region,
+      // `data-fid`, is claimed by its own path): neither side was compiled
+      // hydratable (the Vite plugin without `ssr: true`), so nothing was
+      // claimed and the page silently never hydrated. Checked at the end,
+      // not the start: a streamed shell can be key-free until its fragments
+      // land.
+      if (
+        !hydrationWalked &&
+        (element.nodeType === 9 ? element.body : element)?.firstElementChild &&
+        !element.querySelector("[_hk],[data-fid]")
+      )
+        console.warn(
+          `hydrate() found server-rendered elements but no hydration keys, so nothing was ` +
+            `claimed and the page did not hydrate. Compile the server build with hydratable ` +
+            `output (\`solid({ ssr: true })\` with @solidjs/vite-plugin).`
+        );
       if (sharedConfig.registry && sharedConfig.registry.size) {
         const orphaned = [...sharedConfig.registry.values()].filter(node => node.isConnected);
         sharedConfig.registry.clear();
@@ -2777,6 +2795,7 @@ export function getNextElement(template) {
   // The key is consumed whenever hydration is on, claiming or not: a
   // rejected fragment's fresh render adopts its server answers by id, and
   // the server spent one on this element, so ids after it line up.
+  if ("_SOLID_DEV_" && sharedConfig.hydrating) hydrationWalked = true;
   let key = sharedConfig.hydrating && getHydrationKey(),
     node = isHydrating() && sharedConfig.registry.get(key);
   if (!node) {
@@ -3138,7 +3157,11 @@ function assignProp(node, prop, value, prev, skipRef, nodeName) {
     DOMWithState[nodeName]?.[prop]
   ) {
     if (hasNamespace) prop = prop.slice(5);
-    else if (isHydrating(node)) return value; // TODO IS this correct?
+    else if (
+      isHydrating(node) &&
+      !(prop === "value" && value != null && nodeName === "SELECT" && !node.length)
+    )
+      return value; // TODO IS this correct?
     if ("_SOLID_DEV_") checkStatefulWrite(node, prop, value);
     if (prop === "value" && nodeName === "SELECT") writeSelectValue(node, value);
     else if (
@@ -3246,6 +3269,32 @@ function eventHandler(e, container, state) {
   delete e.currentTarget;
 }
 
+// A boundary still waiting to resume (on its module or its fragment) claims
+// nothing in the root pass while its siblings claim in place: the claim pass
+// keeps the whole region tracked and marks the nodes nobody claimed (`_$u`;
+// text included: it has no key). A client pass before the boundary resumes
+// renders nothing for it, so while any boundary waits it keeps the marked
+// nodes it would drop, each right after the node it followed: in place for
+// the boundary to claim, or for its fresh render to replace if it gives up
+// (#5166). Its resume releases the wait first; a marked node that shows up
+// among the items again is claimed.
+function keepPending(value, current) {
+  if (!sharedConfig.boundaryScopes?.size || !current?.forEach) return value;
+  const items = [].concat(value ?? []);
+  let kept;
+  current.forEach((n, k) => {
+    const at = items.indexOf(current[k - 1]) + 1;
+    if (items.includes(n)) n._$u = 0;
+    // The same text at its place is its boundary's own render: the text
+    // adoption claims the node there. (An element has no `data`.)
+    else if (n._$u && n.data != "" + items[at]) {
+      items.splice(at, 0, n);
+      kept = items;
+    }
+  });
+  return kept || value;
+}
+
 function insertExpression(parent, value, current, marker) {
   if ("_SOLID_DEV_") tagElement(parent);
   if (hydrationRt !== null && isHydrating(parent)) {
@@ -3277,16 +3326,10 @@ function insertExpression(parent, value, current, marker) {
           return current;
         }
       }
-      // A deferred Loading boundary may claim nothing while its siblings
-      // claim in place. Keep the whole region tracked until a mutation pass
-      // can replace the boundary's server nodes if its module preload fails.
-      if (arr && Array.isArray(current) && value.length < current.length) {
-        let next = 0;
-        for (const node of value) {
-          const index = current.indexOf(node, next);
-          if (index === -1) return value;
-          next = index + 1;
-        }
+      // The claimed nodes are part of the region: a deferred boundary
+      // claimed nothing beside them (see keepPending).
+      if (arr && Array.isArray(current) && value.every(n => current.includes(n))) {
+        current.forEach(n => value.includes(n) || (n._$u = 1));
         return current;
       }
     }
@@ -3309,26 +3352,11 @@ function insertExpression(parent, value, current, marker) {
   if (hydrationRt !== null && sharedConfig.hydrating && value && value.length !== 0) {
     const tracked = [].concat(current ?? []);
     const items = [].concat(value);
-    if (items.every(n => (n === tracked[0] && tracked.shift(), n?.parentNode === parent))) {
-      if (!tracked.length) return value;
-      // A dropped element still unclaimed in the registry belongs to a sibling
-      // boundary that has not resumed: keep the region until it does
-      // (loading-lazy-sibling-boundaries.spec.tsx). Text-only output is not covered.
-      let i = 0,
-        held;
-      if (
-        []
-          .concat(current)
-          .every(n =>
-            n === items[i]
-              ? ++i
-              : n.nodeType !== 1 || (held = sharedConfig.registry?.get(n.getAttribute("_hk")) === n)
-          ) &&
-        held &&
-        i === items.length
-      )
-        return current;
-    }
+    if (
+      items.every(n => (n === tracked[0] && tracked.shift(), n?.parentNode === parent)) &&
+      !tracked.length
+    )
+      return value;
   }
   const t = typeof value;
 
@@ -3458,6 +3486,9 @@ function normalize(value, current, multi, doNotUnwrap) {
   value = flatten(value, { skipNonRendered: true, doNotUnwrap });
   if (doNotUnwrap && typeof value === "function") return value;
   if (multi && !Array.isArray(value)) value = [value != null ? value : ""];
+  // Before the text adoption below, so a waiting boundary's kept nodes hold
+  // their positions (see keepPending).
+  if (hydrationRt !== null) value = keepPending(value, current);
   // Primitives pass through RAW: normalize runs in the compute phase, where
   // a transition fork must not touch the live DOM (and must not pay a text
   // node allocation per changed value only for reconcile to swap it in).

@@ -838,7 +838,11 @@ function transformAttributes(
         if (key === "children" && VoidElements.has(tagName)) return;
         if (info.hydratable && key === "textContent" && value && value.expression) {
           const comments = value.expression.leadingComments;
-          value.expression = t.logicalExpression("||", value.expression, t.stringLiteral(" "));
+          const text = t.templateLiteral(
+            [t.templateElement({ raw: "" }), t.templateElement({ raw: "" }, true)],
+            [t.logicalExpression("??", value.expression, t.stringLiteral(""))]
+          );
+          value.expression = t.logicalExpression("||", text, t.stringLiteral(" "));
           comments && (value.expression.leadingComments = comments);
         }
         if (key === "innerHTML") path.doNotEscape = true;

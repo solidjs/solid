@@ -18,9 +18,9 @@ import {
   flush,
   snapshot
 } from "../../src/index.js";
-import { $THIN } from "../../src/store/types.js";
+import { $STORE } from "../../src/store/types.js";
 
-const isProxy = (v: any) => !!(v?.[$TARGET] || v?.[$THIN]);
+const isProxy = (v: any) => !!(v?.[$TARGET] || v?.[$STORE]);
 
 it("deep(store) in the compute: every key tracked, a plain copy to the callback", async () => {
   const [s, setS] = createStore({ a: 1, n: { b: 1 } });

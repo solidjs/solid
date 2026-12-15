@@ -264,7 +264,7 @@ function staticDynamic(component: any, tagArm?: TagArm): Component<any> {
   if (IS_DEV && component && typeof component.then === "function")
     throw new Error("dynamic(): a static source must resolve synchronously, not to a promise");
   if (typeof component === "function") {
-    if (IS_DEV) Object.assign(component, { [$DEVCOMP]: true });
+    if (IS_DEV && Object.isExtensible(component)) Object.assign(component, { [$DEVCOMP]: true });
     const binding = bindingOf(component);
     if (binding) {
       // A server-function component: its address is fixed too (the source is
