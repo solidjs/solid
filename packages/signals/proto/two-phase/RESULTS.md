@@ -1,5 +1,25 @@
 # Two-phase prototype: results (12-15)
 
+## v16 (a verdict read joins nothing; the landing propagates the change; reviewer 16:02Z)
+v15's rule (a frame read of `isPending(x)` joins x's hold) is reverted: a
+verdict is an observation of a hold, not a dependency on its completion
+(D-25, F-6). Both v15 re-pins restored. New test: one hold on s, a memo
+`${isPending(A)} ${u()}`, an ordinary write to u: an effect reading only u
+updates at once and r shows `true 1` (v15 held u).
+- Kept from v15: the equal-answer fix (`told`).
+- Dropped from v15: the reveal-time frame re-derive, the display pass for
+  new nodes, `adoptProposal` (none needed once reads stopped joining).
+- The landing propagates the proposed verdict: when a hold is ready it is
+  marked `landing` (a state of the hold, not a notification flag). From then
+  on (1) readers whose committed computation read a revealed `true` (`cp`)
+  re-derive in its frame, and (2) any frame read of a verdict that hold turns
+  back joins it, so a reader mounted while the landing waits is found by its
+  own read. Before the landing starts, frame reads of verdicts join nothing.
+- Second badge mounted during the landing: `0 true B2t` then `1 false B2f`.
+  A reveal that the landing overtakes: the hold lands with the reader's
+  committed value for false; nothing torn.
+- Size: engine 5,282 B br (+33 vs v14, -71 vs v15), base 3,409.
+
 ## v15 (the verdict's proposed change is a frame input; reviewer 15:48Z)
 - Equal async answer: `settle` now tells verdict readers when the verdict
   flips even if the answer equals the old value (F-9, D-23). Direct, memo,

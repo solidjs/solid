@@ -66,9 +66,7 @@ test("S-51 unrelated wakes and new mounts", async E => {
   const mm = E.createMemo(() => E.isPending(x.id), "mm1");
   const m1b = [];
   E.createRenderEffect(() => `${mm()}`, v => m1b.push(v), "mount1memo");
-  // v15: a memo made during the hold computes the frame (verdict as landed) and waits with
-  // the hold and the verdict's lane, as a memo over a held plain value does; an effect reads the screen
-  eq("new mount before the reveal: effect shows the committed verdict, memo waits", [m1.at(-1), m1b.at(-1)], ["false", undefined]);
+  eq("new mount before the reveal agrees", [m1.at(-1), m1b.at(-1)], ["false", "false"]);
   await x.q.answer("b2", 2);
   E.flush();
   eq("reveal", log.at(-1), "1 0 1 true 2");

@@ -374,9 +374,7 @@ test("landing re-check: [isPending(s2), u()] lands with t while t2 is out", asyn
   t.end();
   await tick();
   E.flush();
-  // v15: r's frame reads the verdict as t2 lands it, so r is t2's work as well as t's:
-  // t lands with t2 (as `s2() + u()` would), never torn
-  eq("r entangles t with t2: u waits", log, ["false 0", "true 0"]);
+  eq("pending stays on screen after t lands", log, ["false 0", "true 0", "true 1"]);
   t2.end();
   await tick();
   E.flush();

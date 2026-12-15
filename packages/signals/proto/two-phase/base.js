@@ -188,9 +188,7 @@ const diverged = n => {
 };
 function track(n, obs) {
   if (!cur) return;
-  if (obs && diverged(n)) {
-    cur.clean = false; // a plain read joins the group that lands what it read
-  }
+  if (obs && diverged(n)) cur.clean = false; // a plain read joins the group that lands what it read
   for (const l of cur.links) if (l.src === n && l.obs === obs) return;
   if (n.h >= cur.n.h && cur.view !== "S") pull(n, cur.view === "P" ? 1 : 2, cur.n.h);
   cur.links.push({ src: n, sub: cur.n, obs, at: clock });
@@ -378,7 +376,7 @@ function pass0(n, view) {
     if (P) {
       const q = ++n.pq;
       n.pPend = true;
-      (n.pFlight = value).then(a => answer(n, true, q, a));
+      value.then(a => answer(n, true, q, a));
       return pChange(n, false);
     }
   }

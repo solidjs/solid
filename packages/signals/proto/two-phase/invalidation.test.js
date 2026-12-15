@@ -154,6 +154,57 @@ test("second badge mounted while the first badge's landing request is out", asyn
   eq("second badge lands", log2.at(-1), "1 false B2f");
 });
 
+// D-25: a verdict read joins nothing. One hold on s; an ordinary write to u.
+test("sticky pending does not hold an unrelated write", async E => {
+  const q = server("f");
+  const [s, setS] = E.createSignal(0, "s");
+  const [u, setU] = E.createSignal(0, "u");
+  const A = E.createMemo(() => q("a" + s()), "A");
+  await q.answer("a0", 0);
+  const r = E.createMemo(() => `${E.isPending(A)} ${u()}`, "r");
+  const log = [], only = [];
+  E.createRenderEffect(r, v => log.push(v), "r-screen");
+  E.createRenderEffect(() => `${u()}`, v => only.push(v), "u-screen");
+  const t = E.action();
+  t.run(() => setS(1));
+  E.flush();
+  setU(1);
+  E.flush();
+  eq("an effect reading only u updates", only, ["0", "1"]);
+  eq("r shows pending beside the new u", log.at(-1), "true 1");
+  t.end();
+  await q.answer("a1", 1);
+  E.flush();
+  eq("landing", log.at(-1), "false 1");
+});
+
+test("verdict revealed after the hold is otherwise ready", async E => {
+  const q = server("f");
+  const [s, setS] = E.createSignal(0, "s");
+  const A = E.createMemo(() => q("a" + s()), "A");
+  await q.answer("a0", "A0");
+  const b = E.createMemo(() => q("b:" + E.isPending(s)), "b");
+  await q.answer("b:false", "Bf");
+  const log = [];
+  E.createRenderEffect(() => `${s()} ${E.isPending(s)} ${A()} ${b()}`, v => log.push(v), "screen");
+  const t = E.action();
+  t.run(() => setS(1));
+  E.flush();
+  t.end();
+  await q.answerOne("a1", "A1");
+  E.flush();
+  eq("nothing shows before the badge", log, ["0 false A0 Bf"]);
+  await q.answerOne("b:true", "Bt");
+  E.flush();
+  for (let i = 0; i < 3 && q.outstanding().length; i++) {
+    for (const k of q.outstanding()) await q.answerOne(k, k === "b:false" ? "Bf2" : "?");
+    E.flush();
+  }
+  // the landing can supersede the reveal: false is what b's committed computation read
+  eq("never torn", log.filter(x => !["0 false A0 Bf", "0 true A0 Bt", "1 false A1 Bf", "1 false A1 Bf2"].includes(x)), []);
+  eq("lands with b for false", ["1 false A1 Bf", "1 false A1 Bf2"].includes(log.at(-1)), true);
+});
+
 const only = process.argv[2];
 for (const [name, fn] of Object.entries(T)) {
   if (only && !name.includes(only)) continue;

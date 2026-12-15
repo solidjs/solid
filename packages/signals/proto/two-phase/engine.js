@@ -222,12 +222,7 @@ const diverged = n => {
 };
 function track(n, obs) {
   if (!cur) return;
-  if (obs && diverged(n)) {
-    cur.clean = false; // a plain read joins the group that lands what it read
-    //@opt
-    if (cur.view === "P" && !cur.n.init) p2(cur.n); // a node with no value yet needs a display of its own
-    //@end
-  }
+  if (obs && diverged(n)) cur.clean = false; // a plain read joins the group that lands what it read
   for (const l of cur.links) if (l.src === n && l.obs === obs) return;
   if (n.h >= cur.n.h && cur.view !== "S") pull(n, cur.view === "P" ? 1 : 2, cur.n.h);
   cur.links.push({ src: n, sub: cur.n, obs, at: clock });
@@ -244,10 +239,10 @@ function read(n, obs) {
   const view = cur ? cur.view : "S";
   //@opt
   if (obs === "p") {
-    // the frame reads every hold as landed: the verdict's frame value is that hold's
-    // proposal, so the pass lands with it, as a plain read of a staged value does
+    // the frame reads every hold as landed and joins nothing (D-25), except a hold
+    // whose landing is being prepared: its proposed verdict is that landing's input
     if (view === "P") {
-      if (n.hold && isPend(n)) cur.holds.add(n.hold);
+      if (n.hold && root(n.hold).landing && isPend(n)) cur.holds.add(n.hold);
       return false;
     }
     if (n.pface && view === "S") return n.cp; // every screen reader sees the committed verdict until its lane lands
@@ -507,7 +502,7 @@ function pass0(n, view) {
   if (current(n, view)) return drop(n, view);
   //@opt
   if (P ? n.ahead && !n.__quiet && (n.dFlight || n.dv !== NONE) && sameAsDisplay(n) : agrees(n))
-    return P ? adoptDisplay(n) : revealing(n) ? adoptProposal(n) : drop(n, view);
+    return P ? adoptDisplay(n) : drop(n, view);
   // the frame took the display's question and the display would ask it again: keep the one flight
   if (!P && n.dFlight && n.pFlight === n.dFlight && sameAsDisplay(n)) return;
   //@end
@@ -588,7 +583,7 @@ function pass0(n, view) {
       n.pQuiet = !!n.__quiet;
       n.__quiet = false;
       //@end
-      (n.pFlight = value).then(a => answer(n, true, q, a));
+      value.then(a => answer(n, true, q, a));
       return pChange(n, false);
     }
     //@opt
@@ -743,40 +738,6 @@ function adoptDisplay(n) {
   n.pPend = false;
   n.pv = n.dv !== NONE ? n.dv : n.v;
   if (n.pv !== was) pChange(n);
-}
-// An observation the display read is on its way to the screen (its lane is out).
-function revealing(n) {
-  for (const l of n.pdeps || n.deps) if (l.obs === "p" && l.src.pface) return true;
-  return false;
-}
-// The display would read what the proposal read, and an observation it read is
-// being revealed: the display shows the proposal's result with that lane (one
-// computation, one flight), the mirror of adoptDisplay.
-function adoptProposal(n) {
-  let g = n.lane;
-  for (const l of n.pdeps) if (l.obs === "p") g = merge(g, l.src.pface);
-  g = merge(g || getG(), null);
-  g.members.add(n);
-  if (n.deps !== n.rec) unlinkAll(n.deps);
-  else for (const l of n.deps) l.src.subs.delete(l);
-  n.deps = relink(n.pdeps, 0);
-  n.dt = n.pt;
-  n.dclean = n.pclean;
-  n.ahead = true;
-  n.lane = g;
-  unwait(n, false);
-  const q = ++n.dq;
-  if (n.pPend) {
-    n.dPend = true;
-    n.dFlight = n.pFlight;
-    wait(n, false, g);
-    n.dFlight.then(a => answer(n, false, q, a));
-    return dChange(n, false);
-  }
-  const was = n.dv !== NONE ? n.dv : n.v;
-  (n.dPend = false), (n.dFlight = null);
-  n.dv = n.pv === n.v ? NONE : n.pv;
-  if (n.pv !== was) dChange(n);
 }
 // The display would read what the proposal read: its value is the proposal's.
 function agrees(n) {
@@ -975,6 +936,25 @@ function endGuesses(g) {
     }
   return changed;
 }
+// A ready hold starts its landing: the verdicts it turns back are its input from
+// now on. Readers whose committed computation read the revealed `true` re-derive
+// in its frame; any frame read of those verdicts during the landing joins it.
+function prepare(g) {
+  if (g.landing) return false;
+  g.landing = true;
+  let any = false;
+  for (const m of g.members) any = landingInput(m, g) || any;
+  return any;
+}
+function landingInput(m, g) {
+  let any = false;
+  if (m.watched && m.cp && isPend(m))
+    for (const l of m.subs) {
+      const s = l.sub;
+      if (l.obs === "p" && s.kind !== "e" && !s.pPend && !(s.hold && root(s.hold) === g)) p1(s), (any = true);
+    }
+  return any;
+}
 //@end
 function commitStep() {
   // A held pass that dropped a committed input this flush keeps that input's
@@ -997,7 +977,7 @@ function commitStep() {
     const g = root(g0);
     openHolds.delete(g0);
     //@opt
-    if (ready(g) && endGuesses(g)) {
+    if (ready(g) && (endGuesses(g) || prepare(g))) {
       openHolds.add(g); // its readers re-derive the truth first; the hold lands after them
       revisit = true; // landing continues next round even if propagation queued nothing
       continue;
@@ -1032,8 +1012,6 @@ function releaseFace(n, g) {
   if (n.pface && root(n.pface) === g) {
     n.pface = null;
     n.cp = isPend(n);
-    // the committed verdict is now true while the frame proposes false: a frame input change
-    if (n.cp) for (const x of n.subs) if (x.obs === "p" && x.sub.kind !== "e" && !x.sub.hold && !x.sub.pPend) p1(x.sub); // a frame of its own already read it
     for (const x of n.subs) if (x.obs === "p" && x.sub.kind === "e") fx.add(x.sub);
   }
 }
