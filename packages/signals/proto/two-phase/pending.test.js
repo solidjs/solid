@@ -138,6 +138,36 @@ test("S-54 rows, unrelated wakes and new mounts", async E => {
   eq("pending screen never flickered", pend, ["0 false", "0 true", "1 true", "1 false", "1 true", "1 false"]);
 });
 
+
+test("S-54 extended: latest(left) advances while pending stays (D-23)", async E => {
+  const x = s54(E);
+  await x.q.answer("l1", 1);
+  await x.q.answer("r1", 1);
+  E.flush();
+  x.q.take();
+  const log = [];
+  E.createRenderEffect(() => `${x.left()} ${E.latest(x.left)} ${E.isPending(x.left)}`, v => log.push(v), "row");
+  const t = E.action();
+  t.run(() => {
+    E.setOptimistic(x.a, 1);
+    E.setOptimistic(x.b, 1);
+  });
+  E.flush();
+  await tick();
+  eq("1", log.at(-1), "1 1 true");
+  await x.q.answer("l2", 2);
+  E.flush();
+  eq("2 latest advances, value and pending wait for right", log.at(-1), "1 2 true");
+  const m = [];
+  E.createRenderEffect(() => `${E.latest(x.left)} ${E.isPending(x.left)}`, v => m.push(v), "mount");
+  eq("2 new mount agrees", m, ["2 true"]);
+  await x.q.answer("r2", 2);
+  E.flush();
+  eq("3", log.at(-1), "2 2 false");
+  eq("requests", x.q.take().sort(), ["l2", "r2"]);
+  eq("no flicker", log, ["1 1 false", "1 1 true", "1 2 true", "2 2 false"]);
+});
+
 // Two histories reach the same hold/lane state of M; only the verdict last revealed differs.
 async function pair(E, revealFirst) {
   const q = server("f");
@@ -149,9 +179,11 @@ async function pair(E, revealFirst) {
   E.flush();
   const log = [];
   E.createRenderEffect(() => `${E.isPending(M)} ${B()}`, v => log.push(v), "screen");
+  q.take();
   const t = E.action();
   t.run(() => setS(1));
   E.flush();
+  const asks = q.take();
   if (revealFirst) {
     await q.answer("btrue", "B1");
     E.flush();
@@ -163,9 +195,9 @@ async function pair(E, revealFirst) {
   const n = M.node;
   const state = {
     v: n.v, pv: String(n.pv), pPend: n.pPend, pQuiet: n.pQuiet, held: !!n.hold && n.hold === t.hold || (n.hold && (() => { let g = n.hold; while (g.up) g = g.up; let h = t.hold; while (h.up) h = h.up; return g === h; })()),
-    dv: String(n.dv), dPend: n.dPend, face: !!n.face, lv: String(n.lv), init: n.init
+    dv: String(n.dv), dPend: n.dPend, face: !!n.face, pface: !!n.pface, lv: String(n.lv), init: n.init
   };
-  return { state, shown: log.at(-1) };
+  return { state, shown: log.at(-1), asks: asks.concat(q.take()) };
 }
 test("committed verdict is not derivable from hold and lane state", async E => {
   const X = await pair(E, false);
@@ -176,6 +208,8 @@ test("committed verdict is not derivable from hold and lane state", async E => {
   eq("same state", JSON.stringify(X.state) === JSON.stringify(Y.state), true);
   eq("X: never revealed, waits for B (D-23)", X.shown, "false B0");
   eq("Y: revealed true stays (no backwards)", Y.shown, "true B1");
+  eq("X asks each question once", X.asks, ["m1", "btrue"]);
+  eq("Y asks", Y.asks, ["m1", "btrue", "bfalse", "m1", "btrue"]);
 });
 
 const only = process.argv[2];

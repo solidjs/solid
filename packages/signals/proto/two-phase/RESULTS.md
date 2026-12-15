@@ -1,5 +1,24 @@
 # Two-phase prototype: results (12-15)
 
+## v13 (each observation its own lane, staged before propagation; reviewer 12:42Z)
+- Shared face split: `face` reveals latest(), `pface` reveals isPending().
+  Extended S-54 (`latest(left)` beside `left()` and `isPending(left)`): after
+  left answers the row shows `1 2 true` (latest advances, value and pending
+  wait for right, D-23); a new mount shows `2 true`.
+- The retrospective `verdicts()` check is gone. `stageVerdict(n)` runs at the
+  top of pChange/dChange, before any reader is queued, so a reader that asks
+  on the verdict joins its lane in its first pass. Derivability history X now
+  asks `m1, btrue` (v12: `m1, btrue, btrue`).
+- harness.js now reports an answer that resolves several outstanding
+  requests for one key (`DUP`) and counts them in the summary. Across all
+  suites one remains, pre-existing (adversarial "display input changed and
+  changed back in one flush": t:2 asked by the first guess, superseded by
+  qty 3, asked again when it returns to 2). Pair history Y also re-asks
+  `btrue` after the verdict went false and back without a reveal: the same
+  changed-and-back family (a display pass that read a verdict re-runs; no
+  record of what it read). Not fixed.
+- Size: engine 5,086 B br, flat vs v12. Base unchanged.
+
 ## v12 (isPending as a committed observation, Ryan 12:22Z)
 Not derivable: `pending.test.js` builds two histories that leave the async
 memo M in the same hold and lane state (v, pv, pPend, pQuiet, hold, dv,

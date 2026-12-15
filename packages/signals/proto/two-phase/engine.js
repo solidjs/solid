@@ -33,7 +33,6 @@ const deferred = new Set(); // zombies: children whose owner may replace them in
 //@opt
 let G = null; // this flush's display group (a lane)
 const openLanes = new Set();
-const touched = new Set(); // watched nodes whose verdict may have changed this flush
 //@end
 
 export const stats = { p: 0, d: 0, e: 0, byName: {} };
@@ -173,6 +172,7 @@ class Node {
     this.pGuess = false;
     this.ahead = false; // has a display pass of its own
     this.face = null; // the lane that reveals this node's newest value to latest() readers
+    this.pface = null; // the lane that reveals its verdict to isPending() readers
     this.lv = NONE; // the value latest() last revealed, while it differs from v (S-30)
     this.cp = false; // the verdict isPending() last revealed (committed pending bit)
     //@end
@@ -215,7 +215,7 @@ function toRole(list, role) {
 const diverged = n => {
   let d = (n.pv !== NONE && n.pv !== n.v) || n.pPend;
   //@opt
-  d ||= n.dv !== NONE || n.dPend || n.face !== null;
+  d ||= n.dv !== NONE || n.dPend || n.face !== null || n.pface !== null;
   //@end
   return d;
 };
@@ -239,8 +239,8 @@ function read(n, obs) {
   //@opt
   if (obs === "p") {
     if (view === "P") return false; // the frame reads every hold as landed
-    if (n.face && view === "S") return n.cp; // every screen reader sees the committed verdict until its lane lands
-    if (n.face && cur) cur.lanes.add(n.face);
+    if (n.pface && view === "S") return n.cp; // every screen reader sees the committed verdict until its lane lands
+    if (n.pface && cur) cur.lanes.add(n.pface);
     return isPend(n);
   }
   if (obs === "l") {
@@ -301,6 +301,18 @@ function stageFace(n) {
   n.face = merge(getG(), n.face);
   n.face.members.add(n);
 }
+// The verdict moved: its lane exists before any reader of it runs. Pending shows
+// at once, with the readers that ask on it (D-23); an answer shows with the lane
+// that carries it (S-54).
+function stageVerdict(n) {
+  if (!n.watched || n.pface) return;
+  const p = isPend(n);
+  if (p === n.cp) return;
+  const g = !p && n.lane ? root(n.lane) : new Group(true);
+  n.pface = g;
+  g.members.add(n);
+  openLanes.add(g);
+}
 
 //@end
 
@@ -348,7 +360,7 @@ function write(n, val) {
 // readers that observe it ahead re-derive in phase 2.
 function pChange(n) {
   //@opt
-  if (n.watched) touched.add(n);
+  stageVerdict(n);
   //@end
   for (const l of n.psubs) if (l.obs !== "p") p1(l.sub);
   if (n.csubs) for (const l of n.csubs) {
@@ -373,7 +385,7 @@ function pChange(n) {
 //@opt
 // The display proposal changed (phase 2).
 function dChange(n) {
-  if (n.watched) touched.add(n);
+  stageVerdict(n);
   for (const l of n.subs) {
     const s = l.sub;
     if (s.kind === "e") {
@@ -639,7 +651,6 @@ function drop(n, view) {
   }
   unwait(n, false);
   const had = n.dv !== NONE || n.dPend;
-  if (n.watched) touched.add(n);
   n.dv = NONE;
   n.dPend = false;
   n.dq++;
@@ -778,8 +789,8 @@ function ready(g) {
   //@opt
   // a lane that derives from a member's staged value keeps it (a blocked lane blocks its parent)
   for (const m of g.members)
-    if (m.face) {
-      const l = root(m.face);
+    for (const f of [m.face, m.pface]) if (f) {
+      const l = root(f);
       if (l !== g && (l.open || [...l.pending].some(k => !g.members.has(k.n)))) return false; // landing g supersedes its own members' display flights
     }
   //@end
@@ -854,7 +865,7 @@ function land(g) {
     let lc = n.v !== n.__old,
       pf = false;
     //@opt
-    if (n.watched) (lc = newest(n) !== n.__nw), (pf = isPend(n) !== n.__pd), n.face || (n.cp = isPend(n)); // the verdict commits with the hold
+    if (n.watched) (lc = newest(n) !== n.__nw), (pf = isPend(n) !== n.__pd), n.pface || (n.cp = isPend(n)); // the verdict commits with the hold
     //@end
     vChange(n, landing, lc, pf);
   }
@@ -945,13 +956,19 @@ function commitStep() {
 
 //@opt
 // The group carrying a staged latest() face landed: effects read the newest now.
+// Each observation commits when its own lane lands.
 function releaseFace(n, g) {
-  if (!n.face || root(n.face) !== g) return;
-  n.face = null;
-  const x = newest(n);
-  n.lv = x !== n.v ? x : NONE; // latest()'s committed value while it is ahead of v
-  n.cp = isPend(n);
-  for (const x of n.subs) if (x.obs && x.sub.kind === "e") fx.add(x.sub); // effects compare their output
+  if (n.face && root(n.face) === g) {
+    n.face = null;
+    const x = newest(n);
+    n.lv = x !== n.v ? x : NONE; // latest()'s committed value while it is ahead of v
+    for (const x of n.subs) if (x.obs === "l" && x.sub.kind === "e") fx.add(x.sub); // effects compare their output
+  }
+  if (n.pface && root(n.pface) === g) {
+    n.pface = null;
+    n.cp = isPend(n);
+    for (const x of n.subs) if (x.obs === "p" && x.sub.kind === "e") fx.add(x.sub);
+  }
 }
 function landLane(l) {
   const changed = [];
@@ -975,25 +992,9 @@ function landLane(l) {
     changed.push(n);
   }
   for (const n of changed) {
-    if (n.watched && !n.face) n.cp = isPend(n);
+    if (n.watched && !n.pface) n.cp = isPend(n);
     vChange(n, members, false, false);
   }
-}
-// A watched node's verdict moved: pending shows at once, with the readers that ask
-// on it (D-23); an answer shows with the lane that carries it (S-54).
-function verdicts() {
-  let more = false;
-  for (const n of touched) {
-    touched.delete(n);
-    const p = isPend(n);
-    if (n.face || n.disposed || p === n.cp) continue;
-    const g = !p && n.lane ? root(n.lane) : new Group(true);
-    n.face = g;
-    g.members.add(n);
-    openLanes.add(g);
-    for (const l of n.subs) if (l.obs === "p" && l.sub.kind !== "e") p2(l.sub), (more = true);
-  }
-  return more;
 }
 //@end
 
@@ -1010,7 +1011,6 @@ export function flush() {
       if (queued(1) || revisit) continue;
       //@opt
       drain(2, n => pass(n, "D")); // phase 2: the display
-      while (verdicts()) drain(2, n => pass(n, "D"));
       if (G) openLanes.add(G), (G = null);
       let landed = false;
       for (const l of [...openLanes]) {
