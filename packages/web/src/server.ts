@@ -2184,6 +2184,7 @@ export function renderToStream(code, options = {}) {
   // is alive, so the streaming forms write nothing more but end it cleanly
   // — a close, not an error: the bytes already sent stay sent.
   let disconnected = false;
+  let heldTail = "";
   let onFailed;
   // What the render still hands the serializer once it is torn down: a
   // rejection with nobody to hear it is owned here; an iterable is never
@@ -2537,6 +2538,7 @@ export function renderToStream(code, options = {}) {
           !completed && buffer.write(v);
         }
       });
+    if (heldTail) buffer.write(heldTail);
     writable && writable.end();
     completed = true;
     // The stream is whole: the render record settles (its shell was stamped
@@ -2637,6 +2639,8 @@ export function renderToStream(code, options = {}) {
     // inside assembly, before the shell chunk is written — the host receives
     // its head content before any body output it could flush.
     shell(shellHtml, meta) {
+      heldTail = documentTail(shellHtml);
+      if (heldTail) shellHtml = shellHtml.slice(0, -heldTail.length);
       buffer.write(
         withShellEnd(
           assembleDocument(
@@ -2653,7 +2657,8 @@ export function renderToStream(code, options = {}) {
           context,
           renderId,
           nonce,
-          noScripts
+          noScripts,
+          heldTail
         )
       );
     },
@@ -3814,7 +3819,8 @@ export function renderToStream(code, options = {}) {
         function complete() {
           freezeHead();
           dispose();
-          resolve(tmp);
+          // `onDone` writes the tail later, and to the pipe if there is one.
+          resolve(tmp + heldTail);
         }
         if (onCompleteAll) {
           let ogComplete = onCompleteAll;
@@ -6122,6 +6128,13 @@ function allSettled(promises) {
   });
 }
 
+// Content after `</html>` is a parse error, so a stream writes these last. A
+// slot's markers can follow `</body>`; hydration needs them beside <body>.
+function documentTail(html) {
+  if (html.endsWith("</body></html>")) return "</body></html>";
+  return html.endsWith("</html>") ? "</html>" : "";
+}
+
 // The shell-end marker (#3971): the last bytes of a render's shell, after
 // its records script. Scripts run in parse order, so once it has run every
 // node of the shell is in the DOM, and a `hydrate()` that started mid-parse
@@ -6136,11 +6149,11 @@ function allSettled(promises) {
 // searched (a negative start reads as 0): at shell time nothing but `</html>`
 // and whitespace follows `</body>`, and a render without one (the embedded
 // case) must not pay a scan of the whole shell for a needle that isn't there.
-function withShellEnd(html, context, renderId, nonce, noScripts) {
+function withShellEnd(html, context, renderId, nonce, noScripts, tail) {
   if (noScripts || !context || !context.bootstrap) return html;
   const id = JSON.stringify(renderId).replace(/</g, "\\u003C");
   const marker = `<script${nonceAttr(nonce, "script")}>_$HY.s[${id}]=1,_$HY.sw&&_$HY.sw(${id})</script>`;
-  const at = html.indexOf("</body>", html.length - 512);
+  const at = tail ? -1 : html.indexOf("</body>", html.length - 512);
   return at < 0 ? html + marker : html.slice(0, at) + marker + html.slice(at);
 }
 
