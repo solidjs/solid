@@ -839,12 +839,7 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
       // is that value, and the request beneath it is its hold's, X4.)
       (probeHook &&
         readsAhead(sub) &&
-        !(
-          status === STATUS_PENDING &&
-          el._config & (CONFIG_AHEAD | CONFIG_COVERED) &&
-          // (`isPending` of it asked whether it has a question: it does now.)
-          (link as any)._pend !== sub._depGen
-        )) ||
+        !(status === STATUS_PENDING && el._config & (CONFIG_AHEAD | CONFIG_COVERED))) ||
       (pendingSource && sub._config & CONFIG_STAGED_ERROR) ||
       (link._gen !== sub._depGen && status)
     ) {
@@ -863,7 +858,6 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
       probeHook &&
       readsAhead(sub) &&
       el._config & (CONFIG_AHEAD | CONFIG_COVERED) &&
-      (link as any)._pend !== sub._depGen &&
       el._config & CONFIG_HELD
     )
       return staleReader(sub, txOf(el));

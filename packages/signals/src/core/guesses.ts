@@ -283,8 +283,7 @@ function confirmed(el: Computed<any>, lax?: boolean, guesses?: unknown, own?: un
         !own ||
         (n as Computed<any>)._fn ||
         n._config & CONFIG_HELD ||
-        el._flags & REACTIVE_STAGED_READ ||
-        el._config & CONFIG_VERDICT
+        el._flags & REACTIVE_STAGED_READ
       )
         return false;
       any = shared = true;

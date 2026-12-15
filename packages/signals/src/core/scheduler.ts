@@ -1168,7 +1168,6 @@ export function reruns(u: Transaction): unknown {
       (aheadHook &&
         !(r as any)._type &&
         r._config & CONFIG_FOLLOWS &&
-        !(r._config & CONFIG_VERDICT) &&
         r._pendingValue !== NOT_PENDING &&
         r._x?._transaction != null &&
         resolveTx(r._x._transaction) === u) ||

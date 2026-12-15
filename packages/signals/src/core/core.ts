@@ -529,7 +529,7 @@ export function screenPass(
   // (A wait shows nothing new: what the shown pass read ahead, it still reads, F-9.)
   if (value instanceof NotReadyError)
     for (let d: any = el._deps, g = el._depGen; d !== null; d = d._nextDep)
-      (d._ahead === g - 1 && (d._ahead = g), d._pend === g - 1 && (d._pend = g));
+      d._ahead === g - 1 && (d._ahead = g);
   // A wait shows nothing new; an error is the pass's answer (F-12).
   return value instanceof NotReadyError ? undefined : GlobalQueue._show(el, value, saw | 8, null);
 }
@@ -1949,19 +1949,6 @@ export function read<T>(el: any): T {
           staleReader(c as Computed<any>, flushTransaction!);
           return el._value as T;
         }
-        // A user effect that asks `isPending` beside a flight no hold has shows the
-        // screen with its verdict: no render effect waits, so nothing holds it (F-2, D-23).
-        if (
-          probeHook &&
-          tracking &&
-          (c as any)._type === EFFECT_USER &&
-          c._config & CONFIG_VERDICT &&
-          !(c._statusFlags & (STATUS_ERROR | STATUS_PENDING)) &&
-          !flushTransaction &&
-          !(el._statusFlags & STATUS_UNINITIALIZED) &&
-          !(el._config & CONFIG_HELD)
-        )
-          return el._value as T;
         // An untracked read of a pending node still re-runs its reader when it
         // settles, unless nobody reads (`spectating`, #3528) or it reads itself.
         if (!tracking && !spectating && el !== c) link(el, c as Computed<any>);

@@ -14,7 +14,6 @@ import {
   CONFIG_COVERED,
   CONFIG_HELD,
   CONFIG_STAGED_ERROR,
-  CONFIG_VERDICT,
   NOT_PENDING,
   $REFRESH,
   REACTIVE_CHECK,
@@ -174,17 +173,13 @@ const served = new WeakMap<object, [pass: number, reads: Map<any, unknown[]>]>()
 /** What a read ahead of `el` is decided by. `isPending` (2): whether it has a
  * question. `latest` (1): its values and its status too (an error a hold has
  * staged is an answer, D-41). */
-const state = (el: any, how: number): unknown[] =>
-  how & 1
-    ? [
-        how,
-        !!unanswered(el),
-        el._value,
-        el._pendingValue,
-        el._statusFlags,
-        el._config & CONFIG_STAGED_ERROR
-      ]
-    : [how, !!unanswered(el)];
+const state = (el: any): unknown[] => [
+  !!unanswered(el),
+  el._value,
+  el._pendingValue,
+  el._statusFlags,
+  el._config & CONFIG_STAGED_ERROR
+];
 installStageMark();
 /** `c`'s link to `el`, just made or kept by this pass. */
 export const linkOf = (el: any, c: any): any => {
@@ -196,8 +191,6 @@ function mark(el: any, c: any): void {
   const l = linkOf(el, c);
   // (A new pass's mark drops what the last one recorded.)
   if (l && l._ahead !== l._gen) ((l._ahead = l._gen), (l._led = l._newer = undefined));
-  // (`isPending` of it: a question it gets is one this pass asked about.)
-  if (l && probe === 2) l._pend = l._gen;
 }
 /** The node's answer, read without a link: its reader's link is the channel. */
 // (One with no answer yet is waited on as any read, D-22. One with an answer
@@ -264,15 +257,13 @@ function probed(el: any, c: any, screen: boolean): unknown {
   // Observe tier: the windows entered (1 `isPending`, 2 `latest`; attribution.ts).
   if (__OBSERVE__ && c && tracking) (c as any)._devWindows |= probe === 2 ? 1 : 2;
   framed = !screen && !!c;
-  if (screen && c) {
+  // (`isPending` reads are told of changes by their channels: nothing to serve.)
+  if (screen && c && probe === 1) {
     let r = served.get(c);
     if (!r || r[0] !== c._depGen) served.set(c, (r = [c._depGen, new Map()]));
-    const was = r[1].get(el);
-    r[1].set(el, state(el, probe | ((was ? was[0] : 0) as number)));
+    r[1].set(el, state(el));
   }
   if (probe === 2) {
-    // A mark's start and end re-derive its verdict readers (affects-marks.ts `repoll`).
-    if (c && tracking) c._config |= CONFIG_VERDICT;
     // An `affects()` mark is a declared new question (F-9). Its reader shows
     // it now: a mark holds nothing.
     if (GlobalQueue._marked?.(el)) ((found = true), c && tracking && readAhead(c, el));
@@ -391,8 +382,7 @@ installProbe(
   c => {
     const r = served.get(c);
     if (!r) return false;
-    for (const [el, was] of r[1])
-      if (state(el, was[0] as number).some((v, i) => v !== was[i])) return false;
+    for (const [el, was] of r[1]) if (state(el).some((v, i) => v !== was[i])) return false;
     return true;
   }
 );
