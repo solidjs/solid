@@ -1,5 +1,19 @@
 # Two-phase prototype: results (12-15)
 
+## v10 (latest()'s committed value; mounts per 12-10/12-12)
+Ryan 12:06Z: take the position that makes most sense within the reviewer's
+constraints. Position: `latest(s)` is an observation with its own lifecycle
+(Ryan 12-09: "like a different node"). A landed lane commits that
+observation; `lv` is its committed value, kept on the original node only
+while it differs from `v` (no companion node, no extra scheduling).
+`isPending` needs no slot (hold state gives it).
+- An effect already on screen reads latest()'s committed value: an
+  unrelated sync write re-runs it at once (D-3) as `1 r(1) u1`.
+- A new mount follows 12-10/12-12: reading only `latest(s)` it shows the
+  newest at once (`2`; supersedes S-30 row 2's "Late 0"); reading the newest
+  beside something its lane still asks, it waits and appears with the lane
+  (`2 r(2)`).
+
 ## v9 (S-30 restored; one revealed-latest slot, pending Ryan's ruling)
 v7 broke S-30 (reviewer 11:51Z): new mounts showed `2 r(1)` and unrelated
 writes were held (sharing an effect is not sharing a derivation, D-3).
