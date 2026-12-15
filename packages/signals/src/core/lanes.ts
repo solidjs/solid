@@ -60,6 +60,7 @@ import {
   REACTIVE_RECOMPUTING_DEPS,
   REACTIVE_SCREEN_READ,
   REACTIVE_STAGED_READ,
+  REACTIVE_ZOMBIE,
   STATUS_ERROR,
   STATUS_PENDING,
   STATUS_UNINITIALIZED
@@ -165,7 +166,7 @@ export function landBeneath(n: Signal<any> | Computed<any>, truth: unknown): voi
 /** This module's copy of scheduler.ts `guessing`: its readers here stay
  * foldable when a bundler splits lanes.ts from scheduler.ts into separate
  * chunks (a cross-chunk binding is not folded; the compiled live page). */
-let guessed = false;
+export let guessed = false;
 /** A guess was written (guesses.ts `optimisticWrite`). */
 export function armGuessed(): void {
   guessed = true;
@@ -190,6 +191,15 @@ export const marked = /* @__PURE__ */ new WeakSet<Signal<any>>();
  * displayed slot's newest value is the guess, the truth its staging. */
 export function keptGuess(n: Signal<any> | Computed<any>): boolean {
   return guessed && marked.has(n);
+}
+/** `c`'s pass was served `n`'s kept guess as `latest` (verdict.ts, D-34):
+ * its link to `n` records the pass, for the hold's landing (`endLanes`).
+ * Nothing linked into `c` since `link(n, c)` (a pull of `n` links into `n`):
+ * the edge is `c`'s dep tail, or `n`'s sub tail where `link` kept a
+ * non-consecutive re-read. */
+export function keptEdge(n: Signal<any> | Computed<any>, c: Computed<any>): void {
+  const d = c._depsTail;
+  (d?._dep === n ? d : n._subsTail!)._keptGen = c._depGen;
 }
 /** `n`'s readers are stale readers of `t` (re-derived at its landing). */
 export function rerun(n: Signal<any>, t: Transaction): void {
@@ -578,13 +588,22 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
         // released below, show the void staging, and its own re-derivation
         // may land on what the screen shows and notify nobody (F-1, D-34,
         // #4971).
-        if (!l._held && n._pendingValue !== NOT_PENDING) insertSubs(n);
+        // When the lane *was* held, staging still has to be voided — but a
+        // derivation that only held staging from the overlaid transaction
+        // (STATUS_PENDING already cleared) would otherwise keep its pre-hold
+        // `_value` forever after the parent correction dissolves the lane
+        // (#5412). Re-enqueue it so it re-derives from the truth / remaining
+        // hold once the wipe lands.
+        const hadStaged = n._pendingValue !== NOT_PENDING;
+        if (!l._held && hadStaged) insertSubs(n);
         // A staged error is a staging too: void with it, or the commit below
         // would publish the empty slot as the node's error (#4748).
         n._pendingValue = NOT_PENDING;
         n._config &= ~CONFIG_STAGED_ERROR;
         if ((n as Computed<any>)._statusFlags & STATUS_PENDING) {
           x._inFlight = null;
+          enqueueSub(n as Computed<any>);
+        } else if (l._held && hadStaged) {
           enqueueSub(n as Computed<any>);
         }
       }
@@ -682,7 +701,7 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
     if (__TEST__) shadowActual(SLOT_LV);
     // #4788 (D-33): an action's imperative read of a guess — its body, a
     // setter — that a guess it writes next may derive from.
-    // A store's node is its own key (store/thin.ts), noted like any other.
+    // A store's node is its own key (store/store.ts), noted like any other.
     if (guess && actionDepth) readGuesses.push(l, question);
     return latestOf(el);
   }
@@ -854,13 +873,39 @@ function laneSeam(l: Transaction, leaked: boolean): void {
 /** The parent landed: its lanes end, nested first. (None is blocked: a
  * blocked lane blocks its parent.) */
 function endLanes(u: Transaction): void {
-  if (guessed) for (const n of u._nodes) marked.delete(n);
+  let kept: Signal<any>[] | undefined;
+  if (guessed) for (const n of u._nodes) if (marked.delete(n)) (kept ??= []).push(n);
   for (let k = lanes.length - 1; k >= 0; k--) {
     const l = lanes[k];
     if (resolveTx(l._parent!) !== u) continue;
     endLanes(l);
     dissolveLane(l, null);
   }
+  // D-34, #5240: the commit publishes a kept node's staging and notifies
+  // nobody, so a reader whose current pass was served its guess (`keptEdge`)
+  // re-runs with the stale readers, once, with no frame mark (F-6) and no
+  // comparator. Listed only once the lanes' end returned: it can throw.
+  // Into `u._reruns`, which `land(u)` drains; the nested calls list none: a
+  // slot is kept only by being re-homed into a lane's parent, and no lane's
+  // parent is a lane (an action's hold, a held node's, a verdict's holder;
+  // `merge` refuses lanes). Were one kept in a lane, `dissolveLane(l, null)`
+  // above commits it and notifies its readers.
+  let queued: Set<Computed<any>> | undefined;
+  if (guessed && kept)
+    for (const n of kept)
+      if (
+        n._x!._transaction &&
+        txOf(n) === u &&
+        n._pendingValue !== NOT_PENDING &&
+        (!n._equals || !Object.is(n._pendingValue, n._value))
+      )
+        for (let s = n._subs; s; s = s._nextSub) {
+          const r = s._sub;
+          if (s._keptGen === r._depGen && !queued?.has(r)) {
+            (queued ??= new Set()).add(r);
+            u._reruns.push(r);
+          }
+        }
 }
 
 /** A blocked lane blocks its parent (maintainer, 2026-10-01): the lane's
@@ -927,17 +972,15 @@ function collectMounts(): void {
     t.scanned = nodes.length;
   }
 }
-/** The hold `t` waits: an action open in its frame, or a flight it holds. */
 function holdsOn(t: Transaction): boolean {
-  return (
-    t._open !== 0 ||
-    t._nodes.some(
-      n =>
-        !(n as any)._type &&
-        (n as Computed<any>)._statusFlags! & STATUS_PENDING &&
-        !((n as Computed<any>)._flags & REACTIVE_DISPOSED)
-    )
-  );
+  // A mount's wait for the lane's reveal cannot keep that lane held (D-25).
+  return t._open !== 0 || ownFlights(t, true);
+}
+function replacedIn(r: Computed<any>, l: Transaction): boolean {
+  let o: any = r._parent;
+  while (o._flags & REACTIVE_ZOMBIE) o = o._parent;
+  const t = o._x?._transaction;
+  return t === l || (!!t && !!l._links && l._links.indexOf(t) !== -1);
 }
 function shownBy(r: Computed<any>): unknown {
   for (let s = r._subs; s !== null; s = s._nextSub)
@@ -972,7 +1015,9 @@ export function heldMountUnder(o: Owner | null, l: Transaction | null): boolean 
       (l !== null &&
         !holds &&
         !r._x!._pendingSources?.size &&
-        (l._links || [l]).some(u => u._reruns.indexOf(r) !== -1))
+        (l._links || [l]).some(u => u._reruns.indexOf(r) !== -1)) ||
+      // On a frame `l`'s own re-run replaced: `l`'s reveal disposes it, so it never shows (S-46, #5211).
+      (l !== null && r._flags & REACTIVE_ZOMBIE && replacedIn(r, l))
     )
       continue;
     for (let p: Owner | null = r._parent; p !== null; p = p._parent)

@@ -14,8 +14,10 @@ import {
   CONFIG_MANUAL_WRITE,
   REACTIVE_CHECK,
   REACTIVE_DIRTY,
+  REACTIVE_LANE_DIRTY,
   CONFIG_NO_SNAPSHOT,
   REACTIVE_RECOMPUTING_DEPS,
+  REACTIVE_ZOMBIE,
   CONFIG_SLOT_NODE,
   CONFIG_OVERRIDE,
   CONFIG_STAGED_ERROR,
@@ -79,7 +81,7 @@ import {
 } from "../core/scheduler.js";
 import type { Computed, Signal } from "../core/types.js";
 import { storeOwners, type StoreFamily } from "./target.js";
-import { thinParents } from "./thinParents.js";
+import { storeParents } from "./parents.js";
 import { signalHook } from "../core/identities.js";
 import { affectsHooks } from "./hooks.js";
 import {
@@ -93,8 +95,8 @@ import {
   writeOverride
 } from "./types.js";
 
-import { $THIN, installStoreKeys } from "./types.js";
-export { $THIN };
+import { $STORE, installStoreKeys } from "./types.js";
+export { $STORE };
 /** The proxy shell's back-reference to its target (one shared handler). */
 const $S = Symbol();
 /** The key of a plain target's deep() node (`dv`). */
@@ -158,7 +160,7 @@ function release(node: any, settled?: boolean): void {
 }
 let laneCarried: Set<any> | null = null;
 /** At a commit: release the lane-carried nodes nobody reads that no live
- * transaction or lane still lists (thinOptimistic.ts). A derive's family
+ * transaction or lane still lists (optimistic.ts). A derive's family
  * keeps them: its re-run can bring a displaced guess back (#4336). */
 export function releaseSettled(live: (n: any) => boolean): void {
   const s = laneCarried;
@@ -220,7 +222,7 @@ interface Target {
   l: boolean;
   /** the open setter's copy of the rows, written to `k` when it closes */
   da: any[] | null;
-  /** a list guess written over a question in flight (thinOptimistic.ts) */
+  /** a list guess written over a question in flight (optimistic.ts) */
   over: boolean;
   lg: any;
   /** per-action key nodes of an optimistic record (D-33) */
@@ -243,13 +245,13 @@ const lookupGetter = (Object.prototype as any).__lookupGetter__;
 const propertyIsEnumerable = Object.prototype.propertyIsEnumerable;
 const nodeOpts = { ownedWrite: true };
 let writing = 0;
-/** Optimistic families' guess hooks (thinOptimistic.ts installs them), so a
+/** Optimistic families' guess hooks (optimistic.ts installs them), so a
  * bundle without optimistic stores carries no guess engine. */
 let guess: ((n: Signal<any>, v: any) => void) | null = null;
 let guessed: ((n: Signal<any>) => any) | null = null;
 let under: ((n: Signal<any>) => any) | null = null;
 let echo: ((a: any, b: any) => boolean) | null = null;
-export function installThinGuesses(
+export function installGuesses(
   w: typeof guess,
   g: typeof guessed,
   u: typeof under,
@@ -265,21 +267,21 @@ let userWrite = false;
 /** A derive's first, synchronous pass: its writes are the seed. */
 let directCommit = false;
 
-const thinProxies = new WeakSet<object>();
-/** A thin store proxy (asked without a trap: another engine's proxy would
+const storeProxies = new WeakSet<object>();
+/** A store proxy of this engine (asked without a trap: another engine's proxy would
  * answer a symbol read with a node). */
-export const isThin = (v: any): boolean =>
-  v !== null && typeof v === "object" && v[$THIN] !== undefined;
-export function thinWrap(v: any, fam: StoreFamily | null = null, u: Target | null = null): any {
+export const isStoreProxy = (v: any): boolean =>
+  v !== null && typeof v === "object" && v[$STORE] !== undefined;
+export function wrapStore(v: any, fam: StoreFamily | null = null, u: Target | null = null): any {
   const map: WeakMap<object, any> = fam?.map ?? targets;
   let t: Target | undefined = map.get(v);
   if (t === undefined) {
     // A store a plain store holds is that store: one identity everywhere
     // (CS-R2; a derived store's view of it is its own, `chainSlot`).
-    if (isThin(v)) {
+    if (isStoreProxy(v)) {
       // A proxy inside a written value: this family's own row is itself;
       // another store's is this family's chained view of it (CS-R3).
-      const vf = v[$THIN]._fam;
+      const vf = v[$STORE]._fam;
       if (fam === null || vf === fam || u === null) return v;
       return (fam.map.get(chainSlot(u, v, false)) as any).p;
     }
@@ -325,19 +327,19 @@ export function thinWrap(v: any, fam: StoreFamily | null = null, u: Target | nul
   }
   return t.p;
 }
-const wrap = thinWrap;
+const wrap = wrapStore;
 /** What a slot of `t` holds for `v`: a plain store's proxy as its raw
  * (the raw resolves to that one proxy again); a derived store's proxy in a
  * plain store stays the proxy. */
 const held = (t: Target, v: any): any =>
-  !isThin(v)
+  !isStoreProxy(v)
     ? v
     : t._fam === null
-      ? v[$THIN]._fam === null
-        ? v[$THIN].v
+      ? v[$STORE]._fam === null
+        ? v[$STORE].v
         : v
-      : v[$THIN]._fam === t._fam
-        ? v[$THIN].v
+      : v[$STORE]._fam === t._fam
+        ? v[$STORE].v
         : chainSlot(t, v);
 /** Dev: each target's root (the first store it was reached from), the
  * holder the post-await read warning reports once per (store.ts `storeRoot`). */
@@ -345,7 +347,7 @@ const devRoot: WeakMap<Target, Target> | null = __DEV__ ? new WeakMap() : null;
 /** A plain row the open setter reached is its draft's. */
 function reach(t: Target, p: any): any {
   if (writing !== 0 && t._fam === null && t.ws === session) {
-    const ct = p[$THIN];
+    const ct = p[$STORE];
     if (ct) ct.ws = session;
   }
   return p;
@@ -359,7 +361,7 @@ function child(t: Target, v: any): any {
       t._fam === null || !isWrappable(v)
         ? undefined
         : (t._fam.map.get(
-            isThin(v) && v[$THIN]._fam !== t._fam ? chainSlot(t, v, false) : v
+            isStoreProxy(v) && v[$STORE]._fam !== t._fam ? chainSlot(t, v, false) : v
           ) as any);
     return ct !== undefined && ct.c !== null ? ct.p : v;
   }
@@ -367,7 +369,7 @@ function child(t: Target, v: any): any {
   const p = wrap(v, t._fam, t);
   reach(t, p);
   if (__DEV__) {
-    const ct: Target = p[$THIN];
+    const ct: Target = p[$STORE];
     if (ct !== t && !devRoot!.has(ct)) devRoot!.set(ct, devRoot!.get(t) ?? t);
   }
   return p;
@@ -392,7 +394,7 @@ function inDraft(t: Target): boolean {
   }
   return writeOverride && t._fam !== null;
 }
-export const unwrapThin = (v: any): any => (isThin(v) ? v[$THIN].v : v);
+export const unwrapStore = (v: any): any => (isStoreProxy(v) ? v[$STORE].v : v);
 
 /** The reader's frame of a node: the draft reads its own staging; everyone
  * else reads through core (tracked or not: a pass joins a hold either way). */
@@ -439,6 +441,10 @@ function peek(node: Signal<any>, t: Target, mode = 0): any {
       draftRead = txOf(node);
     return node._pendingValue;
   }
+  // A pass standing in for a refresh's re-ask (D-34) sees the committed value
+  // of a held node in its untracked reads too (e.g. mapArray's row lookup),
+  // matching `frameRead` so length and slots never tear (F-1).
+  if (standing !== null && stoodIn(node, context)) return node._value;
   // Dev: a read after an await is reported by the trap, once per store
   // (core's per-node report is skipped under untrack).
   return tracking || (__DEV__ && asyncTailFlights !== 0) ? untrack(() => read(node)) : read(node);
@@ -448,14 +454,14 @@ function seed(t: Target, key: PropertyKey): any {
 }
 /** A chained target's node compares a read-through as the chain's value:
  * a guess the chain now says ends silently (A17, #3672). */
-const chainEq =
+export const chainEq =
   (t: Target, key: PropertyKey) =>
   (a: any, b: any): boolean => {
     const through = (v: any) => (v === DELEGATE ? untrack(() => innerValue(t, key)) : v);
     return Object.is(through(a), through(b));
   };
 /** The chained store's raw value of `key` (ABSENT when not own). */
-const innerValue = (t: Target, key: PropertyKey): any => inner(t, () => valueOf(t.c[$THIN], key));
+const innerValue = (t: Target, key: PropertyKey): any => inner(t, () => valueOf(t.c[$STORE], key));
 function nodeOf(t: Target, key: PropertyKey, init: any = seed(t, key)): Signal<any> {
   const n = (t.n ??= Object.create(null) as Record<PropertyKey, Signal<any>>);
   let node = n[key];
@@ -486,7 +492,7 @@ function holdsKeys(t: Target): boolean {
  * `captureWriteSnapshot`; the deep engine's leaves never reach it). */
 // Observe: a target's first parent and key (the path attribution names it
 // by), the root's declared name and loc.
-const obsParent = thinParents as unknown as WeakMap<Target, [Target, PropertyKey]>;
+const obsParent = storeParents as unknown as WeakMap<Target, [Target, PropertyKey]>;
 const obsNames = __OBSERVE__ ? new WeakMap<Target, string>() : null;
 const obsLocs = __OBSERVE__ ? new WeakMap<Target, string>() : null;
 function rootOf(t: Target): Target {
@@ -494,29 +500,29 @@ function rootOf(t: Target): Target {
   return t;
 }
 function noteParent(c: any, t: Target, key: PropertyKey): void {
-  const ct: Target | undefined = c?.[$THIN];
+  const ct: Target | undefined = c?.[$STORE];
   if (ct !== undefined && ct !== t && !obsParent.has(ct) && rootOf(t) !== ct)
     obsParent.set(ct, [t, key]);
 }
 /** A store's declared name and loc (store.ts `nameStore`). */
-export function thinNameStore(proxy: any, name?: string, loc?: string): void {
+export function nameStore(proxy: any, name?: string, loc?: string): void {
   if (__OBSERVE__ && attrHooks !== null) {
-    if (name) obsNames!.set(proxy[$THIN], name);
-    if (loc) obsLocs!.set(proxy[$THIN], loc);
+    if (name) obsNames!.set(proxy[$STORE], name);
+    if (loc) obsLocs!.set(proxy[$STORE], loc);
   }
 }
 let internalWrite = false;
 /** createStore's observe registration (store.ts): owner graph, name, loc. */
-export function thinObserveStore(proxy: any, options?: { name?: string; loc?: string }): void {
+export function observeStore(proxy: any, options?: { name?: string; loc?: string }): void {
   if (!__OBSERVE__) return;
   const owner = getOwner();
   internalWrite = true;
   registerGraph(proxy, owner);
   internalWrite = false;
   if (attrHooks !== null) {
-    const t: Target = proxy[$THIN];
+    const t: Target = proxy[$STORE];
     storeOwners!.set(t as any, owner);
-    thinNameStore(proxy, options?.name, options?.loc);
+    nameStore(proxy, options?.name, options?.loc);
   }
   if (!toolsWrapped) wrapTools();
   if (__DEV__ && !writerChained) chainDevWriter();
@@ -536,8 +542,9 @@ function wrapTools(): void {
     deleted: () => null,
     rootOwner: (t: any) => storeOwners!.get(rootOf(t) as any),
     ownerKey: Symbol(),
-    unwrapValue: (v: any) => (isThin(v) ? v[$THIN].v : v),
-    targetsEqual: (a: any, b: any) => (isThin(a) || isThin(b)) && unwrapThin(a) === unwrapThin(b),
+    unwrapValue: (v: any) => (isStoreProxy(v) ? v[$STORE].v : v),
+    targetsEqual: (a: any, b: any) =>
+      (isStoreProxy(a) || isStoreProxy(b)) && unwrapStore(a) === unwrapStore(b),
     isRawValue,
     isWrappable: (v: any) => isWrappable(v)
   });
@@ -565,7 +572,11 @@ function slot<V>(t: Target, v: V, eq: (a: V, b: V) => boolean, key: PropertyKey)
 GlobalQueue._storeEngine = {
   node: (t: Target, key: PropertyKey) => (t.l && L!.ix(key) !== -2 ? keyNode(t) : nodeOf(t, key)),
   target: (v: any, fam: StoreFamily | null): Target | undefined =>
-    isThin(v) ? v[$THIN] : isWrappable(v) ? ((fam?.map as any) ?? targets).get(v) : undefined,
+    isStoreProxy(v)
+      ? v[$STORE]
+      : isWrappable(v)
+        ? ((fam?.map as any) ?? targets).get(v)
+        : undefined,
   keys: keysOf,
   value: valueOf,
   sub: (t: Target) => subChains.get(t)?.values() ?? [],
@@ -591,8 +602,7 @@ function keysOf(t: Target): (string | symbol)[] {
     for (let i = 0; i < len; i++) if (valueOf(t, i) !== ABSENT) keys.push("" + i);
     keys.push("length");
     // Non-index metadata (symbols, named keys) of the array.
-    const meta = (k: PropertyKey) =>
-      k !== "length" && (typeof k === "symbol" || "" + (+k >>> 0) !== k);
+    const meta = (k: PropertyKey) => k !== "length" && !isIndex(k);
     for (const k of (t.mk ??= Reflect.ownKeys(t.v).filter(meta)))
       if (valueOf(t, k) !== ABSENT) keys.push(k as any);
     if (n !== null)
@@ -602,7 +612,7 @@ function keysOf(t: Target): (string | symbol)[] {
     return keys;
   }
   if (t.c !== null) {
-    const out = keysOf(t.c[$THIN]).filter(key => valueOf(t, key) !== ABSENT);
+    const out = keysOf(t.c[$STORE]).filter(key => valueOf(t, key) !== ABSENT);
     if (n !== null)
       for (const key of Reflect.ownKeys(n))
         if (!out.includes(key as any) && valueOf(t, key) !== ABSENT) out.push(key as any);
@@ -613,17 +623,18 @@ function keysOf(t: Target): (string | symbol)[] {
   const out = t.gone
     ? keys.filter(key => n[key] === undefined || peek(n[key], t, 2) !== ABSENT)
     : keys;
+  const at = out.length;
   if (t.x)
     for (const key of Reflect.ownKeys(n))
       if (!hasOwn.call(t.v, key) && peek(n[key], t, 2) !== ABSENT) out.push(key);
-  return out;
+  return ordered(out, at);
 }
 /** A chained list's rows are the chain's while nothing of its own covers them. */
 const CHAINED: any[] = [];
-/** An optimistic family's lists (thinList.ts; thinOptimistic.ts installs
+/** An optimistic family's lists (list.ts; optimistic.ts installs
  * it, so a bundle without optimistic stores carries none of it). */
-let L: ThinList | null = null;
-export interface ThinList {
+let L: ListEngine | null = null;
+export interface ListEngine {
   ix(key: PropertyKey): number;
   eq(t: Target): (a: any[], b: any[]) => boolean;
   unchain(t: Target, keys: PropertyKey[], own: (key: PropertyKey) => any): void;
@@ -637,8 +648,9 @@ export interface ThinList {
   mark(): number;
   close(from: number): void;
   screen(t: Target): any[] | null;
+  pair(t: Target, row: any, rows: WeakMap<object, Target>): Target | undefined;
 }
-export const installThinList = (l: ThinList): void => void (L = l);
+export const installList = (l: ListEngine): void => void (L = l);
 function keyNode(t: Target): Signal<any> {
   if (t.k === null) {
     t.k = t.l
@@ -746,7 +758,8 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
       v === ABSENT ? undefined : v,
       prev === ABSENT ? undefined : prev
     );
-  if (__OBSERVE__ && attrHooks !== null && userWrite) noteWrite(t, key, prev, v);
+  if (__OBSERVE__ && attrHooks !== null && userWrite && obsReconciling === 0)
+    noteWrite(t, key, prev, v);
   // A function value is set as itself, not run as an updater.
   put(t, node, typeof v === "function" ? () => v : v);
   t.w = true;
@@ -800,15 +813,19 @@ function feeds(n: Computed<any>, c: Computed<any>): boolean {
 }
 
 /** store.ts `pullFamily`: bring the derive up to date before serving. */
-/** The optimistic engine's judgement (thinOptimistic.ts): the family's
+/** The optimistic engine's judgement (optimistic.ts): the family's
  * guesses stand in for its flight (A17). */
 let stands: (t: Target) => boolean | 2 | 3 = () => false;
 /** A pass in a frame's hold served a list guess's values like lane work
  * (#4561): its reads of guessed leaves this pass are the guess. */
 let serving: unknown = null;
 let standing: unknown = null;
-export function installThinStands(fn: typeof stands): void {
+/** optimistic.ts: `node` is a held leaf the pass `c` reads as committed,
+ * standing in for a refresh's re-ask (D-34). Asked only while `standing`. */
+let stoodIn: (node: Signal<any>, c: unknown) => unknown;
+export function installStands(fn: typeof stands, inFn: typeof stoodIn): void {
   stands = fn;
+  stoodIn = inFn;
 }
 function pullFamily(t: Target): void {
   const fw = t._fam!.node;
@@ -873,8 +890,23 @@ function holdWithDerive(t: Target, node: Signal<any>): void {
     node._pendingValue !== NOT_PENDING &&
     !(node._config & CONFIG_OVERRIDE)
   ) {
-    list(node, passLane);
+    const lane = passLane;
+    list(node, lane);
     node._config |= CONFIG_OVERRIDE;
+    // A leaf's notified readers re-derive as the lane's work, as `laneDirty` marks them.
+    if (node !== t.k)
+      for (let s = node._subs; s !== null; s = s._nextSub) {
+        const c = s._sub;
+        const tx = c._x?._transaction;
+        if (
+          tx?._lane
+            ? tx === lane ||
+              (tx._links !== null && tx._links === lane._links) ||
+              c._flags & REACTIVE_ZOMBIE
+            : (c as any)._type
+        )
+          c._flags |= REACTIVE_LANE_DIRTY;
+      }
     return;
   }
   if (
@@ -926,7 +958,7 @@ function pairLate(t: Target, node: Signal<any>): void {
  * under `node`'s hold. Another store's row is not this store's to stage on:
  * the write stays in the view (CS-R4). */
 function stageRow(fam: StoreFamily, ov: any, nv: any, node: Signal<any>): boolean {
-  const ct: Target = wrap(ov, fam)[$THIN];
+  const ct: Target = wrap(ov, fam)[$STORE];
   if (ct._fam !== fam) return false;
   const x = node._x!;
   for (const k of Reflect.ownKeys({ ...ov, ...nv })) {
@@ -942,7 +974,7 @@ function stageRow(fam: StoreFamily, ov: any, nv: any, node: Signal<any>): boolea
   return true;
 }
 
-export function thinRunDirect(fn: () => void): void {
+export function storeRunDirect(fn: () => void): void {
   const was = directCommit;
   directCommit = true;
   try {
@@ -958,7 +990,7 @@ function writeSlot(t: Target, key: PropertyKey, v: any): void {
     const len = valueOf(t, "length");
     if (key === "length") {
       for (let i = v; i < len; i++) write(t, i, ABSENT);
-    } else if (typeof key === "string" && "" + (+key >>> 0) === key) {
+    } else if (isIndex(key)) {
       if (+key >= len) write(t, "length", +key + 1);
     }
   }
@@ -986,9 +1018,9 @@ const protoOf = Object.getPrototypeOf;
 const arraySlice = Array.prototype.slice;
 /** A whole-list copy (`mapArray`'s `slice(0)`) reads each slot once: the
  * spec's `slice` asks presence (`has`) first, a second read per slot. */
-function thinSlice(this: any, s?: number, e?: number): any[] {
+function storeSlice(this: any, s?: number, e?: number): any[] {
   if (s || e !== undefined) return arraySlice.call(this, s, e);
-  const t: Target = this[$THIN],
+  const t: Target = this[$STORE],
     n = this.length,
     c: any[] = new Array(n),
     // A plain list: a slot with a node is the get trap's read, without the
@@ -1032,12 +1064,7 @@ function frameRead(t: Target, node: Signal<any>, tracked: boolean): any {
   // A pass a refresh's re-ask holds while guesses stand in (D-34 ¶3, A17)
   // sees the screen plus the guesses: a leaf another write holds is its
   // committed value, read as a stale reader of that hold (A15, #4887).
-  if (
-    standing !== null &&
-    standing === context &&
-    tracked &&
-    (node._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD
-  )
+  if (standing !== null && tracked && stoodIn(node, context))
     (link(node, context as any), staleReader(context as any, txOf(node)), (v = node._value));
   else v = tracked ? read(node) : peek(node, t, 1);
   if (serving !== null && serving === context && node._config & CONFIG_GUESS) v = guessed!(node);
@@ -1051,6 +1078,12 @@ const ownOf = (o: object): (string | symbol)[] => {
   return s.length ? k.concat(s) : k;
 };
 const NONE = Object.create(null);
+const isIndex = (k: unknown): k is string => typeof k === "string" && "" + (+k >>> 0) === k;
+/** Keys appended at `at` come from a node record, so its index keys come
+ * first; when there are any, they belong among or before the raw's keys,
+ * so list the keys as a plain object does (`Reflect.ownKeys` order). */
+const ordered = (keys: (string | symbol)[], at: number): (string | symbol)[] =>
+  isIndex(keys[at]) ? Reflect.ownKeys(Object.fromEntries(keys.map(k => [k, 0]))) : keys;
 /** A record's prototype in the reader's frame: a node once a reader of a
  * class member tracks it or a reconcile swaps it (A29, #3706). */
 const protoNode = (t: Target): Signal<any> =>
@@ -1079,7 +1112,7 @@ const BASE: ProxyHandler<any> = {
     // Brands are symbols: a string key skips their checks.
     const sym = typeof key === "symbol";
     if (sym) {
-      if (key === $THIN) return t;
+      if (key === $STORE) return t;
       if (key === $PROXY) return receiver;
       // Brands a store is not: no node (a merge/omit asks for its record).
       if (key === $TARGET || key === $RECORD) return undefined;
@@ -1129,7 +1162,7 @@ const BASE: ProxyHandler<any> = {
         pr = (tracked ? read(protoNode(t)) : protoNow(t)) ?? NONE;
       if (own ? !tracked && lookupGetter.call(t.v, key) !== undefined : key in pr) {
         const v = Reflect.get(pr, key, receiver);
-        return typeof v === "function" ? (v === arraySlice ? thinSlice : v) : child(t, v);
+        return typeof v === "function" ? (v === arraySlice ? storeSlice : v) : child(t, v);
       }
       if (!tracked) {
         if (!own) return undefined;
@@ -1160,7 +1193,7 @@ const BASE: ProxyHandler<any> = {
     if ((node as any).pxv === v) return reach(t, (node as any).px);
     if (v instanceof Box) return v.d.get ? v.d.get.call(receiver) : child(t, v.d.value);
     const p = child(t, v);
-    if (__DEV__ && p?.[$THIN]?.c) subKeys!.set(p[$THIN], key);
+    if (__DEV__ && p?.[$STORE]?.c) subKeys!.set(p[$STORE], key);
     if ((__OBSERVE__ && attrHooks !== null) || signalHook !== null) noteParent(p, t, key);
     (node as any).px = p;
     (node as any).pxv = v;
@@ -1171,7 +1204,7 @@ const BASE: ProxyHandler<any> = {
     if (t.c !== null) return CHAIN.has!(_, key);
     if (verdict !== null && affectsHooks !== null && getObserver() === null)
       affectsHooks._witness(t as any, key);
-    if (key === $THIN || key === $PROXY || key === $TRACK) return true;
+    if (key === $STORE || key === $PROXY || key === $TRACK) return true;
     if (t._fam !== null) pullFamily(t);
     if (t.l) {
       const i = L!.ix(key);
@@ -1248,7 +1281,7 @@ const BASE: ProxyHandler<any> = {
     // the slot (staged with the frame like any value).
     if (!d.get && !d.set && d.enumerable !== false && d.writable !== false)
       writeSlot(t, key, held(t, d.value));
-    else write(t, key, new Box(d.get || d.set ? d : { ...d, value: unwrapThin(d.value) }));
+    else write(t, key, new Box(d.get || d.set ? d : { ...d, value: unwrapStore(d.value) }));
     return true;
   },
   set(_, key, value) {
@@ -1257,16 +1290,16 @@ const BASE: ProxyHandler<any> = {
     if (key === "__proto__") return true;
     // #4808: a nested write through a store still loading its first answer
     // is dropped, as a write to that store is (A25); the chain stays.
-    if (t.c !== null && t.c[$THIN]._fam?.node?._statusFlags & STATUS_UNINITIALIZED)
+    if (t.c !== null && t.c[$STORE]._fam?.node?._statusFlags & STATUS_UNINITIALIZED)
       return (__DEV__ && devWriteThroughLoading(subKeys!.get(t)), true);
-    if (t.s) return (rawThin(value), writeSlot(t, key, value), true);
+    if (t.s) return (rawStore(value), writeSlot(t, key, value), true);
     // #4845: a derive's draft write of another store's proxy chains the
     // key to it, as the return form does (CS-R3/CS-R5).
     // The chain's own child put back at its key is the value the chain
     // shows there (#3672: a guess equal to the truth).
     const v =
-      t.c !== null && isThin(value) && unwrapThin(value) === valueOf(t.c[$THIN], key)
-        ? value[$THIN].v
+      t.c !== null && isStoreProxy(value) && unwrapStore(value) === valueOf(t.c[$STORE], key)
+        ? value[$STORE].v
         : held(t, value);
     // A derive's new child over a child carrying guesses: the truth lands
     // into it, so the guesses re-base over it (D-34, #4336).
@@ -1292,7 +1325,7 @@ const BASE: ProxyHandler<any> = {
             }
       }
       if (pt !== undefined) {
-        thinReconcile(pt.p, v, t._fam.key ?? null, 0);
+        reconcileStore(pt.p, v, t._fam.key ?? null, 0);
         if (pv !== pt.v) writeSlot(t, key, pt.v);
         return true;
       }
@@ -1305,7 +1338,7 @@ const BASE: ProxyHandler<any> = {
         for (const g of L!.screen(t)!) {
           const c = isWrappable(g) ? (t._fam.map.get(g) as any)?.c : null;
           if (c && kf!(c) === k)
-            return (thinReconcile(c, v, kf!, 0), writeSlot(t, key, chainSlot(t, c)), true);
+            return (reconcileStore(c, v, kf!, 0), writeSlot(t, key, chainSlot(t, c)), true);
         }
     }
     writeSlot(t, key, v);
@@ -1342,7 +1375,7 @@ function chainTracked(t: Target): boolean {
   return true;
 }
 function chainHas(t: Target, key: PropertyKey): boolean {
-  if (key === $THIN || key === $PROXY || key === $TRACK) return true;
+  if (key === $STORE || key === $PROXY || key === $TRACK) return true;
   if (t._fam !== null) pullFamily(t);
   const tr = chainTracked(t);
   if (t.l) {
@@ -1355,7 +1388,7 @@ function chainHas(t: Target, key: PropertyKey): boolean {
   return v === DELEGATE ? inner(t, () => key in t.c) : v !== ABSENT;
 }
 function chainGet(t: Target, key: PropertyKey, receiver: any): any {
-  if (key === $THIN) return t;
+  if (key === $STORE) return t;
   if (key === $PROXY) return receiver;
   if (key === $REFRESH) return t._fam?.node ?? undefined;
   if (t._fam !== null) pullFamily(t);
@@ -1367,7 +1400,7 @@ function chainGet(t: Target, key: PropertyKey, receiver: any): any {
   }
   let node = t.n?.[key];
   // A prototype member (an array method) is the chained store's.
-  const it: Target = t.c[$THIN];
+  const it: Target = t.c[$STORE];
   if (node === undefined && !hasOwn.call(it.v, key) && it.n?.[key] === undefined && key in it.v)
     return t.c[key];
   if (node === undefined && tr) node = nodeOf(t, key);
@@ -1377,7 +1410,9 @@ function chainGet(t: Target, key: PropertyKey, receiver: any): any {
   if (tr && v !== DELEGATE && node!._config & CONFIG_GUESS) inner(t, () => t.c[key]);
   if (v === DELEGATE) {
     const iv = inner(t, () => t.c[key]);
-    return t._fam !== null && isThin(iv) && iv[$THIN]._fam !== t._fam ? subChain(t, key, iv) : iv;
+    return t._fam !== null && isStoreProxy(iv) && iv[$STORE]._fam !== t._fam
+      ? subChain(t, key, iv)
+      : iv;
   }
   return v === ABSENT ? undefined : child(t, v);
 }
@@ -1404,8 +1439,8 @@ const CHAIN: ProxyHandler<any> = {
 const subChains = new WeakMap<Target, Map<PropertyKey, Target>>();
 const rowChains = new WeakMap<Target, WeakMap<object, Target>>();
 /** The raws a chain reads through: no data of their own (an echo compares
- * them by identity, thinOptimistic.ts). */
-const chainRaws = new WeakSet<object>();
+ * them by identity, optimistic.ts). */
+export const chainRaws = new WeakSet<object>();
 export const chainedRaw = (v: any): boolean => v === DELEGATE || chainRaws.has(v);
 const subKeys = __DEV__ ? new WeakMap<Target, PropertyKey>() : null;
 function devWriteThroughLoading(key: PropertyKey | undefined): void {
@@ -1428,17 +1463,19 @@ function devWriteThroughLoading(key: PropertyKey | undefined): void {
 function subChain(t: Target, key: PropertyKey, iv: any): any {
   let m = subChains.get(t);
   if (m === undefined) subChains.set(t, (m = new Map()));
-  const r = iv[$THIN].r;
+  const r = iv[$STORE].r;
   // A list's row is the source row's view wherever it sits: identity
   // follows the row (CS-R2), so a reorder moves it. A record's child is
   // the key's.
   let rows: WeakMap<object, Target> | undefined;
   if (t.r && (rows = rowChains.get(t)) === undefined) rowChains.set(t, (rows = new WeakMap()));
   let e = rows !== undefined ? rows.get(iv) : m.get(key);
+  // A guessed row of the source row's key becomes its view (#5136).
+  if (!e && t.l && rows) e = L!.pair(t, iv, rows);
   if (e === undefined || e.r !== r) {
     const raw = r ? [] : {};
     chainRaws.add(raw);
-    thinWrap(raw, t._fam, t);
+    wrapStore(raw, t._fam, t);
     e = t._fam!.map.get(raw) as unknown as Target;
     if (rows !== undefined) rows.set(iv, e);
     if (__DEV__) subKeys!.set(e, key);
@@ -1449,7 +1486,7 @@ function subChain(t: Target, key: PropertyKey, iv: any): any {
   return e.p;
 }
 /** A derived store seeded with another store reads it through live. */
-export const thinChain = (proxy: any, next: any): void => chainTo(proxy[$THIN], next);
+export const chainStore = (proxy: any, next: any): void => chainTo(proxy[$STORE], next);
 function chainTo(t: Target, next: any): void {
   if (t.c === next) return;
   const was = t.c;
@@ -1484,12 +1521,12 @@ function answered(e: Target): void {
  * own from here (its rows still the source rows' views), so the source's
  * later inserts and removals leave no hole in it. */
 function privatize(t: Target): void {
-  const it = t.c[$THIN] as Target;
+  const it = t.c[$STORE] as Target;
   overlays(t._fam).set(t, t.c);
   unchain(t, key => {
     const iv = valueOf(it, key);
     return isWrappable(iv) && !it.s && !isRawValue(iv)
-      ? unwrapThin(subChain(t, key, child(it, iv)))
+      ? unwrapStore(subChain(t, key, child(it, iv)))
       : iv;
   });
 }
@@ -1503,7 +1540,7 @@ function chainSlot(t: Target, nv: any, write = true): any {
   if (raw === undefined) {
     m.set(nv, (raw = Array.isArray(nv) ? [] : {}));
     chainRaws.add(raw);
-    thinWrap(raw, t._fam, t);
+    wrapStore(raw, t._fam, t);
     chainTo(t._fam!.map.get(raw) as any, nv);
   } else if (write) {
     // Written again: the store's view anew (a private list re-chains).
@@ -1516,9 +1553,9 @@ function chainSlot(t: Target, nv: any, write = true): any {
 /** Leave the chain: every key takes the value it showed as its own. */
 function unchain(
   t: Target,
-  own: (key: PropertyKey) => any = key => valueOf(t.c[$THIN], key)
+  own: (key: PropertyKey) => any = key => valueOf(t.c[$STORE], key)
 ): void {
-  const it = t.c[$THIN] as Target;
+  const it = t.c[$STORE] as Target;
   const fix = (node: Signal<any>, key: PropertyKey) => {
     if (node._value === DELEGATE) node._value = own(key);
     if (node._pendingValue === DELEGATE) node._pendingValue = own(key);
@@ -1622,6 +1659,8 @@ function warnOutside(
 /** A setter's written keys per target and their prior values, for the
  * attribution engine's spread-copy census (`storeWrite`, observe only). */
 let obsWrites: Map<Target, Map<PropertyKey, any>> | null = null;
+/** Reconcile writes are excluded from the spread-copy census (observe only). */
+let obsReconciling = 0;
 function noteWrite(t: Target, key: PropertyKey, prev: any, v: any): void {
   const m = (obsWrites ??= new Map());
   let w = m.get(t);
@@ -1650,13 +1689,13 @@ function flushWrites(): void {
     attrHooks.storeWrite(t as any, old, pb, w.keys());
   }
 }
-export function thinSetter<T>(proxy: T, fn: (draft: T) => T | void, guard = true): void {
+export function storeSetter<T>(proxy: T, fn: (draft: T) => T | void, guard = true): void {
   if (writeHook !== null) writeHook(proxy as object);
   if (__DEV__ && guard) devGuardOwnedWrite();
   const prevUser = userWrite;
   userWrite = guard;
   const open = L === null ? 0 : L.mark();
-  const t0: Target = (proxy as any)[$THIN];
+  const t0: Target = (proxy as any)[$STORE];
   scopes.push(scopeOf(t0));
   writing++;
   const ps = session,
@@ -1669,12 +1708,12 @@ export function thinSetter<T>(proxy: T, fn: (draft: T) => T | void, guard = true
     // mistake, thrown before any adoption (store.ts `storeSetter`).
     if (__DEV__ && guard) devGuardStoreSetterResult(result);
     if (result !== undefined && result !== proxy && isWrappable(result)) {
-      const t: Target = (proxy as any)[$THIN];
+      const t: Target = (proxy as any)[$STORE];
       // A user's returned value is a shallow diff on every store: the
       // keyed diff is the derive's. On an optimistic store it is the guess,
       // one write per key or index that differs (D-33); rows the setter
       // carried over are the store's own.
-      replace(t, unwrapThin(result));
+      replace(t, unwrapStore(result));
     }
   } finally {
     // The writes made stand, as a record's do when the setter throws.
@@ -1698,31 +1737,31 @@ export function thinSetter<T>(proxy: T, fn: (draft: T) => T | void, guard = true
   }
 }
 let heldHit: Computed<any> | null = null;
-/** The optimistic engine's work after a whole landing (thinOptimistic.ts). */
+/** The optimistic engine's work after a whole landing (optimistic.ts). */
 let landed: (() => void) | null = null;
-export const installThinLanded = (fn: () => void): void => void (landed = fn);
+export const installLanded = (fn: () => void): void => void (landed = fn);
 
-export function createThinStore<T extends object>(
+export function makeStore<T extends object>(
   value: T,
   shallow?: boolean,
   options?: { name?: string; loc?: string }
 ): [T, (fn: (draft: T) => T | void) => void] {
-  const raw = unwrapThin(value);
+  const raw = unwrapStore(value);
   if (shallow) {
-    if (Array.isArray(raw)) for (const v of raw) rawThin(v);
-    else for (const k in raw) rawThin(raw[k]);
+    if (Array.isArray(raw)) for (const v of raw) rawStore(v);
+    else for (const k in raw) rawStore(raw[k]);
   }
   const proxy = wrap(raw);
   // Dependency edges (store/edges.ts): the root is named like a plain signal.
-  if (signalHook !== null) signalHook(proxy[$THIN]);
-  if (shallow) proxy[$THIN].s = true;
-  if (__OBSERVE__) thinObserveStore(proxy, options);
-  return [proxy, fn => thinSetter(proxy, fn)];
+  if (signalHook !== null) signalHook(proxy[$STORE]);
+  if (shallow) proxy[$STORE].s = true;
+  if (__OBSERVE__) observeStore(proxy, options);
+  return [proxy, fn => storeSetter(proxy, fn)];
 }
 /** A shallow store's record is raw by contract (types.ts `markRawOne`); a
  * store placed in it stays a store. */
-function rawThin(v: any): void {
-  if (!isWrappable(v) || isThin(v)) return;
+function rawStore(v: any): void {
+  if (!isWrappable(v) || isStoreProxy(v)) return;
   if (__DEV__ && targets.has(v))
     throw new Error(
       "shallow store: an ingested record is already tracked as a deep store — one value cannot present both wrapped and raw"
@@ -1732,8 +1771,8 @@ function rawThin(v: any): void {
 
 /** A list answering a derived store seeded with a record (a seedless
  * derive's `{}`): the root becomes a list, over a raw of its own. */
-export function thinListRoot(proxy: any): void {
-  const t: Target = proxy[$THIN];
+export function listRoot(proxy: any): void {
+  const t: Target = proxy[$STORE];
   if (!t.r && t.c === null) {
     t._fam!.map.set((t.v = []), t as any);
     t.r = true;
@@ -1741,13 +1780,19 @@ export function thinListRoot(proxy: any): void {
   }
 }
 /** Keyed merge of `next` into the store (inside a setter). */
-export function thinReconcile(
+export function reconcileStore(
   proxy: any,
   next: any,
   keyFn: ((v: any) => any) | null,
   root: 0 | 1 | 2 = 1 // nested | root (a different entity swaps) | user root (throws)
 ): void {
-  reconcileTarget(proxy[$THIN], next, keyFn, root);
+  if (!__OBSERVE__) return reconcileTarget(proxy[$STORE], next, keyFn, root);
+  obsReconciling++;
+  try {
+    reconcileTarget(proxy[$STORE], next, keyFn, root);
+  } finally {
+    obsReconciling--;
+  }
 }
 // Descend only where a proxy exists below: a subtree nobody read has no
 // identity or readers to keep, so the new value just takes the slot.
@@ -1808,11 +1853,11 @@ function merge(
   }
   if (typeof nv !== "object" || nv === null) return nv;
   // A row nothing ever wrapped has no identity or readers to keep.
-  if (t._fam === null && map.get(pv) === undefined && !isThin(nv)) return nv;
+  if (t._fam === null && map.get(pv) === undefined && !isStoreProxy(nv)) return nv;
   if (kept(t, next, map, pv, nv)) return pv;
   // A store inside a derive's value: the slot chains to it (#2864).
-  if (t._fam !== null && isThin(nv) && nv[$THIN]._fam !== t._fam) return chainSlot(t, nv);
-  if (isThin(nv) && isThin((nv = held(t, nv)))) return nv;
+  if (t._fam !== null && isStoreProxy(nv) && nv[$STORE]._fam !== t._fam) return chainSlot(t, nv);
+  if (isStoreProxy(nv) && isStoreProxy((nv = held(t, nv)))) return nv;
   if (pv === nv || !isWrappable(pv) || !isWrappable(nv) || Array.isArray(pv) !== Array.isArray(nv))
     return nv;
   const pt = map.get(pv);
@@ -1848,10 +1893,10 @@ function reconcileTarget(
   const proxy = t.p;
   // A derive returned a store: chain to it (#2941); a plain value ends a chain.
   if (root === 1 && t._fam !== null) {
-    if (isThin(next) && next[$THIN]._fam !== t._fam) return (chainTo(t, next), answered(t));
+    if (isStoreProxy(next) && next[$STORE]._fam !== t._fam) return (chainTo(t, next), answered(t));
     if (t.c !== null) unchain(t);
   }
-  next = unwrapThin(next);
+  next = unwrapStore(next);
   if (next === t.v && t.n === null && !(t.l && (t.k !== null || t.da !== null))) return;
   if (root && keyFn !== null) {
     const k = keyFn(proxy);
@@ -1864,12 +1909,12 @@ function reconcileTarget(
   if (t.s && t._fam === null) {
     if (t.r) {
       const len = valueOf(t, "length");
-      for (let i = 0; i < next.length; i++) (rawThin(next[i]), write(t, i, next[i]));
+      for (let i = 0; i < next.length; i++) (rawStore(next[i]), write(t, i, next[i]));
       for (let i = next.length; i < len; i++) write(t, i, ABSENT);
       write(t, "length", next.length);
     } else {
       for (const key of keysOf(t)) if (!hasOwn.call(next, key)) write(t, key, ABSENT);
-      for (const key of ownOf(next)) (rawThin(next[key]), write(t, key, next[key]));
+      for (const key of ownOf(next)) (rawStore(next[key]), write(t, key, next[key]));
     }
     return;
   }
@@ -2001,27 +2046,27 @@ function setProp(copy: any, raw: any, k: PropertyKey, v: any): void {
   else Object.defineProperty(copy, k, { ...d, value: v, configurable: true });
 }
 /** Plain copy of the reader's frame; untouched subtrees keep source identity. */
-export function thinSnapshot(
+export function storeSnapshot(
   value: any,
   seen = new Map<object, any>(),
-  fam: StoreFamily | null = isThin(value) ? value[$THIN]._fam : null
+  fam: StoreFamily | null = isStoreProxy(value) ? value[$STORE]._fam : null
 ): any {
   // A store held inside another's value is read as its own family's.
-  if (isThin(value)) fam = value[$THIN]._fam;
-  const raw = unwrapThin(value);
+  if (isStoreProxy(value)) fam = value[$STORE]._fam;
+  const raw = unwrapStore(value);
   if (raw === null || typeof raw !== "object") return raw;
   const t: Target | undefined = ((fam?.map as any) ?? targets).get(raw);
   if (t === undefined) return raw;
   if (seen.has(raw)) return seen.get(raw);
   if (t.c !== null) {
-    const it: Target = t.c[$THIN];
+    const it: Target = t.c[$STORE];
     const copy: any = t.r ? [] : Object.create(Object.getPrototypeOf(raw));
     seen.set(raw, copy);
     if (t.r) copy.length = valueOf(t, "length");
     for (const k of keysOf(t)) {
       if (t.r && k === "length") continue;
       if (t.l && L!.ix(k) !== -2) {
-        copy[k] = thinSnapshot(valueOf(t, k), seen, fam);
+        copy[k] = storeSnapshot(valueOf(t, k), seen, fam);
         continue;
       }
       const node = t.n?.[k as any];
@@ -2035,10 +2080,10 @@ export function thinSnapshot(
           ? rowChains.get(t)?.get((((it._fam?.map as any) ?? targets).get(iv) as Target)?.p)
           : subChains.get(t)?.get(k);
       copy[k] = own
-        ? thinSnapshot(valueOf(t, k), seen, fam)
-        : sc !== undefined && unwrapThin(sc.c) === iv
-          ? thinSnapshot(sc.p, seen, fam)
-          : thinSnapshot(iv, seen, it._fam);
+        ? storeSnapshot(valueOf(t, k), seen, fam)
+        : sc !== undefined && unwrapStore(sc.c) === iv
+          ? storeSnapshot(sc.p, seen, fam)
+          : storeSnapshot(iv, seen, it._fam);
     }
     return copy;
   }
@@ -2058,7 +2103,7 @@ export function thinSnapshot(
         setProp(copy, raw, k, v);
         continue;
       }
-      const c = v !== null && typeof v === "object" ? thinSnapshot(v, seen, fam) : v;
+      const c = v !== null && typeof v === "object" ? storeSnapshot(v, seen, fam) : v;
       if (copy === null && c !== v) copy = copyOf(t, raw, keys, seen, i);
       if (copy !== null) copy[k] = c;
     }
@@ -2078,7 +2123,7 @@ export function thinSnapshot(
     const d = Object.getOwnPropertyDescriptor(copy ?? raw, k);
     if (d === undefined || d.get || d.set) continue;
     const v = d.value;
-    const s = thinSnapshot(v, seen, fam);
+    const s = storeSnapshot(v, seen, fam);
     if (s !== v) (start(), Object.defineProperty(copy, k, { ...d, value: s }));
   }
   return copy ?? raw;
@@ -2108,11 +2153,11 @@ function copyOf(t: Target, raw: any, keys: PropertyKey[], seen: Map<object, any>
 /** Tracking copy: subscribes to every reachable key set and value, and
  * returns snapshot()'s copy (its shape and identity). */
 const isObj = (v: any): boolean => v !== null && typeof v === "object";
-export function thinDeep(value: any): any {
+export function storeDeep(value: any): any {
   const seen = new Set<Target>();
   // The traps called directly: a Proxy's invariant checks cost as much again.
   const walk = (v: any) => {
-    const t: Target | undefined = isThin(v) ? v[$THIN] : undefined;
+    const t: Target | undefined = isStoreProxy(v) ? v[$STORE] : undefined;
     if (t === undefined || seen.has(t)) return;
     seen.add(t);
     // A plain store's target is one node for it (bumped by every write to
@@ -2140,7 +2185,7 @@ export function thinDeep(value: any): any {
   };
   walk(value);
   // One untracked frame for the copy, not one per value read.
-  return untrack(() => thinSnapshot(value));
+  return untrack(() => storeSnapshot(value));
 }
 
 // Devtools `DEV.setSignal` on a store slot node goes through the setter.
@@ -2151,36 +2196,36 @@ function chainDevWriter(): void {
     const host = (node as any)._host;
     const key = (node as any)._key;
     if (host && host.p && key !== $TRACK && host.n?.[key] === node)
-      return thinSetter(host.p, (d: any) => void (d[key] = value));
+      return storeSetter(host.p, (d: any) => void (d[key] = value));
     setSignal(node, value as any);
   });
 }
 
-/** For the optimistic list engine (thinList.ts). */
+/** For the optimistic list engine (list.ts). */
 export {
-  ABSENT as ABSENT_THIN,
+  ABSENT,
   CHAINED,
   DELEGATE,
   carries,
-  child as thinChild,
+  child as storeChild,
   frameRead,
   inDraft,
-  inner as thinInner,
+  inner as storeInner,
   keyNode,
-  keyOf as thinKeyOf,
-  nodeOf as thinNodeOf,
+  keyOf as storeKeyOf,
+  nodeOf as storeNodeOf,
   noteParent,
-  peek as thinPeek,
+  peek as storePeek,
   placed,
-  put as thinPut,
-  replace as thinReplace,
+  put as storePut,
+  replace as storeReplace,
   stageRow,
   subChain,
-  echo as thinEcho,
-  guess as thinGuess,
-  guessed as thinGuessed,
-  under as thinUnder,
-  userWrite as thinUserWrite,
-  writing as thinWriting
+  echo as storeEcho,
+  guess as storeGuess,
+  guessed as storeGuessed,
+  under as storeUnder,
+  userWrite as storeUserWrite,
+  writing as storeWriting
 };
-export type { Target as ThinTarget };
+export type { Target as Target };

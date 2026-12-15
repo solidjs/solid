@@ -1,4 +1,4 @@
-import { targetOf } from "./_thin/target.js";
+import { targetOf } from "./_store/target.js";
 /**
  * #2932: a shallow store ingesting another store's proxy sticky-marked that
  * proxy as a raw value. The mark is global — wrap() serves raw-marked values

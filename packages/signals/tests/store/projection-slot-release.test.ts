@@ -1,4 +1,4 @@
-import { targetOf } from "../_thin/target.js";
+import { targetOf } from "../_store/target.js";
 import { describe, expect, it } from "vitest";
 import {
   $TARGET,

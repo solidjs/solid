@@ -459,12 +459,22 @@ describe("Server optimistic no-ops", () => {
 
 // === reconcile ===
 describe("Server reconcile", () => {
-  test("reconciles plain objects", () => {
+  test("reconciles plain objects in place and returns nothing", () => {
     const target = { a: 1, b: 2 };
     const result = reconcile({ a: 3, c: 4 })(target);
-    expect(result.a).toBe(3);
-    expect((result as any).c).toBe(4);
-    expect((result as any).b).toBeUndefined();
+    expect(result).toBeUndefined();
+    expect(target.a).toBe(3);
+    expect((target as any).c).toBe(4);
+    expect(target.b).toBeUndefined();
+  });
+
+  test("reconciles a nested draft through the store setter (#5379)", () => {
+    const [store, setStore] = createStore({ item: { name: "before", extra: 1 } as any });
+    setStore(s => {
+      reconcile({ name: "after" })(s.item);
+    });
+    expect(store.item.name).toBe("after");
+    expect(store.item.extra).toBeUndefined();
   });
 });
 

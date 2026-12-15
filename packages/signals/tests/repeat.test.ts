@@ -465,3 +465,19 @@ it("shows the fallback when count is NaN", () => {
     }
   });
 });
+
+it("shows the fallback when count is negative", () => {
+  createRoot(dispose => {
+    try {
+      const view = repeat(
+        () => -1,
+        index => index,
+        { fallback: () => "empty" }
+      );
+
+      expect(view()).toEqual(["empty"]);
+    } finally {
+      dispose();
+    }
+  });
+});

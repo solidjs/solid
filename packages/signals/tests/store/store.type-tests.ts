@@ -2,6 +2,7 @@ import {
   createStore,
   createProjection,
   createOptimisticStore,
+  reconcile,
   refresh,
   type Store
 } from "../../src/index.js";
@@ -219,3 +220,16 @@ createOptimisticStore(() => ({ foo: true }), {});
 
 // @ts-expect-error Plain optimistic stores do not reconcile snapshots by key.
 createOptimisticStore({ id: 1 }, { key: "id" });
+
+// ── reconcile — the transform mutates in place and returns nothing (#5379) ──
+
+{
+  const [store, setStore] = createStore({ item: { name: "before" } });
+  setStore(reconcile({ item: { name: "after" } }, null));
+  setStore(draft => {
+    // @ts-expect-error The reconcile callback returns void, not the reconciled value.
+    const result: { name: string } = reconcile({ name: "after" }, null)(draft.item);
+    void result;
+  });
+  store.item.name satisfies string;
+}

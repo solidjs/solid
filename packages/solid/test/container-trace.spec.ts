@@ -7,7 +7,7 @@
 // batches keep updating, latched when the trace ends.
 import { afterEach, describe, expect, test } from "vitest";
 import { createOwner } from "@solidjs/signals";
-import { createRoot, createRenderEffect, flush } from "../src/index.js";
+import { createRoot, createRenderEffect, flush, Loading } from "../src/index.js";
 import { enableHydration, sharedConfig } from "../src/index.js";
 import { materializeContainerTrace } from "../src/client/container-trace.js";
 
@@ -245,6 +245,7 @@ describe("materializeContainerTrace — id neutrality", () => {
 describe("materializeContainerTrace — the parked backlog", () => {
   afterEach(() => {
     sharedConfig.hydrating = false;
+    Object.assign(sharedConfig, { has: undefined, load: undefined, gather: undefined });
     delete (globalThis as any)._$HY;
   });
 
@@ -277,6 +278,43 @@ describe("materializeContainerTrace — the parked backlog", () => {
     // The root pass ends with nothing pending: hydration is done, the park
     // releases, the compute drains the whole backlog in one pass.
     sharedConfig.hydrating = false;
+    flush();
+    expect(reads).toEqual(["Ada/0", "Ada (edited)/2"]);
+  });
+
+  test("hydration ending in a pending boundary's cleanup releases the park", () => {
+    enableHydration();
+    const never = new Promise(() => {});
+    (globalThis as any)._$HY = { events: [], completed: new WeakSet(), r: { t0: never } };
+    sharedConfig.hydrating = true;
+    (sharedConfig as any).has = (id: string) => id === "t0";
+    (sharedConfig as any).load = () => never;
+    (sharedConfig as any).gather = () => {};
+    const store: any = materializeContainerTrace({ $tr: ahead(), $ta: 0 } as any, true);
+    const reads: string[] = [];
+    createRoot(() => {
+      createRenderEffect(
+        () => `${store.name}/${store.edits}`,
+        (v: string) => void reads.push(v)
+      );
+    });
+    let dispose!: () => void;
+    createRoot(
+      d => {
+        dispose = d;
+        Loading({
+          fallback: "loading",
+          get children() {
+            return "content";
+          }
+        });
+      },
+      { id: "t" }
+    );
+    sharedConfig.hydrating = false;
+    flush();
+    expect(sharedConfig.isHydrationInProgress!()).toBe(true);
+    dispose();
     flush();
     expect(reads).toEqual(["Ada/0", "Ada (edited)/2"]);
   });

@@ -103,8 +103,9 @@ export function serializeCookie(name: string, value: string, options: CookieOpti
   let cookie = `${encodeURIComponent(name)}=${encodeURIComponent(value)}`;
   cookie += `; Path=${options.path === undefined ? "/" : options.path}`;
   if (options.domain) cookie += `; Domain=${options.domain}`;
-  if (options.maxAge !== undefined) cookie += `; Max-Age=${Math.trunc(options.maxAge)}`;
-  if (options.expires) cookie += `; Expires=${options.expires.toUTCString()}`;
+  if (Number.isFinite(options.maxAge)) cookie += `; Max-Age=${Math.trunc(options.maxAge!)}`;
+  if (options.expires && !Number.isNaN(options.expires.getTime()))
+    cookie += `; Expires=${options.expires.toUTCString()}`;
   if (options.httpOnly) cookie += "; HttpOnly";
   if (options.secure) cookie += "; Secure";
   if (options.partitioned) cookie += "; Partitioned";

@@ -105,6 +105,16 @@ describe("serializeCookie", () => {
     );
   });
 
+  it("omits non-finite maxAge and invalid expires dates", () => {
+    expect(
+      serializeCookie("a", "b", {
+        maxAge: NaN,
+        expires: new Date("invalid")
+      })
+    ).toBe("a=b; Path=/");
+    expect(serializeCookie("a", "b", { maxAge: Infinity })).toBe("a=b; Path=/");
+  });
+
   it("refuses in dev the shapes every browser silently rejects (#3138)", () => {
     // The rejection happens on ARRIVAL and leaves no trace anywhere — the
     // cookie simply never comes back. Dev is the only place the author can
