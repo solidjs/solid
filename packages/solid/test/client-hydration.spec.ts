@@ -111,6 +111,51 @@ describe("deferred hydration identities (#5430)", () => {
       }
     }
   );
+
+  test("a hybrid retry opens its gate without routing a deferred write", async () => {
+    startHydration({ t1: { s: 1, v: 5 } });
+    const finish = sharedConfig.holdHydration!();
+    setSignalIdentities(true);
+    let release!: () => void;
+    const step = new Promise<void>(resolve => (release = resolve));
+    const [dispose, read] = createRoot(
+      dispose => {
+        const sibling = createMemo(() => 40, { ssrSource: "client" });
+        const read = createMemo(
+          () => {
+            const n = sibling();
+            return (async function* () {
+              await step;
+              yield n + 1;
+              yield n + 2;
+            })();
+          },
+          { ssrSource: "hybrid" }
+        );
+        return [dispose, read] as const;
+      },
+      { id: "t" }
+    );
+    try {
+      flush();
+      expect(() => read()).toThrow(NotReadyError);
+      sharedConfig.hydrating = false;
+      const hook = vi.fn();
+      setWriteHook(hook);
+      flush();
+      await tick();
+      expect(read()).toBe(5);
+      expect(hook).not.toHaveBeenCalled();
+      release();
+      await tick();
+      expect(read()).toBe(42);
+      expect(hook).toHaveBeenCalled();
+    } finally {
+      release();
+      dispose();
+      finish();
+    }
+  });
 });
 
 describe("Error Boundary Hydration", () => {

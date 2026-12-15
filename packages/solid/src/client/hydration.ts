@@ -12,6 +12,7 @@ import {
   createRevealOrder as coreRevealOrder,
   createMemo as coreMemo,
   createSignal as coreSignal,
+  createHydrationGate,
   createOptimistic as coreOptimistic,
   createDeferred as coreDeferred,
   createProjection as coreProjection,
@@ -1255,10 +1256,9 @@ function hydrateSignalFromAsyncIterable(coreFn: Function, compute: any, options:
 // hydrateSignalLike's hybrid branch.)
 /** @internal — shared with the store adapter module (store-hydration.ts). */
 export function withHydrationGate(create: (hydrated: () => boolean) => any) {
-  // Client-only gates must not consume a deferred signal identity in the caller (#5430).
-  const [hydrated, setHydrated] = runWithOwner(null, () => coreSignal(false, { ownedWrite: true }));
-  const result = create(hydrated);
-  setHydrated(true);
+  const gate = createHydrationGate();
+  const result = create(gate);
+  gate(true);
   return result;
 }
 
@@ -1329,19 +1329,17 @@ function hydrateSignalLike(coreFn: Function, fn: any, options?: any) {
       takeover = isAsyncIterable(r);
       return r;
     };
-    const [hydrated, setHydrated] = runWithOwner(null, () =>
-      coreSignal(false, { ownedWrite: true })
-    );
+    const gate = createHydrationGate();
     let live = false;
     const flip = () => {
-      if (!live) setHydrated(true);
+      if (!live) gate(true);
     };
     let adopted = false;
     let creating = true;
     let landedOnCreate = false;
     const result = coreFn((prev: any) => {
       if (live) return fn(prev);
-      if (hydrated()) {
+      if (gate()) {
         // The handoff run (rule 5: quiet through its duplicate). The gate
         // only ever flips for an async-iterable compute.
         live = true;
@@ -1371,7 +1369,7 @@ function hydrateSignalLike(coreFn: Function, fn: any, options?: any) {
       // Rule 6: a non-iterable compute's adoption is the answer.
       if (!takeover) return answer;
       adopted = true;
-      if (answer != null && typeof answer.then === "function")
+      if (typeof answer?.then === "function")
         return adoptedAnswerStream(answer, flip, () => (live = true));
       // Settled, landing synchronously in this run: flip after construction
       // (creation) or on a microtask (a retry inside a flush).

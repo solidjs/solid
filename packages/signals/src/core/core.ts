@@ -104,6 +104,7 @@ import {
 } from "./heap.js";
 import {
   clearSignals,
+  registerGraph,
   DEV,
   emitDiagnostic,
   asyncTailFlights,
@@ -2352,8 +2353,16 @@ export function landThroughSetSignal(el: Computed<any>, value: unknown): boolean
   }
 }
 
+/** @internal Gates have no server edge. An unnamed write after a retry would mount every deferred frame (#5430). */
+export function createHydrationGate(): (open?: true) => boolean {
+  const gate = __DEV__ ? signal<boolean>(false, { ownedWrite: true }) : signal<boolean>(false);
+  gate._hydrationGate = true;
+  if (__OBSERVE__) registerGraph(gate, context);
+  return open => (open ? setSignal(gate, true) : read(gate));
+}
+
 export function setSignal<T>(el: Signal<T> | Computed<T>, v: T | ((prev: T) => T)): T {
-  if (writeHook !== null) writeHook(el);
+  if (writeHook !== null && !el._hydrationGate) writeHook(el);
   const owned = __DEV__ && !(el._config & CONFIG_OWNED_WRITE) && ownedScope();
   if (__DEV__ && owned) {
     emitDiagnostic({

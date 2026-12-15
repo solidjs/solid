@@ -113,6 +113,7 @@ export interface NodeExtension {
 }
 
 export interface RawSignal<T> {
+  _hydrationGate?: true;
   _subs: Link | null;
   _subsTail: Link | null;
   _value: T;
