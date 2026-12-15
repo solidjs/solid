@@ -1,5 +1,35 @@
 # Two-phase prototype: results (12-15)
 
+## v15 (the verdict's proposed change is a frame input; reviewer 15:48Z)
+- Equal async answer: `settle` now tells verdict readers when the verdict
+  flips even if the answer equals the old value (F-9, D-23). Direct, memo,
+  mounted, unheld and held forms all clear (6 tests).
+- `tellVerdicts` and its once-per-hold flag are deleted. Instead:
+  - A frame pass reading `isPending(x)` reads the verdict as x's hold lands it
+    (false) and joins that hold, as a plain read of a staged value does. A
+    reader mounted while the hold is landing is found by its own read.
+  - When a verdict is revealed true (`cp` turns true), its frame value
+    (false) now differs from the committed one: readers with no frame of
+    their own get a frame pass, in that hold. Ordinary input change.
+  - A node with no value yet that read an observation ahead also gets a
+    display pass (new mounts).
+  - `adoptProposal`: when the display would read exactly what the frame read
+    and a verdict it read is being revealed, the display takes the frame's
+    result or flight on the verdict's lane (mirror of adoptDisplay; `pFlight`
+    is now the frame's flight either way). Without it the badge asked
+    `bfalse` twice.
+- Second badge mounted while the first badge's landing request is out:
+  `0 true B2t`, then `1 false B2f`; never torn.
+- Two re-pins, both consequences of the verdict joining the frame:
+  1. accept "landing re-check": r = `[isPending(s2), u()]` now entangles t
+     with t2 (t waits for t2, as `s2() + u()` would). Was: t lands, r shows
+     `true 1`.
+  2. pending "new mount": a memo created during the hold that reads
+     isPending waits with the hold and the verdict's lane, like a memo over
+     a held plain value; an effect reading it directly shows the committed
+     verdict at once.
+- Size: engine 5,353 B br (+104 vs v14), base 3,416 (+7). Bench noise.
+
 ## v14 (source-side observation invalidation; reviewer 12:51Z)
 Harness: every outstanding request for a key is answered with its own value
 (`v`, `v#2`, ...) and `answerOne` answers only the oldest, so mixed flights

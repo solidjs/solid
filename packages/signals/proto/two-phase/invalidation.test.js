@@ -28,7 +28,7 @@ for (const form of ["direct", "memo"])
     await tick();
     E.flush();
     const land = q.take();
-    for (const k of q.outstanding()) await q.answerOne(k, "B0'");
+    for (const k of q.outstanding().sort().reverse()) await q.answerOne(k, "B0'");
     E.flush();
     eq("landing asks", land, ["false"]);
     eq("screen", log, ["false B0", "true B1", "false B0'"]);
@@ -96,6 +96,62 @@ test("checkout: guess 2, 3, 2 in one flush; each flight answered on its own", as
   E.flush();
   eq("commit agrees with the screen", log.at(-1), "20");
   eq("nothing asked at the landing", api.outstanding(), []);
+});
+
+for (const held of [false, true])
+for (const form of ["direct", "memo", "mount"])
+  test(`equal async answer clears pending (${form}${held ? ", held" : ""})`, async E => {
+    const q = server("f");
+    const [s, setS] = E.createSignal(0, "s");
+    const A = E.createMemo(() => q("a" + s()), "A");
+    await q.answer("a0", 10);
+    const pm = E.createMemo(() => E.isPending(A), "pm");
+    const log = [];
+    const watch = () => E.createRenderEffect(() => `${form === "memo" ? pm() : E.isPending(A)} ${A()}`, v => log.push(v), "screen");
+    if (form !== "mount") watch();
+    const t = E.action();
+    if (held) t.run(() => setS(1));
+    else setS(1);
+    E.flush();
+    if (form === "mount") watch();
+    await q.answer("a1", 10);
+    E.flush();
+    if (held) eq("held: the shown value is already the answer: not pending", log.at(-1), "false 10");
+    t.end();
+    await tick();
+    E.flush();
+    eq("pending clears with an equal answer", log.at(-1), "false 10");
+    if (form !== "mount") eq("screens", log, ["false 10", "true 10", "false 10"]);
+  });
+
+test("second badge mounted while the first badge's landing request is out", async E => {
+  const q = server("f");
+  const [s, setS] = E.createSignal(0, "s");
+  const b1 = E.createMemo(() => q("one:" + E.isPending(s)), "b1");
+  await q.answer("one:false", "B1f");
+  const log = [];
+  E.createRenderEffect(() => `${s()} ${E.isPending(s)} ${b1()}`, v => log.push(v), "screen1");
+  const t = E.action();
+  t.run(() => setS(1));
+  E.flush();
+  await q.answerOne("one:true", "B1t");
+  E.flush();
+  eq("first badge revealed", log.at(-1), "0 true B1t");
+  t.end();
+  await tick();
+  E.flush();
+  const log2 = [];
+  const b2 = E.createMemo(() => q("two:" + E.isPending(s)), "b2");
+  E.createRenderEffect(() => `${s()} ${E.isPending(s)} ${b2()}`, v => log2.push(v), "screen2");
+  E.flush();
+  for (let i = 0; i < 4 && q.outstanding().length; i++) {
+    for (const k of q.outstanding().sort().reverse()) await q.answerOne(k, k.replace(/^(one|two):(true|false)$/, (_, a, b) => (a === "one" ? "B1" : "B2") + b[0]));
+    E.flush();
+  }
+  console.log("       log2", JSON.stringify(log2), "asks", JSON.stringify(q.asks));
+  eq("first screen lands untorn", log.at(-1), "1 false B1f");
+  eq("second badge never torn", log2.filter(x => !/^0 true B2t$|^1 false B2f$/.test(x)), []);
+  eq("second badge lands", log2.at(-1), "1 false B2f");
 });
 
 const only = process.argv[2];

@@ -66,7 +66,9 @@ test("S-51 unrelated wakes and new mounts", async E => {
   const mm = E.createMemo(() => E.isPending(x.id), "mm1");
   const m1b = [];
   E.createRenderEffect(() => `${mm()}`, v => m1b.push(v), "mount1memo");
-  eq("new mount before the reveal agrees", [m1.at(-1), m1b.at(-1)], ["false", "false"]);
+  // v15: a memo made during the hold computes the frame (verdict as landed) and waits with
+  // the hold and the verdict's lane, as a memo over a held plain value does; an effect reads the screen
+  eq("new mount before the reveal: effect shows the committed verdict, memo waits", [m1.at(-1), m1b.at(-1)], ["false", undefined]);
   await x.q.answer("b2", 2);
   E.flush();
   eq("reveal", log.at(-1), "1 0 1 true 2");
@@ -173,8 +175,8 @@ async function pair(E, revealFirst) {
   const q = server("f");
   const [s, setS] = E.createSignal(0, "s");
   const M = E.createMemo(() => q("m" + s()), "M");
-  const B = E.createMemo(() => q("b" + E.isPending(M)), "B");
   await q.answer("m0", "M0");
+  const B = E.createMemo(() => q("b" + E.isPending(M)), "B");
   await q.answer("bfalse", "B0");
   E.flush();
   const log = [];
@@ -185,6 +187,7 @@ async function pair(E, revealFirst) {
   E.flush();
   const asks = q.take();
   if (revealFirst) {
+    if (process.env.DBGY) console.log("       out", JSON.stringify(q.outstanding()));
     await q.answer("btrue", "B1");
     E.flush();
     t.run(() => setS(0));
@@ -197,6 +200,7 @@ async function pair(E, revealFirst) {
     v: n.v, pv: String(n.pv), pPend: n.pPend, pQuiet: n.pQuiet, held: !!n.hold && n.hold === t.hold || (n.hold && (() => { let g = n.hold; while (g.up) g = g.up; let h = t.hold; while (h.up) h = h.up; return g === h; })()),
     dv: String(n.dv), dPend: n.dPend, face: !!n.face, pface: !!n.pface, lv: String(n.lv), init: n.init
   };
+  if (process.env.DBGY) console.log("       steps", JSON.stringify(log), JSON.stringify(q.asks));
   return { state, shown: log.at(-1), asks: asks.concat(q.take()) };
 }
 test("committed verdict is not derivable from hold and lane state", async E => {
