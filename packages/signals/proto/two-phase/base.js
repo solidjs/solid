@@ -568,7 +568,14 @@ function commitStep() {
       if (n.prev && n.hold)
         for (const l of n.prev) {
           const x = l.src;
-          if (!l.obs && x.pv !== NONE && x.hold && !x.pGuess && root(x.hold) !== root(n.hold) && !ready(root(n.hold)))
+          if (
+            !l.obs &&
+            x.pv !== NONE &&
+            x.hold &&
+            !x.pGuess &&
+            root(x.hold) !== root(n.hold) &&
+            !ready(root(n.hold))
+          )
             (n.hold = merge(n.hold, x.hold)), (again = true);
         }
   }

@@ -385,8 +385,97 @@ for (const form of ["memo", "async"])
     for (let i = 0; i < 6 && q.outstanding().length; i++) for (const k of q.outstanding()) await q.answerOne(k, "R:" + k), E.flush();
     eq("nothing outstanding", q.outstanding(), []);
     eq("all landed, reader settled", log.at(-1), form === "memo" ? "111 fff" : "111 R:r:fff");
-    if (form === "async") eq("three landing questions", q.asks.length, 5);
+    if (form === "async") eq("each landing asks once", q.asks, ["r:fff", "r:ttt", "r:ftt", "r:fft", "r:fff"]);
   });
+
+// The same two holds with the verdicts extracted into memos: the propagations of
+// both landings converge downstream of the verdict readers (reviewer 20:23Z).
+for (const order of ["x first", "y first"])
+  for (const form of ["memo", "async"])
+    test(`two holds converge below extracted verdict memos, both end in one tick (${form}, ${order})`, async E => {
+      const q = server("f");
+      const [x, setX] = E.createSignal(0, "x");
+      const [y, setY] = E.createSignal(0, "y");
+      const px = E.createMemo(() => E.isPending(x), "px");
+      const py = E.createMemo(() => E.isPending(y), "py");
+      const pair =
+        form === "memo" ? E.createMemo(() => `${px()} ${py()}`, "pair") : E.createMemo(() => q(`r:${px()} ${py()}`), "pair");
+      if (form === "async") await q.answer("r:false false", "R:r:false false");
+      const log = [];
+      E.createRenderEffect(() => `${E.isPending(x)} ${E.isPending(y)} | ${pair()}`, v => log.push(v), "screen");
+      const A = E.action(), B = E.action();
+      A.run(() => setX(1));
+      B.run(() => setY(1));
+      E.flush();
+      for (const k of q.outstanding()) await q.answerOne(k, "R:" + k), E.flush();
+      const [a, b] = order === "x first" ? [A, B] : [B, A];
+      a.end();
+      b.end();
+      await tick();
+      E.flush();
+      for (let i = 0; i < 4 && q.outstanding().length; i++) for (const k of q.outstanding()) await q.answerOne(k, "R:" + k), E.flush();
+      E.flush();
+      eq("nothing outstanding", q.outstanding(), []);
+      eq("settled", log.at(-1), form === "memo" ? "false false | false false" : "false false | R:r:false false");
+      if (form === "memo") eq("never torn", log.filter(v => v.split(" | ")[0] !== v.split(" | ")[1]), []);
+    });
+
+// Deeper convergence: three holds, extracted verdict memos, a chain below the
+// meeting point, and an async question at the bottom.
+for (const form of ["memo", "async"])
+  test(`three holds converge two levels below extracted verdict memos (${form})`, async E => {
+    const q = server("f");
+    const sig = ["x", "y", "z"].map(k => E.createSignal(0, k));
+    const ps = sig.map(([g], i) => E.createMemo(() => (E.isPending(g) ? "t" : "f"), "p" + i));
+    const pair = E.createMemo(() => ps[0]() + ps[1](), "pair");
+    const all = E.createMemo(() => pair() + ps[2](), "all");
+    const top = form === "memo" ? all : E.createMemo(() => q("r:" + all()), "top");
+    if (form === "async") await q.answer("r:fff", "R:r:fff");
+    const log = [];
+    E.createRenderEffect(() => `${sig.map(([g]) => (E.isPending(g) ? "t" : "f")).join("")} ${top()}`, v => log.push(v), "screen");
+    const acts = sig.map(([, set]) => {
+      const a = E.action();
+      a.run(() => set(1));
+      return a;
+    });
+    E.flush();
+    for (const k of q.outstanding()) await q.answerOne(k, "R:" + k), E.flush();
+    for (const a of [acts[1], acts[2], acts[0]]) a.end();
+    await tick();
+    E.flush();
+    for (let i = 0; i < 6 && q.outstanding().length; i++) for (const k of q.outstanding()) await q.answerOne(k, "R:" + k), E.flush();
+    eq("nothing outstanding", q.outstanding(), []);
+    eq("settled", log.at(-1), form === "memo" ? "fff fff" : "fff R:r:fff");
+    if (form === "memo") eq("never torn", log.filter(v => v.split(" ")[0] !== v.split(" ")[1]), []);
+    else eq("one question per landing", q.asks.length, 5);
+  });
+
+// Serializing landings must not make a hold wait on an unrelated landing's question.
+test("a landing waiting on its question does not hold back a disjoint landing", async E => {
+  const q = server("f");
+  const [x, setX] = E.createSignal(0, "x");
+  const [y, setY] = E.createSignal(0, "y");
+  const rx = E.createMemo(() => q("x:" + E.isPending(x)), "rx");
+  const py = E.createMemo(() => E.isPending(y), "py");
+  await q.answer("x:false", "X0");
+  const lx = [], ly = [];
+  E.createRenderEffect(() => `${E.isPending(x)} ${rx()}`, v => lx.push(v), "x-screen");
+  E.createRenderEffect(() => `${E.isPending(y)} ${py()} ${y()}`, v => ly.push(v), "y-screen");
+  const A = E.action(), B = E.action();
+  A.run(() => setX(1));
+  B.run(() => setY(1));
+  E.flush();
+  for (const k of q.outstanding()) await q.answerOne(k, "R:" + k), E.flush();
+  A.end();
+  B.end();
+  await tick();
+  E.flush();
+  eq("x's landing waits on its question", q.outstanding(), ["x:false"]);
+  eq("y lands without it", ly.at(-1), "false false 1");
+  await q.answerOne("x:false", "X1");
+  E.flush();
+  eq("x lands", lx.at(-1), "false X1");
+});
 
 const only = process.argv[2];
 for (const [name, fn] of Object.entries(T)) {

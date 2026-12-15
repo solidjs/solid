@@ -29,6 +29,10 @@ const fx = new Set(); // render effects to re-run
 const openHolds = new Set();
 const ran = new Set(); // nodes whose frame pass ran this flush
 const stale = new Set(); // render effects whose inputs have a proposal this flush
+//@opt
+let L = null; // the ready hold whose landing propagates this round
+const later = new Set(); // [node, hold]: a landing waiting for another landing's result there
+//@end
 const deferred = new Set(); // zombies: children whose owner may replace them in this flush
 //@opt
 let G = null; // this flush's display group (a lane)
@@ -551,7 +555,12 @@ function pass0(n, view) {
   //@end
   //@opt
   // a pass for another hold does not see or join a landing's result: it starts over
-  if (P && n.pvia && !(via && root(via) === root(n.pvia))) drop(n, view);
+  if (P && n.pvia && !(via && root(via) === root(n.pvia))) {
+    // the landing now propagating meets another landing's unfinished result:
+    // it continues here after that one (a node computes for one origin at a time)
+    if (via && root(via) === L) return void (root(L).open++, later.add([n, L]));
+    drop(n, view);
+  }
   //@end
   //@opt
   const lands = P && landsFor(n, via);
@@ -1027,14 +1036,8 @@ function prepare(g) {
       for (const l of [...m.subs, ...m.psubs]) {
         const s = l.sub;
         if (l.obs !== "p" || s.kind === "e" || (s.hold && root(s.hold) === g)) continue; // a question it has out read the screen's verdict
-        // another landing is propagating through this reader: this one follows it
-        // (the reader runs for one origin at a time); its landing re-queues us
-        if ((s.pvia && root(s.pvia) !== g) || (s.q & 1 && s.via && root(s.via) !== g)) {
-          any ||= 2;
-          continue;
-        }
         p1(s, g); // reached by this landing: reads the verdict as it lands
-        any = 1; // its readers re-derive for the landing before it commits
+        any = true; // its readers re-derive for the landing before it commits
       }
   return any;
 }
@@ -1048,7 +1051,17 @@ function commitStep() {
       if (n.prev && n.hold)
         for (const l of n.prev) {
           const x = l.src;
-          if (!l.obs && x.pv !== NONE && x.hold && !x.pGuess && root(x.hold) !== root(n.hold) && !ready(root(n.hold)))
+          if (
+            !l.obs &&
+            x.pv !== NONE &&
+            x.hold &&
+            !x.pGuess &&
+            //@opt
+            !x.pvia && // a landing's result entangles nothing
+            //@end
+            root(x.hold) !== root(n.hold) &&
+            !ready(root(n.hold))
+          )
             (n.hold = merge(n.hold, x.hold)), (again = true);
         }
   }
@@ -1057,19 +1070,22 @@ function commitStep() {
   if (F) groups.add(root(F));
   let any = false;
   //@opt
-  let waits = false;
+  L = null; // the previous round's landing propagation has run
   //@end
   for (const g0 of groups) {
     const g = root(g0);
     openHolds.delete(g0);
     //@opt
-    let w;
-    if (ready(g) && (endGuesses(g) || (w = prepare(g)))) {
+    // Ready landings propagate one at a time: one starts per round, the others
+    // wait for the next round (the graph decides where they meet, not us)
+    if (L && ready(g)) {
+      openHolds.add(g);
+      continue;
+    }
+    if (ready(g) && (endGuesses(g) || prepare(g))) {
       openHolds.add(g); // its readers re-derive the truth first; the hold lands after them
-      // landing continues next round even if propagation queued nothing; one that
-      // follows another landing continues once that one has landed
-      if (w !== 2) revisit = true;
-      else waits = true;
+      revisit = true; // landing continues next round even if propagation queued nothing
+      L = g;
       continue;
     }
     //@end
@@ -1083,7 +1099,10 @@ function commitStep() {
     }
   }
   //@opt
-  if (waits && any) revisit = true;
+  // a landing that met another landing's unfinished result continues there once
+  // that result has landed or gone, one landing per round like any other
+  for (const e of later)
+    if (!L && (e[0].disposed || !e[0].pvia)) later.delete(e), root(e[1]).open--, p1(e[0], (L = root(e[1]))), (revisit = true);
   //@end
   for (const n of ran) if (!n.hold && n.prev) keep(n); // pass dropped back to the committed value
   ran.clear();

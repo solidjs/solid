@@ -1,5 +1,27 @@
 # Two-phase prototype: results (12-15)
 
+## v20 (serialize landing propagation, not readers; reviewer 20:23Z)
+v19 arbitrated at `prepare()`'s immediate verdict readers. With the verdicts
+extracted (`px = isPending(x)`, `py = isPending(y)`, `pair = px + py`) the two
+propagations met at `pair`, their origins cancelled, and `pair` stayed
+`true true` for good. v19's reader check in `prepare()` is deleted.
+- One ready landing starts propagating per round (`L`, scheduler-level, like
+  `F`/`G`): a ready hold seen after another started this round stays open for
+  the next round. Disjoint holds still land independently (one round apart);
+  a hold waiting on its own question holds nothing back.
+- Where the propagating landing reaches a node that holds another landing's
+  unfinished result (`pvia` of another hold), it does not drop that result:
+  it waits there (`open` + an entry in `later`) and continues at that node
+  after that result has landed or gone, again one landing per round. The
+  graph decides where landings meet; nothing is predicted.
+- Third D-10 site (the commit step's dropped-input fixpoint) now also skips a
+  landing's result, like the two in `pChange` (v18). Without it two landings
+  that met at a chain merged and deadlocked.
+- Tests: extracted verdict memos meeting below (memo and async reader, both
+  end orders); three holds meeting two levels below (memo and async); a
+  disjoint landing is not held back by another's outstanding question.
+- Size: engine 5,575 B br (+30 vs v19), base 3,429 (flat).
+
 ## v19 (simultaneous landings; reviewer 18:42Z)
 - `current()`: a source's landing time (`vt`) no longer makes an `isPending`
   link stale (reviewer's change). A value's commit is not a change of its
