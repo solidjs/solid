@@ -172,6 +172,7 @@ class Node {
     this.pGuess = false;
     this.ahead = false; // has a display pass of its own
     this.face = null; // the lane that reveals this node's newest value to latest() readers
+    this.lv = NONE; // the value latest() last revealed, while it differs from v (S-30)
     //@end
     if (owner) (owner.__kids ||= []).push(this);
   }
@@ -236,7 +237,8 @@ function read(n, obs) {
   //@opt
   if (obs === "p") return view === "P" ? false : isPend(n); // the frame reads every hold as landed
   if (obs === "l") {
-    if (n.face && cur && view !== "S") cur.lanes.add(n.face);
+    if (n.face && view === "S") return n.lv !== NONE ? n.lv : n.v; // what latest() last revealed (S-30)
+    if (n.face && cur) cur.lanes.add(n.face);
     const x = newest(n);
     if (x === NONE) throw new NotReady();
     return x;
@@ -291,11 +293,7 @@ function stageFace(n) {
   n.face = merge(getG(), n.face);
   n.face.members.add(n);
 }
-// An effect that shows a latest() whose lane is still out re-runs with that
-// lane: a change it would show joins the lane (S-57's rule, for effects).
-function joinFaces(e, n) {
-  for (const l of e.deps) if (l.obs === "l" && l.src.face && n.hold) n.hold = merge(l.src.face, n.hold);
-}
+
 //@end
 
 // ---- writes ----------------------------------------------------------------------------
@@ -352,9 +350,6 @@ function pChange(n) {
     const s = l.sub;
     if (s.kind === "e") {
       stale.add(s);
-      //@opt
-      if (!l.obs) joinFaces(s, n);
-      //@end
       //@opt
       if (l.obs === "p") fx.add(s);
       //@end
@@ -800,6 +795,9 @@ function land(g) {
     //@end
     const old = n.v;
     n.v = n.pv;
+    //@opt
+    if (n.lv === n.v) n.lv = NONE;
+    //@end
     n.pv = NONE;
     n.hold = null;
     n.init = true;
@@ -934,6 +932,8 @@ function commitStep() {
 function releaseFace(n, g) {
   if (!n.face || root(n.face) !== g) return;
   n.face = null;
+  const x = newest(n);
+  n.lv = x !== n.v ? x : NONE; // latest()'s committed value while it is ahead of v
   for (const x of n.subs) if (x.obs === "l" && x.sub.kind === "e") fx.add(x.sub); // effects compare their output
 }
 function landLane(l) {

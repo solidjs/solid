@@ -1,5 +1,17 @@
 # Two-phase prototype: results (12-15)
 
+## v9 (S-30 restored; one revealed-latest slot, pending Ryan's ruling)
+v7 broke S-30 (reviewer 11:51Z): new mounts showed `2 r(1)` and unrelated
+writes were held (sharing an effect is not sharing a derivation, D-3).
+Reverted the effect suppression (`joinFaces`). The revealed value lives in
+one node slot, `lv`: the value `latest()` last revealed, set when the face
+lane lands and cleared when it equals the committed value. Effects and new
+mounts read `latest()` as `lv` (else committed) while a face lane is out.
+Argument that some slot is required: in 0 -> 1 -> 2 the screen shows two
+values for s (plain 0, latest 1); 1 is neither committed, staged (2), nor
+the display view's value (display reads of latest already see 2), and a new
+mount must show it (S-30). Tests: S-30 verbatim and R5 in review.test.js.
+
 ## v8.1
 A hold that postpones its landing to end its guesses is revisited next
 round even when propagation queued nothing (a guess with only a direct
