@@ -1,5 +1,27 @@
 # Two-phase prototype: results (12-15)
 
+## v19 (simultaneous landings; reviewer 18:42Z)
+- `current()`: a source's landing time (`vt`) no longer makes an `isPending`
+  link stale (reviewer's change). A value's commit is not a change of its
+  pending observation; the verdict checks handle that. v18's KNOWN gap (the
+  landing re-asking committed b:false / two:false) is now a passing check.
+- Two holds sharing a verdict reader (`${isPending(x)} ${isPending(y)}`),
+  both ended in one tick, overflowed the stack: both landings queued the
+  reader, the two origins cancelled (`via` = none), it ran for neither, and
+  both queued it again. Now ready landings propagate one after another
+  through the same scheduler: `prepare(g)` does not queue a reader that is
+  already queued for another landing or holds another landing's result; that
+  hold stays open without revisiting, and continues in the commit step after
+  a landing commits. No new state: the check reads `via`, `pvia` and the
+  queue bit. A reader carries one origin at a time.
+- Consequence: the second landing waits for the first landing's work in the
+  shared reader (an async reader's first landing question must answer before
+  the second landing re-derives it). Holds that share no verdict reader are
+  unaffected.
+- Tests: two holds (memo and async reader, both end orders), three holds
+  (memo and async); each landing asks its question once, nothing torn.
+- Size: engine 5,545 B br (+55 vs v18), base 3,429 (flat).
+
 ## v18 (one landing origin through propagation; reviewer 17:47Z)
 v17 marked only the pass the landing invoked directly (`probe`); a memo
 downstream of it computed for the landing but kept no origin, so with the

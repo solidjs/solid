@@ -512,7 +512,13 @@ function current(n, view) {
   if (!n.init || !n.rec || !n.cclean) return false;
   for (const l of n.rec) {
     const s = l.src;
-    if (s.vt > n.ct) return false;
+    if (
+      //@opt
+      l.obs !== "p" && // a value's landing is not a change of its pending observation
+      //@end
+      s.vt > n.ct
+    )
+      return false;
     if (view === "P") {
       if (l.obs !== "p" && (s.pPend || (s.pv !== NONE && (s.pv !== s.v || s.equals === false) && !s.pGuess))) return false;
     }
@@ -1021,8 +1027,14 @@ function prepare(g) {
       for (const l of [...m.subs, ...m.psubs]) {
         const s = l.sub;
         if (l.obs !== "p" || s.kind === "e" || (s.hold && root(s.hold) === g)) continue; // a question it has out read the screen's verdict
+        // another landing is propagating through this reader: this one follows it
+        // (the reader runs for one origin at a time); its landing re-queues us
+        if ((s.pvia && root(s.pvia) !== g) || (s.q & 1 && s.via && root(s.via) !== g)) {
+          any ||= 2;
+          continue;
+        }
         p1(s, g); // reached by this landing: reads the verdict as it lands
-        any = true; // its readers re-derive for the landing before it commits
+        any = 1; // its readers re-derive for the landing before it commits
       }
   return any;
 }
@@ -1044,13 +1056,20 @@ function commitStep() {
   for (const n of ran) if (n.hold) groups.add(root(n.hold));
   if (F) groups.add(root(F));
   let any = false;
+  //@opt
+  let waits = false;
+  //@end
   for (const g0 of groups) {
     const g = root(g0);
     openHolds.delete(g0);
     //@opt
-    if (ready(g) && (endGuesses(g) || prepare(g))) {
+    let w;
+    if (ready(g) && (endGuesses(g) || (w = prepare(g)))) {
       openHolds.add(g); // its readers re-derive the truth first; the hold lands after them
-      revisit = true; // landing continues next round even if propagation queued nothing
+      // landing continues next round even if propagation queued nothing; one that
+      // follows another landing continues once that one has landed
+      if (w !== 2) revisit = true;
+      else waits = true;
       continue;
     }
     //@end
@@ -1063,6 +1082,9 @@ function commitStep() {
       for (const n of g.members) if (ran.has(n)) park(n);
     }
   }
+  //@opt
+  if (waits && any) revisit = true;
+  //@end
   for (const n of ran) if (!n.hold && n.prev) keep(n); // pass dropped back to the committed value
   ran.clear();
   stale.clear(); // an effect whose input committed is in fx now; a held one keeps its frame

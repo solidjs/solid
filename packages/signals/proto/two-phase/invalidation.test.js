@@ -305,7 +305,7 @@ for (const when of ["before", "during"]) {
     eq("screen never pairs a verdict with the other answer", w.l2.filter(v => (v[0] === "t") !== /T/.test(v)), []);
     eq("lands settled", [w.l2.at(-1).split(" ")[0], w.log.at(-1).split(" ")[0]], ["false", "false"]);
     if (when === "before")
-      known("the landing does not re-ask questions whose answers are committed (two:false F0, b:false Bf)", w.q.asks.slice(asks0), []);
+      eq("the landing does not re-ask questions whose answers are committed (two:false F0, b:false Bf)", w.q.asks.slice(asks0), []);
     else eq("the landing asks its own question once", w.q.asks.slice(asks0).filter(k => k.startsWith("two:")), ["two:false"]);
   });
   test(`landing window (graph built ${when}): direct memo over the verdict and u`, async E => {
@@ -325,6 +325,68 @@ for (const when of ["before", "during"]) {
     eq("landing", [w.cl.at(-1), w.dl.at(-1)], ["false 1", "false 1"]);
   });
 }
+
+// Two independent holds share one verdict reader; both become ready in one tick.
+// Each landing turns its own verdict back; the reader must re-derive for each and
+// neither landing may wait on the other (reviewer 18:42Z: stack overflow on v18).
+for (const order of ["x first", "y first"])
+  for (const form of ["memo", "async"]) {
+    test(`two holds share a verdict reader, both end in one tick (${form}, ${order})`, async E => {
+      const q = server("f");
+      const [x, setX] = E.createSignal(0, "x");
+      const [y, setY] = E.createSignal(0, "y");
+      const r =
+        form === "memo"
+          ? E.createMemo(() => `${E.isPending(x)} ${E.isPending(y)}`, "r")
+          : E.createMemo(() => q(`r:${E.isPending(x)} ${E.isPending(y)}`), "r");
+      if (form === "async") await q.answer("r:false false", "R00");
+      const log = [];
+      E.createRenderEffect(() => `${E.isPending(x)} ${E.isPending(y)} ${x()} ${y()} | ${r()}`, v => log.push(v), "screen");
+      const A = E.action(), B = E.action();
+      A.run(() => setX(1));
+      B.run(() => setY(1));
+      E.flush();
+      if (form === "async") for (const k of q.outstanding()) await q.answerOne(k, "R:" + k), E.flush();
+      const [a, b] = order === "x first" ? [A, B] : [B, A];
+      a.end();
+      b.end();
+      await tick();
+      E.flush();
+      for (let i = 0; i < 4 && q.outstanding().length; i++) for (const k of q.outstanding()) await q.answerOne(k, "R:" + k), E.flush();
+      eq("nothing outstanding", q.outstanding(), []);
+      if (form === "async") eq("each landing asks its question once", q.asks.slice(2).sort(), ["r:false false", "r:false true"]);
+      const last = log.at(-1);
+      eq("both landed", last.split(" | ")[0], "false false 1 1");
+      if (form === "memo") eq("reader settled", last.split(" | ")[1], "false false");
+      else eq("reader settled", last.split(" | ")[1], "R:r:false false");
+      eq("never torn", log.filter(v => form === "memo" && v.split(" | ")[0].split(" ").slice(0, 2).join(" ") !== v.split(" | ")[1]), []);
+    });
+  }
+
+for (const form of ["memo", "async"])
+  test(`three holds share a verdict reader, all end in one tick (${form})`, async E => {
+    const q = server("f");
+    const sig = ["x", "y", "z"].map(k => E.createSignal(0, k));
+    const key = () => sig.map(([g]) => (E.isPending(g) ? "t" : "f")).join("");
+    const r = form === "memo" ? E.createMemo(key, "r") : E.createMemo(() => q("r:" + key()), "r");
+    if (form === "async") await q.answer("r:fff", "R:r:fff");
+    const log = [];
+    E.createRenderEffect(() => `${sig.map(([g]) => g()).join("")} ${r()}`, v => log.push(v), "screen");
+    const acts = sig.map(([, set]) => {
+      const a = E.action();
+      a.run(() => set(1));
+      return a;
+    });
+    E.flush();
+    for (const k of q.outstanding()) await q.answerOne(k, "R:" + k), E.flush();
+    for (const a of [acts[2], acts[0], acts[1]]) a.end();
+    await tick();
+    E.flush();
+    for (let i = 0; i < 6 && q.outstanding().length; i++) for (const k of q.outstanding()) await q.answerOne(k, "R:" + k), E.flush();
+    eq("nothing outstanding", q.outstanding(), []);
+    eq("all landed, reader settled", log.at(-1), form === "memo" ? "111 fff" : "111 R:r:fff");
+    if (form === "async") eq("three landing questions", q.asks.length, 5);
+  });
 
 const only = process.argv[2];
 for (const [name, fn] of Object.entries(T)) {

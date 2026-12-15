@@ -325,7 +325,10 @@ function current(n, view) {
   if (!n.init || !n.rec || !n.cclean) return false;
   for (const l of n.rec) {
     const s = l.src;
-    if (s.vt > n.ct) return false;
+    if (
+      s.vt > n.ct
+    )
+      return false;
     if (view === "P") {
       if (l.obs !== "p" && (s.pPend || (s.pv !== NONE && (s.pv !== s.v || s.equals === false) && !s.pGuess))) return false;
     }
