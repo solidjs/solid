@@ -579,13 +579,22 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
         // released below, show the void staging, and its own re-derivation
         // may land on what the screen shows and notify nobody (F-1, D-34,
         // #4971).
-        if (!l._held && n._pendingValue !== NOT_PENDING) insertSubs(n);
+        // When the lane *was* held, staging still has to be voided — but a
+        // derivation that only held staging from the overlaid transaction
+        // (STATUS_PENDING already cleared) would otherwise keep its pre-hold
+        // `_value` forever after the parent correction dissolves the lane
+        // (#5412). Re-enqueue it so it re-derives from the truth / remaining
+        // hold once the wipe lands.
+        const hadStaged = n._pendingValue !== NOT_PENDING;
+        if (!l._held && hadStaged) insertSubs(n);
         // A staged error is a staging too: void with it, or the commit below
         // would publish the empty slot as the node's error (#4748).
         n._pendingValue = NOT_PENDING;
         n._config &= ~CONFIG_STAGED_ERROR;
         if ((n as Computed<any>)._statusFlags & STATUS_PENDING) {
           x._inFlight = null;
+          enqueueSub(n as Computed<any>);
+        } else if (l._held && hadStaged) {
           enqueueSub(n as Computed<any>);
         }
       }
