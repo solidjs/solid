@@ -153,6 +153,15 @@ const unanswered = (el: any, own?: unknown): unknown =>
     el._statusFlags & STATUS_PENDING &&
     (!(el._statusFlags & STATUS_UNINITIALIZED) || (staged(el) && !(el._config & CONFIG_HELD))) &&
     (!(el._x && reasks(el)) || asked(el, own)));
+/** Whether `el` has a question the screen has no answer to (D-23). A guess is
+ * none; a new question asked beneath it is one (D-22, D-34). */
+const question = (el: any, screen: unknown, own?: unknown): unknown =>
+  GlobalQueue._marked?.(el) ||
+  (el._config & (CONFIG_COVERED | CONFIG_AHEAD)
+    ? asksNew(el) ||
+      (corrected(el) &&
+        (screen || !(flushTransaction && liveTx(flushTransaction) === corrected(el))))
+    : unanswered(el, !screen && own));
 /** A request for `el` is out: its own for a new question, or a lane's. */
 const flying = (el: any): unknown =>
   (!framed && !(el._statusFlags & STATUS_UNINITIALIZED) && waiting(el)) ||
@@ -210,26 +219,18 @@ function probed(el: any, c: any, screen: boolean): unknown {
   if (probe === 2) {
     const t = el._config & CONFIG_HELD ? liveTx(txOf(el)) : null,
       own = !t || (flushTransaction && liveTx(flushTransaction) === t);
-    // Whether it has a question the screen has no answer to (D-23). A guess
-    // is none; a new question asked beneath it is one (D-22, D-34).
-    if (
-      GlobalQueue._marked?.(el) ||
-      (el._config & (CONFIG_COVERED | CONFIG_AHEAD)
-        ? asksNew(el) ||
-          (corrected(el) &&
-            (screen || !(flushTransaction && liveTx(flushTransaction) === corrected(el))))
-        : c
-          ? unanswered(el, !screen && own)
-          : t
-            ? unanswered(el)
-            : el._fn && unanswered(el, true))
-    )
-      found = true;
+    const v = c ? question(el, screen, own) : t ? unanswered(el) : el._fn && unanswered(el, true);
+    if (v) found = true;
     if (!c) return NOT_PENDING;
     // Its reader subscribes to its pending channel (`publish`), and a
     // thunk's reads, which steer what it reads next, are reads as well.
     const p = ((ext(el) as any)._pc ||= { _subs: null, _subsTail: null });
-    if (tracking) (link(p, c), mark(p, c));
+    if (tracking) {
+      link(p, c);
+      mark(p, c);
+      // (What the screen shows of it: `publish` tells the reader when that changes.)
+      if (screen || !flushTransaction) linkOf(p, c)._was = !!v;
+    }
     // (What a pass over the screen found shows ahead of its hold, F-6.)
     if (screen && found) readAhead(c, el);
     if (el !== direct) {
@@ -396,25 +397,19 @@ installNetHook(net);
 // At the seam, the flush's writes go to the hold it found (an action's, or one a
 // suspending derivation opened): the readers of their pending channels run over the screen (F-6).
 installPublish(t => {
+  framed = false;
   for (const n of pendingNodes) {
-    // (A held one is held already: its readers were told.)
-    // (Nor one whose writes net: it is not held, D-8.)
-    // (A derivation tells them when it asks a new question: a re-ask is quiet, F-9.)
-    const p =
-      (n._x as any)?._pc &&
-      ((n as any)._fn
-        ? // (A first load is no question: its readers wait on it, D-22.)
-          n._x!._inFlight && !n._x!._reask && !((n as any)._statusFlags & STATUS_UNINITIALIZED)
-        : !(n._config & CONFIG_HELD) && !isSame(n, n._value, n._pendingValue));
+    const p = (n._x as any)?._pc;
+    // What the screen shows of its question changed: its readers run over the screen (F-6, D-23).
     if (p)
-      for (let s = (n._x as any)._pc._subs; s !== null; s = s._nextSub) {
-        // (A derivation's question this hold told it of already, not run since.)
-        if ((n as any)._fn && s._led === t && s._ahead === s._gen) continue;
-        s._ahead = s._gen;
-        s._led = t;
-        follow(s._sub);
-        staleReader(s._sub, t);
-      }
+      for (let s = p._subs, v = !!question(n, 1); s !== null; s = s._nextSub)
+        if (s._was !== v) {
+          s._was = v;
+          s._ahead = s._gen;
+          s._led = t;
+          follow(s._sub);
+          staleReader(s._sub, t);
+        }
   }
 });
 /** An `affects()` mark on a store record with no node (store/affects.ts). */
