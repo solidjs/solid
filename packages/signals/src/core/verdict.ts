@@ -236,7 +236,9 @@ function probed(el: any, c: any, screen: boolean): unknown {
       if (pub && liveTx(pub)) l._led = pub;
       // (What the screen shows of it: `publish` tells the reader when that changes.)
       // (A pass over the screen that shows nothing of it leaves it as it shows.)
-      if (screen ? pub || v : !flushTransaction) l._was = !!v;
+      // (Shown ahead of a hold, it stands until that hold lands: `_wt`.)
+      if (screen ? pub || v : !flushTransaction)
+        ((l._was = !!v), (l._wt = screen ? pub || t || flushTransaction : undefined));
     }
     // (What a pass over the screen found shows ahead of its hold, F-6.)
     if (screen && found) readAhead(c, el);
@@ -424,8 +426,8 @@ installPublish(t => {
     // What the screen shows of its question changed: its readers run over the screen (F-6, D-23).
     if (p)
       for (let s = p._subs, v = !!question(n, 1); s !== null; s = s._nextSub)
-        if (!s._was !== !v) {
-          s._was = v;
+        // (What showed ahead of a hold that landed is the landing's: not known here.)
+        if (!(s._was && !(s._wt && !liveTx(s._wt))) !== !v) {
           s._ahead = s._gen;
           s._led = s._pub = t;
           follow(s._sub);
