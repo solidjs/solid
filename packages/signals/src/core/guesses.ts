@@ -63,6 +63,7 @@ import { unlinkSubs } from "./graph.js";
 import {
   installAheadHook,
   leftHook,
+  probe,
   probeHook,
   readsAhead,
   setProbe,
@@ -428,7 +429,9 @@ function wake(el: Node, seen: Set<Node> = new Set()): void {
 /** `c` read ahead of hold `v` through its link to `el` (`ledIn`). */
 const ledSet = (c: any, el: any, v: Transaction | null | false): void => {
   let k: any = c._deps;
-  while (k !== null && k._dep !== el && k._dep !== el._x?._pc) k = k._nextDep;
+  // (`isPending` of a signal read it through its pending channel: verdict.ts.)
+  if (probe === 2 && el._x?._pc) el = el._x._pc;
+  while (k !== null && k._dep !== el) k = k._nextDep;
   if (!k) return;
   // (One hold a pass: the first it read ahead of; false sticks.)
   k._ahead !== k._gen && ((k._ahead = k._gen), (k._newer = undefined));
@@ -553,6 +556,16 @@ function overVerdict(c: Computed<any>, seen: Set<unknown> = new Set()): unknown 
 /** Pending channels (verdict.ts): told which hold this flush's writes go to. */
 let publish: ((t: Transaction) => void) | undefined;
 export const installPublish = (f: (t: Transaction) => void): void => void (publish = f);
+/** `c`'s last pass read ahead through pending channels only (verdict.ts). */
+function byChannel(c: Computed<any>): unknown {
+  let ch;
+  for (let d: any = c._deps; d !== null; d = d._nextDep)
+    if (d._ahead === c._depGen) {
+      if (d._dep._config !== undefined) return;
+      ch = 1;
+    }
+  return ch;
+}
 export function follow(c: Computed<any>): void {
   if (!(c._config & CONFIG_AUTHORITATIVE)) (queue.add(c), (c._config |= CONFIG_FOLLOWS));
 }
@@ -1114,6 +1127,8 @@ function seam(early?: number): void {
           d._ahead >= d._gen - 1 &&
           ((d._ahead = c._depGen), (d._led = frame));
     owed.delete(c);
+    // (One that reads ahead through pending channels alone: their hold tells it, `publish`.)
+    if (byChannel(c)) continue;
     if (!confirmed(c)) {
       // The lane has its value of it, and only a guess sets it apart from its hold's: no second pass (F-9).
       // Nor a pass that reads ahead, served now what its pass over the screen

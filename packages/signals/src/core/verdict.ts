@@ -395,15 +395,15 @@ installNetHook(net);
 // suspending derivation opened): the readers of their pending channels run over the screen (F-6).
 installPublish(t => {
   for (const n of pendingNodes) {
-    const p = (n._x as any)?._pc;
+    // (A held one is held already: its readers were told.)
+    const p = !(n._config & CONFIG_HELD) && (n._x as any)?._pc;
     if (p)
-      for (let s = p._subs; s !== null; s = s._nextSub)
-        if (!s._led || s._ahead !== s._gen) {
-          s._ahead = s._gen;
-          s._led = t;
-          follow(s._sub);
-          staleReader(s._sub, t);
-        }
+      for (let s = p._subs; s !== null; s = s._nextSub) {
+        s._ahead = s._gen;
+        s._led = t;
+        follow(s._sub);
+        staleReader(s._sub, t);
+      }
   }
 });
 /** An `affects()` mark on a store record with no node (store/affects.ts). */
