@@ -111,9 +111,9 @@ const rawValues = new WeakSet<object>();
 export let rawValuesUsed = false;
 
 /** The store engine's target brand. */
-export const $THIN = Symbol(__DEV__ ? "THIN_TARGET" : 0);
+export const $STORE = Symbol(__DEV__ ? "STORE_TARGET" : 0);
 
-/** A store record's keys as its `ownKeys` trap answers them (store/thin.ts),
+/** A store record's keys as its `ownKeys` trap answers them (store/store.ts),
  * for utils.ts's merge and omit views to call without the Proxy's invariant
  * checks. Installed by the store engine, so a view over plain objects
  * carries none of it. */
@@ -142,7 +142,7 @@ export function markRaw<T>(value: T): T {
  * verbatim, slots replaced by reference). */
 export function markRawOne(v: any): void {
   if (isWrappable(v)) {
-    if (v[$THIN] !== undefined) return;
+    if (v[$STORE] !== undefined) return;
     rawValuesUsed = true;
     rawValues.add(v);
   }

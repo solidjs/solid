@@ -327,6 +327,69 @@ The findings that used to follow here (§5a–§5h, 2026-07-06 → 2026-07-16) a
 
 ## 7. Decision log
 
+- 2026-11-28: **A `latest` reader served a kept guess re-runs at the
+  commit** (D-34's `latest` clause, #5240). verdict.ts's held arm serves a
+  tracked `latest` reader a kept guess (`marked`, a shown guess an outside
+  `refresh()` corrected) and links it, but the change it waits for — the
+  guess to the staged truth — is the hold's commit, which publishes the
+  staging and notifies no reader. The reader stayed on the guess beside a
+  screen, an untracked `latest()` and `isPending` that had moved on. Now the
+  arm stamps the reader's link to the kept node with the pass
+  (`Link._keptGen = c._depGen`, lanes.ts `keptEdge`), and the hold's landing
+  (lanes.ts `endLanes`, which already walks the hold's nodes to clear
+  `marked`) lists in `_reruns` each subscriber whose link to a kept node it
+  commits changed carries the subscriber's current `_depGen`.
+  - **Per link, no registry, no flag.** The stamp says which edge of which
+    pass was served the guess. A pass that re-ran since (onto the staging, or
+    away from the node) has a new `_depGen`; an old link a later pass dropped
+    but that is still linked does not match it; a pull that does not
+    recompute (`refresh()` of a memo over `latest()`) keeps it; a disposed
+    reader is unlinked. Nothing is listed before the landing, and a reader of
+    many kept nodes is listed once.
+  - **After the lanes' end.** The kept nodes are collected as `marked` is
+    cleared and their readers listed only once the nested lanes' teardown
+    returned. A teardown that throws (a guess's `equals`) lists nothing on a
+    hold that will not land, and leaves every other hold's stamps in place.
+  - **Folded without the guess layer.** The arm tests
+    `guessed && marked.has(el)` inline: with no optimistic primitive in the
+    bundle `guessed` is a constant and the arm, the stamp and the landing loop
+    fold (the call `keptGuess(el)` is not inlined by the minifier, so the
+    arm used to stay).
+  - **No frame mark (F-6).** The readers go into `_reruns` without
+    REACTIVE_FRAME_READ: `reruns` takes them as verdict readers
+    (CONFIG_VERDICT), so a kept reader never holds an unrelated action's
+    flight it also reads.
+  - **Changed only, no comparator.** The node must be `u`'s and its staging
+    differ from its committed value by same-value (`-0` is not `+0`, `NaN`
+    is `NaN`), or have `equals: false`.
+  - **Rejected:** a per-hold registry of readers (correct, +722 B minified
+    on the store family); a per-pass flag on the reader
+    (REACTIVE_KEPT_READ: a memo pull's tail wipes it, a throwing teardown
+    consumes another hold's, an old link matches it); re-running every
+    `latest()` subscriber of a kept node, which re-runs readers already on
+    the staging (every shown guess dissolving into its hold at the body's
+    end).
+
+- 2026-11-27: **D-34's `latest` clause for a folded keyed arrangement**
+  (decision 3, #5234). verdict.ts's guess arm served `latest` of a lane a
+  correction folded under (`Transaction.folded`) the truth beneath, because
+  keeping the guess per leaf tore. Since #4906 a keyed list's arrangement
+  (its rows in order, its length: every index read is `t.k`, store.ts
+  `keyNode`) is one node, so the general guess arm (`latestOf`) keeps it
+  whole; the special case is gone. The rows' fields are their own slots
+  (D-33) and `latest` of them reads the newest answer, the truth (D-22), as
+  before and as with `key: null`. Keeping a kept row's fields at the screen
+  instead would need the read's path: a raw row shared by two lists is one
+  proxy with one field node, and a first-parent rule made the answer depend
+  on which list reached the row first. Effects: every other guess in the folded
+  lane (a scalar, a positional store, an optimistic field) now reads its
+  guess through `latest` too, since the old arm was lane-wide; four #4906
+  pins, #4336's two store forms and held-truth-lane-only flipped to the
+  displayed guess; the seat shadow's
+  Vl5 row predicts SLOT_LV for every guess. Not covered: a field guess
+  written before the removal in one setter leaves no lane guess to fold (as
+  on main); a `latest` render effect over a kept guess when the commit
+  lands nothing on it (#5240, also for a signal).
 - 2026-11-21: **A reader waiting only on re-asks follows a guess it reads**
   (D-34's new sentences). When a guess is written, `laneDirty`
   (scheduler.ts) seats the readers that are already waiting, before their
@@ -750,11 +813,12 @@ primitive family` (both halves) +15 B brotli / +157 B minified. Suites,
   reader shows the truth at the commit and not a frame later. Built for a
   signal and for a superseded keyed row; seven pins flipped from "latest
   answers the truth" to the displayed guess (#4336's signal form, #4329,
-  #3698, #3331's entangled and provenance cases). Not built for a lane a
-  correction folded under (rows removed, `Transaction.folded`): `latest`
-  of a folded guess reads the world whole as before — kept rows beside the
-  truth's length tore inside one `latest` (#4336's store forms) when tried
-  per leaf; the arrangement needs to be kept as a whole or not at all.
+  #3698, #3331's entangled and provenance cases). Not built then for a lane
+  a correction folded under (rows removed, `Transaction.folded`; built
+  2026-11-27, see that entry): `latest` of a folded guess read the world
+  whole as before — kept rows beside the truth's length tore inside one
+  `latest` (#4336's store forms) when tried per leaf; the arrangement needs
+  to be kept as a whole or not at all.
   +25 B brotli on the isPending/latest chunk, 0 on the core floor.
 
 - 2026-07-17: **A18 store corollary — per-transaction optimistic layer**

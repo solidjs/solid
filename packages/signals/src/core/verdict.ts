@@ -78,7 +78,9 @@ import { link } from "./graph.js";
 import {
   ahead,
   heldMountUnder,
-  keptGuess,
+  guessed,
+  keptEdge,
+  marked,
   isVerdict,
   screenOf,
   verdictLane,
@@ -215,7 +217,7 @@ function heldNotFinal(owner: Computed<any>): unknown {
   return (
     owner._pendingValue !== NOT_PENDING &&
     !latestActive &&
-    !owner._x!._reask &&
+    (!owner._x!._reask || heldBeneath(owner)) &&
     (owner._x!._shownError ||
       !owner._equals ||
       !owner._equals(owner._value as any, owner._pendingValue as any))
@@ -228,11 +230,11 @@ function aheadError(el: Computed<any>): void {
   if (e) throw e;
 }
 /** A source holds an answer to a new question, so a quiet flight does not make `el` final (F-9). */
-function heldBeneath(el: Computed<any>): boolean {
+function heldBeneath(el: Computed<any>, staged?: boolean): boolean {
   for (let d = el._deps; d !== null; d = d._nextDep) {
     const dep = d._dep;
     if (
-      dep._config & CONFIG_HELD &&
+      (dep._config & CONFIG_HELD || (staged && !(dep._config & CONFIG_OVERRIDE))) &&
       dep._pendingValue !== NOT_PENDING &&
       !dep._x?._reask &&
       !isSame(dep, dep._value, dep._pendingValue)
@@ -448,12 +450,6 @@ function verdictValue(el: Signal<any> | Computed<any>, c: Computed<any> | null):
               (!el._equals || !el._equals(latestOf(el) as any, el._pendingValue as any))))
         )
           probeFound = true;
-        // A folded keyed arrangement reads its world whole; D-22's guess
-        // clause is not built for it (D-22 status).
-        if (latestActive && l.folded) {
-          if (__TEST__) shadowActual(landed(el) ? SLOT_P : SLOT_C);
-          return l.folded(null, el);
-        }
         if (__TEST__) shadowActual(SLOT_LV);
         return latestOf(el);
       }
@@ -522,8 +518,11 @@ function verdictValue(el: Signal<any> | Computed<any>, c: Computed<any> | null):
             watchVerdict(c!);
         }
       if (latestActive && el._pendingValue !== NOT_PENDING) {
-        // A corrected shown guess stays `latest`'s value until the commit (D-34, #4689).
-        if (keptGuess(el) && blocked(t)) {
+        // A corrected shown guess stays `latest`'s value until the commit
+        // (D-34, #4689); the hold's landing re-runs a tracked reader there
+        // (#5240: the commit publishes the staging and notifies nobody).
+        if (guessed && marked.has(el) && blocked(t)) {
+          if (tracked) keptEdge(el, c!);
           if (__TEST__) shadowActual(SLOT_C);
           return el._value;
         }
@@ -560,7 +559,12 @@ function verdictValue(el: Signal<any> | Computed<any>, c: Computed<any> | null):
       el._pendingValue === el._value &&
       Object.is(el._pendingValue, el._value)
         ? route(c!, flushTransaction)
-        : provisionalVerdict(c!, !latestActive && !uninitialized);
+        : provisionalVerdict(
+            c!,
+            !latestActive &&
+              !uninitialized &&
+              !((el as any)._fn && owner._x?._reask && !heldBeneath(owner, true))
+          );
     // An unflushed write is invisible (F-10); watch the flush that carries it (#3078).
     else if (tracked && probing) watchVerdict(c!);
     if (latestActive || uninitialized || (owned && !tracked)) {
@@ -921,7 +925,12 @@ function pass(el: Computed<any>, tail?: 1): boolean {
         : undefined;
     return false;
   }
-  if (guessing || passLane !== null || el._statusFlags & STATUS_UNINITIALIZED) return false;
+  if (
+    (guessing && flushTransaction !== null && resolveTx(flushTransaction)._guessed) ||
+    passLane !== null ||
+    el._statusFlags & STATUS_UNINITIALIZED
+  )
+    return false;
   for (let d = el._deps; d !== null; d = d._nextDep) {
     const dep = d._dep as Computed<any>;
     if (

@@ -9,7 +9,7 @@ import {
   flush,
   type NoFn
 } from "../../src/index.js";
-import { targetOf } from "../_thin/target.js";
+import { targetOf } from "../_store/target.js";
 
 /**
  * A second optimistic-store setter in the same action sees the row the first

@@ -9,6 +9,7 @@ import { lanes, readGuesses, setLaneValue } from "../core/lanes.js";
 import {
   CONFIG_CHILDREN_FORBIDDEN,
   CONFIG_GUESS,
+  CONFIG_HELD,
   CONFIG_OVERRIDE,
   EFFECT_RENDER,
   NOT_PENDING,
@@ -39,20 +40,20 @@ import {
 } from "../core/scheduler.js";
 import type { Computed, Signal } from "../core/types.js";
 import {
-  $THIN,
-  installThinGuesses,
-  installThinList,
-  installThinStands,
+  $STORE,
+  installGuesses,
+  installList,
+  installStands,
   chainedRaw,
   linkedTo,
   releaseSettled,
-  thinSetter as storeSetter,
-  unwrapThin
-} from "./thin.js";
-import { onListGuess, thinList } from "./thinList.js";
+  storeSetter as storeSetter,
+  unwrapStore
+} from "./store.js";
+import { onListGuess, listEngine } from "./list.js";
 import { isWrappable } from "./types.js";
 
-import { createProjectionInternal, installThinAsk } from "./thinProjection.js";
+import { createProjectionInternal, installAsk } from "./projection.js";
 import type { ProjectionOptions, Store } from "./types.js";
 
 /** store/optimistic.ts `echoes`: reconcile would write nothing into `a`
@@ -60,8 +61,8 @@ import type { ProjectionOptions, Store } from "./types.js";
 function echoes(a: any, b: any): boolean {
   if (a === b) return true;
   if (!isWrappable(a) || !isWrappable(b)) return false;
-  a = unwrapThin(a);
-  b = unwrapThin(b);
+  a = unwrapStore(a);
+  b = unwrapStore(b);
   if (a === b) return true;
   if (chainedRaw(a) || chainedRaw(b)) return false;
   const ak = Object.keys(a);
@@ -78,7 +79,7 @@ const echo = (a: unknown, b: unknown): boolean => {
   }
 };
 GlobalQueue._echoes = echo;
-installThinGuesses(optimisticWrite as any, guessedValueOf, underOf, echo);
+installGuesses(optimisticWrite as any, guessedValueOf, underOf, echo);
 
 /** A setter that read another action's live guess and wrote nothing (the
  * row it would remove is already gone) still depends on that guess landing:
@@ -89,7 +90,7 @@ function settle(store: any, fn: (draft: any) => any): void {
   const w = guessesWaiting();
   storeSetter(store, fn);
   if (actionDepth && readGuesses.length > r && guessesWaiting() === w) {
-    const fam = store[$THIN]._fam;
+    const fam = store[$STORE]._fam;
     optimisticWrite((fam.tn ??= signal(0)), (x: number) => x + 1);
   }
 }
@@ -116,7 +117,7 @@ const sameAction = (a: Transaction, b: Transaction): boolean =>
   resolveTx(a._parent!) === resolveTx(b._parent!);
 // store/optimistic.ts `ask`: a new question over guesses that answer the
 // old one (D-34, #4336) — stamped with this flush's clock.
-installThinAsk(fam => {
+installAsk(fam => {
   const g = live(fam);
   if (g.length === 0) return;
   if (reasked(fam.node!)) return (n: any) => n._subs._sub._x?._transaction?._lane;
@@ -143,7 +144,7 @@ GlobalQueue._slotMerge = (n: any) => {
 // guess stays the screen's until its hold commits, where rows pair by key;
 // the graph outside the lane re-derives from the truth now (`foldedRead`).
 // An older question's answer waits beneath (D-34 provenance).
-installThinList(thinList);
+installList(listEngine);
 // A keyed list guess is kept as its edit: the rows it added and the keys it
 // removed. The answer to a question it was not written over is not its
 // truth (D-34): the edit is made again over that answer when it lands.
@@ -213,19 +214,17 @@ function fold(el: any, truth: unknown): boolean {
   joinFuture(resolveTx(l._parent ?? l));
   return true;
 }
-function foldedRead(c: Computed<any> | null, el: any): unknown {
-  if (c !== null) {
-    if (
-      !(el._config & CONFIG_GUESS) ||
-      passLane !== null ||
-      (c as any)._type === EFFECT_RENDER ||
-      c._config & CONFIG_CHILDREN_FORBIDDEN ||
-      el._host?._fam?.node === c
-    )
-      return NOT_PENDING;
-    const l = txOf(el);
-    joinPassAt(c, resolveTx(l._parent ?? l));
-  }
+function foldedRead(c: Computed<any>, el: any): unknown {
+  if (
+    !(el._config & CONFIG_GUESS) ||
+    passLane !== null ||
+    (c as any)._type === EFFECT_RENDER ||
+    c._config & CONFIG_CHILDREN_FORBIDDEN ||
+    el._host?._fam?.node === c
+  )
+    return NOT_PENDING;
+  const l = txOf(el);
+  joinPassAt(c, resolveTx(l._parent ?? l));
   if (el._pendingValue !== NOT_PENDING) return el._pendingValue;
   return covered(el);
 }
@@ -272,9 +271,12 @@ function held(c: any, seen = new Set()): true | undefined {
       return true;
   }
 }
-let heldC: unknown,
-  heldAt = 0;
-installThinStands(t => {
+/** Packing stride for per-pass `(depGen, standingCode)` tags in `fam.h` (codes 2 and 3). */
+const HELD_STRIDE = 4;
+/** The pass a re-ask's stand-in (code 3) was judged for, and its run. */
+let standR: any = null,
+  standG = 0;
+const standsOf = (t: any): boolean | 2 | 3 => {
   const f: any = t._fam;
   if (live(f).length === 0) return ((t as any).over = false);
   const a = f._asked;
@@ -295,23 +297,7 @@ installThinStands(t => {
     return false;
   const c: any = context;
   const d = f.node;
-  // Linked by this pass's hold (below): its other reads keep the guess.
-  if (c?._deps !== undefined && linkedTo(c, d)) return heldC === c && heldAt === clock ? 2 : false;
-  // A guess over a question in flight it does not answer (D-34): a reader
-  // in the frame's hold keeps observing the flight (F-1, #4561) — linked as
-  // a stale reader of its hold, and served the guess like lane work.
-  if ((t as any).over && c?._statusFlags & STATUS_PENDING) {
-    if (c._type === EFFECT_RENDER) read(d);
-    else if (held(c)) {
-      if (!d._x?._transaction) read(d);
-      else return (link(d, c), staleReader(c, txOf(d)), (heldC = c), (heldAt = clock), 2);
-    }
-  }
-  // #4786 (store/optimistic.ts): guesses standing in (A17) for a
-  // `refresh()` another action holds (D-34 ¶3) leave a derivation reading
-  // them a stale reader of that refetch (A15): linked, re-derived at the
-  // landing (F-11). A render effect reads its memo's frame.
-  else if (
+  const foreignReask = () =>
     c?._depsTail !== undefined &&
     c._type !== EFFECT_RENDER &&
     d._x?._reask &&
@@ -319,13 +305,58 @@ installThinStands(t => {
     !live(f).some(n => {
       const l = txOf(n);
       return resolveTx(l._parent ?? l) === txOf(d);
-    })
-  )
-    (link(d, c), staleReader(c, txOf(d)));
+    });
+  const keep = (st: 2 | 3) => (
+    link(d, c),
+    staleReader(c, txOf(d)),
+    (f.h ??= new WeakMap()).set(c, c._depGen * HELD_STRIDE + st),
+    st
+  );
+  // Linked by this pass's hold or a foreign refresh's stale-reader link
+  // (below): its other reads keep the guess (D-34, F-11).
+  if (c?._deps !== undefined && linkedTo(c, d)) {
+    const h: number | undefined = f.h?.get(c);
+    if (h !== undefined) {
+      const st = h - c._depGen * HELD_STRIDE;
+      if (st === 2 || st === 3) return st;
+      if (h % HELD_STRIDE === 3 && foreignReask()) return keep(3);
+      f.h.delete(c);
+    }
+    return false;
+  }
+  // A guess over a question in flight it does not answer (D-34): a reader
+  // in the frame's hold keeps observing the flight (F-1, #4561) — linked as
+  // a stale reader of its hold, and served the guess like lane work.
+  if ((t as any).over && c?._statusFlags & STATUS_PENDING) {
+    if (c._type === EFFECT_RENDER) read(d);
+    else if (held(c)) {
+      if (!d._x?._transaction) read(d);
+      else return keep(2);
+    }
+  }
+  // #4786 (store/optimistic.ts): guesses standing in (A17) for a
+  // `refresh()` another action holds (D-34 ¶3) leave a derivation reading
+  // them a stale reader of that refetch (A15): linked, re-derived at the
+  // landing (F-11). A render effect reads its memo's frame.
+  else if (foreignReask()) return keep(3);
   return reasked(d) ? 3 : true;
-});
+};
+installStands(
+  t => {
+    const st = standsOf(t);
+    if (st === 3) {
+      const c: any = context;
+      standG = (standR = c?._root ? c._parentComputed : c)?._depGen ?? 0;
+    }
+    return st;
+  },
+  (node, c: any) =>
+    (c?._root ? c._parentComputed : c) === standR &&
+    standG === standR._depGen &&
+    (node._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD
+);
 
-export function createThinOptimisticStore<T extends object = {}>(
+export function makeOptimisticStore<T extends object = {}>(
   first: any,
   second?: any,
   third?: any
@@ -344,8 +375,8 @@ export function createThinOptimisticStore<T extends object = {}>(
     (fn: (draft: T) => T | void) => (
       __DEV__ &&
         derived &&
-        (devGuardOptimisticBeforeLoad((store as any)[$THIN]._fam.node),
-        devWarnOptimisticWhileLoading((store as any)[$THIN]._fam.node)),
+        (devGuardOptimisticBeforeLoad((store as any)[$STORE]._fam.node),
+        devWarnOptimisticWhileLoading((store as any)[$STORE]._fam.node)),
       settle(store, fn)
     )
   ];
