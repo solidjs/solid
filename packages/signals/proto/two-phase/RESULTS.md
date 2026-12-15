@@ -1,5 +1,13 @@
 # Two-phase prototype: results (12-15)
 
+## v8.1
+A hold that postpones its landing to end its guesses is revisited next
+round even when propagation queued nothing (a guess with only a direct
+render-effect reader, or none, reverts without an extra flush).
+Known conflict: S-30 (a latest() reader mounted mid-hold shows what is on
+screen; a sync write re-running a latest() reader publishes at once) vs v7
+(mounts show the newest; such writes join the lane).
+
 ## v8 (guesses end with their hold, not with an action)
 Ryan 11:37Z: "Still making actions special?" Yes: v5/v6 ended guesses in
 `action.end()` and kept a per-guess set of action bodies. Both removed. A

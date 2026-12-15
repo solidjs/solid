@@ -119,6 +119,25 @@ test("two actions guess one slot: the guess lasts until the last body returns (D
   eq("reverts", log.at(-1), "1 L1");
 });
 
+for (const readers of ["effect", "none"])
+  test(`guess with ${readers === "effect" ? "only a direct render-effect reader" : "no readers"} reverts when its hold lands`, async E => {
+    const [view] = E.createSignal(1, "view");
+    const [other, setOther] = E.createSignal(0, "other");
+    const log = [];
+    if (readers === "effect") E.createRenderEffect(() => `${view()} ${other()}`, v => log.push(v));
+    E.flush();
+    const a = E.action();
+    a.run(() => E.setOptimistic(view, 5));
+    E.flush();
+    a.end();
+    await tick();
+    if (readers === "effect") eq("reverts with no extra flush", log, ["1 0", "5 0", "1 0"]);
+    eq("committed", [view.node.v, view.node.pv === E.NONE, view.node.dv === E.NONE], [1, true, true]);
+    setOther(1);
+    E.flush();
+    if (readers === "effect") eq("later write", log.at(-1), "1 1");
+  });
+
 const only = process.argv[2];
 for (const [name, fn] of Object.entries(T)) {
   if (only && !name.includes(only)) continue;

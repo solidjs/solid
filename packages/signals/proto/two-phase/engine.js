@@ -776,6 +776,7 @@ function ready(g) {
 }
 // One landing time per group per flush round: what lands together is current together.
 let round = 0;
+let revisit = false; // a hold postponed its landing this round
 const stamp = g => (g.r === round ? g.t : ((g.r = round), (g.t = ++clock)));
 function land(g) {
   stamp(g);
@@ -908,6 +909,7 @@ function commitStep() {
     //@opt
     if (ready(g) && endGuesses(g)) {
       openHolds.add(g); // its readers re-derive the truth first; the hold lands after them
+      revisit = true; // landing continues next round even if propagation queued nothing
       continue;
     }
     //@end
@@ -966,8 +968,9 @@ export function flush() {
     for (let i = 0; i < 1000; i++) {
       round++;
       drain(1, n => pass(n, "P")); // phase 1: the frame
+      revisit = false;
       commitStep(); // commit what is ready; a landing can re-derive held readers (D-10)
-      if (queued(1)) continue;
+      if (queued(1) || revisit) continue;
       //@opt
       drain(2, n => pass(n, "D")); // phase 2: the display
       if (G) openLanes.add(G), (G = null);
