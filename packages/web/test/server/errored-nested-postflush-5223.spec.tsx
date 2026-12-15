@@ -17,21 +17,29 @@ import { recordStream } from "./artifact-recorder.js";
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const strip = (html: string) => html.replace(/<script[\s\S]*?<\/script>/g, "");
 
-function App(props: { sibling?: boolean }) {
+function App(props: { sibling?: boolean; direct?: boolean; bare?: boolean; reason?: unknown }) {
   // Rejects after the shell (nothing else holds it).
   const user = createMemo(async (): Promise<string> => {
     await sleep(5);
-    throw new Error("no user");
+    throw "reason" in props ? props.reason : new Error("no user");
   });
   const loading = () => (
     <Loading fallback={<i>loading</i>}>
       <u>{user()}</u>
     </Loading>
   );
+  if (props.bare)
+    return (
+      <main>
+        <Loading fallback={<i>loading</i>}>{user()}</Loading>
+      </main>
+    );
   return (
     <main>
-      <Errored fallback={(e: any) => <p>failed: {e().message}</p>}>
-        {props.sibling ? (
+      <Errored fallback={(e: any) => <p>failed: {e()?.message}</p>}>
+        {props.direct ? (
+          loading()
+        ) : props.sibling ? (
           <>
             {loading()}
             <em>beside</em>
@@ -65,4 +73,41 @@ describe("#5223: a nested Loading failing after the shell keeps its fallback", (
       }
     );
   }
+
+  test("a falsy rejection fails the fragment as an Error does", async () => {
+    for (const reason of [undefined, null]) {
+      const { shell, rest } = await recordStream(() => <App reason={reason} />, {
+        onError() {}
+      });
+      const key = /<template id="pl-([^"]+)">/.exec(shell)![1];
+      expect(rest).not.toContain(`<template id="${key}"`);
+      expect(rest).not.toContain(`$df("${key}")`);
+      expect(rest).toContain(`("pl-${key}")`);
+    }
+  });
+
+  test("a falsy rejection the server draws an outcome for marks its template", async () => {
+    const { shell, rest } = await recordStream(() => <App direct reason={undefined} />, {
+      onError() {}
+    });
+    const key = /<template id="pl-([^"]+)">/.exec(shell)![1];
+    expect(rest).toContain(`<template id="${key}" e>`);
+    // The Errored's error record, which the drawn fallback hydrates against.
+    expect(rest).toMatch(/_\$HY\.r\["[^"]+"\]=void 0;/);
+  });
+
+  test("a bare child's falsy rejection fails the fragment and ends the stream", async () => {
+    for (const reason of [undefined, NaN]) {
+      const reports: unknown[] = [];
+      const { shell, rest } = await recordStream(() => <App bare reason={reason} />, {
+        onError(e: unknown) {
+          reports.push(e);
+        }
+      });
+      const key = /<template id="pl-([^"]+)">/.exec(shell)![1];
+      expect(rest).not.toContain(`$df("${key}")`);
+      expect(rest).toContain(`("pl-${key}")`);
+      expect(reports).toEqual([reason]);
+    }
+  });
 });

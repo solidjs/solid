@@ -14,8 +14,10 @@ import {
   CONFIG_MANUAL_WRITE,
   REACTIVE_CHECK,
   REACTIVE_DIRTY,
+  REACTIVE_LANE_DIRTY,
   CONFIG_NO_SNAPSHOT,
   REACTIVE_RECOMPUTING_DEPS,
+  REACTIVE_ZOMBIE,
   CONFIG_SLOT_NODE,
   CONFIG_OVERRIDE,
   CONFIG_STAGED_ERROR,
@@ -591,8 +593,7 @@ function keysOf(t: Target): (string | symbol)[] {
     for (let i = 0; i < len; i++) if (valueOf(t, i) !== ABSENT) keys.push("" + i);
     keys.push("length");
     // Non-index metadata (symbols, named keys) of the array.
-    const meta = (k: PropertyKey) =>
-      k !== "length" && (typeof k === "symbol" || "" + (+k >>> 0) !== k);
+    const meta = (k: PropertyKey) => k !== "length" && !isIndex(k);
     for (const k of (t.mk ??= Reflect.ownKeys(t.v).filter(meta)))
       if (valueOf(t, k) !== ABSENT) keys.push(k as any);
     if (n !== null)
@@ -613,10 +614,11 @@ function keysOf(t: Target): (string | symbol)[] {
   const out = t.gone
     ? keys.filter(key => n[key] === undefined || peek(n[key], t, 2) !== ABSENT)
     : keys;
+  const at = out.length;
   if (t.x)
     for (const key of Reflect.ownKeys(n))
       if (!hasOwn.call(t.v, key) && peek(n[key], t, 2) !== ABSENT) out.push(key);
-  return out;
+  return ordered(out, at);
 }
 /** A chained list's rows are the chain's while nothing of its own covers them. */
 const CHAINED: any[] = [];
@@ -746,7 +748,8 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
       v === ABSENT ? undefined : v,
       prev === ABSENT ? undefined : prev
     );
-  if (__OBSERVE__ && attrHooks !== null && userWrite) noteWrite(t, key, prev, v);
+  if (__OBSERVE__ && attrHooks !== null && userWrite && obsReconciling === 0)
+    noteWrite(t, key, prev, v);
   // A function value is set as itself, not run as an updater.
   put(t, node, typeof v === "function" ? () => v : v);
   t.w = true;
@@ -873,8 +876,23 @@ function holdWithDerive(t: Target, node: Signal<any>): void {
     node._pendingValue !== NOT_PENDING &&
     !(node._config & CONFIG_OVERRIDE)
   ) {
-    list(node, passLane);
+    const lane = passLane;
+    list(node, lane);
     node._config |= CONFIG_OVERRIDE;
+    // A leaf's notified readers re-derive as the lane's work, as `laneDirty` marks them.
+    if (node !== t.k)
+      for (let s = node._subs; s !== null; s = s._nextSub) {
+        const c = s._sub;
+        const tx = c._x?._transaction;
+        if (
+          tx?._lane
+            ? tx === lane ||
+              (tx._links !== null && tx._links === lane._links) ||
+              c._flags & REACTIVE_ZOMBIE
+            : (c as any)._type
+        )
+          c._flags |= REACTIVE_LANE_DIRTY;
+      }
     return;
   }
   if (
@@ -958,7 +976,7 @@ function writeSlot(t: Target, key: PropertyKey, v: any): void {
     const len = valueOf(t, "length");
     if (key === "length") {
       for (let i = v; i < len; i++) write(t, i, ABSENT);
-    } else if (typeof key === "string" && "" + (+key >>> 0) === key) {
+    } else if (isIndex(key)) {
       if (+key >= len) write(t, "length", +key + 1);
     }
   }
@@ -1051,6 +1069,12 @@ const ownOf = (o: object): (string | symbol)[] => {
   return s.length ? k.concat(s) : k;
 };
 const NONE = Object.create(null);
+const isIndex = (k: unknown): k is string => typeof k === "string" && "" + (+k >>> 0) === k;
+/** Keys appended at `at` come from a node record, so its index keys come
+ * first; when there are any, they belong among or before the raw's keys,
+ * so list the keys as a plain object does (`Reflect.ownKeys` order). */
+const ordered = (keys: (string | symbol)[], at: number): (string | symbol)[] =>
+  isIndex(keys[at]) ? Reflect.ownKeys(Object.fromEntries(keys.map(k => [k, 0]))) : keys;
 /** A record's prototype in the reader's frame: a node once a reader of a
  * class member tracks it or a reconcile swaps it (A29, #3706). */
 const protoNode = (t: Target): Signal<any> =>
@@ -1622,6 +1646,8 @@ function warnOutside(
 /** A setter's written keys per target and their prior values, for the
  * attribution engine's spread-copy census (`storeWrite`, observe only). */
 let obsWrites: Map<Target, Map<PropertyKey, any>> | null = null;
+/** Reconcile writes are excluded from the spread-copy census (observe only). */
+let obsReconciling = 0;
 function noteWrite(t: Target, key: PropertyKey, prev: any, v: any): void {
   const m = (obsWrites ??= new Map());
   let w = m.get(t);
@@ -1747,7 +1773,13 @@ export function thinReconcile(
   keyFn: ((v: any) => any) | null,
   root: 0 | 1 | 2 = 1 // nested | root (a different entity swaps) | user root (throws)
 ): void {
-  reconcileTarget(proxy[$THIN], next, keyFn, root);
+  if (!__OBSERVE__) return reconcileTarget(proxy[$THIN], next, keyFn, root);
+  obsReconciling++;
+  try {
+    reconcileTarget(proxy[$THIN], next, keyFn, root);
+  } finally {
+    obsReconciling--;
+  }
 }
 // Descend only where a proxy exists below: a subtree nobody read has no
 // identity or readers to keep, so the new value just takes the slot.

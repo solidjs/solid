@@ -7,6 +7,8 @@
 //             files; dominated by per-call overhead + parse)
 //   large   — the dom corpus concatenated and repeated into a single ~1 MB
 //             module (single-file scaling; dominated by transform itself)
+//   wide    — one element with thousands of sibling children (scaling in the
+//             sibling count of a single parent)
 //
 // Methodology: N warmup iterations (JIT/inline-cache warmup matters for
 // Babel), then M timed iterations; the median is reported. Both compilers
@@ -46,6 +48,8 @@ for (const [modeName, mode] of Object.entries(modes)) {
     corpus.push({
       label: `${modeName}/${fixture}`,
       fixture,
+      // TSRX modes route on the `.tsrx` filename in both compilers.
+      extension: mode.extension,
       source,
       options: mode.options,
       bytes: Buffer.byteLength(source)
@@ -75,6 +79,16 @@ function buildModule(targetBytes) {
 const mediumSource = buildModule(128 * 1024);
 const largeSource = buildModule(1024 * 1024);
 const largeOptions = modes.dom.options;
+
+// One parent with `siblings` children: a static element and a dynamic slot
+// in turn, so the walk-id and the slot-marker decisions both run per child.
+function buildWideModule(siblings) {
+  const children = [];
+  for (let i = 0; i < siblings; i += 2) children.push("<p>static</p>", "{value()}");
+  return `const wide = <div>\n${children.join("\n")}\n</div>;`;
+}
+const WIDE_SIBLINGS = 4096;
+const wideSource = buildWideModule(WIDE_SIBLINGS);
 
 // --- Measurement -------------------------------------------------------------
 
@@ -118,15 +132,22 @@ function bench(name, fn) {
 }
 
 const runCorpusBabel = () => {
-  for (const entry of corpus) compileBabel(entry.source, entry.options);
+  for (const entry of corpus) {
+    const filename = entry.extension && `${entry.fixture}${entry.extension}`;
+    compileBabel(entry.source, entry.options, filename);
+  }
 };
 const runCorpusOxc = () => {
-  for (const entry of corpus) compileOxc(entry.source, entry.fixture, entry.options);
+  for (const entry of corpus) {
+    compileOxc(entry.source, entry.fixture, entry.options, entry.extension);
+  }
 };
 const runMediumBabel = () => compileBabel(mediumSource, largeOptions);
 const runMediumOxc = () => compileOxc(mediumSource, "medium", largeOptions);
 const runLargeBabel = () => compileBabel(largeSource, largeOptions);
 const runLargeOxc = () => compileOxc(largeSource, "large", largeOptions);
+const runWideBabel = () => compileBabel(wideSource, largeOptions);
+const runWideOxc = () => compileOxc(wideSource, "wide", largeOptions);
 
 // Sanity: both compilers must actually succeed on the workloads before timing.
 silenced(() => {
@@ -136,11 +157,14 @@ silenced(() => {
   runMediumOxc();
   runLargeBabel();
   runLargeOxc();
+  runWideBabel();
+  runWideOxc();
 });
 
 const corpusBytes = corpus.reduce((sum, entry) => sum + entry.bytes, 0);
 const mediumBytes = Buffer.byteLength(mediumSource);
 const largeBytes = Buffer.byteLength(largeSource);
+const wideBytes = Buffer.byteLength(wideSource);
 
 const results = [
   {
@@ -160,6 +184,12 @@ const results = [
     bytes: largeBytes,
     babel: bench("babel", runLargeBabel),
     native: bench("native", runLargeOxc)
+  },
+  {
+    workload: `wide element (${WIDE_SIBLINGS} siblings, ${(wideBytes / 1024).toFixed(0)} KB)`,
+    bytes: wideBytes,
+    babel: bench("babel", runWideBabel),
+    native: bench("native", runWideOxc)
   }
 ];
 

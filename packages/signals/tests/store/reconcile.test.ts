@@ -52,6 +52,17 @@ describe("setState with reconcile", () => {
     expect(state.data.user.lastName).toBeUndefined();
   });
 
+  test("reconcile callback returns undefined and mutates the draft (#5379)", () => {
+    const [state, setState] = createStore({ item: { name: "before" } });
+    let result: unknown;
+    setState(draft => {
+      result = reconcile({ name: "after" }, null)(draft.item);
+    });
+    flush();
+    expect(result).toBeUndefined();
+    expect(state.item.name).toBe("after");
+  });
+
   test("Reconcile reorder a keyed array", () => {
     const JOHN = { id: 1, firstName: "John", lastName: "Snow" },
       NED = { id: 2, firstName: "Ned", lastName: "Stark" },

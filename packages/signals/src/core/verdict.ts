@@ -921,7 +921,12 @@ function pass(el: Computed<any>, tail?: 1): boolean {
         : undefined;
     return false;
   }
-  if (guessing || passLane !== null || el._statusFlags & STATUS_UNINITIALIZED) return false;
+  if (
+    (guessing && flushTransaction !== null && resolveTx(flushTransaction)._guessed) ||
+    passLane !== null ||
+    el._statusFlags & STATUS_UNINITIALIZED
+  )
+    return false;
   for (let d = el._deps; d !== null; d = d._nextDep) {
     const dep = d._dep as Computed<any>;
     if (

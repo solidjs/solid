@@ -194,9 +194,10 @@ export function renderToString<T>(
      * `useHead` winners, eager resources, tracked asset links, inline
      * styles) is delivered here as one HTML string — prelude (charset/base)
      * first — for the host to splice into its own `<head>` template, instead
-     * of being dropped. Called synchronously before `renderToString`
-     * returns; not called when the output has a `</head>` (splicing is
-     * automatic then).
+     * of being dropped. The resolved `useHead` title is a literal `<title>`
+     * tag in the string (see `renderToStream`'s `onHead`). Called
+     * synchronously before `renderToString` returns; not called when the
+     * output has a `</head>` (splicing is automatic then).
      */
     onHead?: (head: string) => void;
   }
@@ -255,8 +256,12 @@ export function renderToStream<T>(
      * inline styles) is delivered here as one HTML string — prelude first —
      * before the shell chunk is emitted, so the host can write its own
      * `<head>` ahead of piping the stream. Post-shell head updates flow
-     * through the stream itself and apply in the browser. Not called when
-     * the shell has a `</head>` (splicing is automatic then).
+     * through the stream itself and apply in the browser. The resolved
+     * `useHead` title is a literal `<title>` tag in the string: a host that
+     * writes its own `<title>` should route it through `useHead` instead
+     * (one source, precedence resolved by Solid), or place this string
+     * ahead of its tag. Not called when the shell has a `</head>`
+     * (splicing is automatic then).
      */
     onHead?: (head: string) => void;
     /**

@@ -147,6 +147,44 @@ describe("the origin gate's decision matrix", () => {
     expect(other.status).toBe(403);
   });
 
+  it("admits an https Origin when the request URL is still http behind a TLS proxy (#5196)", async () => {
+    // Safari < 16.4 sends no Sec-Fetch-Site, so Origin decides. Behind a
+    // TLS-terminating proxy the entry's request.url is often http:// while
+    // the browser's Origin is https:// — same host, scheme only differs.
+    const fn = vi.fn(async () => "ok");
+    registerServerFunction("csrf-proxy-scheme", fn);
+
+    const proxy = await handleServerFunctionRequest(
+      new Request("http://app.example/_server/csrf-proxy-scheme", {
+        method: "POST",
+        headers: { Origin: "https://app.example" }
+      }),
+      { provideEvent }
+    );
+    expect(proxy.status).toBe(200);
+    expect(fn).toHaveBeenCalledOnce();
+
+    // The reverse direction stays refused: an http Origin against an https
+    // request is not a browser serializer output for a public TLS site.
+    const reverse = await handleServerFunctionRequest(
+      new Request("https://app.example/_server/csrf-proxy-scheme", {
+        method: "POST",
+        headers: { Origin: "http://app.example" }
+      }),
+      { provideEvent }
+    );
+    expect(reverse.status).toBe(403);
+
+    const otherHost = await handleServerFunctionRequest(
+      new Request("http://app.example/_server/csrf-proxy-scheme", {
+        method: "POST",
+        headers: { Origin: "https://evil.example" }
+      }),
+      { provideEvent }
+    );
+    expect(otherHost.status).toBe(403);
+  });
+
   it("falls back to Referer when Origin is absent", async () => {
     registerServerFunction("csrf-referer", async () => "ok");
 

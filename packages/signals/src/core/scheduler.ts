@@ -341,6 +341,8 @@ export interface Transaction {
    * supersedes the guesses still in force whose own truth is not in flight
    * (A18 body-end corollary, #3427; lanes.ts). */
   _acted: boolean;
+  /** A guess opened a lane under it (guesses.ts): its re-asks are not quiet (Q-8). */
+  _guessed?: boolean;
   /** Lane: the lanes a frame derives from together with this one (a pass
    * read two lanes' work — #3335): one reveal unit, each blocked while any
    * is; shared array. Lifetimes stay their own (#2912). */
@@ -530,6 +532,7 @@ export function merge(t: Transaction, f: Transaction): void {
   t._into = f;
   f._open += t._open;
   f._acted ||= t._acted;
+  if (t._guessed) f._guessed = true;
   append(f._nodes, t._nodes);
   append(f._queues[0], t._queues[0]);
   append(f._queues[1], t._queues[1]);
@@ -587,8 +590,12 @@ export function blockersOf(t: Transaction): Computed<any>[] {
  * not (lanes.ts, the body-end corollary). A pending reader counts only if
  * one of the sources it waits on is `t`'s (a render effect marked pending
  * by a lane flight, never re-run, is the lane's wait, not the frame's). */
-export function ownFlights(t: Transaction): boolean {
-  return blockedBy(t._nodes, t, ownSource);
+export function ownFlights(t: Transaction, memosOnly?: boolean): boolean {
+  return blockedBy(t._nodes, t, memosOnly ? ownMemoSource : ownSource);
+}
+
+function ownMemoSource(n: Computed<any>, t: Transaction): boolean {
+  return !(n as any)._type && ownSource(n, t);
 }
 /** A source the pending node waits on that is `t`'s (held by it, or by no
  * one) — not another transaction's or lane's work. Itself, when it is the

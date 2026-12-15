@@ -60,6 +60,7 @@ import {
   REACTIVE_RECOMPUTING_DEPS,
   REACTIVE_SCREEN_READ,
   REACTIVE_STAGED_READ,
+  REACTIVE_ZOMBIE,
   STATUS_ERROR,
   STATUS_PENDING,
   STATUS_UNINITIALIZED
@@ -578,13 +579,22 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
         // released below, show the void staging, and its own re-derivation
         // may land on what the screen shows and notify nobody (F-1, D-34,
         // #4971).
-        if (!l._held && n._pendingValue !== NOT_PENDING) insertSubs(n);
+        // When the lane *was* held, staging still has to be voided — but a
+        // derivation that only held staging from the overlaid transaction
+        // (STATUS_PENDING already cleared) would otherwise keep its pre-hold
+        // `_value` forever after the parent correction dissolves the lane
+        // (#5412). Re-enqueue it so it re-derives from the truth / remaining
+        // hold once the wipe lands.
+        const hadStaged = n._pendingValue !== NOT_PENDING;
+        if (!l._held && hadStaged) insertSubs(n);
         // A staged error is a staging too: void with it, or the commit below
         // would publish the empty slot as the node's error (#4748).
         n._pendingValue = NOT_PENDING;
         n._config &= ~CONFIG_STAGED_ERROR;
         if ((n as Computed<any>)._statusFlags & STATUS_PENDING) {
           x._inFlight = null;
+          enqueueSub(n as Computed<any>);
+        } else if (l._held && hadStaged) {
           enqueueSub(n as Computed<any>);
         }
       }
@@ -927,17 +937,15 @@ function collectMounts(): void {
     t.scanned = nodes.length;
   }
 }
-/** The hold `t` waits: an action open in its frame, or a flight it holds. */
 function holdsOn(t: Transaction): boolean {
-  return (
-    t._open !== 0 ||
-    t._nodes.some(
-      n =>
-        !(n as any)._type &&
-        (n as Computed<any>)._statusFlags! & STATUS_PENDING &&
-        !((n as Computed<any>)._flags & REACTIVE_DISPOSED)
-    )
-  );
+  // A mount's wait for the lane's reveal cannot keep that lane held (D-25).
+  return t._open !== 0 || ownFlights(t, true);
+}
+function replacedIn(r: Computed<any>, l: Transaction): boolean {
+  let o: any = r._parent;
+  while (o._flags & REACTIVE_ZOMBIE) o = o._parent;
+  const t = o._x?._transaction;
+  return t === l || (!!t && !!l._links && l._links.indexOf(t) !== -1);
 }
 function shownBy(r: Computed<any>): unknown {
   for (let s = r._subs; s !== null; s = s._nextSub)
@@ -972,7 +980,9 @@ export function heldMountUnder(o: Owner | null, l: Transaction | null): boolean 
       (l !== null &&
         !holds &&
         !r._x!._pendingSources?.size &&
-        (l._links || [l]).some(u => u._reruns.indexOf(r) !== -1))
+        (l._links || [l]).some(u => u._reruns.indexOf(r) !== -1)) ||
+      // On a frame `l`'s own re-run replaced: `l`'s reveal disposes it, so it never shows (S-46, #5211).
+      (l !== null && r._flags & REACTIVE_ZOMBIE && replacedIn(r, l))
     )
       continue;
     for (let p: Owner | null = r._parent; p !== null; p = p._parent)

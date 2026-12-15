@@ -1361,9 +1361,8 @@ function headGroupSignature(winner) {
 // the served page. `assembleDocument` applies the winner instead: rewriting
 // the shell's static <title> bytes in place (stashing its text on `data-dhf`
 // for the client registry's restore) when it owns the `</head>` splice, or a
-// retitle script for embedded (`onHead`) hosts whose bytes it cannot see.
-// `noScripts` rides along for the embedded case — there is no script channel,
-// so the title falls back to a literal tag in the delivered string.
+// literal tag in the string delivered to embedded (`onHead`) hosts, whose
+// bytes it cannot see.
 //
 // `traceMetas` is the request's trace as `<meta>` tags (trace.ts) — shell-
 // only by nature. They join the `</head>` splice with the app's metas (NOT
@@ -1371,7 +1370,7 @@ function headGroupSignature(winner) {
 // `<meta charset>`, whose first-1024-bytes constraint is the prelude's whole
 // reason to exist) and ride wherever that content does: the `</head>`
 // splice, the `onHead` string, or nowhere for a headless fragment.
-function renderShellHead(registry, nonce, isPendingFragment, noScripts, traceMetas = "") {
+function renderShellHead(registry, nonce, isPendingFragment, traceMetas = "") {
   commitHeadBoundary(registry, "", isPendingFragment);
   registry.shellFlushed = true;
   const winners = resolveHead(registry.committed);
@@ -1402,8 +1401,7 @@ function renderShellHead(registry, nonce, isPendingFragment, noScripts, traceMet
   return {
     prelude,
     html: registry.eagerHtml + links + metas + traceMetas + others + scripts,
-    title,
-    noScripts
+    title
   };
 }
 
@@ -1829,9 +1827,10 @@ export function renderToString<T>(
      * `useHead` winners, eager resources, tracked asset links, inline
      * styles) is delivered here as one HTML string — prelude (charset/base)
      * first — for the host to splice into its own `<head>` template, instead
-     * of being dropped. Called synchronously before `renderToString`
-     * returns; not called when the output has a `</head>` (splicing is
-     * automatic then).
+     * of being dropped. The resolved `useHead` title is a literal `<title>`
+     * tag in the string (see `renderToStream`'s `onHead`). Called
+     * synchronously before `renderToString` returns; not called when the
+     * output has a `</head>` (splicing is automatic then).
      */
     onHead?: (head: string) => void;
   }
@@ -1942,13 +1941,7 @@ export function renderToString(code, options = {}) {
     closed = true;
     serializer.close();
     withholdForSharedCache(context.trace, requestEvent);
-    const head = renderShellHead(
-      headRegistry,
-      nonce,
-      null,
-      noScripts,
-      traceMetaMarkup(context.trace)
-    );
+    const head = renderShellHead(headRegistry, nonce, null, traceMetaMarkup(context.trace));
     const document = withShellEnd(
       assembleDocument(
         html,
@@ -2056,8 +2049,12 @@ export function renderToStream<T>(
      * inline styles) is delivered here as one HTML string — prelude first —
      * before the shell chunk is emitted, so the host can write its own
      * `<head>` ahead of piping the stream. Post-shell head updates flow
-     * through the stream itself and apply in the browser. Not called when
-     * the shell has a `</head>` (splicing is automatic then).
+     * through the stream itself and apply in the browser. The resolved
+     * `useHead` title is a literal `<title>` tag in the string: a host that
+     * writes its own `<title>` should route it through `useHead` instead
+     * (one source, precedence resolved by Solid), or place this string
+     * ahead of its tag. Not called when the shell has a `</head>`
+     * (splicing is automatic then).
      */
     onHead?: (head: string) => void;
     /**
@@ -2220,7 +2217,9 @@ export function renderToStream(code, options = {}) {
         {
           code: "SSR_STREAM_ABANDONED",
           kind: "ssr",
-          severity: "warn",
+          // A client leaving is the HTTP lifecycle, not an app fault: kept on
+          // the channel for devtools and metrics, kept off the console.
+          severity: "info",
           message:
             `[SSR_STREAM_ABANDONED] The response stream was abandoned mid-render (${disconnect}) ` +
             `with ${registry.size} fragment(s) still pending; the render was torn down.`,
@@ -2580,7 +2579,7 @@ export function renderToStream(code, options = {}) {
         return pushTask(
           `(e=>{let o=document.getElementById(e),n=o;for(;n&&(8!==n.nodeType||n.nodeValue!==e);)n=n.nextSibling;n&&n.remove(),o&&o.remove()})("pl-${key}")`
         );
-      const tpl = `<template id="${key}"${meta.error ? " e" : ""}>${value}</template>`;
+      const tpl = `<template id="${key}"${meta.failed ? " e" : ""}>${value}</template>`;
       for (let i = 0; i < styles.inline.length; i++) {
         buffer.write(renderInlineStyle(styles.inline[i], nonce));
       }
@@ -3223,7 +3222,7 @@ export function renderToStream(code, options = {}) {
         // subscribes when the batch is flushed — which waits on the shell's
         // blockers (a pending root hole) or a no-progress timer. A boundary
         // whose content throws on a retry pass in that window rejects it via
-        // `item.resolve(err)` below with nothing attached, and Node exits on
+        // `item.resolve(failed, err)` below with nothing attached, and Node exits on
         // the unhandled rejection. Own it here; seroval still meets the
         // rejection when it subscribes, and the error was already routed
         // through the server error hook by the boundary that settled it.
@@ -3234,10 +3233,10 @@ export function renderToStream(code, options = {}) {
           // on the error, read at delivery: a pre-flush failure is met by
           // the parent boundary (or fails the request) after the settle,
           // and the verdict the hook decides there is the one this carries.
-          resolve: err =>
+          resolve: (failed, err) =>
             queue(() =>
               queue(() => {
-                err
+                failed
                   ? reject(ssrSanitizeError(err, null, undefined, undefined, errorScope))
                   : resolve(true);
                 queue(flushEnd);
@@ -3248,7 +3247,7 @@ export function renderToStream(code, options = {}) {
           (stubBatch ||= new Map()).set(key + "_fr", p);
         else write(key + "_fr", p);
       }
-      return (value, error, escaped) => {
+      return (value, error, escaped, failed = !!error) => {
         if (registry.has(key)) {
           const item = registry.get(key);
           registry.delete(key);
@@ -3257,7 +3256,7 @@ export function renderToStream(code, options = {}) {
           // ledger and its finding keep the original; the client — the
           // `<key>_fr` rejection, a transport sink's error chunk — gets what
           // the wire policy allows (#3468).
-          if (error) abandonSubtree(key, error);
+          if (failed) abandonSubtree(key, error);
           // A failure that ESCAPED a server component (frames-rulings 3.3:
           // no server <Errored> rendered an outcome for it; `value` is the
           // boundary's own markup) is the frame's — one async value errored,
@@ -3265,7 +3264,7 @@ export function renderToStream(code, options = {}) {
           // (`:error`), or the document face's `sc:live` error op addressed
           // to the component's frame. The fragment still settles below (its
           // position never blanks; `_fr` still rejects — the diagnostic).
-          if (error && escaped) {
+          if (failed && escaped) {
             const wire = ssrSanitizeError(error, null, undefined, undefined, errorScope);
             const message = wire instanceof Error ? wire.message : String(wire);
             if (sink.error) sink.error("", message);
@@ -3277,7 +3276,7 @@ export function renderToStream(code, options = {}) {
           // content (`value` is undefined): the client re-renders the whole
           // subtree, so the parked children are dropped, not spliced (#3478).
           let splices = item.splices;
-          if (item.children && !error) {
+          if (item.children && !failed) {
             for (const k in item.children) {
               const child = item.children[k];
               const splice = s => replacePlaceholder(s, k, child);
@@ -3291,7 +3290,7 @@ export function renderToStream(code, options = {}) {
             const parent = registry.get(parentKey);
             parent.children ||= {};
             parent.children[key] = value !== undefined ? value : "";
-            if (splices && !error) (parent.splices ||= []).push(...splices);
+            if (splices && !failed) (parent.splices ||= []).push(...splices);
             serializeFragmentAssets(key, tracking.boundaryModules, context);
             propagateBoundaryStyles(key, parentKey, tracking);
             // The parent is the boundary that actually flushes; head
@@ -3301,16 +3300,16 @@ export function renderToStream(code, options = {}) {
             return;
           }
           if (!completed) {
-            if (error) dropHeadBoundary(headRegistry, key);
+            if (failed) dropHeadBoundary(headRegistry, key);
             if (!firstFlushed) {
               // Head registrations stay pending: a boundary that inlines into
               // the shell commits with the shell flush (its key is no longer
               // a pending fragment, so renderShellHead picks them up).
               queue(() =>
-                inlineFragment(key, value !== undefined ? value : "", error ? undefined : splices)
+                inlineFragment(key, value !== undefined ? value : "", failed ? undefined : splices)
               );
               serializeFragmentAssets(key, tracking.boundaryModules, context);
-              item.resolve(error);
+              item.resolve(failed, error);
             } else {
               serializeFragmentAssets(key, tracking.boundaryModules, context);
               const styles = collectStreamStyles(key, tracking, headStyles);
@@ -3319,7 +3318,7 @@ export function renderToStream(code, options = {}) {
               // fragment's $df so head update and reveal stay atomic. Must
               // precede sink.fragment so the ops land in the same task batch
               // as (and before) the activation call.
-              const headOps = error ? null : flushHeadFragment(headRegistry, key, nonce);
+              const headOps = failed ? null : flushHeadFragment(headRegistry, key, nonce);
               if (headOps) emitHeadOps(key, headOps);
               // The error rides the sink call: the document sink ignores it
               // (its protocol rejects `<key>_fr` via item.resolve below), but
@@ -3333,15 +3332,16 @@ export function renderToStream(code, options = {}) {
               // boundary's fallback and the client twin renders the failure
               // fresh over it (#5223). A listed outcome is the server's
               // answer for the failure (#4287).
-              sink.fragment(key, value !== undefined ? value : error ? "" : " ", {
+              sink.fragment(key, value !== undefined ? value : failed ? "" : " ", {
                 styles,
                 revealGroup,
-                blank: error && value === undefined,
-                error: error
+                blank: failed && value === undefined,
+                failed,
+                error: failed
                   ? ssrSanitizeError(error, null, undefined, undefined, errorScope)
-                  : error
+                  : undefined
               });
-              item.resolve(error);
+              item.resolve(failed, error);
             }
           }
         }
@@ -3573,7 +3573,6 @@ export function renderToStream(code, options = {}) {
       headRegistry,
       nonce,
       k => registry.has(k),
-      noScripts,
       traceMetaMarkup(context.trace)
     );
     // The shell is complete — html and head resolved, about to be handed to
@@ -3900,6 +3899,11 @@ export function renderToStream(code, options = {}) {
         } catch (_) {}
       });
       if (abandoned) w[ABANDON_RENDER] = abandon;
+      // A Node writable whose socket closed does not throw on `write` (it
+      // errors later, as an event), so the guard below never sees the
+      // client leave. Its `close` before the render completed is that
+      // disconnect; after a normal `end()` it is a no-op.
+      if (typeof w.once === "function") w.once("close", () => completed || abandon("sink"));
       function flush() {
         allSettled(blockingPromises).then(awaited => {
           scheduleFlush(() => {
@@ -6092,7 +6096,7 @@ function hydrationBootstrap(eventNames = ["click", "input"], nonce, ledger) {
     nonce ? ` nonce="${escape(String(nonce), true)}"` : ""
   }>window._$HY||(e=>{let t=e=>e&&e.hasAttribute&&(e.hasAttribute("_hk")?e:t(e.host&&e.host.nodeType?e.host:e.parentNode));["${eventNames.join(
     '","'
-  )}"].forEach((o=>document.addEventListener(o,(o=>{if(!e.events)return;let n=o.composedPath&&o.composedPath()[0]||o.target,s=t(n);s&&!e.completed.has(s)&&e.events.push([s,o,n])}))))})(_$HY={events:[],completed:new WeakSet,r:new Proxy({},{set:(r,k,v)=>(v instanceof Promise&&v.catch(()=>{}),r[k]=v,!0)}),${ledger ? "s:{}," : ""}fe(){}});</script><!--xs-->`;
+  )}"].forEach((o=>document.addEventListener(o,(o=>{if(!e.events)return;let n=o.composedPath&&o.composedPath()[0]||o.target,s=t(n);s&&!e.completed.has(s)&&e.events.push([s,o,n])}))))})(_$HY={events:[],completed:new WeakSet,r:new Proxy({},{set:(r,k,v)=>(v instanceof Promise&&v.catch(()=>{}),r[k]=v,!0)}),${ledger ? "s:{}," : ""}fe(){}});${ledger ? "_$HY.s||(_$HY.s={});" : ""}</script><!--xs-->`;
 }
 
 function queue(fn) {
@@ -6210,21 +6214,13 @@ function assembleDocument(
     if (onHead) {
       // Embedded mode: hand the host everything it would have received via
       // the `</head>` splice, prelude first (its placement constraints are
-      // the host template's responsibility from here). The title winner can't
-      // be byte-rewritten — the host's markup is not visible here — so it
-      // ships as a retitle script (in-place rewrite of the host's static
-      // <title>, stashing its text on `data-dhf` for the client registry's
-      // restore), or as a literal tag for `noScripts` renders, where a host
-      // static title would still shadow it (first tag wins) — the host owns
-      // that dedup.
-      let titleHtml = "";
-      if (title != null) {
-        titleHtml = headTags.noScripts
-          ? `<title data-dh="title">${escape(title)}</title>`
-          : `<script${nonceAttr(nonce, "script")}>(function(x,t){(t=document.querySelector("title"))?(t.hasAttribute("data-dh")||t.setAttribute("data-dhf",t.textContent),t.textContent=x):(document.title=x,t=document.querySelector("title"));t&&t.setAttribute("data-dh","title")})(${JSON.stringify(
-              title
-            ).replace(/</g, "\\u003C")})</script>`;
-      }
+      // the host template's responsibility from here). The title winner is a
+      // literal tag, so the served HTML carries the real title: the host's
+      // markup is not visible here, so a host that also writes a `<title>`
+      // owns that dedup — it routes its title through `useHead` (one source,
+      // precedence resolved here), or places this string ahead of its own
+      // tag (the first title wins, and the client registry updates it).
+      const titleHtml = title != null ? `<title data-dh="title">${escape(title)}</title>` : "";
       onHead(
         headPrelude +
           headTagsHtml +

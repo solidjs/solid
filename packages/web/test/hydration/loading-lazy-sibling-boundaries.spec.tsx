@@ -74,10 +74,10 @@ for (const first of ["B", "C"])
     delete (globalThis as any)._$HY;
   });
 
-// Known gap: text-only server output has no `_hk` element in the registry,
-// so a sibling's resume still removes it.
+// Text-only server output has no `_hk`: the claim pass marks it unclaimed,
+// so a sibling's resume keeps it while its boundary still waits.
 for (const first of ["B", "C"])
-  test.fails(`text-only sibling boundary, ${first} lands first`, async () => {
+  test(`text-only sibling boundary, ${first} lands first`, async () => {
     const container = document.body.appendChild(document.createElement("div"));
     container.innerHTML = "<span _hk=0>A</span><span _hk=10000>B</span>C";
     const server = [...container.childNodes];

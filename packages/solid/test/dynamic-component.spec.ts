@@ -63,6 +63,12 @@ describe("dynamicComponent", () => {
     );
   });
 
+  test("static mode renders frozen component functions in dev mode", () => {
+    const Frozen = Object.freeze((props: { n: string }) => `frozen-${props.n}`);
+    const Comp = dynamicComponent(() => Frozen, { static: true });
+    expect(Comp({ n: "1" })).toBe("frozen-1");
+  });
+
   test("a kept server-component binding delivers the new address without remounting", () => {
     let calls = 0;
     let address!: () => string;

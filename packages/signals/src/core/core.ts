@@ -78,6 +78,7 @@ import {
   STATUS_ERROR,
   STATUS_NONE,
   STATUS_PENDING,
+  STATUS_NO_VALUE,
   STATUS_UNINITIALIZED,
   EVENT_HANDLER_READ,
   type Refreshable,
@@ -497,7 +498,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     if (__DEV__) clearSignals(el);
   }
 
-  const wasUninitialized = el._statusFlags & STATUS_UNINITIALIZED;
+  const hadNoValue = el._statusFlags & (STATUS_UNINITIALIZED | STATUS_NO_VALUE);
   // Capture error and pending before the compute clears them: a dropped source
   // can leave blocked dependents outside its settle walk.
   const outgoingError = el._statusFlags & STATUS_ERROR && el._x?._error;
@@ -720,7 +721,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // re-pass equal to a first value staged this frame changes nothing (#4540).
     const tx = flushTransaction ?? passTx;
     const valueChanged =
-      (unstaged && wasUninitialized && !isEffect) ||
+      (unstaged && hadNoValue && !isEffect) ||
       !!el._x?._shownError ||
       // In a flush that joined a hold, a recovery to the last good value is a
       // change of answer (D-41, S-53).
@@ -1827,7 +1828,16 @@ export function read<T>(el: any): T {
     return verdict(el, c as Computed<any> | null) as T;
   }
 
-  if (typeof el._fn === "function") prepareComputed(el as Computed<unknown>, false);
+  // Dev: a read that wakes a settled dormant memo has a committed value to serve (#5307).
+  let woke = false;
+  if (typeof el._fn === "function") {
+    if (__DEV__)
+      woke =
+        (el._flags & REACTIVE_DISPOSED) !== 0 &&
+        (el._config & CONFIG_AUTO_DISPOSE) !== 0 &&
+        !(el._statusFlags & STATUS_UNINITIALIZED);
+    prepareComputed(el as Computed<unknown>, false);
+  }
 
   if (
     !el._fn &&
@@ -1878,6 +1888,7 @@ export function read<T>(el: any): T {
   if (
     __DEV__ &&
     el._statusFlags & STATUS_PENDING &&
+    !woke &&
     ((strictReadActive() && strictRead) || (strictPending && el._parent === context))
   )
     throwPendingUntrackedRead(((strictReadActive() && strictRead) || strictPending) as string, {

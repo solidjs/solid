@@ -169,17 +169,17 @@ const named = (k: string): ((item: any) => any) => {
 /**
  * A setter transform that reconciles `value` into the store by key
  * (`"id"` by default; `null` positional), preserving store identity for
- * surviving rows.
+ * surviving rows. It mutates the given state in place and returns nothing.
  */
 export function reconcile<T extends U, U>(
   value: T,
   key: string | ((item: NonNullable<any>) => any) | null = "id"
-): (state: U) => T {
-  return (state: U): T => {
+): (state: U) => void {
+  return (state: U): void => {
     if (isThin(state)) {
       const k: any = key;
       thinReconcile(state, value, k === null ? null : typeof k === "string" ? named(k) : k, 2);
-      return undefined as any;
+      return;
     }
     if (state == null) throw new Error(__DEV__ ? "Cannot reconcile null or undefined state" : "");
     throw new Error(__DEV__ ? "reconcile target is not a store proxy" : "");
