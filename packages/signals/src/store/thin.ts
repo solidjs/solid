@@ -444,10 +444,7 @@ function peek(node: Signal<any>, t: Target, mode = 0): any {
   // A pass standing in for a refresh's re-ask (D-34) sees the committed value
   // of a held node in its untracked reads too (e.g. mapArray's row lookup),
   // matching `frameRead` so length and slots never tear (F-1).
-  if (standing !== null && (node._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD) {
-    const r: any = (context as any)?._root ? (context as any)._parentComputed : context;
-    if (standing === r && standingGen === r._depGen) return node._value;
-  }
+  if (standing !== null && stoodIn(node, context)) return node._value;
   // Dev: a read after an await is reported by the trap, once per store
   // (core's per-node report is skipped under untrack).
   return tracking || (__DEV__ && asyncTailFlights !== 0) ? untrack(() => read(node)) : read(node);
@@ -818,9 +815,12 @@ let stands: (t: Target) => boolean | 2 | 3 = () => false;
  * (#4561): its reads of guessed leaves this pass are the guess. */
 let serving: unknown = null;
 let standing: unknown = null;
-let standingGen = 0;
-export function installThinStands(fn: typeof stands): void {
+/** thinOptimistic.ts: `node` is a held leaf the pass `c` reads as committed,
+ * standing in for a refresh's re-ask (D-34). Asked only while `standing`. */
+let stoodIn: (node: Signal<any>, c: unknown) => unknown;
+export function installThinStands(fn: typeof stands, inFn: typeof stoodIn): void {
   stands = fn;
+  stoodIn = inFn;
 }
 function pullFamily(t: Target): void {
   const fw = t._fam!.node;
@@ -836,15 +836,7 @@ function pullFamily(t: Target): void {
     // is served the leaves and does not suspend on the derive.
     if (verdict === null && fw._statusFlags & STATUS_PENDING) {
       const st = stands(t);
-      if (st) {
-        if (st === 2) serving = context;
-        else if (st === 3) {
-          const r: any = c?._root ? c._parentComputed : c;
-          standing = r;
-          standingGen = r?._depGen ?? 0;
-        }
-        return;
-      }
+      if (st) return void (st === 2 ? (serving = context) : st === 3 && (standing = context));
     }
     if (
       c !== null &&
@@ -1067,13 +1059,7 @@ function frameRead(t: Target, node: Signal<any>, tracked: boolean): any {
   // A pass a refresh's re-ask holds while guesses stand in (D-34 ¶3, A17)
   // sees the screen plus the guesses: a leaf another write holds is its
   // committed value, read as a stale reader of that hold (A15, #4887).
-  if (
-    standing !== null &&
-    standing === context &&
-    standingGen === (context as any)._depGen &&
-    tracked &&
-    (node._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD
-  )
+  if (standing !== null && tracked && stoodIn(node, context))
     (link(node, context as any), staleReader(context as any, txOf(node)), (v = node._value));
   else v = tracked ? read(node) : peek(node, t, 1);
   if (serving !== null && serving === context && node._config & CONFIG_GUESS) v = guessed!(node);
@@ -1477,7 +1463,8 @@ function subChain(t: Target, key: PropertyKey, iv: any): any {
   let rows: WeakMap<object, Target> | undefined;
   if (t.r && (rows = rowChains.get(t)) === undefined) rowChains.set(t, (rows = new WeakMap()));
   let e = rows !== undefined ? rows.get(iv) : m.get(key);
-  if (e === undefined && rows !== undefined && t.l) e = L!.pair(t, iv, rows);
+  // A guessed row of the source row's key becomes its view (#5136).
+  if (!e && t.l && rows) e = L!.pair(t, iv, rows);
   if (e === undefined || e.r !== r) {
     const raw = r ? [] : {};
     chainRaws.add(raw);

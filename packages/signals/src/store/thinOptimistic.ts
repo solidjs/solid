@@ -9,6 +9,7 @@ import { lanes, readGuesses, setLaneValue } from "../core/lanes.js";
 import {
   CONFIG_CHILDREN_FORBIDDEN,
   CONFIG_GUESS,
+  CONFIG_HELD,
   CONFIG_OVERRIDE,
   EFFECT_RENDER,
   NOT_PENDING,
@@ -272,7 +273,10 @@ function held(c: any, seen = new Set()): true | undefined {
 }
 /** Packing stride for per-pass `(depGen, standingCode)` tags in `fam.h` (codes 2 and 3). */
 const HELD_STRIDE = 4;
-installThinStands(t => {
+/** The pass a re-ask's stand-in (code 3) was judged for, and its run. */
+let standR: any = null,
+  standG = 0;
+const standsOf = (t: any): boolean | 2 | 3 => {
   const f: any = t._fam;
   if (live(f).length === 0) return ((t as any).over = false);
   const a = f._asked;
@@ -336,7 +340,21 @@ installThinStands(t => {
   // landing (F-11). A render effect reads its memo's frame.
   else if (foreignReask()) return keep(3);
   return reasked(d) ? 3 : true;
-});
+};
+installThinStands(
+  t => {
+    const st = standsOf(t);
+    if (st === 3) {
+      const c: any = context;
+      standG = (standR = c?._root ? c._parentComputed : c)?._depGen ?? 0;
+    }
+    return st;
+  },
+  (node, c: any) =>
+    (c?._root ? c._parentComputed : c) === standR &&
+    standG === standR._depGen &&
+    (node._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD
+);
 
 export function createThinOptimisticStore<T extends object = {}>(
   first: any,
