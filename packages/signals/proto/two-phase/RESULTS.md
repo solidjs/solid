@@ -1,5 +1,31 @@
 # Two-phase prototype: results (12-15)
 
+## v12 (isPending as a committed observation, Ryan 12:22Z)
+Not derivable: `pending.test.js` builds two histories that leave the async
+memo M in the same hold and lane state (v, pv, pPend, pQuiet, hold, dv,
+dPend, face, lv all equal); in one the screen must still show `false`
+(never revealed, waits for the badge that reads it, D-23), in the other
+`true` (revealed earlier; the false in between never showed). So one bit is
+added: `cp`, the verdict `isPending()` last revealed, beside `lv`.
+- Screen reads of `isPending(n)` return `cp` while `n.face` is out, else the
+  live verdict. Display passes read the live verdict and join the face.
+- A watched node whose verdict moved and has no face gets one: a new lane
+  when it turned pending (only readers that ask on it can hold it back,
+  S-51), the node's own lane when it turned settled (the answer shows with
+  the value that carries it, S-54 row 2). Its display readers re-run in
+  that lane. One check after phase 2; no new scheduler.
+- The face lands: `cp` takes the live verdict, effects re-run. A hold or
+  lane landing commits `cp` with the value. The immediate effect re-run on a
+  pending change is gone.
+- Same face for latest and isPending: one pointer, two committed values.
+- Found on the way (pre-existing in v11): a lane landing left a node with no
+  hold carrying a stale proposal mirror (S-54 final total stuck at 5);
+  the D-10 fixpoint entangled a guessed slot's inert truth.
+Tests: pending.test.js 34 (S-51 rows, memo form, unrelated wakes, new mounts
+before and after the reveal and through a memo; S-54 rows, wake, mount, no
+flicker; the derivability pair). All other suites green.
+Size: engine +175 B br over v11 (same measure), base +7.
+
 ## v11 (one committed observation for every reader)
 Reviewer 12:12Z: v10's mount rule let a mounted reader go backwards (2 then
 1 on an unrelated write) and a transparent memo defeated it. Removed: every
