@@ -28,7 +28,7 @@ for (const form of ["direct", "memo"])
     await tick();
     E.flush();
     const land = q.take();
-    for (const k of q.outstanding().sort().reverse()) await q.answerOne(k, "B0'");
+    for (const k of q.outstanding()) await q.answerOne(k, "B0'");
     E.flush();
     eq("landing asks", land, ["false"]);
     eq("screen", log, ["false B0", "true B1", "false B0'"]);
@@ -124,7 +124,8 @@ for (const form of ["direct", "memo", "mount"])
     if (form !== "mount") eq("screens", log, ["false 10", "true 10", "false 10"]);
   });
 
-test("second badge mounted while the first badge's landing request is out", async E => {
+for (const order of ["two first", "one first"])
+test(`second badge mounted while the first badge's landing request is out (${order})`, async E => {
   const q = server("f");
   const [s, setS] = E.createSignal(0, "s");
   const b1 = E.createMemo(() => q("one:" + E.isPending(s)), "b1");
@@ -145,10 +146,11 @@ test("second badge mounted while the first badge's landing request is out", asyn
   E.createRenderEffect(() => `${s()} ${E.isPending(s)} ${b2()}`, v => log2.push(v), "screen2");
   E.flush();
   for (let i = 0; i < 4 && q.outstanding().length; i++) {
-    for (const k of q.outstanding().sort().reverse()) await q.answerOne(k, k.replace(/^(one|two):(true|false)$/, (_, a, b) => (a === "one" ? "B1" : "B2") + b[0]));
+    for (const k of order === "two first" ? q.outstanding().sort().reverse() : q.outstanding().sort()) await q.answerOne(k, k.replace(/^(one|two):(true|false)$/, (_, a, b) => (a === "one" ? "B1" : "B2") + b[0]));
     E.flush();
   }
   console.log("       log2", JSON.stringify(log2), "asks", JSON.stringify(q.asks));
+  eq("second badge asked its screen question", q.asks.includes("two:true") || log2.includes("0 true B2t"), true);
   eq("first screen lands untorn", log.at(-1), "1 false B1f");
   eq("second badge never torn", log2.filter(x => !/^0 true B2t$|^1 false B2f$/.test(x)), []);
   eq("second badge lands", log2.at(-1), "1 false B2f");
@@ -203,6 +205,73 @@ test("verdict revealed after the hold is otherwise ready", async E => {
   // the landing can supersede the reveal: false is what b's committed computation read
   eq("never torn", log.filter(x => !["0 false A0 Bf", "0 true A0 Bt", "1 false A1 Bf", "1 false A1 Bf2"].includes(x)), []);
   eq("lands with b for false", ["1 false A1 Bf", "1 false A1 Bf2"].includes(log.at(-1)), true);
+});
+
+// The same two cases while the hold is LANDING (its badge(false) request out).
+async function landingWindow(E) {
+  const q = server("f");
+  const [s, setS] = E.createSignal(0, "s");
+  const [u, setU] = E.createSignal(0, "u");
+  const b = E.createMemo(() => q("b:" + E.isPending(s)), "b");
+  await q.answer("b:false", "Bf");
+  const log = [];
+  E.createRenderEffect(() => `${E.isPending(s)} ${b()}`, v => log.push(v), "badge-screen");
+  const t = E.action();
+  t.run(() => setS(1));
+  E.flush();
+  await q.answerOne("b:true", "Bt");
+  E.flush();
+  t.end();
+  await tick();
+  E.flush();
+  return { q, s, u, setU, log };
+}
+test("during landing: an unrelated write is not held", async E => {
+  const w = await landingWindow(E);
+  eq("landing waits on badge(false)", w.q.outstanding(), ["b:false"]);
+  const r = E.createMemo(() => `${E.isPending(w.s)} ${w.u()}`, "r");
+  const log = [], only = [];
+  E.createRenderEffect(r, v => log.push(v), "r-screen");
+  E.createRenderEffect(() => `${w.u()}`, v => only.push(v), "u-screen");
+  w.setU(1);
+  E.flush();
+  eq("u updates at once", only, ["0", "1"]);
+  eq("r: pending beside the new u", log.at(-1), "true 1");
+  await w.q.answerOne("b:false", "Bf2");
+  E.flush();
+  eq("landing", [log.at(-1), w.log.at(-1)], ["false 1", "false Bf2"]);
+});
+test("during landing: a mounted verdict memo shows what the direct read shows", async E => {
+  const w = await landingWindow(E);
+  const pm = E.createMemo(() => E.isPending(w.s), "pm");
+  const d = [], m = [];
+  E.createRenderEffect(() => `${E.isPending(w.s)}`, v => d.push(v), "direct");
+  E.createRenderEffect(() => `${pm()}`, v => m.push(v), "memo");
+  eq("same", [d.at(-1), m.at(-1)], ["true", "true"]);
+  await w.q.answerOne("b:false", "Bf2");
+  E.flush();
+  eq("both land", [d.at(-1), m.at(-1)], ["false", "false"]);
+});
+
+test("during landing: memo chain over the verdict and u", async E => {
+  const w = await landingWindow(E);
+  const pm = E.createMemo(() => E.isPending(w.s), "pm");
+  const r = E.createMemo(() => `${pm()} ${w.u()}`, "r");
+  const rr = E.createMemo(() => `[${r()}]`, "rr");
+  const log = [], only = [];
+  E.createRenderEffect(rr, v => log.push(v), "rr-screen");
+  E.createRenderEffect(() => `${w.u()}`, v => only.push(v), "u-screen");
+  eq("mounted", log, ["[true 0]"]);
+  w.setU(1);
+  E.flush();
+  eq("u updates at once", only, ["0", "1"]);
+  eq("chain shows pending beside the new u", log.at(-1), "[true 1]");
+  await w.q.answerOne("b:false", "Bf2");
+  E.flush();
+  eq("landing", [log.at(-1), w.log.at(-1)], ["[false 1]", "false Bf2"]);
+  w.setU(2);
+  E.flush();
+  eq("after", log.at(-1), "[false 2]");
 });
 
 const only = process.argv[2];

@@ -1,5 +1,30 @@
 # Two-phase prototype: results (12-15)
 
+## v17 (posture by the propagation that reached a pass; reviewer 17:39Z)
+v16's landing window still blocked unrelated writes and mounted memos (a
+landing can wait arbitrarily long). The `landing` read rule is gone. A
+frame pass now carries `via`: the hold whose change reached it (set when it
+is queued, none if two different holds reached it; base keeps a plain p1).
+- A frame read of `isPending(x)` returns false only in a pass running FOR
+  x's hold (via = x's hold); every other pass reads the verdict the screen
+  shows. It joins nothing either way (D-25).
+- A ready hold runs a pass for its landing (via = the hold) for each reader
+  of a verdict it turns back that is not already its work, including
+  readers with a question out (that question read the screen's verdict).
+  The result is the landing's: a question makes the landing wait (F-1); a
+  sync value re-derives its own readers for the landing (memo chains).
+  `pvia` marks such a result; a pass reached by another hold neither sees
+  nor adopts it and starts over, so an unrelated write is never held.
+- When the screen's verdict changes (its lane lands), frame readers that ran
+  for no hold of that verdict re-derive (they read the screen's verdict).
+- The landing re-check for `isPending` readers is gone (frame passes no
+  longer read the landed verdict ahead of the hold).
+- New tests: during the landing an unrelated write updates at once (direct
+  memo and a memo chain pm -> r -> rr), a mounted verdict memo agrees with
+  the direct read; second badge in both answer orders (two:true asked once;
+  in one order the landing overtakes its reveal).
+- Size: engine 5,424 B br (+142 vs v16), base 3,435 (+26: p1/run plumbing).
+
 ## v16 (a verdict read joins nothing; the landing propagates the change; reviewer 16:02Z)
 v15's rule (a frame read of `isPending(x)` joins x's hold) is reverted: a
 verdict is an observation of a hold, not a dependency on its completion

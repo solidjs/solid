@@ -54,7 +54,10 @@ function enqueue(n, bit) {
   }
   if (n.h < low) low = n.h;
 }
-const p1 = n => n.kind !== "e" && enqueue(n, 1);
+const p1 = (n, via) => {
+  if (n.kind === "e") return;
+  enqueue(n, 1);
+};
 function drain(bit, fn) {
   low = 0;
   while (low < buckets.length) {
@@ -203,7 +206,8 @@ function pull(x, bit, h) {
 function read(n, obs) {
   track(n, obs);
   const view = cur ? cur.view : "S";
-  if (view === "P") {
+  let P = view === "P";
+  if (P) {
     if (n.pPend) {
       if (n.hold) cur.holds.add(n.hold);
       throw new NotReady();
@@ -249,7 +253,7 @@ function write(n, val) {
 // The proposal changed (value or flight): proposal readers re-derive; display
 // readers that observe it ahead re-derive in phase 2.
 function pChange(n, lc = true) {
-  for (const l of n.psubs) if (!l.obs || (l.obs === "l" && lc)) p1(l.sub);
+  for (const l of n.psubs) if (!l.obs || (l.obs === "l" && lc)) p1(l.sub, n.hold);
   if (n.csubs) for (const l of n.csubs) {
     const s = l.sub;
     if (l.obs) continue; // an ahead observation of the committed frame entangles nothing
@@ -262,7 +266,7 @@ function pChange(n, lc = true) {
       stale.add(s);
       continue;
     }
-    if (s.pdeps === null && (!l.obs || (l.obs === "l" && lc))) p1(s); // undiverged: display links are proposal links
+    if (s.pdeps === null && (!l.obs || (l.obs === "l" && lc))) p1(s, n.hold); // undiverged: display links are proposal links
     else if (!l.obs && !s.ahead && s.hold && n.hold) n.hold = merge(n.hold, s.hold); // D-10: a kept input entangles at once
   }
 }
@@ -285,8 +289,8 @@ function vChange(n, landing, lChanged, pFlip) {
 
 // ---- one pass function for both views --------------------------------------------------------
 const thenable = x => x && typeof x.then === "function";
-function run(n, view) {
-  const ctx = { n, view, links: [], holds: new Set(), lanes: new Set(), kids: null, clean: true, loud: false };
+function run(n, view, via) {
+  const ctx = { n, view, via, links: [], holds: new Set(), lanes: new Set(), kids: null, clean: true, loud: false };
   const pc = cur,
     po = owner;
   cur = ctx;
@@ -330,17 +334,18 @@ function zombie(n) {
     if (o.kind === "e" ? stale.has(o) || fx.has(o) : ran.has(o) && o.pkids && !o.pkids.includes(k)) return true;
   return false;
 }
-function pass(n, view) {
-  pass0(n, view);
+function pass(n, view, probe) {
+  pass0(n, view, probe);
   if (n.pdeps !== null) holdRec(n); // diverged: the committed links may be held by no live pass
 }
-function pass0(n, view) {
+function pass0(n, view, probe) {
   if (n.disposed) return;
   if (zombie(n)) return void deferred.add(n);
   const P = view === "P";
-  if (current(n, view)) return drop(n, view);
+  let via = null;
+  if (!probe && current(n, view)) return drop(n, view);
   count(n, P ? "p" : "d");
-  const { ctx, value, err } = run(n, view);
+  const { ctx, value, err } = run(n, view, via);
   let g = null;
   for (const x of ctx.holds) g = merge(g, x);
   if (P) {

@@ -58,7 +58,14 @@ function enqueue(n, bit) {
   }
   if (n.h < low) low = n.h;
 }
-const p1 = n => n.kind !== "e" && enqueue(n, 1);
+const p1 = (n, via) => {
+  if (n.kind === "e") return;
+  //@opt
+  if (!(n.q & 1)) n.via = via || null; // the hold whose change reached it
+  else if (n.via && (!via || root(via) !== root(n.via))) n.via = null; // reached by more than one: none
+  //@end
+  enqueue(n, 1);
+};
 //@opt
 const p2 = n => n.kind !== "e" && enqueue(n, 2);
 //@end
@@ -239,12 +246,10 @@ function read(n, obs) {
   const view = cur ? cur.view : "S";
   //@opt
   if (obs === "p") {
-    // the frame reads every hold as landed and joins nothing (D-25), except a hold
-    // whose landing is being prepared: its proposed verdict is that landing's input
-    if (view === "P") {
-      if (n.hold && root(n.hold).landing && isPend(n)) cur.holds.add(n.hold);
-      return false;
-    }
+    // A frame pass reads a verdict as the hold it runs for lands it (false); any
+    // other pass reads the verdict the screen shows. Which hold a pass runs for is
+    // the propagation that reached it, not the read. It joins nothing (D-25).
+    if (view === "P") return cur.via && n.hold && root(n.hold) === root(cur.via) ? false : n.pface ? n.cp : isPend(n);
     if (n.pface && view === "S") return n.cp; // every screen reader sees the committed verdict until its lane lands
     if (n.pface && cur) cur.lanes.add(n.pface);
     return isPend(n);
@@ -258,7 +263,11 @@ function read(n, obs) {
     return x;
   }
   //@end
-  if (view === "P") {
+  let P = view === "P";
+  //@opt
+  if (P && n.pvia && !(cur.via && root(cur.via) === root(n.pvia))) P = false; // a landing's result, not this pass's
+  //@end
+  if (P) {
     //@opt
     // a guessed slot is inert in the frame: it reads as shown, and while its
     // lane still carries it, the frame pass waits with that lane (S-57)
@@ -368,7 +377,7 @@ function pChange(n, lc = true) {
   //@opt
   const pf = moved(n);
   //@end
-  for (const l of n.psubs) if (!l.obs || (l.obs === "l" && lc)) p1(l.sub);
+  for (const l of n.psubs) if (!l.obs || (l.obs === "l" && lc)) p1(l.sub, n.hold);
   if (n.csubs) for (const l of n.csubs) {
     const s = l.sub;
     if (l.obs) continue; // an ahead observation of the committed frame entangles nothing
@@ -381,7 +390,7 @@ function pChange(n, lc = true) {
       stale.add(s);
       continue;
     }
-    if (s.pdeps === null && (!l.obs || (l.obs === "l" && lc))) p1(s); // undiverged: display links are proposal links
+    if (s.pdeps === null && (!l.obs || (l.obs === "l" && lc))) p1(s, n.hold); // undiverged: display links are proposal links
     else if (!l.obs && !s.ahead && s.hold && n.hold) n.hold = merge(n.hold, s.hold); // D-10: a kept input entangles at once
     //@opt
     if (l.obs === "l" ? lc : l.obs && pf) p2(s);
@@ -442,8 +451,8 @@ function vChange(n, landing, lChanged, pFlip) {
 
 // ---- one pass function for both views --------------------------------------------------------
 const thenable = x => x && typeof x.then === "function";
-function run(n, view) {
-  const ctx = { n, view, links: [], holds: new Set(), lanes: new Set(), kids: null, clean: true, loud: false };
+function run(n, view, via) {
+  const ctx = { n, view, via, links: [], holds: new Set(), lanes: new Set(), kids: null, clean: true, loud: false };
   const pc = cur,
     po = owner;
   cur = ctx;
@@ -491,25 +500,39 @@ function zombie(n) {
     if (o.kind === "e" ? stale.has(o) || fx.has(o) : ran.has(o) && o.pkids && !o.pkids.includes(k)) return true;
   return false;
 }
-function pass(n, view) {
-  pass0(n, view);
+function pass(n, view, probe) {
+  pass0(n, view, probe);
   if (n.pdeps !== null) holdRec(n); // diverged: the committed links may be held by no live pass
 }
-function pass0(n, view) {
+function pass0(n, view, probe) {
   if (n.disposed) return;
   if (zombie(n)) return void deferred.add(n);
   const P = view === "P";
-  if (current(n, view)) return drop(n, view);
+  let via = null;
   //@opt
-  if (P ? n.ahead && !n.__quiet && (n.dFlight || n.dv !== NONE) && sameAsDisplay(n) : agrees(n))
+  if (P) (via = probe || n.via), (n.via = null);
+  //@end
+  //@opt
+  // a pass for another hold does not see or join a landing's probe result: it starts over
+  if (P && n.pvia && !(via && root(via) === root(n.pvia))) drop(n, view);
+  //@end
+  if (!probe && current(n, view)) return drop(n, view);
+  //@opt
+  if (probe) {
+  } else if (P ? n.ahead && !n.__quiet && (n.dFlight || n.dv !== NONE) && sameAsDisplay(n) : agrees(n))
     return P ? adoptDisplay(n) : drop(n, view);
   // the frame took the display's question and the display would ask it again: keep the one flight
   if (!P && n.dFlight && n.pFlight === n.dFlight && sameAsDisplay(n)) return;
   //@end
   count(n, P ? "p" : "d");
-  const { ctx, value, err } = run(n, view);
+  const { ctx, value, err } = run(n, view, via);
   let g = null;
   for (const x of ctx.holds) g = merge(g, x);
+  //@opt
+  // a landing's probe: what it computes is the landing's (F-1), and only passes
+  // that run for that landing see it
+  if (probe) g = merge(g, probe);
+  //@end
   //@opt
   if (!g) for (const x of ctx.lanes) g = merge(g, x); // read only ahead: lane work (F-6)
   //@end
@@ -531,6 +554,9 @@ function pass0(n, view) {
     n.pt = ++clock;
     n.pclean = ctx.clean;
     n.hold = g;
+    //@opt
+    n.pvia = probe ? root(probe) : null;
+    //@end
     ran.add(n);
     //@opt
     // the frame pass now lands with the node's lane: it is the lane's question
@@ -656,6 +682,9 @@ function drop(n, view) {
     n.pPend = false;
     n.pq++;
     n.hold = null;
+    //@opt
+    n.pvia = null;
+    //@end
     disposeKids(n.pkids);
     n.pkids = null;
     unlinkAll(n.pdeps);
@@ -853,6 +882,9 @@ function land(g) {
     //@end
     n.pv = NONE;
     n.hold = null;
+    //@opt
+    n.pvia = null;
+    //@end
     n.init = true;
     if (n.kind !== "s") {
       if (n.pdeps !== null) {
@@ -900,7 +932,7 @@ function land(g) {
   for (const n of changed)
     if (n.readsAhead)
       for (const l of n.deps)
-        if ((l.obs === "p" && isPend(l.src)) || (l.obs === "l" && l.src.pv === NONE && l.src.dv !== NONE)) p2(n);
+        if (l.obs === "l" && l.src.pv === NONE && l.src.dv !== NONE) p2(n);
   //@end
 }
 // A frame pass that holds keeps the committed links as the display set (D-10).
@@ -936,23 +968,22 @@ function endGuesses(g) {
     }
   return changed;
 }
-// A ready hold starts its landing: the verdicts it turns back are its input from
-// now on. Readers whose committed computation read the revealed `true` re-derive
-// in its frame; any frame read of those verdicts during the landing joins it.
+// A ready hold propagates the verdicts it turns back: each of their readers not
+// already running for it gets a pass FOR this landing (via = the hold), which
+// reads the verdict as landed. What that pass computes (a question, or a value
+// its own readers then re-derive from, for the landing too) is the landing's.
+// Passes reached by any other propagation read the screen's verdict, join
+// nothing, and drop a landing's result for that node rather than adopt it.
 function prepare(g) {
-  if (g.landing) return false;
-  g.landing = true;
   let any = false;
-  for (const m of g.members) any = landingInput(m, g) || any;
-  return any;
-}
-function landingInput(m, g) {
-  let any = false;
-  if (m.watched && m.cp && isPend(m))
-    for (const l of m.subs) {
-      const s = l.sub;
-      if (l.obs === "p" && s.kind !== "e" && !s.pPend && !(s.hold && root(s.hold) === g)) p1(s), (any = true);
-    }
+  for (const m of [...g.members])
+    if (m.watched && m.cp && isPend(m))
+      for (const l of [...m.subs, ...m.psubs]) {
+        const s = l.sub;
+        if (l.obs !== "p" || s.kind === "e" || (s.hold && root(s.hold) === g)) continue; // a question it has out read the screen's verdict
+        pass(s, "P", g); // runs for this landing: reads the verdict as it lands
+        any = true; // its readers re-derive for the landing before it commits
+      }
   return any;
 }
 //@end
@@ -1012,6 +1043,11 @@ function releaseFace(n, g) {
   if (n.pface && root(n.pface) === g) {
     n.pface = null;
     n.cp = isPend(n);
+    // frame passes that ran for no hold of this verdict read the screen's verdict: it changed
+    for (const x of n.subs) {
+      const r = x.sub;
+      if (x.obs === "p" && r.kind !== "e" && !r.ahead && !(r.hold && n.hold && root(r.hold) === root(n.hold))) p1(r);
+    }
     for (const x of n.subs) if (x.obs === "p" && x.sub.kind === "e") fx.add(x.sub);
   }
 }
