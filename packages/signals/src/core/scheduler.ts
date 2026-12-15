@@ -532,7 +532,7 @@ export function merge(t: Transaction, f: Transaction): void {
   t._into = f;
   f._open += t._open;
   f._acted ||= t._acted;
-  if (t._guessed) f._guessed = true;
+  f._guessed ||= t._guessed;
   append(f._nodes, t._nodes);
   append(f._queues[0], t._queues[0]);
   append(f._queues[1], t._queues[1]);
@@ -1211,6 +1211,7 @@ export class GlobalQueue implements IQueue {
             // A NotReady read there is a change (`isSame`).
             isSame(n, n._value, n._pendingValue)
           ) {
+            if (n._x != null) n._x._reask = false;
             n._pendingValue = NOT_PENDING;
             n._config &= ~CONFIG_STAGED;
             continue;
