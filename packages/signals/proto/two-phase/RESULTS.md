@@ -1,5 +1,14 @@
 # Two-phase prototype: results (12-15)
 
+## v11 (one committed observation for every reader)
+Reviewer 12:12Z: v10's mount rule let a mounted reader go backwards (2 then
+1 on an unrelated write) and a transparent memo defeated it. Removed: every
+screen reader, new or existing, sees latest()'s committed value until its
+lane lands; mounts reveal with the lane. S-30 passes verbatim again ("Late
+0"); R5 covers a mount through a memo plus an unrelated write (never
+backwards, never torn). The 12-12 "newest at once in new mounts" reading is
+not used: it needs per-reader state to stay monotonic.
+
 ## v10 (latest()'s committed value; mounts per 12-10/12-12)
 Ryan 12:06Z: take the position that makes most sense within the reviewer's
 constraints. Position: `latest(s)` is an observation with its own lifecycle

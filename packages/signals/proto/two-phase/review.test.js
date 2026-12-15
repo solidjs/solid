@@ -101,6 +101,7 @@ test("R5 successive held writes 0 -> 1 -> 2 (S-30)", async E => {
   const [s, setS] = E.createSignal(0, "s");
   const [u, setU] = E.createSignal(0, "u");
   const result = E.createMemo(() => q(E.latest(s)), "result");
+  const copy = E.createMemo(() => result(), "copy");
   await q.answer(0);
   q.take();
   const log = [];
@@ -122,21 +123,27 @@ test("R5 successive held writes 0 -> 1 -> 2 (S-30)", async E => {
   const lonely = [];
   E.createRenderEffect(() => `${E.latest(s)}`, v => lonely.push(v));
   E.flush();
-  eq("a mount reading the newest beside what its lane asks waits (12-10)", mount, []);
-  eq("a mount reading only latest() shows the newest at once (12-12)", lonely, ["2"]);
+  eq("a mount sees latest()'s committed value like every reader", mount, ["1 r(1)"]);
+  eq("so does a mount reading only latest()", lonely, ["1"]);
+  const viaMemo = [];
+  E.createRenderEffect(() => `${E.latest(s)} ${copy()} u${u()}`, v => viaMemo.push(v));
+  E.flush();
+  setU(2);
+  E.flush();
+  eq("through a memo, then an unrelated write: never backwards, never torn", viaMemo, ["1 r(1) u1", "1 r(1) u2"]);
   await q.answer(2);
   E.flush();
-  eq("lane lands", log.at(-1), "2 r(2) u1");
+  eq("lane lands", log.at(-1), "2 r(2) u2");
   t.end();
   await tick();
   E.flush();
-  eq("commit changes nothing on screen", log.at(-1), "2 r(2) u1");
-  eq("mount appears with the lane", mount, ["2 r(2)"]);
+  eq("commit changes nothing on screen", log.at(-1), "2 r(2) u2");
+  eq("mounts reveal with the lane", [mount.at(-1), lonely.at(-1), viaMemo.at(-1)], ["2 r(2)", "2", "2 r(2) u2"]);
   eq("nothing left ahead", s.node.lv === E.NONE, true);
   eq("asks", q.take(), ["1", "2"]);
 });
 
-test("S-30 with 12-10/12-12 mounts", async E => {
+test("S-30 a latest() reader mounted mid-hold shows the committed value and reveals with the lane", async E => {
   const q = server("d");
   const [v, setV] = E.createSignal(0, "v");
   const details = E.createMemo(() => q(E.latest(v)), "details");
@@ -151,9 +158,7 @@ test("S-30 with 12-10/12-12 mounts", async E => {
   const late = [];
   E.createRenderEffect(() => `Late ${E.latest(v)}`, x => late.push(x));
   E.flush();
-  // 12-12 (engine guess = optimistic write) supersedes S-30 row 2: a mount
-  // reading only latest() shows the newest at once
-  eq("2: the outsider shows the newest at once (12-12)", late, ["Late 1"]);
+  eq("2: the outsider shows latest()'s committed value", late, ["Late 0"]);
   await q.answer(1);
   t.end();
   await tick();

@@ -237,12 +237,8 @@ function read(n, obs) {
   //@opt
   if (obs === "p") return view === "P" ? false : isPend(n); // the frame reads every hold as landed
   if (obs === "l") {
-    if (n.face && view === "S") {
-      // a mount shows the newest at once, like a guess (12-12); an effect already
-      // on screen keeps latest()'s committed value until the lane lands
-      if (!cur || cur.n.init || cur.n.kind !== "e") return n.lv !== NONE ? n.lv : n.v;
-      (cur.ahead ||= new Set()).add(root(n.face));
-    }
+    // every screen reader sees latest()'s committed value until its lane lands
+    if (n.face && view === "S") return n.lv !== NONE ? n.lv : n.v;
     if (n.face && cur) cur.lanes.add(n.face);
     const x = newest(n);
     if (x === NONE) throw new NotReady();
@@ -712,13 +708,6 @@ function execE(n) {
   const { ctx, value, err } = run(n, "S");
   unlinkAll(n.deps);
   n.deps = ctx.links.map(l => link(l.src, n, l.obs, 0));
-  //@opt
-  // a mount that reads a newest value beside something its lane still asks
-  // waits with that lane (12-10): it shows nothing until the lane lands
-  if (ctx.ahead)
-    for (const L of ctx.ahead)
-      if ([...root(L).pending].some(k => ctx.links.some(l => l.src === k.n))) return disposeKids(ctx.kids);
-  //@end
   disposeKids(n.kids);
   n.kids = ctx.kids;
   adopt(n.kids);
