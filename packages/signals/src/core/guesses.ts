@@ -550,6 +550,9 @@ function overVerdict(c: Computed<any>, seen: Set<unknown> = new Set()): unknown 
       return true;
 }
 /** `c` read a lane value: it runs over the screen. Not a reader of the truth (`until`, `refresh`). */
+/** Pending channels (verdict.ts): told which hold this flush's writes go to. */
+let publish: ((t: Transaction) => void) | undefined;
+export const installPublish = (f: (t: Transaction) => void): void => void (publish = f);
 export function follow(c: Computed<any>): void {
   if (!(c._config & CONFIG_AUTHORITATIVE)) (queue.add(c), (c._config |= CONFIG_FOLLOWS));
 }
@@ -1071,6 +1074,7 @@ function seam(early?: number): void {
   frame = flushTransaction && liveTx(flushTransaction);
   if (placed) frame = placed(frame, early);
   if (early) return;
+  frame && publish && publish(frame);
   for (let i = 0; i < 2; i++) globalQueue._queues[i].push(...mounted[i].splice(0));
   voided && voided();
   for (const el of deferred) {

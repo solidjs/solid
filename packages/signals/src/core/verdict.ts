@@ -39,7 +39,7 @@ import {
 import { NotReadyError } from "./error.js";
 import { installStageMark } from "./async.js";
 import { link } from "./graph.js";
-import { corrected, erredOn, follow, readAhead, waiting } from "./guesses.js";
+import { corrected, erredOn, follow, installPublish, readAhead, waiting } from "./guesses.js";
 import { deleteFromHeap } from "./heap.js";
 import { installProbe, probe, readsAhead, setProbe } from "./lane-hook.js";
 import {
@@ -354,19 +354,7 @@ installProbe(
  * readers with every source unchanged leave the heap and ask nothing (F-9).
  * Here rather than per write: an extra arm in the setter cost it its inlining. */
 function net(): void {
-  for (const n of pendingNodes) {
-    // A write its hold now has: the readers of its pending channel run over the screen (F-6).
-    // (Not held yet: this flush's hold takes it at the settle.)
-    const p = (n._x as any)?._pc,
-      t = n._config & CONFIG_HELD ? txOf(n) : flushTransaction;
-    if (p && t)
-      for (let s = p._subs; s !== null; s = s._nextSub)
-        if (!s._led || s._ahead !== s._gen) {
-          s._ahead = s._gen;
-          s._led = t;
-          follow(s._sub);
-          staleReader(s._sub, t);
-        }
+  for (const n of pendingNodes)
     // Netting writes are staged as the committed value itself, so only those
     // reach the comparator. A derivation's staging is an answer, not a write.
     if (
@@ -374,7 +362,6 @@ function net(): void {
       (!(n as Partial<Computed<any>>)._fn || (n as Computed<any>)._flags & REACTIVE_MANUAL_WRITE)
     )
       unwake(n);
-  }
   if (heldRewrites.length !== 0) for (const n of heldRewrites.splice(0)) unwake(n);
 }
 function unwake(n: Signal<any>): void {
@@ -404,6 +391,21 @@ function unwake(n: Signal<any>): void {
   }
 }
 installNetHook(net);
+// At the seam, the flush's writes go to the hold it found (an action's, or one a
+// suspending derivation opened): the readers of their pending channels run over the screen (F-6).
+installPublish(t => {
+  for (const n of pendingNodes) {
+    const p = (n._x as any)?._pc;
+    if (p)
+      for (let s = p._subs; s !== null; s = s._nextSub)
+        if (!s._led || s._ahead !== s._gen) {
+          s._ahead = s._gen;
+          s._led = t;
+          follow(s._sub);
+          staleReader(s._sub, t);
+        }
+  }
+});
 /** An `affects()` mark on a store record with no node (store/affects.ts). */
 GlobalQueue._witnessMark = () => {
   if (probe === 2) found = true;
