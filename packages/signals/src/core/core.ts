@@ -343,7 +343,7 @@ function screenRead(el: any, c: Owner | null): unknown {
   if (el._fn && el._flags & (REACTIVE_LAZY | REACTIVE_DISPOSED))
     probe === 1 ? aheadHook!(4, el) : prepareComputed(el, false);
   // (`isPending` of a signal links its pending channel: verdict.ts.)
-  if (c && tracking && (el._fn || probe < 2)) link(el, c as Computed<any>);
+  if (c && tracking && probe < 2) link(el, c as Computed<any>);
   // A lane's value shows whatever its hold's pass of the node is doing —
   // before its first answer (S-56), over an error it is recovering from (D-41).
   if (el._config & (CONFIG_COVERED | CONFIG_AHEAD)) {
