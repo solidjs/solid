@@ -276,6 +276,8 @@ function probed(el: any, c: any, screen: boolean): unknown {
       throw new NotReadyError(null);
     }
     mark(el, c);
+    // Its reader subscribes to its newest-answer channel (`publish`).
+    link(((ext(el) as any)._lc ||= { _subs: null, _subsTail: null }), c);
   }
   // Observe tier: the windows entered (1 `isPending`, 2 `latest`; attribution.ts).
   if (__OBSERVE__ && c && tracking) (c as any)._devWindows |= 2;
@@ -376,7 +378,7 @@ function net(): void {
     for (const n of heldRewrites.splice(0)) {
       unwake(n);
       // (A held rewrite is no write of the flush's: its channel is told at the seam.)
-      (n._x as any)?._pc && rewritten.push(n);
+      ((n._x as any)?._pc || (n._x as any)?._lc) && rewritten.push(n);
     }
 }
 function unwake(n: Signal<any>): void {
@@ -412,7 +414,13 @@ const rewritten: Signal<any>[] = [];
 installPublish(t => {
   framed = false;
   for (const n of [...pendingNodes, ...rewritten.splice(0)]) {
-    const p = (n._x as any)?._pc;
+    const x = n._x as any,
+      p = x?._pc,
+      q = x?._lc;
+    // Its newest answer changed: its `latest` readers run over the screen (F-6).
+    if (q && ((n as any)._fn ? x._lcAt === clock : !isSame(n, tickBase(n), n._pendingValue)))
+      for (let s = q._subs; s !== null; s = s._nextSub)
+        ((s._ahead = s._gen), (s._led = t), follow(s._sub), staleReader(s._sub, t));
     // What the screen shows of its question changed: its readers run over the screen (F-6, D-23).
     if (p)
       for (let s = p._subs, v = !!question(n, 1); s !== null; s = s._nextSub)

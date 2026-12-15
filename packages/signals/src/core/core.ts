@@ -857,6 +857,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
         el._value = value;
       } else {
         el._pendingValue = value;
+        // (A changed staging its `latest` readers are told of: verdict.ts `publish`.)
+        if ((el._x as any)?._lc) (el._x as any)._lcAt = clock;
         // A staged recovery keeps the error on display until it commits (D-41).
         if (outgoingError) el._x!._shownError = outgoingError;
         // Born held: a read of it this tick is a read of the hold's world.
