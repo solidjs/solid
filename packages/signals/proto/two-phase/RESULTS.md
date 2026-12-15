@@ -1,5 +1,15 @@
 # Two-phase prototype: results (12-15)
 
+## v8 (guesses end with their hold, not with an action)
+Ryan 11:37Z: "Still making actions special?" Yes: v5/v6 ended guesses in
+`action.end()` and kept a per-guess set of action bodies. Both removed. A
+guess is a held write and ends when its hold lands: a hold with nothing open
+or pending first turns its guessed slots' truths into ordinary proposals
+(`endGuesses` in the commit step); their readers re-derive in the same flush,
+and the hold lands with them. Two actions guessing one slot are one merged
+hold, so the guess lasts until both are done without tracking either.
+Actions are now only what ties a hold open. All suites green.
+
 ## v7 (face without a stored value)
 `face` is now only a pointer to the lane that reveals the node's newest value
 to `latest()` readers. The stored `shown` value is gone. What replaced it:

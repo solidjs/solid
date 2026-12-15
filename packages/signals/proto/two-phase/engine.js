@@ -22,7 +22,6 @@ let nid = 0;
 let cur = null; // running pass {n, view, links, holds, lanes, kids, clean, loud}
 let owner = null;
 let curHold = null; // hold of the running action body
-let curAct = null; // the running action body itself (its guesses end when it and every co-guesser end)
 let F = null; // this flush's frame group
 let flushing = false;
 let scheduled = false;
@@ -873,6 +872,19 @@ function wake(all) {
     if (n.disposed) deferred.delete(n);
     else if (all || !zombie(n)) deferred.delete(n), p1(n);
 }
+//@opt
+// A hold with nothing left to wait on ends its guesses: each guessed slot's
+// truth becomes an ordinary proposal, so the hold lands with what derives from it.
+function endGuesses(g) {
+  let changed = false;
+  for (const n of g.members)
+    if (n.pGuess && n.hold && root(n.hold) === g) {
+      n.pGuess = false;
+      if (n.pv !== n.v) (n.pt = ++clock), pChange(n), (changed = true);
+    }
+  return changed;
+}
+//@end
 function commitStep() {
   // A held pass that dropped a committed input this flush keeps that input's
   // proposal atomic with it until the hold replaces the committed frame (D-10).
@@ -893,6 +905,12 @@ function commitStep() {
   for (const g0 of groups) {
     const g = root(g0);
     openHolds.delete(g0);
+    //@opt
+    if (ready(g) && endGuesses(g)) {
+      openHolds.add(g); // its readers re-derive the truth first; the hold lands after them
+      continue;
+    }
+    //@end
     if (ready(g)) {
       for (const n of g.members) if (ran.has(n) && n.pv === n.v) keep(n);
       land(g);
@@ -1044,27 +1062,16 @@ export function action() {
   return {
     hold: h,
     run(fn) {
-      const p = curHold,
-        pa = curAct;
+      const p = curHold;
       curHold = root(h);
-      curAct = h;
       try {
         fn();
       } finally {
         curHold = p;
-        curAct = pa;
       }
     },
     end() {
       if (!h.ended) (h.ended = true), root(h).open--;
-      //@opt
-      // the body is done: each guess it made ends, and its truth is an ordinary proposal
-      for (const n of root(h).members)
-        if (n.pGuess && n.hold && root(n.hold) === root(h) && (!n.guessBy || (n.guessBy.delete(h), !n.guessBy.size))) {
-          n.pGuess = false;
-          if (n.pv !== n.v) (n.pt = ++clock), pChange(n);
-        }
-      //@end
       schedule();
     }
   };
@@ -1084,7 +1091,6 @@ export function setOptimistic(g, val) {
   }
   n.hold = merge(h, n.hold);
   root(n.hold).members.add(n);
-  if (curAct) (n.guessBy ||= new Set()).add(curAct);
   n.lane = merge(getG(), n.lane);
   root(n.lane).members.add(n);
   if (n.pdeps === null && n.kind !== "s") {

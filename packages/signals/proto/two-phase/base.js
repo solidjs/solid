@@ -22,7 +22,6 @@ let nid = 0;
 let cur = null; // running pass {n, view, links, holds, lanes, kids, clean, loud}
 let owner = null;
 let curHold = null; // hold of the running action body
-let curAct = null; // the running action body itself (its guesses end when it and every co-guesser end)
 let F = null; // this flush's frame group
 let flushing = false;
 let scheduled = false;
@@ -669,15 +668,12 @@ export function action() {
   return {
     hold: h,
     run(fn) {
-      const p = curHold,
-        pa = curAct;
+      const p = curHold;
       curHold = root(h);
-      curAct = h;
       try {
         fn();
       } finally {
         curHold = p;
-        curAct = pa;
       }
     },
     end() {
