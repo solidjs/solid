@@ -3,13 +3,15 @@
 // `//@opt` and `//@end` are the optimism layer; strip.js removes them to build
 // the base engine used for measurement.
 //
-// Views. Every node has a committed value `v` (the screen) and, while a hold
-// stages a change, a proposed value `pv` (the frame). The optimism layer adds a
-// display proposal `dv` (a lane: what the screen will show next, ahead of the
-// frame). Two dependency sets: `deps` is what produced the displayed value,
-// `pdeps` (present only while the node is diverged) what produces the proposed
-// one. Sources keep one subscriber set per role: `subs` (display) and `psubs`
-// (proposal).
+// Per node: `v` is committed (the screen). A hold stages a proposal `pv` in a
+// group (the frame). The optimism layer adds a display proposal `dv` in a
+// lane group (what the screen shows next, ahead of the frame).
+// Links: `deps` are the display role (in `src.subs`), `pdeps` the proposal
+// role (in `src.psubs`), present only while the node is diverged. A held pass
+// parks the committed links as the display set at the commit step (D-10),
+// as ownership parks the displayed children (zombies).
+// One pass function runs both views; one bucketed heap carries both phases
+// (bit 1 frame, bit 2 display) and drains them in sequence.
 
 export const NONE = Symbol("none");
 export class NotReady extends Error {}
@@ -17,17 +19,18 @@ export class NotReady extends Error {}
 let clock = 0;
 let hid = 0;
 let nid = 0;
-let cur = null; // execution context {n, view, links, holds, lanes, kids}
-let owner = null; // owner for new computations
+let cur = null; // running pass {n, view, links, holds, lanes, kids, clean, loud}
+let owner = null;
 let curHold = null; // hold of the running action body
-let F = null; // this flush's unheld group (a hold that commits at once unless it waits)
-let p1 = new Set(); // phase 1: nodes whose proposal must be re-derived
-let fx = new Set(); // render effects to re-run
+let F = null; // this flush's frame group
 let flushing = false;
 let scheduled = false;
+const fx = new Set(); // render effects to re-run
+const openHolds = new Set();
+const ran = new Set(); // nodes whose frame pass ran this flush
 //@opt
 let G = null; // this flush's display group (a lane)
-let p2 = new Set(); // phase 2: nodes whose display must be re-derived
+const openLanes = new Set();
 //@end
 
 export const stats = { p: 0, d: 0, e: 0, byName: {} };
@@ -41,8 +44,40 @@ export function resetStats() {
   stats.byName = {};
 }
 
-// ---- holds -------------------------------------------------------------------
-class Hold {
+// ---- heap: buckets by height; a node's bits say which phase wants it ----------------
+const buckets = [];
+let low = Infinity;
+function enqueue(n, bit) {
+  if (n.disposed || n.q & bit) return;
+  n.q |= bit;
+  if (!n.inQ) {
+    n.inQ = true;
+    (buckets[n.h] ||= []).push(n);
+  }
+  if (n.h < low) low = n.h;
+}
+const p1 = n => n.kind !== "e" && enqueue(n, 1);
+//@opt
+const p2 = n => n.kind !== "e" && enqueue(n, 2);
+//@end
+function drain(bit, fn) {
+  low = 0;
+  while (low < buckets.length) {
+    const h = low, list = buckets[h];
+    low = Infinity;
+    let n = list && list.find(n => n.q & bit);
+    if (!n) { if (low === Infinity) low = h + 1; continue; }
+    n.q &= ~bit;
+    if (!n.q) { n.inQ = false; list.splice(list.indexOf(n), 1); }
+    fn(n);
+    if (low > h) low = h;
+  }
+  low = Infinity;
+}
+const queued = bit => buckets.some(l => l && l.some(n => n.q & bit));
+
+// ---- holds and lanes: groups that land together --------------------------------------
+class Group {
   constructor(lane) {
     this.id = ++hid;
     this.up = null;
@@ -52,9 +87,9 @@ class Hold {
     this.lane = lane;
   }
 }
-const root = h => {
-  while (h.up) h = h.up;
-  return h;
+const root = g => {
+  while (g.up) g = g.up;
+  return g;
 };
 function merge(a, b) {
   if (!a) return b && root(b);
@@ -68,9 +103,12 @@ function merge(a, b) {
   b.up = a;
   return a;
 }
-const getF = () => (F && !F.up ? F : (F = new Hold(false)));
+const getF = () => (F && !F.up ? F : (F = new Group(false)));
+//@opt
+const getG = () => (G && !G.up ? G : (G = new Group(true)));
+//@end
 
-// ---- nodes -------------------------------------------------------------------
+// ---- nodes ---------------------------------------------------------------------------
 class Node {
   constructor(kind, fn, v, name) {
     this.id = ++nid;
@@ -81,34 +119,40 @@ class Node {
     this.init = v !== NONE;
     this.vt = 0; // time v last changed
     this.ct = 0; // time the computation behind v ran
-    this.deps = []; // display role links
-    this.cdeps = null; // deps of the computation behind v
+    this.cclean = false; // that computation read only undiverged sources
+    this.deps = []; // display role
+    this.rec = null; // links of the computation behind v (same array unless a display pass replaced deps)
     this.subs = new Set();
     this.psubs = new Set();
-    this.h = 0;
+    this.owner = owner;
+    this.h = owner ? owner.h + 1 : 0; // children run after their owner
+    this.q = 0;
+    this.inQ = false;
+    this.kids = null;
+    this.disposed = false;
+    // frame
     this.pv = NONE;
     this.hold = null;
-    this.pdeps = null; // proposal role links (only while diverged)
-    this.prev = null; // links replaced by this flush's pass, parked if it holds
+    this.pdeps = null;
+    this.prev = null;
+    this.pkids = null;
     this.pt = 0;
+    this.pclean = false;
     this.pPend = false;
     this.pq = 0;
-    this.owner = owner;
-    this.kids = null; // children of the computation behind v
-    this.pkids = null; // children of the proposal's pass (zombie set = kids)
-    this.disposed = false;
     //@opt
     this.dv = NONE;
     this.lane = null;
+    this.dkids = null;
+    this.dt = 0;
+    this.dclean = false;
     this.dPend = false;
     this.dq = 0;
-    this.dt = 0;
-    this.dvt = 0;
     this.dFlight = null;
     this.pQuiet = false;
     this.pGuess = false;
-    this.dkids = null;
-    this.ahead = false; // has had a display pass (two views)
+    this.ahead = false; // has a display pass of its own
+    this.face = null; // latest() face staged in a lane: {shown, lane}
     //@end
     if (owner) (owner.__kids ||= []).push(this);
   }
@@ -126,25 +170,44 @@ function link(src, sub, obs, role) {
 function unlinkAll(list) {
   if (list) for (const l of list) l.src.subs.delete(l) || l.src.psubs.delete(l);
 }
-function relink(list, role) {
-  return list ? list.map(l => link(l.src, l.sub, l.obs, role)) : [];
+const relink = (list, role) => (list ? list.map(l => link(l.src, l.sub, l.obs, role)) : []);
+function toRole(list, role) {
+  for (const l of list) {
+    (role ? l.src.subs : l.src.psubs).delete(l);
+    (role ? l.src.psubs : l.src.subs).add(l);
+  }
+  return list;
 }
 
-// ---- reads -------------------------------------------------------------------
+// ---- reads -----------------------------------------------------------------------------
+const diverged = n => {
+  let d = (n.pv !== NONE && n.pv !== n.v) || n.pPend;
+  //@opt
+  d ||= n.dv !== NONE || n.dPend || n.face !== null;
+  //@end
+  return d;
+};
 function track(n, obs) {
   if (!cur) return;
+  if (obs && diverged(n)) cur.clean = false; // a plain read joins the group that lands what it read
   for (const l of cur.links) if (l.src === n && l.obs === obs) return;
   cur.links.push({ src: n, sub: cur.n, obs });
 }
-
 function read(n, obs) {
   track(n, obs);
   const view = cur ? cur.view : "S";
+  //@opt
+  if (obs === "p") return view === "P" ? false : isPend(n); // the frame reads every hold as landed
+  if (obs === "l") {
+    if (view === "S" && n.face) return n.face.shown; // effects: with the lane carrying it
+    if (n.face && cur) cur.lanes.add(n.face.lane);
+    const x = newest(n);
+    if (x === NONE) throw new NotReady();
+    return x;
+  }
+  //@end
   if (view === "P") {
-    //@opt
-    if (obs === "p") return false; // the frame reads every hold as landed
-    //@end
-    if (n.pPend && obs !== "l") {
+    if (n.pPend) {
       if (n.hold) cur.holds.add(n.hold);
       //@opt
       if (!n.pQuiet) cur.loud = true;
@@ -152,28 +215,15 @@ function read(n, obs) {
       throw new NotReady();
     }
     if (n.pv !== NONE) {
-      if (n.hold && obs !== "l") cur.holds.add(n.hold);
+      if (n.hold) cur.holds.add(n.hold);
       return n.pv;
     }
-    if (!n.init) throw new NotReady();
-    return n.v;
   }
   //@opt
-  if (obs === "p") return isPend(n);
-  if (obs === "l") {
-    const x = newest(n);
-    if (x === NONE) throw new NotReady();
-    return x;
-  }
   if (view === "D") {
-    if (n.dv !== NONE) {
-      cur.lanes.add(n.lane);
-      return n.dv;
-    }
-    if (n.dPend) {
-      cur.lanes.add(n.lane);
-      throw new NotReady();
-    }
+    if (n.dv !== NONE || n.dPend) cur.lanes.add(n.lane);
+    if (n.dPend) throw new NotReady();
+    if (n.dv !== NONE) return n.dv;
   }
   //@end
   if (!n.init) throw new NotReady();
@@ -187,17 +237,24 @@ function newest(n) {
 }
 function isPend(n) {
   if (n.pPend) return !n.pQuiet || n.dPend;
-  return (
-    (n.pv !== NONE && n.hold !== null && !n.pGuess && n.pv !== n.v) ||
-    (n.pPend && !n.pQuiet) ||
-    n.dPend
-  );
+  return (n.pv !== NONE && n.hold !== null && !n.pGuess && n.pv !== n.v) || n.dPend;
+}
+// A source's newest value changed: readers of latest() see it with the lane that
+// carries what derives from it.
+function stageFace(n, oldNewest) {
+  if (!n.watched) return;
+  if (!n.face) n.face = { shown: oldNewest, lane: null };
+  n.face.lane = merge(getG(), n.face.lane);
+  root(n.face.lane).members.add(n);
 }
 //@end
 
-// ---- writes ------------------------------------------------------------------
+// ---- writes ----------------------------------------------------------------------------
 function write(n, val) {
   const h = curHold || getF();
+  //@opt
+  const nw = newest(n);
+  //@end
   if (val === n.v && (n.pv === NONE || (n.hold && root(n.hold) === root(h)))) {
     // D-8: a write that nets to the committed value proposes nothing
     if (n.pv !== NONE) {
@@ -205,67 +262,64 @@ function write(n, val) {
       n.pv = NONE;
       n.hold = null;
       n.pt = ++clock;
+      //@opt
+      stageFace(n, nw);
+      //@end
       pChange(n);
     }
-    return;
+    return schedule();
   }
-  const r = merge(h, n.hold);
+  const g = merge(h, n.hold);
   const was = n.pv !== NONE ? n.pv : n.v;
   n.pv = val;
-  n.hold = r;
+  n.hold = g;
   //@opt
   n.pGuess = false;
   //@end
-  r.members.add(n);
+  g.members.add(n);
   n.pt = ++clock;
-  if (was !== val) pChange(n);
+  if (was !== val) {
+    //@opt
+    stageFace(n, nw);
+    //@end
+    pChange(n);
+  }
   schedule();
 }
 
-// ---- notification --------------------------------------------------------------
-// A source's proposal changed (value or flight). The proposal readers re-derive.
-// Display readers that read it ahead re-derive in phase 2.
+// ---- notification ------------------------------------------------------------------------
+// The proposal changed (value or flight): proposal readers re-derive; display
+// readers that observe it ahead re-derive in phase 2.
 function pChange(n) {
-  for (const l of n.psubs) if (l.obs !== "p") p1.add(l.sub);
+  for (const l of n.psubs) if (l.obs !== "p") p1(l.sub);
   for (const l of n.subs) {
     const s = l.sub;
     if (s.kind === "e") {
       //@opt
-      if (l.obs) fx.add(s);
+      if (l.obs === "p") fx.add(s);
       //@end
       continue;
     }
-    if (s.pdeps === null) {
-      // undiverged: its display links are also its proposal links
-      if (l.obs !== "p") p1.add(s);
-      //@opt
-      if (l.obs) dMark(s);
-      //@end
-    }
+    if (s.pdeps === null && l.obs !== "p") p1(s); // undiverged: display links are proposal links
     //@opt
-    else if (l.obs) dMark(s);
+    if (l.obs) p2(s);
     //@end
   }
 }
 //@opt
-function dMark(s) {
-  p2.add(s);
-}
-// A display proposal changed (phase 2): display readers re-derive.
-function dvChange(n) {
+// The display proposal changed (phase 2).
+function dChange(n) {
   for (const l of n.subs) {
     const s = l.sub;
     if (s.kind === "e") {
       if (l.obs) fx.add(s);
-    } else p2.add(s);
+    } else p2(s);
   }
 }
 //@end
-// The committed value changed. Skip readers committing in the same step.
-// `lChanged`: the newest value changed too. When the source still has a
-// proposal, only the display changed.
+// The committed value changed. Readers committing in the same step are skipped.
 function vChange(n, landing, lChanged, pFlip) {
-  const both = n.pv === NONE;
+  const both = n.pv === NONE; // the proposal moved with it
   for (const l of n.subs) {
     const s = l.sub;
     if (landing && landing.has(s)) continue;
@@ -274,226 +328,258 @@ function vChange(n, landing, lChanged, pFlip) {
       continue;
     }
     //@opt
-    if (l.obs === "l") {
-      if (lChanged) both && s.pdeps === null ? p1.add(s) : dMark(s);
-      continue;
-    }
-    if (l.obs === "p") {
-      if (pFlip) dMark(s);
+    if (l.obs) {
+      if (l.obs === "l" ? lChanged : pFlip) both && s.pdeps === null && l.obs === "l" ? p1(s) : p2(s);
       continue;
     }
     if (s.ahead || !both) {
-      dMark(s);
+      p2(s);
       continue;
     }
     //@end
-    // undiverged: both views read v. Diverged (held): D-10, re-derive the proposal.
-    p1.add(s);
+    p1(s); // undiverged: both views; held: re-derive (D-10)
   }
   if (both)
     for (const l of n.psubs)
-      if (!(landing && landing.has(l.sub)) && l.obs !== "p" && (l.obs !== "l" || lChanged)) p1.add(l.sub);
+      if (!(landing && landing.has(l.sub)) && l.obs !== "p" && (l.obs !== "l" || lChanged)) p1(l.sub);
 }
 
-// ---- execution -----------------------------------------------------------------
-function run(n, view, fn) {
-  const ctx = { n, view, links: [], holds: new Set(), lanes: new Set(), kids: null };
-  const prevCur = cur,
-    prevOwner = owner;
+// ---- one pass function for both views --------------------------------------------------------
+const thenable = x => x && typeof x.then === "function";
+function run(n, view) {
+  const ctx = { n, view, links: [], holds: new Set(), lanes: new Set(), kids: null, clean: true, loud: false };
+  const pc = cur,
+    po = owner;
   cur = ctx;
   owner = n;
   n.__kids = null;
   let value,
     err = null;
   try {
-    value = fn(n.v === NONE ? undefined : n.v);
+    value = n.fn(n.v === NONE ? undefined : n.v);
   } catch (e) {
     err = e;
   }
-  cur = prevCur;
-  owner = prevOwner;
-  ctx.kids = n.__kids;
+  cur = pc;
+  owner = po;
+  ctx.kids = n.__kids || [];
   n.__kids = null;
+  if (err && !(err instanceof NotReady)) throw err;
   return { ctx, value, err };
 }
-const thenable = x => x && typeof x.then === "function";
 
-// Committed-current check: a view whose inputs are the ones the committed
-// computation read, unchanged and not diverged, computes the committed value.
+// The committed computation is right for this view: it read only undiverged
+// sources, and they are unchanged and undiverged now (ordinary CHECK).
 function current(n, view) {
-  if (!n.init || !n.cdeps) return false;
-  for (const l of n.cdeps) {
+  if (!n.init || !n.rec || !n.cclean) return false;
+  for (const l of n.rec) {
     const s = l.src;
     if (s.vt > n.ct) return false;
     if (view === "P") {
-      if (l.obs === "p") continue;
-      if ((s.pv !== NONE && !s.pGuess) || s.pPend) return false;
+      if (l.obs !== "p" && (s.pPend || (s.pv !== NONE && s.pv !== s.v && !s.pGuess))) return false;
     }
     //@opt
-    else {
-      if (l.obs === "p") {
-        if (isPend(s)) return false;
-        continue;
-      }
-      if (s.dv !== NONE || s.dPend) return false;
-      if (l.obs === "l" && s.pv !== NONE && !s.pGuess) return false;
-    }
+    else if (l.obs === "p" ? isPend(s) : l.obs === "l" ? newest(s) !== s.v : s.dv !== NONE || s.dPend)
+      return false;
     //@end
   }
   return true;
 }
 
-function dropP(n) {
-  if (n.pv === NONE && !n.pPend) return;
-  if (n.hold) {
-    const h = root(n.hold);
-    h.members.delete(n);
-    h.pending.delete(n);
-  }
-  const was = n.pv !== NONE ? n.pv : n.v;
-  n.pv = NONE;
-  n.pPend = false;
-  n.pq++;
-  n.hold = null;
-  disposeKids(n.pkids);
-  n.pkids = null;
-  unlinkAll(n.pdeps);
-  n.pdeps = null;
-  //@opt
-  if (n.ahead) {
-    // display stays ahead: the proposal is the committed computation again
-    n.pdeps = relink(n.cdeps, 1);
-    n.pv = n.v;
-  }
-  //@end
-  if (was !== n.v) pChange(n);
-}
-
-// Phase 1: derive the proposal.
-function execP(n) {
+function pass(n, view) {
   if (n.disposed) return;
-  if (current(n, "P")) return dropP(n);
+  const P = view === "P";
+  if (current(n, view)) return drop(n, view);
   //@opt
-  if (!n.__quiet && n.ahead && (n.dFlight || n.dv !== NONE) && sameAsDisplay(n)) return adoptDisplay(n);
+  if (P ? n.ahead && !n.__quiet && (n.dFlight || n.dv !== NONE) && sameAsDisplay(n) : agrees(n))
+    return P ? adoptDisplay(n) : drop(n, view);
   //@end
-  count(n, "p");
-  const { ctx, value, err } = run(n, "P", n.fn);
-  let h = null;
-  for (const x of ctx.holds) h = merge(h, x);
-  if (n.hold) h = merge(h, n.hold);
-  if (!h) h = getF();
-  // links: a diverged node's pass replaces its proposal links; otherwise the
-  // display links are replaced and the old ones parked until the commit step
-  if (n.pdeps !== null) {
-    unlinkAll(n.pdeps);
-    n.pdeps = ctx.links.map(l => link(l.src, n, l.obs, 1));
-  } else {
-    if (n.prev === null) n.prev = n.deps;
-    else unlinkAll(n.deps);
-    for (const l of n.deps) l.src.subs.delete(l);
-    n.deps = ctx.links.map(l => link(l.src, n, l.obs, 0));
+  count(n, P ? "p" : "d");
+  const { ctx, value, err } = run(n, view);
+  let g = null;
+  for (const x of ctx.holds) g = merge(g, x);
+  //@opt
+  if (!g) for (const x of ctx.lanes) g = merge(g, x); // read only ahead: lane work (F-6)
+  //@end
+  if (P) {
+    if (n.hold) g = merge(g, n.hold);
+    g ||= getF();
+    if (n.pdeps !== null) {
+      unlinkAll(n.pdeps);
+      n.pdeps = ctx.links.map(l => link(l.src, n, l.obs, 1));
+    } else {
+      // replace the display links; the committed ones wait in `prev` for the commit step
+      if (n.prev === null) n.prev = n.deps;
+      else unlinkAll(n.deps);
+      for (const l of n.deps) l.src.subs.delete(l);
+      n.deps = ctx.links.map(l => link(l.src, n, l.obs, 0));
+    }
+    if (n.pkids) disposeKids(n.pkids);
+    n.pkids = ctx.kids;
+    n.pt = ++clock;
+    n.pclean = ctx.clean;
+    n.hold = g;
+    ran.add(n);
   }
-  disposeKids(n.pkids);
-  n.pkids = ctx.kids;
-  n.pt = ++clock;
-  const was = n.pv !== NONE ? n.pv : n.v;
-  n.hold = h;
-  h.members.add(n);
+  //@opt
+  else {
+    if (n.lane) g = merge(g, n.lane);
+    g ||= getG();
+    if (n.pdeps === null) {
+      // first display pass: the committed links now serve the proposal only
+      n.pdeps = toRole(n.deps, 1);
+      if (n.pv === NONE) n.pv = n.v;
+      n.deps = ctx.links.map(l => link(l.src, n, l.obs, 0));
+    } else {
+      if (n.deps !== n.rec) unlinkAll(n.deps);
+      else for (const l of n.deps) l.src.subs.delete(l);
+      n.deps = ctx.links.map(l => link(l.src, n, l.obs, 0));
+    }
+    if (n.dkids) disposeKids(n.dkids);
+    n.dkids = ctx.kids;
+    n.dt = ++clock;
+    n.dclean = ctx.clean;
+    n.ahead = true;
+    n.lane = g;
+  }
+  //@end
+  g.members.add(n);
   if (err) {
-    if (!(err instanceof NotReady)) throw err;
-    n.pPend = true; // waits on a held flight; re-derives when it answers
+    // waits on a flight; re-derives when it answers
+    if (P) {
+      n.pPend = true;
+      //@opt
+      n.pQuiet = !ctx.loud; // waiting on a re-ask is quiet too (F-9)
+      //@end
+    }
     //@opt
-    n.pQuiet = !ctx.loud; // waiting on a re-ask is quiet too (F-9)
+    else n.dPend = true;
     //@end
     return;
   }
   if (thenable(value)) {
-    const q = ++n.pq;
-    n.pPend = true;
+    g.pending.add(n);
+    if (P) {
+      const q = ++n.pq;
+      n.pPend = true;
+      //@opt
+      n.pQuiet = !!n.__quiet;
+      n.__quiet = false;
+      //@end
+      value.then(a => answer(n, true, q, a));
+      return pChange(n);
+    }
     //@opt
-    n.pQuiet = !!n.__quiet;
-    n.__quiet = false;
-    //@end
-    h.pending.add(n);
-    value.then(a => answerP(n, q, a));
-    pChange(n);
-    return;
-  }
-  n.pPend = false;
-  n.pv = value;
-  if (value !== was) pChange(n);
-}
-
-function answerP(n, q, a) {
-  if (q !== n.pq || n.disposed) return; // superseded question (D-34)
-  n.pPend = false;
-  //@opt
-  n.pQuiet = false;
-  //@end
-  const was = n.pv !== NONE ? n.pv : n.v;
-  if (n.hold) root(n.hold).pending.delete(n);
-  n.pv = a;
-  n.pt = ++clock;
-  if (a !== was || !n.init) pChange(n);
-  schedule();
-}
-
-//@opt
-// Phase 2: derive the display.
-function execD(n) {
-  if (n.disposed || n.kind === "e") return;
-  if (current(n, "D") || agrees(n)) return dropD(n);
-  count(n, "d");
-  const { ctx, value, err } = run(n, "D", n.fn);
-  let l = null;
-  for (const x of ctx.lanes) l = merge(l, x);
-  if (n.lane) l = merge(l, n.lane);
-  if (!l) l = G && !G.up ? G : (G = new Hold(true));
-  if (n.pdeps === null) {
-    // first display pass: the committed links become the proposal's (frozen)
-    n.pdeps = n.deps;
-    for (const x of n.pdeps) x.src.subs.delete(x), x.src.psubs.add(x);
-    if (n.pv === NONE) n.pv = n.v;
-  } else unlinkAll(n.deps);
-  n.deps = ctx.links.map(x => link(x.src, n, x.obs, 0));
-  n.ahead = true;
-  disposeKids(n.dkids);
-  n.dkids = ctx.kids;
-  n.dt = ++clock;
-  n.lane = l;
-  l.members.add(n);
-  if (err) {
-    if (!(err instanceof NotReady)) throw err;
-    n.dPend = true;
-    return;
-  }
-  if (thenable(value)) {
     const q = ++n.dq;
     n.dPend = true;
     n.dFlight = value;
-    l.pending.add(n);
-    value.then(a => answerD(n, q, a));
-    dvChange(n);
+    value.then(a => answer(n, false, q, a));
+    return dChange(n);
+    //@end
+  }
+  settle(n, P, value);
+}
+function settle(n, P, value) {
+  if (P) {
+    //@opt
+    const nw = newest(n);
+    n.pGuess = false;
+    n.pQuiet = false;
+    //@end
+    const was = n.pv !== NONE ? n.pv : n.v;
+    n.pPend = false;
+    n.pv = value;
+    if (value !== was || !n.init) {
+      //@opt
+      stageFace(n, nw);
+      //@end
+      pChange(n);
+    }
     return;
   }
+  //@opt
+  const was = n.dv !== NONE ? n.dv : n.v;
   n.dPend = false;
   n.dFlight = null;
-  const was = n.dv !== NONE ? n.dv : n.v;
   n.dv = value === n.v ? NONE : value;
-  if (value !== was) (n.dvt = ++clock), dvChange(n);
+  if (value !== was) dChange(n);
+  //@end
 }
-// The proposal would read what the display read: it takes the display's
-// question (and its answer) instead of asking again.
+function answer(n, P, q, a) {
+  if (n.disposed || q !== (P ? n.pq : n.dq)) return; // superseded question (D-34)
+  const g = P ? n.hold : n.lane;
+  if (g) root(g).pending.delete(n);
+  if (P) n.pt = ++clock;
+  settle(n, P, a);
+  schedule();
+}
+
+// A view's pending work is dropped: that view is the committed computation again.
+function drop(n, view) {
+  if (view === "P") {
+    if (n.pv === NONE && !n.pPend) return;
+    if (n.hold && root(n.hold) !== (n.lane && root(n.lane))) {
+      const h = root(n.hold);
+      h.members.delete(n);
+      h.pending.delete(n);
+    }
+    const was = n.pv !== NONE ? n.pv : n.v;
+    n.pv = NONE;
+    n.pPend = false;
+    n.pq++;
+    n.hold = null;
+    disposeKids(n.pkids);
+    n.pkids = null;
+    unlinkAll(n.pdeps);
+    n.pdeps = null;
+    //@opt
+    if (n.ahead) (n.pdeps = relink(n.rec, 1)), (n.pv = n.v); // the display stays ahead
+    //@end
+    if (was !== n.v) pChange(n);
+    return;
+  }
+  //@opt
+  if (n.lane && root(n.lane) !== (n.hold && root(n.hold))) {
+    const l = root(n.lane);
+    l.members.delete(n);
+    l.pending.delete(n);
+  }
+  const had = n.dv !== NONE || n.dPend;
+  n.dv = NONE;
+  n.dPend = false;
+  n.dq++;
+  n.dFlight = null;
+  n.lane = null;
+  disposeKids(n.dkids);
+  n.dkids = null;
+  if (n.ahead) {
+    if (n.deps !== n.rec) unlinkAll(n.deps);
+    n.deps = relink(n.rec, 0);
+    n.ahead = false;
+    if (n.pv === n.v && n.hold === null) {
+      unlinkAll(n.pdeps);
+      n.pdeps = null;
+      n.pv = NONE;
+    }
+  }
+  if (had) dChange(n);
+  //@end
+}
+
+//@opt
+// The proposal would read what the display read: take the display's question.
+// The display flight is current because every change to what the display read
+// queues its display pass (p2 bit), and equal values now mean the same path.
 function sameAsDisplay(n) {
-  if (p2.has(n)) return false;
+  if (n.q & 2) return false;
   for (const l of n.deps) {
     const x = l.src;
-    const pv = x.pv !== NONE ? x.pv : x.v;
+    const p = x.pv !== NONE ? x.pv : x.v;
     if (l.obs === "p") {
       if (isPend(x)) return false;
     } else if (l.obs === "l") {
-      if (pv !== newest(x)) return false;
-    } else if (x.pPend || x.dPend || pv !== (x.dv !== NONE ? x.dv : x.v)) return false;
+      if (p !== newest(x)) return false;
+    } else if (x.pPend || x.dPend || p !== (x.dv !== NONE ? x.dv : x.v)) return false;
   }
   return true;
 }
@@ -505,21 +591,22 @@ function adoptDisplay(n) {
   unlinkAll(n.pdeps);
   n.pdeps = relink(n.deps, 1);
   n.pt = n.dt;
+  n.pclean = n.dclean;
   const was = n.pv !== NONE ? n.pv : n.v;
   if (n.dPend) {
     const q = ++n.pq;
     n.pPend = true;
     h.pending.add(n);
-    n.dFlight.then(a => answerP(n, q, a));
+    n.dFlight.then(a => answer(n, true, q, a));
     return pChange(n);
   }
   n.pPend = false;
   n.pv = n.dv !== NONE ? n.dv : n.v;
   if (n.pv !== was) pChange(n);
 }
-// The display reads what the proposal read: its value is the proposal's.
+// The display would read what the proposal read: its value is the proposal's.
 function agrees(n) {
-  if (n.pv === NONE || n.pGuess || !n.hold) return false;
+  if ((n.pv === NONE && !n.pPend) || n.pGuess || !n.hold) return false;
   for (const l of n.pdeps || n.deps) {
     const x = l.src;
     if (l.obs === "p") {
@@ -530,55 +617,18 @@ function agrees(n) {
   }
   return true;
 }
-function answerD(n, q, a) {
-  if (q !== n.dq || n.disposed) return;
-  n.dPend = false;
-  if (n.lane) root(n.lane).pending.delete(n);
-  const was = n.dv !== NONE ? n.dv : n.v;
-  n.dv = a === n.v ? NONE : a;
-  if (a !== was) (n.dvt = ++clock), dvChange(n);
-  schedule();
-}
-function dropD(n) {
-  if (n.lane) {
-    const l = root(n.lane);
-    l.members.delete(n);
-    l.pending.delete(n);
-  }
-  const had = n.dv !== NONE || n.dPend;
-  n.dv = NONE;
-  n.dPend = false;
-  n.dq++;
-  n.lane = null;
-  disposeKids(n.dkids);
-  n.dkids = null;
-  if (n.ahead) {
-    // display is the committed computation again
-    unlinkAll(n.deps);
-    n.deps = relink(n.cdeps, 0);
-    n.ahead = false;
-      if (n.pv === n.v && n.hold === null) {
-      unlinkAll(n.pdeps);
-      n.pdeps = null;
-      n.pv = NONE;
-    }
-  }
-  if (had) dvChange(n);
-}
 //@end
 
 function execE(n) {
   if (n.disposed) return;
   count(n, "e");
-  const { ctx, value, err } = run(n, "S", n.fn);
+  const { ctx, value, err } = run(n, "S");
   unlinkAll(n.deps);
   n.deps = ctx.links.map(l => link(l.src, n, l.obs, 0));
   disposeKids(n.kids);
   n.kids = ctx.kids;
-  if (err) {
-    if (!(err instanceof NotReady)) throw err;
-    return;
-  }
+  adopt(n.kids);
+  if (err) return;
   if (!n.init || value !== n.v) {
     n.init = true;
     n.v = value;
@@ -586,7 +636,7 @@ function execE(n) {
   }
 }
 
-// ---- ownership ------------------------------------------------------------------
+// ---- ownership ------------------------------------------------------------------------------
 function dispose(n) {
   if (n.disposed) return;
   n.disposed = true;
@@ -599,56 +649,67 @@ function dispose(n) {
   disposeKids(n.dkids);
   //@end
   if (n.hold) root(n.hold).members.delete(n), root(n.hold).pending.delete(n);
-  p1.delete(n);
+  n.q = 0;
   fx.delete(n);
 }
 function disposeKids(list) {
   if (list) for (const k of list) dispose(k);
 }
-
 // Children of a committed pass attach: their effects run.
 function adopt(list) {
-  for (const k of list) if (k.kind === "e" && !k.init && !k.disposed) fx.add(k);
+  if (list) for (const k of list) if (k.kind === "e" && !k.init && !k.disposed) fx.add(k);
+}
+// The pass's children replace the displayed ones (zombies until now).
+function swapKids(n, kids) {
+  disposeKids(n.kids);
+  n.kids = kids;
+  adopt(kids);
 }
 
-// ---- commit ------------------------------------------------------------------
-function ready(h) {
-  return !h.up && !h.open && h.pending.size === 0;
-}
-function land(h) {
-  const landing = h.members;
-  const changed = [];
-  h.members = new Set();
-  for (const n of landing) {
-    if (n.disposed || n.pPend) continue;
-    if (n.pv === NONE) {
-      // the pass computed the committed value: keep its links
-      if (n.prev) unlinkAll(n.prev), (n.prev = null);
-      if (n.pkids) disposeKids(n.kids), (n.kids = n.pkids), (n.pkids = null), adopt(n.kids);
-      n.hold = null;
-      if (n.kind !== "s") (n.cdeps = n.pdeps || n.deps), (n.ct = n.pt);
-      continue;
+// ---- commit -----------------------------------------------------------------------------------
+function ready(g) {
+  if (g.up || g.open || g.pending.size) return false;
+  //@opt
+  // a lane that derives from a member's staged value keeps it (a blocked lane blocks its parent)
+  for (const m of g.members)
+    if (m.face) {
+      const l = root(m.face.lane);
+      if (l !== g && (l.open || [...l.pending].some(p => !g.members.has(p)))) return false; // landing g supersedes its own members' display flights
     }
-    const old = n.v;
+  //@end
+  return true;
+}
+function land(g) {
+  const landing = g.members;
+  const changed = [];
+  g.members = new Set();
+  for (const n of landing) {
+    //@opt
+    releaseFace(n, g);
+    //@end
+    if (n.disposed || n.pPend) continue;
+    if (n.hold && root(n.hold) !== g) continue;
+    if (n.pv === NONE) continue;
     //@opt
     if (n.watched) (n.__nw = newest(n)), (n.__pd = isPend(n));
     //@end
+    const old = n.v;
     n.v = n.pv;
     n.pv = NONE;
     n.hold = null;
     n.init = true;
     if (n.kind !== "s") {
       if (n.pdeps !== null) {
-        unlinkAll(n.deps);
-        for (const l of n.pdeps) l.src.psubs.delete(l), l.src.subs.add(l);
-        n.deps = n.pdeps;
+        if (n.deps !== n.rec) unlinkAll(n.deps);
+        unlinkAll(n.rec);
+        n.deps = toRole(n.pdeps, 0);
         n.pdeps = null;
       }
       if (n.prev) unlinkAll(n.prev), (n.prev = null);
-      n.cdeps = n.deps;
+      n.rec = n.deps;
       n.ct = n.pt;
-      // zombies: the replaced children are disposed with the commit
-      if (n.pkids) disposeKids(n.kids), (n.kids = n.pkids), (n.pkids = null);
+      n.cclean = n.pclean;
+      if (n.pkids) swapKids(n, n.pkids), (n.pkids = null);
     }
     //@opt
     n.pGuess = false;
@@ -661,99 +722,98 @@ function land(h) {
     n.dv = NONE;
     n.dPend = false;
     n.dq++;
+    n.dFlight = null;
     disposeKids(n.dkids);
     n.dkids = null;
-    if (n.ahead) n.ahead = false;
+    n.ahead = false;
     //@end
-    n.__pv0 = old;
+    n.__old = old;
     if (old !== n.v) n.vt = ++clock;
     changed.push(n);
   }
   for (const n of changed) {
-    let lc = n.v !== n.__pv0,
+    let lc = n.v !== n.__old,
       pf = false;
     //@opt
     if (n.watched) (lc = newest(n) !== n.__nw), (pf = isPend(n) !== n.__pd);
     //@end
     vChange(n, landing, lc, pf);
   }
-  for (const n of changed) if (n.kids) adopt(n.kids);
   //@opt
-  // a landed pass read ahead of holds still out: its display differs again
+  // a landed pass that read ahead of a hold still out shows that verdict again
   for (const n of changed)
     if (n.readsAhead)
       for (const l of n.deps)
-        if (
-          (l.obs === "p" && isPend(l.src)) ||
-          (l.obs === "l" && l.src.pv === NONE && l.src.dv !== NONE)
-        )
-          dMark(n);
+        if ((l.obs === "p" && isPend(l.src)) || (l.obs === "l" && l.src.pv === NONE && l.src.dv !== NONE)) p2(n);
   //@end
 }
-// Park: a pass that is held keeps the links of the displayed value (D-10) and
-// the displayed children (zombies) until its commit.
+// A frame pass that holds keeps the committed links as the display set (D-10).
 function park(n) {
   if (n.prev === null) return;
-  n.pdeps = n.deps;
-  for (const l of n.pdeps) l.src.subs.delete(l), l.src.psubs.add(l);
-  n.deps = relink(n.prev, 0);
+  n.pdeps = toRole(n.deps, 1);
+  n.deps = n.prev;
+  for (const l of n.deps) l.src.subs.add(l);
   n.prev = null;
 }
+// A frame pass whose value commits in this step: its links are the display set.
+function keep(n) {
+  if (n.prev) unlinkAll(n.prev), (n.prev = null);
+  if (n.pdeps === null && n.kind !== "s") (n.rec = n.deps), (n.ct = n.pt), (n.cclean = n.pclean);
+  if (n.pkids) swapKids(n, n.pkids), (n.pkids = null);
+}
 function commitStep() {
-  const holds = new Set();
-  for (const n of [...p1Done]) if (n.hold) holds.add(root(n.hold));
-  p1Done.clear();
-  if (F) holds.add(root(F));
-  for (const h of openHolds) holds.add(root(h));
+  const groups = new Set(openHolds);
+  for (const n of ran) if (n.hold) groups.add(root(n.hold));
+  if (F) groups.add(root(F));
   let any = false;
-  for (const h of holds) {
-    if (ready(h)) {
-      openHolds.delete(h);
-      land(h);
+  for (const g0 of groups) {
+    const g = root(g0);
+    openHolds.delete(g0);
+    if (ready(g)) {
+      for (const n of g.members) if (ran.has(n) && n.pv === n.v) keep(n);
+      land(g);
       any = true;
     } else {
-      openHolds.add(h);
-      for (const n of h.members) park(n);
+      openHolds.add(g);
+      for (const n of g.members) if (ran.has(n)) park(n);
     }
   }
+  for (const n of ran) if (!n.hold && n.prev) keep(n); // pass dropped back to the committed value
+  ran.clear();
   return any;
 }
-const openHolds = new Set();
-const p1Done = new Set();
 
 //@opt
+// The group carrying a staged latest() face landed: effects read the newest now.
+function releaseFace(n, g) {
+  if (!n.face || root(n.face.lane) !== g) return;
+  const was = n.face.shown;
+  n.face = null;
+  if (was !== newest(n)) for (const x of n.subs) if (x.obs === "l" && x.sub.kind === "e") fx.add(x.sub);
+}
 function landLane(l) {
   const changed = [];
-  for (const n of l.members) {
-    if (n.disposed || n.dPend) continue;
-    if (n.dv === NONE) continue;
+  const members = l.members;
+  const t = ++clock;
+  l.members = new Set();
+  for (const n of members) {
+    releaseFace(n, l);
+    if (n.hold && root(n.hold) === l) l.members.add(n); // a hold merged into the lane lands in the commit step
+    if (n.lane && root(n.lane) !== l) continue;
+    n.lane = null;
+    if (n.disposed || n.dPend || n.dv === NONE) continue;
     n.v = n.dv;
     n.dv = NONE;
     n.init = true;
-    n.vt = ++clock;
-    n.ct = n.dt;
-    n.cdeps = n.deps;
-    n.lane = null;
-    if (n.dkids) disposeKids(n.kids), (n.kids = n.dkids), (n.dkids = null);
+    n.vt = n.ct = t; // the lane computed its members together: current as of its landing
+    n.cclean = n.dclean;
+    if (n.rec !== n.deps) n.rec = n.deps;
+    if (n.dkids) swapKids(n, n.dkids), (n.dkids = null);
     changed.push(n);
   }
-  for (const n of l.members) n.lane = null;
-  const members = l.members;
-  l.members = new Set();
-  for (const n of changed) vChange(n, members, false, false), n.kids && adopt(n.kids);
+  for (const n of changed) vChange(n, members, false, false);
 }
-const openLanes = new Set();
 //@end
-
-function drain(set, exec) {
-  let n;
-  while (set.size) {
-    n = null;
-    for (const x of set) if (!n || x.h < n.h) n = x;
-    set.delete(n);
-    exec(n);
-  }
-}
 
 export function flush() {
   if (flushing) return;
@@ -761,29 +821,21 @@ export function flush() {
   scheduled = false;
   try {
     for (let i = 0; i < 1000; i++) {
-      // phase 1: the frame
-      drain(p1, n => {
-        if (n.kind !== "e") {
-          execP(n);
-          p1Done.add(n);
-        }
-      });
-      // commit what is ready; a landing can re-derive held readers (D-10)
-      commitStep();
-      if (p1.size) continue;
+      drain(1, n => pass(n, "P")); // phase 1: the frame
+      commitStep(); // commit what is ready; a landing can re-derive held readers (D-10)
+      if (queued(1)) continue;
       //@opt
-      // phase 2: the display, from the observations phase 1 and the commit changed
-      drain(p2, execD);
+      drain(2, n => pass(n, "D")); // phase 2: the display
       if (G) openLanes.add(G), (G = null);
       let landed = false;
       for (const l of [...openLanes]) {
-        if (l.up) {
-          openLanes.delete(l);
-          continue;
-        }
-        if (ready(l)) openLanes.delete(l), landLane(l), (landed = true);
+        openLanes.delete(l);
+        const r = root(l);
+        if (ready(r)) landLane(r), (landed = true);
+        else openLanes.add(r);
       }
-      if (p1.size || p2.size || landed) continue;
+      if (landed) commitStep();
+      if (queued(1) || queued(2) || landed) continue;
       //@end
       break;
     }
@@ -792,7 +844,7 @@ export function flush() {
   } finally {
     flushing = false;
   }
-  if (p1.size) flush();
+  if (queued(1)) flush();
 }
 function schedule() {
   if (scheduled || flushing) return;
@@ -800,7 +852,7 @@ function schedule() {
   queueMicrotask(() => scheduled && flush());
 }
 
-// ---- API ------------------------------------------------------------------------
+// ---- API ------------------------------------------------------------------------------------
 const accessor = n => {
   const g = () => read(n);
   g.node = n;
@@ -808,12 +860,11 @@ const accessor = n => {
 };
 export function createSignal(v, name) {
   const n = new Node("s", null, v, name);
-  n.init = true;
   return [accessor(n), x => write(n, x)];
 }
 export function createMemo(fn, name) {
   const n = new Node("m", fn, NONE, name);
-  p1.add(n);
+  p1(n);
   if (!flushing) flush();
   return accessor(n);
 }
@@ -836,7 +887,7 @@ export function untrack(fn) {
 }
 // An explicit hold: its writes stay staged until end() and their flights land.
 export function action() {
-  const h = new Hold(false);
+  const h = new Group(false);
   h.open = 1;
   openHolds.add(h);
   return {
@@ -857,13 +908,9 @@ export function action() {
   };
 }
 //@opt
-export function latest(g) {
-  return read(g.node, "l");
-}
-export function isPending(g) {
-  return read(g.node, "p");
-}
-// An optimistic write: a display input. The proposal keeps the truth and the
+export const latest = g => read(g.node, "l");
+export const isPending = g => read(g.node, "p");
+// An optimistic write is a display input: the proposal keeps the truth and the
 // guess ends when the hold commits.
 export function setOptimistic(g, val) {
   const n = g.node;
@@ -875,28 +922,26 @@ export function setOptimistic(g, val) {
   }
   n.hold = merge(h, n.hold);
   root(n.hold).members.add(n);
-  const l = G && !G.up ? G : (G = new Hold(true));
-  n.lane = merge(l, n.lane);
+  n.lane = merge(getG(), n.lane);
   root(n.lane).members.add(n);
   if (n.pdeps === null && n.kind !== "s") {
-    n.pdeps = n.deps;
-    for (const x of n.pdeps) x.src.subs.delete(x), x.src.psubs.add(x);
+    n.pdeps = toRole(n.deps, 1);
+    n.deps = relink(n.pdeps, 0);
   }
   if (n.kind !== "s") n.ahead = true;
   const was = n.dv !== NONE ? n.dv : n.v;
   n.dv = val;
-  if (was !== val) (n.dvt = ++clock), dvChange(n);
+  if (was !== val) dChange(n);
   schedule();
 }
 // Re-ask the same question inside the running action: quiet (F-9).
 export function refresh(g) {
   const n = g.node;
-  const h = curHold || getF();
-  n.hold = merge(h, n.hold);
+  n.hold = merge(curHold || getF(), n.hold);
   root(n.hold).members.add(n);
   n.__quiet = true;
-  n.cdeps = null; // force the pass
-  p1.add(n);
+  n.cclean = false; // force the pass
+  p1(n);
   schedule();
 }
 //@end

@@ -1,5 +1,50 @@
 # Two-phase prototype: results (12-15)
 
+## v2 (after the reviewer's four reproductions)
+All green: accept 84, adversarial 46, review 18, base 9 (both builds).
+
+Structure changes asked for:
+- One bucketed height queue with phase bits (bit 1 frame, bit 2 display),
+  heights from deps and from the owner (children after their owner). One
+  `pass(n, view)` replaces `execP`/`execD`.
+
+Each reproduction and what fixed it:
+- R1 inline latest tear: a watched source's newest value is staged as a
+  per-node face `{shown, lane}`. Effects read `shown` until that lane lands;
+  a pass that reads `latest` joins the lane; a hold is not ready while a
+  member's face lane still has flights for nodes outside the hold. Inline and
+  extracted now behave the same: requests `1`, screen `0 r0 -> 1 r1`. This is
+  one node slot (the "shown-ahead" slot from the five-case analysis), not a
+  per-link value.
+- R2 committed-only write: kept as is. `rec` is only the committed
+  computation's record for the CHECK when a view drops back. A write through
+  it cannot change either live pass, so zero executions is right; the netting
+  test shows the stale committed question is caught (asks a1 once).
+- R3 memo pending stuck after netting: the CHECK now also needs `cclean`, set
+  when the committed computation read no diverged source through `latest` or
+  `isPending`. Plain reads stay clean because they join the group that lands
+  what they read.
+- R4 zombies: children ordered after their owner; a pass with no children
+  still replaces the old ones; effects adopt their children.
+
+Bugs found while restructuring (fixed):
+- A group merged as both a hold and a lane: dropping one view, or landing the
+  lane, removed the node from the other role. Both now keep it.
+- A landed lane sets `ct` of its members to the landing time, so the CHECK
+  sees them current; without it the checkout asked total:2 again.
+
+Cost:
+- minified+brotli: base 2,665 B (+301 over v1: queue, owner order, child
+  swap), base+optimism 4,075 B (optimism +1,410, was +1,164).
+- Sync bench (us/iter, 3 rounds): main's real bundle chain100 26, fan100 46,
+  diamond20 10, branch20 32. Prototype base 66 / 102 / 21 / 162; prototype
+  with optimism 75 / 103 / 25 / 190. The prototype's data structures (Sets of
+  link objects, fresh arrays per pass) are 2-5x slower than main, so only the
+  optimism-vs-base delta means anything: about 0-20% on sync, from per-read
+  divergence checks and the CHECK's per-link view tests. Not established that
+  a real engine gets this to zero.
+
+
 All acceptance cases pass: 84 checks in `accept.test.js` (parity x3 forms,
 case 1 both answer orders, case 5 superseding + netting, case 2
 discriminator, case 4 x3 shapes, case 3 checkout, worked example, variant 1
