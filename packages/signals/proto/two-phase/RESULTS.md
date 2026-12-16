@@ -596,7 +596,7 @@ Fix: the fixpoint skips a reader whose current pass reads ahead (`n.readsAhead`,
 the pass's posture). Such a pass joined a hold only if it ran for it, in which
 case the two are already one group, so the skip only drops display reads.
 posture.test.js 88 (2 new, both orders of the latest read; v22 fails both).
-All suites green; main's tests 336 unchanged. Engine 5,883 B (+13).
+All suites green; main's tests 336 unchanged. Engine 5,860 B (-10 vs v22: brotli noise for +1 line).
 Checked against main with a two-action variant (second action writes id while
 k=2 is out): both builds diverge from the simple picture there (main asks
 nothing for k=3); not pursued.
