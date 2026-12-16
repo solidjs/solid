@@ -132,6 +132,81 @@ for (const when of ["before", "during"])
     eq("shows ahead", log.at(-1), "0 0/1");
   });
 
+// Posture belongs to the pass (D-25): an inactive branch that read ahead does
+// not change how the active branch reads (reviewer 12-16).
+for (const form of ["inline", "extracted"])
+  for (const when of ["before", "during"])
+    test(`pass posture: on() ? id() : latest(x), ${form}, built ${when} the hold`, async E => {
+      const [id, setId] = E.createSignal(0, "id");
+      const [x] = E.createSignal(42, "x");
+      const [on, setOn] = E.createSignal(false, "on");
+      const log = [];
+      const t = E.action();
+      const build = () => {
+        const lx = form === "extracted" ? E.createMemo(() => E.latest(x), "lx") : () => E.latest(x);
+        const m = E.createMemo(() => (on() ? id() : lx()), "m");
+        E.createRenderEffect(() => `${on()} | ${m()}`, v => log.push(v));
+      };
+      if (when === "before") build(), E.flush();
+      t.run(() => setId(1));
+      E.flush();
+      if (when === "during") build(), E.flush();
+      setOn(true);
+      E.flush();
+      eq("held with the action", log, ["false | 42"]);
+      t.end();
+      await tick();
+      E.flush();
+      eq("lands", log, ["false | 42", "true | 1"]);
+    });
+// C3 with native async bodies: the restart must survive an async function
+// (its throw becomes a rejection) and a body that catches it.
+for (const body of ["async function", "try/catch"])
+  test(`C3 restart, ${body} body`, async E => {
+    const q = server("q");
+    const [id, setId] = E.createSignal(0, "id");
+    const [on, setOn] = E.createSignal(false, "on");
+    const reqs = [];
+    const inner = () => {
+      const k = `${id()}/${E.latest(id)}/${id()}`;
+      reqs.push(k);
+      return q(k);
+    };
+    const data = E.createMemo(
+      body === "async function"
+        ? async () => (on() ? inner() : "off")
+        : () => { if (!on()) return "off"; try { return inner(); } catch (e) { return "caught"; } },
+      "data"
+    );
+    const log = [];
+    E.createRenderEffect(() => `${id()} ${data()}`, v => log.push(v));
+    E.flush();
+    await tick();
+    E.flush();
+    const t = E.action();
+    t.run(() => setId(1));
+    E.flush();
+    setOn(true);
+    E.flush();
+    await tick();
+    E.flush();
+    eq("the screen's question only", reqs, ["0/1/0"]);
+    await q.answerOne("0/1/0", "A0");
+    E.flush();
+    await tick();
+    E.flush();
+    eq("shows ahead", log.at(-1), "0 A0");
+    t.end();
+    await tick();
+    E.flush();
+    eq("landing asks the frame's question", q.take().slice(-1), ["1/1/1"]);
+    await q.answerOne("1/1/1", "A1");
+    E.flush();
+    await tick();
+    E.flush();
+    eq("lands", log.at(-1), "1 A1");
+  });
+
 const only = process.argv[2];
 for (const [name, fn] of Object.entries(T)) {
   if (only && !name.includes(only)) continue;

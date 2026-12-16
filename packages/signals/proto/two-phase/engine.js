@@ -206,7 +206,7 @@ class Node {
 function link(src, sub, obs, role) {
   const l = { src, sub };
   //@opt
-  if (obs) (l.obs = obs), src.watched || (src.cp = src.pl = isPend(src)), (src.watched = sub.readsAhead = true);
+  if (obs) (l.obs = obs), src.watched || (src.cp = src.pl = isPend(src)), (src.watched = true);
   //@end
   (role ? src.psubs : src.subs).add(l);
   if (sub.h <= src.h) sub.h = src.h + 1;
@@ -262,9 +262,12 @@ function read(n, obs) {
   //@opt
   // the first ahead read of a pass that already read a held value plainly for a
   // hold it does not run for: the pass starts over as the reader ahead it is (D-25)
-  if ((obs || n.readsAhead) && view === "P" && !cur.n.readsAhead) {
-    cur.n.readsAhead = true;
-    for (const h of cur.holds) if (!runsFor(h)) throw RESTART;
+  // Posture belongs to the pass (D-25): it reads ahead once it reads an ahead
+  // observation or a node whose current pass reads ahead. A frame pass that
+  // already read a held value plainly for a hold it does not run for starts over.
+  if (cur && (obs || n.readsAhead) && !cur.ahead) {
+    cur.ahead = true;
+    if (view === "P") for (const h of cur.holds) if (!runsFor(h)) throw (cur.restart = RESTART);
   }
   if (obs === "p") {
     // A frame pass reads a verdict as the hold it runs for lands it (false); any
@@ -292,7 +295,7 @@ function read(n, obs) {
   //@opt
   // a reader ahead reads a held value plainly as the screen shows it, unless it
   // runs for that hold: the frame's question waits for the hold (D-25, S-51)
-  if (P && cur.n.readsAhead && n.hold && !n.pGuess && !laneWork(n) && !runsFor(n.hold)) P = false;
+  if (P && cur.ahead && n.hold && !n.pGuess && !laneWork(n) && !runsFor(n.hold)) P = false;
   else if (P && n.pvia) {
     if (cur.via && root(cur.via) === root(n.pvia)) cur.landing = true; // the landing's result: so is this one
     else P = false; // a landing's result, not this pass's
@@ -506,8 +509,8 @@ function vChange(n, landing, lChanged, pFlip, fromP) {
 
 // ---- one pass function for both views --------------------------------------------------------
 const thenable = x => x && typeof x.then === "function";
-function run(n, view, via) {
-  const ctx = { n, view, via, links: [], holds: new Set(), lanes: new Set(), kids: null, clean: true, loud: false };
+function run(n, view, via, ahead = false) {
+  const ctx = { n, view, via, links: [], holds: new Set(), lanes: new Set(), kids: null, clean: true, loud: false, ahead };
   const pc = cur,
     po = owner;
   cur = ctx;
@@ -521,12 +524,16 @@ function run(n, view, via) {
     err = e;
   }
   //@opt
-  if (err === RESTART) {
+  // the pass starts over as the reader ahead it is: the flag on the pass decides,
+  // not the throw (an async body turns it into a rejection, user code may catch it)
+  if (ctx.restart) {
+    if (thenable(value)) value.then(null, () => {});
     cur = pc;
     owner = po;
     disposeKids(n.__kids);
-    return run(n, view, via);
+    return run(n, view, via, true);
   }
+  n.readsAhead = ctx.ahead; // the current computation's posture, replaced by every pass
   //@end
   cur = pc;
   owner = po;

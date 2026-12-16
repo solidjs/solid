@@ -298,8 +298,8 @@ function vChange(n, landing, lChanged, pFlip, fromP) {
 
 // ---- one pass function for both views --------------------------------------------------------
 const thenable = x => x && typeof x.then === "function";
-function run(n, view, via) {
-  const ctx = { n, view, via, links: [], holds: new Set(), lanes: new Set(), kids: null, clean: true, loud: false };
+function run(n, view, via, ahead = false) {
+  const ctx = { n, view, via, links: [], holds: new Set(), lanes: new Set(), kids: null, clean: true, loud: false, ahead };
   const pc = cur,
     po = owner;
   cur = ctx;

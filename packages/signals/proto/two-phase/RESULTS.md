@@ -552,3 +552,32 @@ Results:
 - Size: engine 5,838 B brotli (+263 vs v20), base 3,440 (+11).
 - Removed again after trying: a lazily staged latest face, lane work in
   sameAsDisplay.
+
+## v22: posture belongs to the pass; restart independent of the throw
+
+Two holes the reviewer found in v21:
+1. `readsAhead` was a node bit set at link time and never cleared, so an
+   inactive branch that once read ahead changed how the active branch read
+   (`on() ? id() : latest(x)`: `true | 0` shown before the landing).
+2. The restart was a throw caught around the body. In a native `async`
+   function the throw became a rejected promise: nothing asked, nothing updated.
+
+Fix:
+- Posture lives on the pass context (`ctx.ahead`). It turns on at the pass's
+  first ahead observation, or its first read of a node whose CURRENT pass read
+  ahead. `n.readsAhead` is now just that: written at the end of every pass from
+  its context (replaced, never accumulated). link() no longer sets it.
+- The restart is a flag on the pass (`ctx.restart`). The body still gets a throw
+  so it stops before asking; run() decides by the flag, not by what came back,
+  swallows the rejection of a returned promise, and runs the pass again with
+  the posture on from the start. A body that catches the throw is restarted too.
+
+Tests (posture.test.js, now 84): the reviewer's repro inline and extracted,
+built before and during the hold; C3 with an `async function` body and with a
+body that catches. All pass; v21 fails all 6 new cases (the async one crashes
+the run). All earlier suites green. Main's tests: 336 of 744, unchanged.
+Size: engine 5,870 B (+32 vs v21), base 3,444 (+4).
+
+Cost to note: a frame pass that reads a held value plainly before its first
+ahead read runs its body up to that read twice, on every such pass (posture is
+no longer remembered between passes).
