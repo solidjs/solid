@@ -128,6 +128,93 @@ describe("setState with reconcile", () => {
     expect(state.users[2].firstName).toBe("Brandon");
   });
 
+  test("keeps keyed rows after a keyless insert and still merges keyless slots positionally", () => {
+    const [state, setState] = createStore<{ id?: string; name: string; email?: string }[]>([
+      { id: "lee", name: "Lee", email: "lee@example.test" },
+      { name: "Pending" },
+      { id: "ari", name: "Ari" }
+    ]);
+    const [lee, pending, ari] = state;
+    const { pendingName, dispose } = createRoot(dispose => ({
+      pendingName: createMemo(() => pending.name),
+      dispose
+    }));
+
+    setState(
+      reconcile([
+        { name: "Imported" },
+        { name: "Still pending" },
+        { id: "lee", name: "Lee" },
+        { id: "ari", name: "Ari" }
+      ])
+    );
+    flush();
+
+    expect(state[0].name).toBe("Imported");
+    expect(state[0]).not.toBe(lee);
+    expect(state[1]).toBe(pending);
+    expect(pendingName()).toBe("Still pending");
+    expect(state[2]).toBe(lee);
+    expect(lee.email).toBeUndefined();
+    expect(state[3]).toBe(ari);
+    dispose();
+  });
+
+  test("does not pass primitive entries or absent slots to a custom key function", () => {
+    type Row = { key: string };
+    const [state, setState] = createStore<(Row | string | null | undefined)[]>([
+      { key: "lee" },
+      ,
+      null,
+      "old",
+      { key: "ari" }
+    ]);
+    const lee = state[0];
+    const ari = state[4];
+    const keyOf = (row: Row) => {
+      if (row === null || typeof row !== "object") throw new Error("Expected a row object");
+      return row.key;
+    };
+
+    setState(reconcile(["new", , null, { key: "ari" }, { key: "lee" }], keyOf));
+    flush();
+
+    expect(state[0]).toBe("new");
+    expect(state[1]).toBeUndefined();
+    expect(state[2]).toBeNull();
+    expect(state[3]).toBe(ari);
+    expect(state[4]).toBe(lee);
+  });
+
+  test("uses a displaced row once and keeps same-slot drafts with matching keys", () => {
+    const [state, setState] = createStore<{ id?: number | null; name: string }[]>([
+      { id: 1, name: "Existing" },
+      { id: 2, name: "Removed" },
+      { id: 3, name: "Also removed" },
+      { id: null, name: "Draft A" },
+      { id: null, name: "Draft B" }
+    ]);
+    const [existing, , , draftA, draftB] = state;
+
+    setState(
+      reconcile([
+        { name: "Imported" },
+        { id: 1, name: "First" },
+        { id: 1, name: "Second" },
+        { id: null, name: "Draft A" },
+        { id: null, name: "Draft B" }
+      ])
+    );
+    flush();
+
+    expect(state[1]).toBe(existing);
+    expect(state[2]).not.toBe(existing);
+    expect(existing.name).toBe("First");
+    expect(state[2].name).toBe("Second");
+    expect(state[3]).toBe(draftA);
+    expect(state[4]).toBe(draftB);
+  });
+
   test("Reconcile top level key mismatch", () => {
     const JOHN = { id: 1, firstName: "John", lastName: "Snow" },
       NED = { id: 2, firstName: "Ned", lastName: "Stark" };
