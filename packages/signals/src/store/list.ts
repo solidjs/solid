@@ -237,6 +237,8 @@ function close(from: number): void {
   }
 }
 
+/** Per list, the shown rows and the pending rows a scan found none to pair in. */
+const unpaired = /* @__PURE__ */ new WeakMap<Target, WeakMap<any[], WeakSet<any[]>>>();
 /** The held rows that are the committed rows' keys, slot by slot, paired at
  * the list's first read under the hold as the adoption would have (#3712). */
 function pairLate(t: Target, node: Signal<any>): void {
@@ -244,7 +246,12 @@ function pairLate(t: Target, node: Signal<any>): void {
   const nv = node._pendingValue;
   const fam = t._fam!;
   const keyFn = fam.key;
-  if (t.s || !keyFn || !Array.isArray(nv) || ov === CHAINED || nv === CHAINED) return;
+  // A record that became a list commits a key count, not rows.
+  if (t.s || !keyFn || !Array.isArray(ov) || !Array.isArray(nv)) return;
+  if (ov === CHAINED || nv === CHAINED) return;
+  // Each row read asks; a row once proxied never pairs, so the answer stands.
+  let scanned = unpaired.get(t);
+  if (scanned?.get(ov)?.has(nv)) return;
   let out: any[] | null = null;
   for (let i = 0, n = Math.min(ov.length, nv.length); i < n; i++) {
     const o = ov[i];
@@ -264,7 +271,11 @@ function pairLate(t: Target, node: Signal<any>): void {
       continue;
     if (stageRow(fam, o, v, node)) (out ??= nv.slice())[i] = o;
   }
-  if (out === null) return;
+  if (out === null) {
+    if (scanned === undefined) unpaired.set(t, (scanned = new WeakMap()));
+    scanned.set(ov, new WeakSet([nv]));
+    return;
+  }
   if (same(t, ov, out)) {
     node._pendingValue = NOT_PENDING;
     node._config &= ~CONFIG_HELD;
