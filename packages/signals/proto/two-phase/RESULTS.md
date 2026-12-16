@@ -669,3 +669,38 @@ Main's tests 340 of 744 (+1, 0 lost: P1 same-flush). Engine 6,291 B (+195 vs
 v24), base 3,836 (+169: demanded/probe are base). Sync bench level (medians).
 Cost: a probed effect's compute runs twice in that flush (probe, then apply);
 only when a pending question's demand is otherwise absent.
+
+## v26: render effects are frame readers; demand as if this hold alone committed
+
+Reviewer found two tears in v25 (both verified on main): (1) an open action
+hides the data reader, an independent write asks again: v25's probe saw the
+other hold's removal and let the write land beside the old answer; (2) one
+flush hides one reader and shows another of the same memo while writing its
+input: the probe found the incoming read, but `demanded()` only looked at
+existing subscribers. Invariant asked for: demand is judged against the display
+that would exist if THIS HOLD ALONE committed (F-1, F-3, D-9), including newly
+acquired dependencies and excluding ones this commit removes.
+
+Change: the probe and its per-effect Set are deleted. A render effect computes
+in the frame like any other reader, through the same pass, the same link roles
+and the same landing: its replacement links are proposal links (psubs), its
+committed links are parked like a memo's. Differences, each because an effect's
+committed frame is the screen (it re-runs when an input commits, so nothing
+needs to stay atomic with it):
+- it joins only the hold whose change reached it (`via`, else this flush); it
+  never merges the holds it reads, and is skipped at all three D-10 sites;
+- it never waits on a question (what it reads waits);
+- at its landing it applies the frame value in the effect phase (`apply`,
+  one compute) if that pass read only this hold's proposals (`own`, the pass's
+  posture like readsAhead) and nothing ahead; otherwise it computes the screen.
+- its frame pass runs only when some hold waits on a question (`waits` count),
+  at the commit step, so sync flushes keep the old path (effects run once, on
+  the screen).
+`demanded(n, g)`: a reader g replaces counts by its replacement links (psubs);
+any other reader by its committed or live links; a replacement that read another
+hold's proposal (`own === false`) did not compute g alone, so its committed
+links count too (conservative: can over-wait, never tears).
+
+release.test.js 34 (both reviewer cases; v25 fails 4 of the 5 checks), all
+suites green, posture 96. Main's tests 340 (0 lost, 0 gained). Engine 6,431 B
+(+140 vs v25), base 3,987 (+151). Sync bench level within noise.

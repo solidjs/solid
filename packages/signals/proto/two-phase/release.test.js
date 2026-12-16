@@ -190,6 +190,51 @@ test("gate and write in one flush", async E => {
   eq("the write lands", s(), 1);
 });
 
+// Demand is judged as if this hold alone committed (F-1, F-3, D-9).
+// 1: another hold removes the reader. An open action hides the data reader; an
+// independent write asks again. For the write's hold the reader still reads the
+// memo (the action's removal is not this hold's), so the write waits for it.
+// 2: direct handover. One flush hides one reader and shows another of the same
+// memo, and writes its input: the incoming reader's next compute reads it.
+for (const shape of ["other hold removes the reader", "direct handover"])
+  test(`demand as if this hold alone committed: ${shape}`, async E => {
+    let answer;
+    const pend = new Promise(r => (answer = r));
+    const [s, setS] = E.createSignal(0, "s");
+    const [show, setShow] = E.createSignal(true, "show");
+    const shown = {};
+    E.createRoot(() => {
+      const m = E.createMemo(() => (s() ? pend : "a0"), "m");
+      E.createRenderEffect(s, v => (shown.count = v), "count");
+      E.createRenderEffect(() => (show() ? m() : "hidden"), v => (shown.data = v), "data");
+      if (shape === "direct handover") E.createRenderEffect(() => (show() ? "gone" : m()), v => (shown.copy = v), "copy");
+    });
+    E.flush();
+    const snap = () => JSON.stringify(shown);
+    if (shape === "direct handover") {
+      setShow(false);
+      setS(1);
+      await settle(E);
+      eq("waits", snap(), JSON.stringify({ count: 0, data: "a0", copy: "gone" }));
+      answer("a1");
+      await settle(E);
+      eq("lands", snap(), JSON.stringify({ count: 1, data: "hidden", copy: "a1" }));
+    } else {
+      const t = E.action();
+      t.run(() => setShow(false));
+      await settle(E);
+      setS(1);
+      await settle(E);
+      eq("waits", snap(), JSON.stringify({ count: 0, data: "a0" }));
+      answer("a1");
+      await settle(E);
+      eq("the write lands with its answer", snap(), JSON.stringify({ count: 1, data: "a1" }));
+      t.end();
+      await settle(E);
+      eq("the action lands", snap(), JSON.stringify({ count: 1, data: "hidden" }));
+    }
+  });
+
 const only = process.argv[2];
 for (const [name, fn] of Object.entries(T)) {
   if (only && !name.includes(only)) continue;

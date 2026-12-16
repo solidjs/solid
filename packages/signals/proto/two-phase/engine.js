@@ -63,12 +63,17 @@ function enqueue(n, bit) {
   }
   if (n.h < low) low = n.h;
 }
-const p1 = (n, via) => {
-  if (n.kind === "e") return;
+const reach = (n, via) => {
   //@opt
-  if (!(n.q & 1)) n.via = via || null; // the hold whose change reached it
+  if (!(n.q & 1) && !stale.has(n)) n.via = via || null; // the hold whose change reached it
   else if (n.via && (!via || root(via) !== root(n.via))) n.via = null; // reached by more than one: none
   //@end
+};
+const p1 = (n, via) => {
+  // a render effect computes in the frame only when some hold waits on a question
+  // (commitStep): its next reads are that hold's demand (F-3)
+  if (n.kind === "e") return reach(n, via), stale.add(n);
+  reach(n, via);
   enqueue(n, 1);
 };
 //@opt
@@ -102,16 +107,17 @@ class Group {
   }
 }
 // A group waits on executions, not nodes: one key per outstanding question.
+let waits = 0; // questions some hold waits on
 function wait(n, P, g) {
   unwait(n, P);
   const k = { n, g };
-  root(g).pending.add(k);
+  root(g).pending.add(k), waits++;
   if (P) n.pKey = k;
   else n.dKey = k;
 }
 function unwait(n, P) {
   const k = P ? n.pKey : n.dKey;
-  if (k) root(k.g).pending.delete(k);
+  if (k) root(k.g).pending.delete(k), waits--;
   if (P) n.pKey = null;
   else n.dKey = null;
 }
@@ -163,7 +169,8 @@ class Node {
     this.vt = 0; // time v last changed
     this.ct = 0; // time the computation behind v ran
     this.cclean = false; // that computation read only undiverged sources
-    this.dormant = false; // released: no reader, no links, computes again when read (F-3)
+    this.dormant = false;
+    this.apply = NONE; // a render effect's landed frame value, applied in the effect phase // released: no reader, no links, computes again when read (F-3)
     this.deps = []; // display role
     this.rec = null; // links of the computation behind v (same array unless a display pass replaced deps)
     this.subs = new Set();
@@ -286,7 +293,7 @@ const diverged = n => {
 };
 function track(n, obs) {
   if (!cur) return;
-  if (n.dormant) rouse(n), cur.view !== "S" && pass(n, cur.view === "P" ? "P" : "D"); // read again: it computes
+  if (n.dormant) rouse(n), cur.view === "P" ? ((n.q &= ~1), pass(n, "P")) : cur.view === "D" && pass(n, "D"); // read again: it computes
   if (obs && diverged(n)) cur.clean = false; // a plain read joins the group that lands what it read
   for (const l of cur.links) if (l.src === n && l.obs === obs) return;
   if (n.h >= cur.n.h && cur.view !== "S") pull(n, cur.view === "P" ? 1 : 2, cur.n.h);
@@ -469,6 +476,7 @@ function pChange(n, lc = true) {
   if (n.csubs) for (const l of n.csubs) {
     const s = l.sub;
     if (l.obs) continue; // an ahead observation of the committed frame entangles nothing
+    if (s.kind === "e") continue; // an effect's committed frame is the screen: it re-runs when the input commits
     // atomic with the hold that will replace it; a landing's result is not a
     // replacement a write can join: the reader starts over for the write (D-25)
     if (
@@ -483,12 +491,9 @@ function pChange(n, lc = true) {
   }
   for (const l of n.subs) {
     const s = l.sub;
-    if (s.kind === "e") {
-      stale.add(s);
-      continue;
-    }
     if (s.pdeps === null && (!l.obs || (l.obs === "l" && lc))) p1(s, n.hold); // undiverged: display links are proposal links
     else if (
+      s.kind !== "e" && // an effect's committed frame is the screen: it re-runs when the input commits
       !l.obs &&
       !s.ahead &&
       s.hold &&
@@ -516,7 +521,7 @@ function dChange(n, lc = true) {
     const s = l.sub;
     if (!(l.obs === "l" ? lc : l.obs ? pf : 1)) continue; // only readers of what changed
     if (s.kind !== "e") p2(s);
-    else if (l.obs === "l") fx.add(s);
+    else if (l.obs === "l") rerun(s);
   }
 }
 // The source tells an observation's readers only when that observation changed:
@@ -540,7 +545,7 @@ function vChange(n, landing, lChanged, pFlip, fromP) {
     const s = l.sub;
     if (landing && landing.has(s)) continue;
     if (s.kind === "e") {
-      if (!l.obs || (l.obs === "l" && lChanged) || (l.obs === "p" && pFlip)) fx.add(s);
+      if (!l.obs || (l.obs === "l" && lChanged) || (l.obs === "p" && pFlip)) rerun(s);
       continue;
     }
     //@opt
@@ -678,10 +683,19 @@ function pass0(n, view) {
   // the frame took the display's question and the display would ask it again: keep the one flight
   if (!P && n.dFlight && n.pFlight === n.dFlight && sameAsDisplay(n)) return;
   //@end
-  count(n, P ? "p" : "d");
+  count(n, n.kind === "e" ? "e" : P ? "p" : "d");
   const { ctx, value, err } = run(n, view, via);
   let g = null;
-  for (const x of ctx.holds) g = merge(g, x);
+  // a render effect's frame pass is the screen the hold that reached it shows
+  // next: it joins that hold only and entangles nothing it reads (an unheld
+  // change, or two holds, reached it: this flush)
+  if (n.kind === "e") {
+    g = (via && root(via)) || getF();
+    n.own = true; // read only what this hold proposes: its value is what this landing shows
+    for (const h of ctx.holds) if (root(h) !== g) n.own = false;
+    if (n.hold && root(n.hold) !== g) root(n.hold).members.delete(n); // it moves: its old hold's landing re-runs it as a reader
+  }
+  else for (const x of ctx.holds) g = merge(g, x);
   //@opt
   // it read something as a landing makes it: what it computes is the landing's
   // (F-1), and only passes that run for that landing see it
@@ -691,7 +705,7 @@ function pass0(n, view) {
   if (!g) for (const x of ctx.lanes) g = merge(g, x); // read only ahead: lane work (F-6)
   //@end
   if (P) {
-    if (n.hold) g = merge(g, n.hold);
+    if (n.hold && n.kind !== "e") g = merge(g, n.hold);
     g ||= getF();
     if (n.pdeps !== null) {
       const old = n.pdeps;
@@ -743,6 +757,8 @@ function pass0(n, view) {
   //@end
   g.members.add(n);
   if (err) {
+    // a render effect never waits: what it reads waits; at the landing it shows the screen
+    if (n.kind === "e") return void (n.own = false);
     // waits on a flight; re-derives when it answers
     if (P) {
       n.pPend = true;
@@ -938,8 +954,16 @@ function agrees(n) {
 }
 //@end
 
+// the screen changed under it: it computes again (a landed frame value is stale)
+const rerun = e => ((e.apply = NONE), fx.add(e));
 function execE(n) {
   if (n.disposed) return;
+  if (n.apply !== NONE) {
+    const v = n.apply;
+    n.apply = NONE;
+    if (!n.init || v !== n.v) (n.init = true), (n.v = v), n.cb(v);
+    return;
+  }
   count(n, "e");
   const { ctx, value, err } = run(n, "S");
   const old = n.deps; // link before unlinking: a source read again never looks unread
@@ -998,35 +1022,19 @@ function swapKids(n, kids) {
 // F-3: a hold waits on a question only if something it shows next reads it: a
 // live link, a proposal link, or a committed link of a reader this hold does not
 // replace (that reader's committed frame stays atomic with it for other holds, D-9/D-10).
-// A render effect whose inputs have a proposal: what its next compute reads, found
-// by running the compute in the frame without applying it (once per round).
-function probe(e) {
-  if (e.pr !== round) {
-    const ra = e.readsAhead;
-    const { ctx } = run(e, "P");
-    disposeKids(ctx.kids);
-    e.readsAhead = ra;
-    (e.pr = round), (e.reads = new Set(ctx.links.map(l => l.src)));
-  }
-  return e.reads;
-}
+// F-3 with F-1 and D-9: demand is judged against the display that would exist if
+// this hold alone committed. A reader this hold replaces counts by its replacement
+// links; any other reader counts by its committed (or live) links.
 function demanded(n, g) {
-  if (n.kind !== "m" || n.psubs.size) return true; // the replacement reads it
+  if (n.kind !== "m") return true;
   let any = false;
-  for (const { sub: s } of n.subs) {
-    any = true;
-    // a held reader's parked committed link keeps it atomic, not demanded, for the hold replacing it
-    if (s.kind === "e" ? !stale.has(s) || probe(s).has(n) : s.pdeps === null || s.ahead || !s.hold || root(s.hold) !== g) return true;
-  }
-  if (n.csubs) for (const l of n.csubs) if (((any = true), !(l.sub.hold && root(l.sub.hold) === g))) return true;
-  if (!any) return true; // a node with no link yet is being read for the first time
-  // before letting go of it: the next display's computes may read it through
-  // something not yet linked (a released memo they read again)
-  for (const e of stale) if (e.pr !== round) {
-    for (const f of stale) probe(f);
-    return demanded(n, g);
-  }
-  return false;
+  const mine = s => s.hold && root(s.hold) === g;
+  for (const { sub: s } of n.psubs) if (((any = true), mine(s))) return true;
+  // (an effect whose frame read another hold's proposal did not compute this hold
+  // alone: its committed links still count)
+  for (const { sub: s } of n.subs) if (((any = true), s.pdeps === null || s.ahead || !mine(s) || s.own === false)) return true;
+  if (n.csubs) for (const { sub: s } of n.csubs) if (((any = true), !mine(s))) return true;
+  return !any; // a node with no link yet is being read for the first time
 }
 function ready(g) {
   if (g.up || g.open) return false;
@@ -1055,6 +1063,28 @@ function land(g) {
     releaseFace(n, g);
     //@end
     if (n.disposed || n.pPend) continue;
+    if (n.kind === "e") {
+      // a render effect applies its frame pass at the landing; one that read
+      // ahead shows the screen, so it runs again there
+      if (n.hold && root(n.hold) !== g) continue;
+      const v = n.pv;
+      (n.pv = NONE), (n.hold = null);
+      //@opt
+      n.pvia = null;
+      //@end
+      if (n.pdeps !== null) {
+        unlinkAll(n.deps);
+        n.deps = toRole(n.pdeps, 0);
+        n.pdeps = null;
+      }
+      if (n.prev) unlinkAll(n.prev), (n.prev = null);
+      // the screen at the landing is its frame: no second compute
+      if (v !== NONE && !n.readsAhead && n.own) (n.apply = v), n.pkids && swapKids(n, n.pkids);
+      else disposeKids(n.pkids); // it computes again for the screen
+      n.pkids = null;
+      fx.add(n);
+      continue;
+    }
     if (n.hold && root(n.hold) !== g) {
       //@opt
       if (n.lane && root(n.lane) === g) g.members.add(n); // its lane lands here; its hold does not
@@ -1189,12 +1219,16 @@ function prepare(g) {
 //@end
 function commitStep() {
   release();
+  if (waits && stale.size) {
+    for (const e of stale) if (!ran.has(e)) pass(e, "P");
+    if (queued(1)) return void (revisit = true); // what they read again computes first
+  }
   // A held pass that dropped a committed input this flush keeps that input's
   // proposal atomic with it until the hold replaces the committed frame (D-10).
   for (let again = openHolds.size > 0 || (F && !ready(root(F))); again; ) {
     again = false;
     for (const n of ran)
-      if (n.prev && n.hold)
+      if (n.prev && n.hold && n.kind !== "e") // an effect's committed frame is the screen
         for (const l of n.prev) {
           const x = l.src;
           if (
@@ -1275,7 +1309,7 @@ function releaseFace(n, g) {
     n.face = null;
     const x = newest(n);
     n.lv = x !== n.v ? x : NONE; // latest()'s committed value while it is ahead of v
-    for (const x of n.subs) if (x.obs === "l" && x.sub.kind === "e") fx.add(x.sub); // effects compare their output
+    for (const x of n.subs) if (x.obs === "l" && x.sub.kind === "e") rerun(x.sub); // effects compare their output
   }
   if (n.pface && root(n.pface) === g) {
     n.pface = null;
@@ -1285,7 +1319,7 @@ function releaseFace(n, g) {
       const r = x.sub;
       if (x.obs === "p" && r.kind !== "e" && !r.ahead && !(r.hold && n.hold && root(r.hold) === root(n.hold))) p1(r);
     }
-    for (const x of n.subs) if (x.obs === "p" && x.sub.kind === "e") fx.add(x.sub);
+    for (const x of n.subs) if (x.obs === "p" && x.sub.kind === "e") rerun(x.sub);
   }
 }
 function landLane(l) {
