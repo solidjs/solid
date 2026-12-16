@@ -130,6 +130,7 @@ class Node {
     this.vt = 0; // time v last changed
     this.ct = 0; // time the computation behind v ran
     this.cclean = false; // that computation read only undiverged sources
+    this.dormant = false; // released: no reader, no links, computes again when read (F-3)
     this.deps = []; // display role
     this.rec = null; // links of the computation behind v (same array unless a display pass replaced deps)
     this.subs = new Set();
@@ -164,7 +165,40 @@ function link(src, sub, obs, role) {
   return l;
 }
 function unlinkAll(list) {
-  if (list) for (const l of list) l.src.subs.delete(l), l.src.psubs.delete(l), l.src.csubs && l.src.csubs.delete(l);
+  if (list)
+    for (const l of list) {
+      const s = l.src;
+      s.subs.delete(l), s.psubs.delete(l), s.csubs && s.csubs.delete(l);
+      if (s.kind === "m" && !s.subs.size && !s.psubs.size) idle.add(s); // maybe its last reader
+    }
+}
+// F-3: a memo nobody reads any more holds nothing. Checked after the readers'
+// passes relinked, so a reader that re-runs and reads it again keeps it.
+const idle = new Set();
+function fresh(n) {
+  const { ctx, value, err } = run(n, "S");
+  disposeKids(ctx.kids);
+  if (err || thenable(value)) throw new NotReady();
+  return value;
+}
+function release() {
+  for (const n of idle) {
+    idle.delete(n);
+    if (n.disposed || n.dormant || n.subs.size || n.psubs.size || (n.csubs && n.csubs.size)) continue;
+    n.dormant = true;
+    drop(n, "P");
+    unlinkAll(n.deps), unlinkAll(n.pdeps), unlinkAll(n.prev), unlinkAll(n.rec);
+    (n.deps = n.rec || []), (n.pdeps = n.prev = null); // kept, unsubscribed: what its value was computed from
+    n.q = 0;
+  }
+}
+// Read again: it subscribes to what its value was computed from. If any of that
+// committed since, its value no longer follows its inputs and a reader waits.
+function rouse(n) {
+  n.dormant = false;
+  for (const l of n.deps) l.src.dormant && rouse(l.src), l.src.subs.add(l);
+  if (!n.rec || n.rec.some(l => l.src.vt > n.ct || !l.src.init)) n.init = false;
+  enqueue(n, 1);
 }
 // The committed computation's links keep the committed frame atomic until it is
 // replaced: a link no live pass holds stays subscribed in the committed role.
@@ -192,6 +226,7 @@ const diverged = n => {
 };
 function track(n, obs) {
   if (!cur) return;
+  if (n.dormant) rouse(n), cur.view !== "S" && pass(n, cur.view === "P" ? "P" : "D"); // read again: it computes
   if (obs && diverged(n)) cur.clean = false; // a plain read joins the group that lands what it read
   for (const l of cur.links) if (l.src === n && l.obs === obs) return;
   if (n.h >= cur.n.h && cur.view !== "S") pull(n, cur.view === "P" ? 1 : 2, cur.n.h);
@@ -205,6 +240,7 @@ function pull(x, bit, h) {
   if (x.q & bit) (x.q &= ~bit), pass(x, bit === 1 ? "P" : "D");
 }
 function read(n, obs) {
+  if (!cur && n.dormant) return fresh(n); // read from outside: computes from the screen's values, stays asleep
   track(n, obs);
   const view = cur ? cur.view : "S";
   let P = view === "P";
@@ -366,8 +402,9 @@ function pass0(n, view) {
     if (n.hold) g = merge(g, n.hold);
     g ||= getF();
     if (n.pdeps !== null) {
-      unlinkAll(n.pdeps);
+      const old = n.pdeps;
       n.pdeps = ctx.links.map(l => link(l.src, n, l.obs, 1));
+      unlinkAll(old);
     } else {
       // replace the display links; the committed ones wait in `prev` for the commit step
       if (n.prev === null) n.prev = n.deps;
@@ -448,8 +485,9 @@ function execE(n) {
   if (n.disposed) return;
   count(n, "e");
   const { ctx, value, err } = run(n, "S");
-  unlinkAll(n.deps);
+  const old = n.deps; // link before unlinking: a source read again never looks unread
   n.deps = ctx.links.map(l => link(l.src, n, l.obs, 0));
+  unlinkAll(old);
   disposeKids(n.kids);
   n.kids = ctx.kids;
   adopt(n.kids);
@@ -562,6 +600,7 @@ function wake(all) {
     else if (all || !zombie(n)) deferred.delete(n), p1(n);
 }
 function commitStep() {
+  release();
   // A held pass that dropped a committed input this flush keeps that input's
   // proposal atomic with it until the hold replaces the committed frame (D-10).
   for (let again = openHolds.size > 0 || (F && !ready(root(F))); again; ) {
@@ -633,6 +672,7 @@ export function flush() {
   } finally {
     flushing = false;
   }
+  if (idle.size) schedule(); // effects let go of something: the next commit step releases it
   if (queued(1)) flush();
 }
 function schedule() {

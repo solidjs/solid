@@ -600,3 +600,39 @@ All suites green; main's tests 336 unchanged. Engine 5,860 B (-10 vs v22: brotli
 Checked against main with a two-action variant (second action writes id while
 k=2 is out): both builds diverge from the simple picture there (main asks
 nothing for k=3); not pursued.
+
+## v24: release when the last reader goes away (R1, F-3)
+
+A memo whose last link goes is put on an `idle` list; the next commit step (after
+the phase-1 passes relinked, so a reader that re-reads it keeps it) releases it
+if it still has no reader: its frame and display proposals drop (so no hold waits
+on its question), it unsubscribes from its sources, and it keeps its committed
+links (unsubscribed) as the record of what its value came from. Main's dormancy,
+applied to owned memos too (main keeps an owned memo computing with no readers;
+this asks less).
+
+Read again from a pass, it re-subscribes (`rouse`, recursively through released
+sources). If anything it read committed since, its value no longer follows its
+inputs and the reader waits for the next one; otherwise it shows its committed
+value at once and asks nothing (the "Copy: 0" reveal in write-proposals). Read
+from outside any pass it computes from the screen's values and stays asleep (no
+cache: every outside read recomputes; main caches).
+
+Effects and frame passes now link their new links before unlinking the old ones,
+so a source read again never looks unread (else every sync pass put its sources
+on `idle`).
+
+Display vs frame: release counts readers in both roles (subs and psubs); a
+committed link that a held pass replaced (csubs, D-10) still counts, because the
+committed frame needs the memo to stay atomic. That is the known gap below.
+
+release.test.js 24 + 1 known (v23 fails 7): gate away from a never-answering
+memo built before/during the hold; outside read fresh; reader handover in one
+flush asks once; read again unchanged (with and without its input held).
+KNOWN: gate closed and source written in ONE flush: the reader's committed link
+keeps the memo, so its new question holds the write that replaces that link.
+Main's tests: 339 of 744 (+3, 0 lost): #3426 last async reader unmounting,
+P1 gating, removing the last reader releases the write. Still failing:
+"reader stopped reading a memo" (main asks the orphan again: pending 2, we ask 1).
+Size: engine 6,096 B (+236 vs v23), base 3,667 (+223; main has this machinery).
+Sync bench: level (min/median within noise on all four cases).
