@@ -704,3 +704,36 @@ links count too (conservative: can over-wait, never tears).
 release.test.js 34 (both reviewer cases; v25 fails 4 of the 5 checks), all
 suites green, posture 96. Main's tests 340 (0 lost, 0 gained). Engine 6,431 B
 (+140 vs v25), base 3,987 (+151). Sync bench level within noise.
+
+## v27: grouping independence; an effect's frame reads other holds as committed
+
+Ryan: the compiler groups render effects, users see each binding as its own.
+Reviewer (verified on main): v26's `own` approximation can tear, not only
+over-wait. Under-wait: bindings s(), show()?m():"hidden",
+show()?"gone":allow()?m():"blocked"; an action holds allow=false; show=false and
+s=1 together: separate effects tore (the incoming reader never read m, so its
+committed links could not stand in). Over-wait: s(), show()?m():"hidden",
+allow(); m never answers for s=1: grouped effects stuck at 0 | a0 | true even
+after the action ends. Main passes both in both groupings.
+
+grouping.test.js (hard acceptance): each case runs in all ordered set
+partitions of its bindings (separate, grouped, partial groupings, every order;
+24 layouts for 3 bindings) and must show the same frames in all: under-wait,
+over-wait, foreign hold lands first, plus v25's two cases. All pass (v26 fails 3).
+Main is grouping independent on the first two; on "foreign hold lands first"
+main waits for the answer in the 10 layouts where bindings 1 and 2 share an
+effect and lands at the action's end in the other 14; we land at the end in all.
+
+Change (no new reader state; `own` deleted):
+- an effect's frame pass for hold g reads any value another hold proposes as
+  committed (`ctx.g`): its frame is the screen g alone would commit (F-1), so its
+  proposal links are g's demand, newly read inputs included;
+- demand is judged again when that changes: a landing of a value an effect's
+  frame read as committed re-frames the effect (transient `reframe` set, like
+  `stale`); a merge of the effect's hold with another does the same (its frame
+  was for one hold alone);
+- an effect reached again after its frame pass drops its frame value (`pv`), so
+  its landing computes the screen instead of applying a stale frame.
+Main's tests 340 (0 lost, 0 gained; one interim loss, optimistic refetch hold,
+was the stale-frame case above). All suites green. Engine 6,496 B (+65 vs v26),
+base 4,058 (+71). Sync bench level within noise.

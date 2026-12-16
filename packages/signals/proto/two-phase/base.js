@@ -29,6 +29,7 @@ let scheduled = false;
 const fx = new Set(); // render effects to re-run
 const openHolds = new Set();
 const ran = new Set(); // nodes whose frame pass ran this flush
+const reframe = new Set(); // effects whose hold merged after their frame pass: computed again for the merged hold
 const stale = new Set(); // render effects whose inputs have a proposal this flush
 const deferred = new Set(); // zombies: children whose owner may replace them in this flush
 
@@ -60,7 +61,7 @@ const reach = (n, via) => {
 const p1 = (n, via) => {
   // a render effect computes in the frame only when some hold waits on a question
   // (commitStep): its next reads are that hold's demand (F-3)
-  if (n.kind === "e") return reach(n, via), stale.add(n);
+  if (n.kind === "e") return reach(n, via), stale.add(n), (n.pv = NONE); // its frame value is stale until it computes again
   reach(n, via);
   enqueue(n, 1);
 };
@@ -117,6 +118,8 @@ function merge(a, b) {
   b = root(b);
   if (a === b) return a;
   for (const m of b.members) a.members.add(m);
+  // an effect's frame computed one hold alone: merged, it shows the screen at the landing
+  for (const m of a.members) if (m.kind === "e") (m.pv = NONE), reframe.add(m);
   for (const m of b.pending) a.pending.add(m);
   a.open += b.open;
   b.up = a;
@@ -251,6 +254,7 @@ function read(n, obs) {
   track(n, obs);
   const view = cur ? cur.view : "S";
   let P = view === "P";
+  if (P && cur.g && n.hold && root(n.hold) !== cur.g) P = false; // another hold's value: committed for this hold's effect
   if (P) {
     if (n.pPend) {
       if (n.hold) cur.holds.add(n.hold);
@@ -334,19 +338,23 @@ function vChange(n, landing, lChanged, pFlip, fromP) {
     if (landing && landing.has(s)) continue;
     if (s.kind === "e") {
       if (!l.obs || (l.obs === "l" && lChanged) || (l.obs === "p" && pFlip)) rerun(s);
+      if (s.hold) reframe.add(s); // its frame for a hold read this as committed: computed again (demand moves)
       continue;
     }
     p1(s); // undiverged: both views; held: re-derive (D-10)
   }
   if (both)
-    for (const l of n.psubs)
-      if (!(landing && landing.has(l.sub)) && l.obs !== "p" && (l.obs ? lChanged : !fromP)) p1(l.sub); // a landed proposal reads the same to frame readers
+    for (const { sub: s, obs } of n.psubs)
+      if (landing && landing.has(s)) continue;
+      // an effect's frame read another hold's value as committed: that hold landing changes it
+      else if (s.kind === "e") s.hold && reframe.add(s);
+      else if (obs !== "p" && (obs ? lChanged : !fromP)) p1(s); // a landed proposal reads the same to frame readers
 }
 
 // ---- one pass function for both views --------------------------------------------------------
 const thenable = x => x && typeof x.then === "function";
-function run(n, view, via, ahead = false) {
-  const ctx = { n, view, via, links: [], holds: new Set(), lanes: new Set(), kids: null, clean: true, loud: false, ahead };
+function run(n, view, via, ahead = false, g = null) {
+  const ctx = { n, view, via, g, links: [], holds: new Set(), lanes: new Set(), kids: null, clean: true, loud: false, ahead };
   const pc = cur,
     po = owner;
   cur = ctx;
@@ -406,18 +414,15 @@ function pass0(n, view) {
   )
     return drop(n, view);
   count(n, n.kind === "e" ? "e" : P ? "p" : "d");
-  const { ctx, value, err } = run(n, view, via);
-  let g = null;
   // a render effect's frame pass is the screen the hold that reached it shows
-  // next: it joins that hold only and entangles nothing it reads (an unheld
-  // change, or two holds, reached it: this flush)
-  if (n.kind === "e") {
-    g = (via && root(via)) || getF();
-    n.own = true; // read only what this hold proposes: its value is what this landing shows
-    for (const h of ctx.holds) if (root(h) !== g) n.own = false;
+  // next if that hold alone committed (F-1): it joins that hold only (an unheld
+  // change, or two holds, reached it: this flush), reads every other hold's
+  // values as committed, and entangles nothing it reads
+  let g = P && n.kind === "e" ? (via && root(via)) || getF() : null;
+  const { ctx, value, err } = run(n, view, via, false, g);
+  if (g) {
     if (n.hold && root(n.hold) !== g) root(n.hold).members.delete(n); // it moves: its old hold's landing re-runs it as a reader
-  }
-  else for (const x of ctx.holds) g = merge(g, x);
+  } else for (const x of ctx.holds) g = merge(g, x);
   if (P) {
     if (n.hold && n.kind !== "e") g = merge(g, n.hold);
     g ||= getF();
@@ -442,7 +447,7 @@ function pass0(n, view) {
   g.members.add(n);
   if (err) {
     // a render effect never waits: what it reads waits; at the landing it shows the screen
-    if (n.kind === "e") return void (n.own = false);
+    if (n.kind === "e") return;
     // waits on a flight; re-derives when it answers
     if (P) {
       n.pPend = true;
@@ -572,9 +577,7 @@ function demanded(n, g) {
   let any = false;
   const mine = s => s.hold && root(s.hold) === g;
   for (const { sub: s } of n.psubs) if (((any = true), mine(s))) return true;
-  // (an effect whose frame read another hold's proposal did not compute this hold
-  // alone: its committed links still count)
-  for (const { sub: s } of n.subs) if (((any = true), s.pdeps === null || s.ahead || !mine(s) || s.own === false)) return true;
+  for (const { sub: s } of n.subs) if (((any = true), s.pdeps === null || s.ahead || !mine(s))) return true;
   if (n.csubs) for (const { sub: s } of n.csubs) if (((any = true), !mine(s))) return true;
   return !any; // a node with no link yet is being read for the first time
 }
@@ -607,7 +610,7 @@ function land(g) {
       }
       if (n.prev) unlinkAll(n.prev), (n.prev = null);
       // the screen at the landing is its frame: no second compute
-      if (v !== NONE && !n.readsAhead && n.own) (n.apply = v), n.pkids && swapKids(n, n.pkids);
+      if (v !== NONE && !n.readsAhead) (n.apply = v), n.pkids && swapKids(n, n.pkids);
       else disposeKids(n.pkids); // it computes again for the screen
       n.pkids = null;
       fx.add(n);
@@ -691,6 +694,11 @@ function commitStep() {
             (n.hold = merge(n.hold, x.hold)), (again = true);
         }
   }
+  if (reframe.size) {
+    for (const e of reframe) e.hold && !e.disposed && ((e.via = e.hold), pass(e, "P"));
+    reframe.clear();
+    if (queued(1)) return void (revisit = true);
+  }
   const groups = new Set(openHolds);
   for (const n of ran)
     if (
@@ -714,6 +722,7 @@ function commitStep() {
   }
   for (const n of ran) if (!n.hold && n.prev) keep(n); // pass dropped back to the committed value
   ran.clear();
+  if (reframe.size) revisit = true; // a landing moved what an effect's frame read: next round
   stale.clear(); // an effect whose input committed is in fx now; a held one keeps its frame
   wake(false);
   return any;
