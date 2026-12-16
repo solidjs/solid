@@ -1927,6 +1927,7 @@ function reconcileTarget(
       bd = bumped;
     if (t._fam === null) ((bumpFor = t), (bumped = false));
     let byKey: Map<any, any> | null = null;
+    let displaced: Map<any, any> | null = null;
     let made: Set<any> | null = null;
     // The old rows' keys from the first mismatch on (`keyOf` once per row).
     let oldKeys: any[] | null = null;
@@ -1946,13 +1947,17 @@ function reconcileTarget(
       // and the slot keeps its row, so the write is a no-op).
       if (kept(t, next, map, pv, nv)) continue;
       const nk = keyFn !== null && isWrappable(nv) ? keyFn(nv) : undefined;
+      // A keyless item takes its slot by position. Save any keyed row
+      // it displaces before the suffix lookup starts.
+      if (nk === undefined && byKey === null && keyFn !== null) {
+        const pk = keyOf(map, keyFn, pv);
+        if (pk !== undefined) (displaced ??= new Map()).set(pk, pv);
+      }
       if (
         nk !== undefined &&
         (oldKeys !== null && i < len ? oldKeys[i] : keyOf(map, keyFn!, pv)) !== nk
       ) {
         if (byKey === null) {
-          // Every slot before `i` kept its own row (paired by key at its
-          // slot), so only the rows from `i` on can answer a later key.
           byKey = new Map();
           oldKeys = [];
           oldVals = [];
@@ -1977,6 +1982,10 @@ function reconcileTarget(
               }
         }
         pv = byKey.get(nk);
+        if (pv === undefined && displaced !== null) {
+          pv = displaced.get(nk);
+          displaced.delete(nk);
+        }
       }
       // The truth of a row the guess made is the guess's hold's until it
       // commits: the screen keeps the row as guessed (D-34).
