@@ -581,3 +581,22 @@ Size: engine 5,870 B (+32 vs v21), base 3,444 (+4).
 Cost to note: a frame pass that reads a held value plainly before its first
 ahead read runs its body up to that read twice, on every such pass (posture is
 no longer remembered between passes).
+
+## v23: display work entangles nothing in the commit-step fixpoint
+
+Reviewer repro: `m = async(k() ? \`${k()}:${id()}/${latest(id)}\` : "off")`, id
+held by an action, k written 1, 2, 3 (unheld), each answer settling. Main shows
+1:0/1, 2:0/1, 3:0/1, then 3:1/1 at landing; v22 stuck on 1:0/1. Cause: the
+D-10 commit-step fixpoint merged m's flush group into id's hold because m's
+committed links include id, though m's pass read id as the screen shows it
+(display work, D-25); the third update then ran for the hold and asked the
+frame's question.
+
+Fix: the fixpoint skips a reader whose current pass reads ahead (`n.readsAhead`,
+the pass's posture). Such a pass joined a hold only if it ran for it, in which
+case the two are already one group, so the skip only drops display reads.
+posture.test.js 88 (2 new, both orders of the latest read; v22 fails both).
+All suites green; main's tests 336 unchanged. Engine 5,883 B (+13).
+Checked against main with a two-action variant (second action writes id while
+k=2 is out): both builds diverge from the simple picture there (main asks
+nothing for k=3); not pursued.

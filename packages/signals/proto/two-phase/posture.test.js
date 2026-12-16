@@ -207,6 +207,38 @@ for (const body of ["async function", "try/catch"])
     eq("lands", log.at(-1), "1 A1");
   });
 
+// Display work entangles nothing (D-25): a reader ahead re-run by unheld writes
+// while a hold is up keeps showing each screen answer (reviewer 12-16).
+for (const order of ["latest after the plain read", "latest first"])
+  test(`repeated unheld updates beside a hold, ${order}`, async E => {
+    const [id, setId] = E.createSignal(0, "id");
+    const [k, setK] = E.createSignal(0, "k");
+    const m = E.createMemo(async () => {
+      const b = order === "latest first" ? E.latest(id) : undefined;
+      const i = k();
+      if (!i) return "off";
+      const a = b === undefined ? E.latest(id) : b;
+      return `${i}:${id()}/${a}`;
+    }, "m");
+    const log = [];
+    E.createRenderEffect(m, v => log.push(v));
+    E.flush();
+    await tick();
+    E.flush();
+    const t = E.action();
+    t.run(() => setId(1));
+    E.flush();
+    for (const v of [1, 2, 3]) {
+      setK(v);
+      E.flush();
+      for (let i = 0; i < 4; i++) await tick(), E.flush();
+    }
+    eq("each update shows", log, ["off", "1:0/1", "2:0/1", "3:0/1"]);
+    t.end();
+    for (let i = 0; i < 4; i++) await tick(), E.flush();
+    eq("lands", log.at(-1), "3:1/1");
+  });
+
 const only = process.argv[2];
 for (const [name, fn] of Object.entries(T)) {
   if (only && !name.includes(only)) continue;

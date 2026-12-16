@@ -1115,6 +1115,7 @@ function commitStep() {
             //@opt
             !x.pvia && // a landing's result entangles nothing
             !laneWork(x) &&
+            !n.readsAhead && // a reader ahead read it as the screen shows it: display work entangles nothing (D-25)
             //@end
             root(x.hold) !== root(n.hold) &&
             !ready(root(n.hold))
