@@ -142,6 +142,46 @@ describe("Tagged JSX Integration Tests", () => {
         dispose();
       }));
 
+    const falsySpreads = [undefined, null, false, 0, ""];
+
+    it.each(falsySpreads)("preserves native attributes around an empty spread of %j", props => {
+      const [label, setLabel] = createSignal("Help");
+      let link!: HTMLAnchorElement;
+      const dispose = createRoot(d => {
+        link = html`<a
+          aria-label=${label}
+          title=${() => "first"}
+          ...${props}
+          title="last"
+        />` as HTMLAnchorElement;
+        return d;
+      });
+
+      expect(link.title).toBe("last");
+      expect(link.getAttribute("aria-label")).toBe("Help");
+      setLabel("Guide");
+      flush();
+      expect(link.getAttribute("aria-label")).toBe("Guide");
+      expect(link.title).toBe("last");
+      dispose();
+    });
+
+    it.each(falsySpreads)("preserves component props around an empty spread of %j", spreadProps =>
+      createRoot(dispose => {
+        const Link = (props: { href: string; title: string }) =>
+          html`<a href=${() => props.href} title=${() => props.title}>Help</a>`;
+        const link = html`<${Link}
+          href="/help"
+          ...${spreadProps}
+          title="Guide"
+        />` as HTMLAnchorElement;
+
+        expect(link.getAttribute("href")).toBe("/help");
+        expect(link.title).toBe("Guide");
+        dispose();
+      })
+    );
+
     it("renders spread children when native elements have no template children", () => {
       const [child, setChild] = createSignal("first");
       const props = {
