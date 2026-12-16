@@ -13,6 +13,29 @@ import {
 } from "../../src/index.js";
 
 describe("Projection basics", () => {
+  it("keeps keyed rows when a returned array inserts a keyless row first", () => {
+    type Contact = { id?: string; name: string; email?: string };
+    const [contacts, setContacts] = createSignal<Contact[]>([
+      { id: "lee", name: "Lee", email: "lee@example.test" },
+      { id: "ari", name: "Ari" }
+    ]);
+    const { view, dispose } = createRoot(dispose => ({
+      view: createProjection<Contact[]>(() => contacts(), []),
+      dispose
+    }));
+    flush();
+    const [lee, ari] = view;
+
+    setContacts([{ name: "Imported" }, { id: "lee", name: "Lee" }, { id: "ari", name: "Ari" }]);
+    flush();
+
+    expect(view[0].name).toBe("Imported");
+    expect(view[1]).toBe(lee);
+    expect(lee.email).toBeUndefined();
+    expect(view[2]).toBe(ari);
+    dispose();
+  });
+
   it("enumerates array indexes and ordinary length keys in a projection draft", () => {
     createRoot(dispose => {
       const view = createProjection(
