@@ -311,7 +311,13 @@ function pChange(n, lc = true) {
       continue;
     }
     if (s.pdeps === null && (!l.obs || (l.obs === "l" && lc))) p1(s, n.hold); // undiverged: display links are proposal links
-    else if (!l.obs && !s.ahead && s.hold && n.hold)
+    else if (
+      !l.obs &&
+      !s.ahead &&
+      s.hold &&
+      n.hold &&
+      1
+    )
         n.hold = merge(n.hold, s.hold); // D-10: a kept input entangles at once
   }
 }
@@ -531,8 +537,42 @@ function swapKids(n, kids) {
 }
 
 // ---- commit -----------------------------------------------------------------------------------
+// F-3: a hold waits on a question only if something it shows next reads it: a
+// live link, a proposal link, or a committed link of a reader this hold does not
+// replace (that reader's committed frame stays atomic with it for other holds, D-9/D-10).
+// A render effect whose inputs have a proposal: what its next compute reads, found
+// by running the compute in the frame without applying it (once per round).
+function probe(e) {
+  if (e.pr !== round) {
+    const ra = e.readsAhead;
+    const { ctx } = run(e, "P");
+    disposeKids(ctx.kids);
+    e.readsAhead = ra;
+    (e.pr = round), (e.reads = new Set(ctx.links.map(l => l.src)));
+  }
+  return e.reads;
+}
+function demanded(n, g) {
+  if (n.kind !== "m" || n.psubs.size) return true; // the replacement reads it
+  let any = false;
+  for (const { sub: s } of n.subs) {
+    any = true;
+    // a held reader's parked committed link keeps it atomic, not demanded, for the hold replacing it
+    if (s.kind === "e" ? !stale.has(s) || probe(s).has(n) : s.pdeps === null || s.ahead || !s.hold || root(s.hold) !== g) return true;
+  }
+  if (n.csubs) for (const l of n.csubs) if (((any = true), !(l.sub.hold && root(l.sub.hold) === g))) return true;
+  if (!any) return true; // a node with no link yet is being read for the first time
+  // before letting go of it: the next display's computes may read it through
+  // something not yet linked (a released memo they read again)
+  for (const e of stale) if (e.pr !== round) {
+    for (const f of stale) probe(f);
+    return demanded(n, g);
+  }
+  return false;
+}
 function ready(g) {
-  if (g.up || g.open || g.pending.size) return false;
+  if (g.up || g.open) return false;
+  for (const k of g.pending) if (demanded(k.n, g)) return false;
   return true;
 }
 // One landing time per group per flush round: what lands together is current together.

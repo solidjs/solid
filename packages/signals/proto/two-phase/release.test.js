@@ -91,6 +91,39 @@ test("reader handover in one flush keeps the question", async E => {
   eq("lands", frames.at(-1), "1|gone|x1");
 });
 
+// The flush that retires the last reader of a held flight also reads it again
+// through a released memo, in separate effects: the hold still waits on it
+// (the next display's computes are run before letting the question go).
+test("handover through a released memo, separate effects", async E => {
+  const q = server("q");
+  const [c, setC] = E.createSignal(0, "c");
+  const [show, setShow] = E.createSignal(true, "show");
+  const [direct, setDirect] = E.createSignal(true, "direct");
+  const shown = {};
+  const frames = [];
+  const put = (k, v) => ((shown[k] = v), frames.push(JSON.stringify(shown)));
+  let details;
+  E.createRoot(() => {
+    details = E.createMemo(() => q(`d${c()}`), "details");
+    const copy = E.createMemo(() => details(), "copy");
+    E.createRenderEffect(() => `${c()}`, v => put("count", v));
+    E.createRenderEffect(() => (direct() ? details() : "gone"), v => put("direct", v));
+    E.createRenderEffect(() => (show() ? copy() : "hidden"), v => put("copy", v));
+  });
+  E.flush();
+  await q.answer("d0", "x0"), E.flush();
+  setShow(false);
+  await settle(E);
+  setC(1);
+  await settle(E);
+  setShow(true);
+  setDirect(false);
+  await settle(E);
+  eq("held: count waits with the copy", shown, { count: "0", direct: "gone", copy: "x0" });
+  await q.answer("d1", "x1"), E.flush();
+  eq("lands", shown, { count: "1", direct: "gone", copy: "x1" }); // one flush: callbacks of one landing
+});
+
 // Read again with nothing it read changed: its committed value still follows its
 // inputs, so it shows at once and asks nothing, even while a hold on them is up.
 for (const held of [false, true])
@@ -117,10 +150,32 @@ for (const held of [false, true])
     eq("lands", frames.at(-1), held ? "1|a1" : "0|a0");
   });
 
-// Known gap: the gate closes and the source is written in ONE flush. The reader's
-// committed link to the memo (D-10, kept until the hold replaces it) still counts
-// as a reader, so the memo's new question holds the write it replaces.
-test("gate and write in one flush (known gap)", async E => {
+// The gate extracted into a memo, primed: the gate closes and the source is written
+// in one flush. The gate's replacement does not read the memo, so the flush does
+// not wait on the memo's new question (F-3); the gate's committed read of it stays
+// atomic for any other hold (D-10, D-9).
+test("gate memo and write in one flush", async E => {
+  const q = server("q");
+  const [s, setS] = E.createSignal(0, "s");
+  const [show, setShow] = E.createSignal(true, "show");
+  const frames = [];
+  E.createRoot(() => {
+    const m = E.createMemo(() => q(`m${s()}`), "m");
+    const gate = E.createMemo(() => (show() ? m() : "hidden"), "gate");
+    E.createRenderEffect(() => `${s()}|${gate()}`, f => frames.push(f));
+  });
+  E.flush();
+  await q.answer("m0", "a0"), E.flush();
+  setShow(false);
+  setS(1);
+  await settle(E);
+  eq("lands without the memo's answer", frames.at(-1), "1|hidden");
+  eq("never torn", frames.filter(f => f === "1|a0"), []);
+});
+
+// The same with the gate inline in a render effect: its next compute (run in the
+// frame, not applied) does not read the memo, so the flush does not wait on it.
+test("gate and write in one flush", async E => {
   const [s, setS] = E.createSignal(0, "s");
   const [show, setShow] = E.createSignal(true, "show");
   E.createRoot(() => {
@@ -132,7 +187,7 @@ test("gate and write in one flush (known gap)", async E => {
   setS(1);
   E.flush();
   await settle(E);
-  known("the write lands", s(), 1);
+  eq("the write lands", s(), 1);
 });
 
 const only = process.argv[2];

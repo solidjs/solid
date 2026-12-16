@@ -636,3 +636,36 @@ P1 gating, removing the last reader releases the write. Still failing:
 "reader stopped reading a memo" (main asks the orphan again: pending 2, we ask 1).
 Size: engine 6,096 B (+236 vs v23), base 3,667 (+223; main has this machinery).
 Sync bench: level (min/median within noise on all four cases).
+
+## v25: one invariant for entanglement and release
+
+Reviewer: D-10 (which inputs stay atomic with what is shown) and F-3 (which
+outstanding questions the next display needs) are different questions about the
+same graph. Invariant now used at every site:
+
+- Committed links preserve atomicity. A committed input a held reader's
+  replacement does not read entangles with that replacement (D-10): pChange
+  csubs, pChange parked subs, commit-step fixpoint.
+- Proposal links (and live links of undiverged readers) establish demand. A hold
+  waits on a pending question only if something it shows next reads it
+  (`demanded(n, g)` in `ready`): a proposal link, a live link, a display-ahead
+  link, or a committed link of a reader g does not replace (D-9: that reader's
+  committed frame still reads it for other holds). A stale render effect's link
+  counts only if its next compute reads the node: the compute runs in the frame
+  without applying the callback (`probe`, once per round). Before letting a
+  question go, every stale effect is probed (it may read the node again through
+  a released memo it roused).
+- Reading ahead exempts the input read as shown, not the node: `shownRead(n, x)`
+  = the replacement pass reads ahead AND reads x plainly. Used at the fixpoint
+  (replaces v23's `!n.readsAhead`) and the parked-subs site.
+- Release (dormancy) stays "no link of any role"; readiness is demand.
+
+Fixes: `sel = fixed() ? latest(x) : count()` with fixed held and count written
+outside in one flush (stack overflow in v23/v24, both orders; main 0 then 2):
+count stays atomic with the committed sel. Gate closed + source written in one
+flush, memo gate and inline effect gate (main releases both; v24 waited).
+posture.test.js 96 (8 new), release.test.js 29 (v24 fails 3), all suites green.
+Main's tests 340 of 744 (+1, 0 lost: P1 same-flush). Engine 6,291 B (+195 vs
+v24), base 3,836 (+169: demanded/probe are base). Sync bench level (medians).
+Cost: a probed effect's compute runs twice in that flush (probe, then apply);
+only when a pending question's demand is otherwise absent.

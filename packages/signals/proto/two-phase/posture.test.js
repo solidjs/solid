@@ -239,6 +239,32 @@ for (const order of ["latest after the plain read", "latest first"])
     eq("lands", log.at(-1), "3:1/1");
   });
 
+// A pass reading ahead exempts only the input it reads as shown, not every
+// committed input: sel = fixed() ? latest(x) : count(); fixed held, count written
+// outside in the same flush. The replacement drops count, so count stays atomic
+// with the committed sel (D-10) and lands with the hold (main: 0, then 2).
+for (const order of ["held first", "outside first"])
+  for (const readsCount of [false, true])
+    test(`exempt only the shown read: ${order}${readsCount ? ", replacement reads count too" : ""}`, async E => {
+      const [fixed, setFixed] = E.createSignal(false, "fixed");
+      const [count, setCount] = E.createSignal(0, "count");
+      const [x] = E.createSignal(2, "x");
+      const sel = E.createMemo(() => (fixed() ? (readsCount ? E.latest(x) + count() * 10 : E.latest(x)) : count()), "sel");
+      const log = [];
+      E.createRenderEffect(sel, v => log.push(v));
+      E.flush();
+      const t = E.action();
+      if (order === "held first") t.run(() => setFixed(true)), setCount(1);
+      else setCount(1), t.run(() => setFixed(true));
+      E.flush();
+      await tick();
+      E.flush();
+      eq("held", log, [0]);
+      t.end();
+      for (let i = 0; i < 4; i++) await tick(), E.flush();
+      eq("lands", log, [0, readsCount ? 12 : 2]);
+    });
+
 const only = process.argv[2];
 for (const [name, fn] of Object.entries(T)) {
   if (only && !name.includes(only)) continue;

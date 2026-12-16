@@ -116,6 +116,11 @@ function unwait(n, P) {
   else n.dKey = null;
 }
 //@opt
+// D-10 keeps a reader's committed inputs atomic with its replacement; D-25: an
+// input the replacement reads as the screen shows it (a pass reading ahead reads
+// held values plainly as shown) is display, and that read entangles nothing.
+// Only the input read that way is exempt, not every committed input of the node.
+const shownRead = (n, x) => n.readsAhead && (n.prev ? n.deps : n.pdeps || n.deps).some(l => l.src === x && !l.obs);
 const laneWork = n => n.hold !== null && root(n.hold).lane; // a proposal that read only ahead: it is the display
 // the hold a frame pass runs for: the one whose change reached it, or the one its proposal is in
 const runsFor = h => {
@@ -483,7 +488,16 @@ function pChange(n, lc = true) {
       continue;
     }
     if (s.pdeps === null && (!l.obs || (l.obs === "l" && lc))) p1(s, n.hold); // undiverged: display links are proposal links
-    else if (!l.obs && !s.ahead && s.hold && n.hold)
+    else if (
+      !l.obs &&
+      !s.ahead &&
+      s.hold &&
+      n.hold &&
+      //@opt
+      !shownRead(s, n) &&
+      //@end
+      1
+    )
       //@opt
       if (s.pvia) p1(s, n.hold); // a landing's result starts over
       else
@@ -981,8 +995,42 @@ function swapKids(n, kids) {
 }
 
 // ---- commit -----------------------------------------------------------------------------------
+// F-3: a hold waits on a question only if something it shows next reads it: a
+// live link, a proposal link, or a committed link of a reader this hold does not
+// replace (that reader's committed frame stays atomic with it for other holds, D-9/D-10).
+// A render effect whose inputs have a proposal: what its next compute reads, found
+// by running the compute in the frame without applying it (once per round).
+function probe(e) {
+  if (e.pr !== round) {
+    const ra = e.readsAhead;
+    const { ctx } = run(e, "P");
+    disposeKids(ctx.kids);
+    e.readsAhead = ra;
+    (e.pr = round), (e.reads = new Set(ctx.links.map(l => l.src)));
+  }
+  return e.reads;
+}
+function demanded(n, g) {
+  if (n.kind !== "m" || n.psubs.size) return true; // the replacement reads it
+  let any = false;
+  for (const { sub: s } of n.subs) {
+    any = true;
+    // a held reader's parked committed link keeps it atomic, not demanded, for the hold replacing it
+    if (s.kind === "e" ? !stale.has(s) || probe(s).has(n) : s.pdeps === null || s.ahead || !s.hold || root(s.hold) !== g) return true;
+  }
+  if (n.csubs) for (const l of n.csubs) if (((any = true), !(l.sub.hold && root(l.sub.hold) === g))) return true;
+  if (!any) return true; // a node with no link yet is being read for the first time
+  // before letting go of it: the next display's computes may read it through
+  // something not yet linked (a released memo they read again)
+  for (const e of stale) if (e.pr !== round) {
+    for (const f of stale) probe(f);
+    return demanded(n, g);
+  }
+  return false;
+}
 function ready(g) {
-  if (g.up || g.open || g.pending.size) return false;
+  if (g.up || g.open) return false;
+  for (const k of g.pending) if (demanded(k.n, g)) return false;
   //@opt
   // a lane that derives from a member's staged value keeps it (a blocked lane blocks its parent)
   for (const m of g.members)
@@ -1157,7 +1205,7 @@ function commitStep() {
             //@opt
             !x.pvia && // a landing's result entangles nothing
             !laneWork(x) &&
-            !n.readsAhead && // a reader ahead read it as the screen shows it: display work entangles nothing (D-25)
+            !shownRead(n, x) &&
             //@end
             root(x.hold) !== root(n.hold) &&
             !ready(root(n.hold))
