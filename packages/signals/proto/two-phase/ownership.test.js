@@ -64,6 +64,36 @@ for (const kind of ["signal", "async"])
         });
       }
 
+// sequential plain writes (no actions), each driving its own rendered async question:
+// each landing is independent of the other's outstanding question (D-9). An ended or
+// absent action is not a landing hold.
+for (const shape of ["signals", "memos"])
+  for (const first of ["a", "b"])
+    test(`sequential writes, independent async (${shape}), ${first} answers first`, async E => {
+      const qa = server("a"), qb = server("b");
+      const [sa, setA] = E.createSignal(0, "sa");
+      const [sb, setB] = E.createSignal(0, "sb");
+      const ma = E.createMemo(() => qa("a" + sa()), "ma");
+      const mb = E.createMemo(() => qb("b" + sb()), "mb");
+      let a = ma, b = mb;
+      if (shape === "signals") { a = sa; b = sb; E.createRenderEffect(ma, () => {}); E.createRenderEffect(mb, () => {}); }
+      const p = E.createMemo(() => `${+E.isPending(a)}${+E.isPending(b)}`, "p");
+      const log = [];
+      view(E, [() => a(), () => b(), () => p()], ([x, y, z]) => `${x}${y}|${z}`, x => log.at(-1) !== x && log.push(x));
+      E.flush();
+      await qa.answer("a0", 0); await qb.answer("b0", 0);
+      await settle(E);
+      setA(1); E.flush(); await settle(E);
+      setB(1); E.flush(); await settle(E);
+      eq("both out", log.at(-1), "00|11");
+      const [q1, q2] = first === "a" ? [qa, qb] : [qb, qa];
+      await all(q1, () => 1); await settle(E);
+      eq(`${first} landed alone`, log.at(-1), first === "a" ? "10|01" : "01|10");
+      await all(q2, () => 1); await settle(E);
+      eq("both landed", log.at(-1), "11|00");
+      eq("one question per key", [qa.take(), qb.take()].map(l => l.length === new Set(l).size), [true, true]);
+    });
+
 // an unrelated update reading a verdict memo another hold is changing sees the screen
 test("unrelated update beside another hold's verdict memo (cx1)", async E => {
   const [id, set] = E.createSignal(0, "id");
@@ -123,6 +153,6 @@ else
     if (only && !name.includes(only)) continue;
     console.log(name);
     const E = await fresh(process.env.ENGINE || "./engine.js");
-    try { await f(E); } catch (e) { eq("threw", String(e.stack || e).split("\n").slice(0, 2).join(" / "), null); }
+    try { await f(E); } catch (e) { eq("threw", String(e.stack || e).split("\n").slice(0, +(process.env.ST||2)).join(" / "), null); }
   }
 summary();

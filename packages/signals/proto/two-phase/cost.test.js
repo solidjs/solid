@@ -69,6 +69,47 @@ for (const [name, make] of Object.entries(shapes))
       await unrelated(E, u, "after");
     });
 
+// Frame ownership (own()): a held update through an identity chain over an observation
+// visits each node a bounded number of times, not once per downstream read; readers for
+// the hold that read an unaffected chain walk it once per round, not once each.
+for (const kind of ["latest", "isPending"])
+  test(`ownership walk scales with the affected graph (${kind})`, async E => {
+    const rows = [];
+    for (const n of [10, 40, 160]) {
+      const [id, set] = E.createSignal(0, "id");
+      let c = E.createMemo(() => (kind === "latest" ? E.latest(id) : E.isPending(id)), "v");
+      for (let i = 1; i < n; i++) { const p = c; c = E.createMemo(() => p(), "c" + i); }
+      const m = E.createMemo(() => `${id()}/${c()}`, "m");
+      E.createRenderEffect(m, () => {});
+      E.flush();
+      const a = E.action();
+      E.resetStats();
+      a.run(() => set(1));
+      E.flush();
+      rows.push([n, E.stats.own]);
+      a.end();
+      E.flush();
+    }
+    console.log(`       own visits by chain length: ${rows.map(r => r.join(":")).join(" ")}`);
+    eq("visits at most 2 per chain node", rows.filter(([n, v]) => v > 2 * n), []);
+  });
+test("ownership walk: 50 hold readers of an unaffected chain of 40 walk it once", async E => {
+  const [id, set] = E.createSignal(0, "id");
+  const [o] = E.createSignal(0, "o");
+  let c = E.createMemo(() => E.latest(o), "v");
+  for (let i = 1; i < 40; i++) { const p = c; c = E.createMemo(() => p(), "c" + i); }
+  for (let i = 0; i < 50; i++) { const r = E.createMemo(() => `${id()}/${c()}`, "r" + i); E.createRenderEffect(r, () => {}); }
+  E.flush();
+  const a = E.action();
+  E.resetStats();
+  a.run(() => set(1));
+  E.flush();
+  console.log(`       own visits: ${E.stats.own}`);
+  eq("one walk plus one check per reader", E.stats.own <= 40 + 50 + 1, true);
+  a.end();
+  E.flush();
+});
+
 const only = process.argv[2];
 for (const [name, fn] of Object.entries(T)) {
   if (only && !name.includes(only)) continue;

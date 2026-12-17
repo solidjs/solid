@@ -56,7 +56,7 @@ const reframe = new Set(); // effects whose hold merged after their frame pass: 
 const stale = new Set(); // render effects whose inputs have a proposal this flush
 const deferred = new Set(); // zombies: children whose owner may replace them in this flush
 
-export const stats = { p: 0, d: 0, e: 0, ready: 0, visit: 0, land: 0, scan: 0, climb: 0, byName: {}, names: true }; // `names: false` skips per-name counts (benchmarks)
+export const stats = { p: 0, d: 0, e: 0, ready: 0, visit: 0, land: 0, scan: 0, climb: 0, own: 0, byName: {}, names: true }; // `names: false` skips per-name counts (benchmarks)
 function count(n, k) {
   stats[k]++;
   if (!stats.names) return; // per-name counts once a test resets the stats
@@ -64,7 +64,7 @@ function count(n, k) {
   b[k]++;
 }
 export function resetStats() {
-  stats.p = stats.d = stats.e = stats.ready = stats.visit = stats.land = stats.scan = stats.climb = 0;
+  stats.p = stats.d = stats.e = stats.ready = stats.visit = stats.land = stats.scan = stats.climb = stats.own = 0;
   stats.byName = {};
 }
 

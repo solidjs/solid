@@ -64,7 +64,7 @@ let G = null; // this flush's display group (a lane)
 const openLanes = new Set();
 //@end
 
-export const stats = { p: 0, d: 0, e: 0, ready: 0, visit: 0, land: 0, scan: 0, climb: 0, byName: {}, names: true }; // `names: false` skips per-name counts (benchmarks)
+export const stats = { p: 0, d: 0, e: 0, ready: 0, visit: 0, land: 0, scan: 0, climb: 0, own: 0, byName: {}, names: true }; // `names: false` skips per-name counts (benchmarks)
 function count(n, k) {
   stats[k]++;
   if (!stats.names) return; // per-name counts once a test resets the stats
@@ -72,7 +72,7 @@ function count(n, k) {
   b[k]++;
 }
 export function resetStats() {
-  stats.p = stats.d = stats.e = stats.ready = stats.visit = stats.land = stats.scan = stats.climb = 0;
+  stats.p = stats.d = stats.e = stats.ready = stats.visit = stats.land = stats.scan = stats.climb = stats.own = 0;
   stats.byName = {};
 }
 
@@ -137,6 +137,14 @@ const p1 = (n, via) => {
   enqueue(n, 1);
 };
 //@opt
+// A hold is landing once it is ready, or once nothing but its landing's own work is out:
+// its actions ended and every question it waits on is a result it owns. A hold still
+// waiting on a question of its ordinary work (or an open action) is not (D-9).
+function landing(h) {
+  if (h.open) return false;
+  for (const k of h.pending) if (!(k.n.pvia && root(k.n.pvia) === h)) return ready(h);
+  return true;
+}
 // a result owned by the hold whose landing is propagating now (an owned result of
 // a hold that is not landing is that hold's ordinary frame: a write still joins it, D-10)
 const landingRes = s => s.pvia !== null && L !== null && root(s.pvia) === L;
@@ -557,8 +565,10 @@ let pulls = 0;
 // observation: that node's frame for g is computed now, by the pass that needs it
 // (owned by g), rather than re-derived at the landing. Nothing reads ahead of its
 // demand: a question nobody in g's frame reads is still asked at the landing (S-51).
+let ownG = null, ownR = -1, ownE = 0;
 function own(n, g, e) {
-  if (n.pe === e || n.kind === "e") return;
+  stats.own++;
+  if (n.pe === e || n.kind === "e" || (n.pvia && root(n.pvia) === g)) return; // already g's: nothing below to visit
   n.pe = e;
   let any = false;
   for (const l of n.pdeps || n.deps) {
@@ -566,7 +576,7 @@ function own(n, g, e) {
     if (l.obs) any ||= x.hold !== null && root(x.hold) === g;
     else if (x.readsAhead) own(x, g, e), (any ||= x.pvia !== null && root(x.pvia) === g);
   }
-  if (!any || (n.pvia && root(n.pvia) === g)) return;
+  if (!any) return;
   if (n.q & 1) dequeue(n, 1);
   n.via = g;
   pass(n, "P");
@@ -583,7 +593,10 @@ function read(n, obs) {
   //@opt
   if (cur && cur.via && !obs && n.readsAhead && cur.view === "P") {
     const r = cur.n, q = r.q & 1;
-    own(n, root(cur.via), ++pulls);
+    const g = root(cur.via);
+    // one walk per hold per round: a node visited and left alone is not visited again
+    if (ownG !== g || ownR !== round) (ownG = g), (ownR = round), (ownE = ++pulls);
+    own(n, g, ownE);
     if (!q && r.q & 1) dequeue(r, 1), (r.via = null); // this pass reads what it computed
   }
   //@end
@@ -976,8 +989,8 @@ function pass0(n, view) {
   if (P && n.pvia && !(via && root(via) === root(n.pvia))) {
     // the landing now propagating meets another landing's unfinished result:
     // it continues here after that one (a node computes for one origin at a time)
-    // (an owned result of a hold whose action still runs is that hold's frame: the landing takes the node)
-    if (via && root(via) === L && !root(n.pvia).open) return void (root(L).open++, later.add([n, L]));
+    // (only for a hold that is landing; an owned frame of a hold that is not is taken over)
+    if (via && root(via) === L && landing(root(n.pvia))) return void (root(L).open++, later.add([n, L]));
     drop(n, view);
   }
   //@end

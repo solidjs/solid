@@ -1333,3 +1333,36 @@ frame-identity, landing-writes, posture, release, mirror green; base green; rete
 Assessment 355/744 (= v40, +14 vs v35, 0 lost). Bench none/flight/hold level with v38 and v40
 (min of 4 alternating runs; within ±4%). Size: engine 8,918 B br (+299 vs v38, +61 vs v40),
 base 6,125 (flat).
+
+## v42: independent landings and a bounded ownership walk (v41 fixes)
+
+Reviewer (20:44Z) reproduced two v41 problems; keep the ownership direction, no new
+ownership state.
+
+1. Independent landings (D-9). `p = isPending(a)+isPending(b)` with a, b plain signals each
+   driving its own rendered async memo; write a, flush, write b, flush, no actions; a answers
+   first. v38 `00|11 -> 10|01 -> 11|00`; v41 `00|11 -> 11|00` in the one-effect layout (A waited
+   behind B's owned `p`). Cause: v41 waited whenever the owner had no open action, but an
+   ended (or absent) action does not make a hold a landing one.
+   Fix: `landing(h)`: a hold is landing when it is ready, or when its actions have ended and
+   every question it still waits on is a result it owns (its landing's own work). Only then does
+   another landing wait (v20 `later`); otherwise it takes the node. Consults existing pending
+   keys and `pvia`, no new state. Two cut versions tried on the way: "owner ready" broke
+   sequential landings that wait on the first landing's own question (invalidation two-holds
+   tests); "node's own question out" livelocked two initial F holds (each took p back from
+   the other every round) and re-asked in the three-holds converge test (8 vs 5).
+   Tests: ownership.test.js "sequential writes, independent async", signals and async memos,
+   both answer orders, all groupings. v41 fails 5 checks (and 5 grouped), v38 and v42 pass.
+
+2. `own()` was quadratic: each read got a fresh stamp and walked the chain again (identity
+   chain of n memos: n(n+1)/2 visits). Now `own()` stops at a node the hold already owns
+   (before descending), and a node visited and left alone is not visited again in the same
+   round for the same hold (one stamp per hold per round, transient). Visits: chain of 160 =
+   160 (latest), 319 (isPending), was 12,880; 50 hold readers of an unaffected chain of 40 =
+   89, was 2,000. cost.test.js has both as scaling checks (`stats.own`).
+   Held update through the chain (min of 15 x 50, action per update): chain 160 latest v38
+   209 us, v41 717, v42 238; isPending 252 / 682 / 252; chain 40 all within noise.
+
+All suites green, ownership 139 (grouped 27), cost 39; base green; retention 12/0.
+Assessment 355/744 (= v41, 0 lost, 0 gained). Size: engine 8,993 B br (+75 vs v41: landing(),
+the walk stamp, the `own` counter), base 6,131 (+6, counter).
