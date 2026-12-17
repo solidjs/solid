@@ -679,10 +679,10 @@ export function createRenderEffect<const T>(
  * no-op) — defer with `queueMicrotask(() => flush())` if needed.
  *
  * ```typescript
- * createTrackedEffect(compute, options?: { name?: string });
+ * createTrackedEffect(compute, options?: { name?: string; transparent?: boolean });
  * ```
  * @param compute a function that contains reactive reads to track and returns an optional cleanup function to run on disposal or before next execution
- * @param options -- name
+ * @param options -- name, transparent
  *
  * @example
  * ```ts
@@ -701,7 +701,7 @@ export function createRenderEffect<const T>(
  */
 export function createTrackedEffect(
   compute: () => void | (() => void),
-  options?: BaseEffectOptions
+  options?: BaseEffectOptions & Pick<EffectOptions, "transparent">
 ): void {
   trackedEffect(compute, options);
 }
