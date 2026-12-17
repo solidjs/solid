@@ -2675,7 +2675,7 @@ export function createRenderEffect<const T>(
  */
 export function createTrackedEffect(
   compute: () => void | (() => void),
-  options?: { name?: string }
+  options?: { name?: string; transparent?: boolean }
 ): void {
   // No-op on server, but allocate computation ID. Its reads are the
   // client's only, so a slot fill running one has edges the server misses.
