@@ -1126,3 +1126,48 @@ signals' `_pendingValue`, i.e. it already relies on I1 for memos.
 
 Estimate: chain100 profile puts landing at ~19% plus part of pass0 in staging; deferral could
 win 25-35% on never-async sync updates. Not measured.
+
+## v36: implicit flush-group membership (12-17)
+
+Reviewer's counter-proposal to in-place + retro-staging: keep v/pv, make membership in the
+ordinary flush group implicit, reuse `ran`. Done; no rollback machinery, no second strategy.
+
+- The flush group F (`getF`) is born `imp`: a frame pass or write it holds joins by being in
+  `ran` (`join`), not by a Set add. `members(g)` builds the set from `ran` (nodes whose
+  `hold === g`) only when something needs one: a merge (`merge` builds both sides), a hold
+  that stays open (`reopen` and the park branch), a landing with questions out, a member
+  with a face (ready, opt), a reader reading ahead of an implicit member (pChange, opt: the
+  landing's `prepare` reaches it). Watched nodes always join explicitly.
+- `land(g)` with nothing out walks `ran` for g's members. Readers committing in the same
+  landing are skipped by a landing stamp `lt` (one field) instead of `landing.has`; landLane
+  uses the same stamp.
+- commitStep walks `ran` by index: for-of left an array iterator per loop per round in the
+  (large) optimized commitStep, about 4 KB per update on chain100.
+- Applies to unrelated sync work while other holds are open: only F is implicit; another
+  hold's state is untouched, so the flight and hold modes gain as much as none.
+
+Bench (min of 4 alternating runs, µs / bytes per update; v35 -> v36):
+
+| bench | none | flight (unrelated question out) | hold (action holding) |
+|---|---|---|---|
+| chain100 | 42.5 / 15.9 KB -> 32.8 / 6.2 KB | 45.0 / 24.1 KB -> 36.3 / 10.5 KB | 47.4 / 24.1 KB -> 38.4 / 10.5 KB |
+| fan100 | 77.7 / 31.3 KB -> 70.5 / 21.7 KB | 77.2 / 52.3 KB -> 62.6 / 38.6 KB | 70.3 / 52.3 KB -> 65.3 / 38.6 KB |
+| diamond20 | 12.1 / 5.0 KB -> 10.4 / 2.6 KB | 11.9 / 10.3 KB -> 12.1 / 6.9 KB | 13.5 / 10.3 KB -> 11.5 / 6.9 KB |
+| diamonds | 102 / 24 KB -> 113 / 14.5 KB | 131 / 77 KB -> 125 / 64 KB | 120 / 77 KB -> 111 / 64 KB |
+| rows100 | 165 / 245 KB -> 149 / 237 KB | 162 / 280 KB -> 159 / 267 KB | 168 / 280 KB -> 155 / 267 KB |
+| held100 | 88 / 52 KB -> 90 / 27 KB | 87 / 60 KB -> 87 / 27 KB | 98 / 60 KB -> 87 / 27 KB |
+| park100 | 141 / 183 KB -> 150 / 174 KB | 155 / 190 KB -> 144 / 180 KB | 139 / 190 KB -> 146 / 180 KB |
+
+effects100, wide, churn50, branch, zombie100: within noise (±10% run to run on this VM).
+Main for reference (v35 runs): chain100 29 µs / 7.4 KB, fan100 56 / 13.5 KB.
+
+Why not in-place + retro-staging: the profile answers the reviewer's question. Before v36 the
+flush group's Set (`g.members.add`, 13% of chain100) and per-loop iterators were the cost; the
+staging writes themselves (pv, prev links, the landing's commit per node) are a few percent.
+Retro-staging would have to restore exactly those writes (v, vt, ct, cclean, rec/prev,
+children, init), so it saves nothing implicit staging does not, and it needs a rollback path
+and the "no hold open" restriction (which would bring back the unrelated-async cliff).
+
+All suites green (base build too, GROUPED posture); retention 10/10; assessment 341/744,
+0 lost, 0 gained. Size: engine 8,594 B br (+244 vs v35), base 6,105 (+170): `members`/`join`/
+`reopen`, the `lt` stamp, and land's implicit walk. Not trimmed yet.

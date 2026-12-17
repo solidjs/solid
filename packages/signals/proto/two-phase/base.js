@@ -49,11 +49,9 @@ const ran = {
   clear() {
     this.ep++;
     this.list.length = 0;
-  },
-  [Symbol.iterator]() {
-    return this.list[Symbol.iterator]();
   }
 };
+const R = ran.list; // walked by index: for-of left an iterator per loop in commitStep
 const reframe = new Set(); // effects whose hold merged after their frame pass: computed again for the merged hold
 const stale = new Set(); // render effects whose inputs have a proposal this flush
 const deferred = new Set(); // zombies: children whose owner may replace them in this flush
@@ -141,6 +139,7 @@ class Group {
     this.pending = new Set();
     this.open = 0;
     this.lane = lane;
+    this.imp = false; // members are implicit: the nodes in `ran` it holds (the flush group, until it needs a set)
     this.ended = false;
     this.r = this.t = 0; // landing round and time (`stamp`)
   }
@@ -178,6 +177,7 @@ function merge(a, b) {
   a = root(a);
   b = root(b);
   if (a === b) return a;
+  members(a), members(b);
   // `a` stays the group (its identity matters); it takes the larger sets and adds the smaller
   if (b.members.size > a.members.size) [a.members, b.members] = [b.members, a.members];
   if (b.pending.size > a.pending.size) [a.pending, b.pending] = [b.pending, a.pending];
@@ -204,7 +204,19 @@ const mergeAll = (g, list) => {
   for (const x of list) g = merge(g, x);
   return g;
 };
-const getF = () => (F && !F.up ? F : (F = new Group(false)));
+const getF = () => (F && !F.up ? F : ((F = new Group(false)).imp = true, F));
+// The flush group's members as a set: made only when something needs one (a merge,
+// a hold that stays open, a landing with questions out), from the passes and
+// writes it holds this round.
+// a node joins a group; the flush group's ordinary members join by being in `ran`
+const join = (g, n) => (g.imp && !n.watched ? ran.add(n) : g.members.add(n));
+function members(g) {
+  if (g.imp) {
+    g.imp = false;
+    for (let i = 0, n; (n = R[i]); i++) if (n.hold === g && !n.disposed) g.members.add(n);
+  }
+  return g.members;
+}
 
 // ---- nodes ---------------------------------------------------------------------------
 class Node {
@@ -230,7 +242,7 @@ class Node {
     this.h = owner ? owner.h + 1 : 0; // children run after their owner
     this.q = 0; // phases that want it (bit 1 frame, bit 2 display)
     this.qn1 = this.qp1 = null;
-    this.qh1 = this.pe = this.ranEp = 0;
+    this.qh1 = this.pe = this.ranEp = this.lt = 0; // lt: the landing it committed in (readers committing with it are skipped)
     this.kids = null;
     this.disposed = false;
     // frame
@@ -509,7 +521,7 @@ function write(n, val) {
   const was = n.pv !== NONE ? n.pv : n.v;
   n.pv = val;
   n.hold = g;
-  g.members.add(n);
+  join(g, n);
   n.pt = ++clock;
   if (!same(n, was, val)) {
     pChange(n);
@@ -552,12 +564,12 @@ function pChange(n, lc = true) {
   }
 }
 // The committed value changed. Readers committing in the same step are skipped.
-function vChange(n, landing, lChanged, pFlip, fromP) {
+function vChange(n, lt, lChanged, pFlip, fromP) {
   const both = n.pv === NONE; // the proposal moved with it
   for (let l = n.sh; l; l = l.ns) {
     if (l.role !== 1) continue;
     const s = l.sub;
-    if (landing && landing.has(s)) continue;
+    if (s.lt === lt) continue;
     if (s.kind === "e") {
       if (!l.obs || (l.obs === "l" && lChanged) || (l.obs === "p" && pFlip)) rerun(s);
       if (s.hold) reframe.add(s); // its frame for a hold read this as committed: computed again (demand moves)
@@ -568,7 +580,7 @@ function vChange(n, landing, lChanged, pFlip, fromP) {
   if (both)
     for (let l = n.sh; l; l = l.ns) {
       const s = l.sub, obs = l.obs;
-      if (l.role !== 2 || (landing && landing.has(s))) continue;
+      if (l.role !== 2 || s.lt === lt) continue;
       // an effect's frame read another hold's value as committed: that hold landing changes it
       else if (s.kind === "e") s.hold && reframe.add(s);
       else if (obs !== "p" && (obs ? lChanged : !fromP)) p1(s); // a landed proposal reads the same to frame readers
@@ -683,7 +695,7 @@ function pass0(n, view) {
     n.hold = g;
     ran.add(n);
   }
-  g.members.add(n);
+  join(g, n);
   if (err) {
     // a render effect never waits: what it reads waits; at the landing it shows the screen
     if (n.kind === "e") return;
@@ -849,6 +861,9 @@ let revisit = false; // a hold postponed its landing this round
 const stamp = g => (g.r === round ? g.t : ((g.r = round), (g.t = ++clock)));
 function land(g) {
   if (g.pending.size) stats.land++; // a landing with questions still out
+  // the flush group with nothing out lands from this round's work, no set made
+  const imp = g.imp && !g.pending.size && !g.members.size;
+  if (!imp) members(g);
   let out = null;
   if (g.pending.size) {
     // Ready with questions nothing in the display needs (F-3): they hold nothing.
@@ -868,10 +883,14 @@ function land(g) {
     openHolds.add(h);
   }
   stamp(g);
-  const landing = g.members;
+  const lt = ++lid;
+  const landing = imp ? R : g.members;
   const changed = [];
-  g.members = new Set();
+  if (!imp) g.members = new Set();
+  for (const n of landing) if (!imp || n.hold === g) n.lt = lt;
+  if (out) for (const n of out) n.lt = lt; // what stayed out read it already
   for (const n of landing) {
+    if (n.lt !== lt) continue; // in this round's work for another hold
     if (n.disposed || n.pPend) continue;
     if (n.kind === "e") {
       // a render effect applies its frame pass at the landing; one that read
@@ -930,7 +949,7 @@ function land(g) {
   for (const n of changed) {
     let lc = n.__lc,
       pf = false;
-    vChange(n, out ? new Set([...landing, ...out]) : landing, lc, pf, true); // what stayed out read it already
+    vChange(n, lt, lc, pf, true);
   }
 }
 // A frame pass that holds keeps the committed links as the display set (D-10).
@@ -962,6 +981,7 @@ function wake(all) {
     if (n.disposed) deferred.delete(n);
     else if (all || !zombie(n)) deferred.delete(n), p1(n);
 }
+const reopen = g => (members(g), openHolds.add(g), touch(g)); // a hold that stays open keeps its members as a set
 function commitStep() {
   release();
   if (waits && stale.size) {
@@ -974,7 +994,7 @@ function commitStep() {
   // proposal atomic with it until the hold replaces the committed frame (D-10).
   for (let again = openHolds.size > 0 || (F && !ready(root(F))); again; ) {
     again = false;
-    for (const n of ran)
+    for (let i = 0, n; (n = R[i]); i++)
       if (n.prev && n.hold && n.kind !== "e") // an effect's committed frame is the screen
         for (const l of n.prev) {
           const x = l.src;
@@ -998,7 +1018,7 @@ function commitStep() {
   for (const g of openHolds) stats.scan++, dirty.has(root(g)) && groups.add(g); // in the order they opened
   for (const g of dirty) groups.add(g);
   dirty.clear();
-  for (const n of ran)
+  for (let i = 0, n; (n = R[i]); i++)
     if (
       n.hold &&
       1
@@ -1013,22 +1033,22 @@ function commitStep() {
     // so it goes only once they have framed or run
     if (g.pending.size && (stale.size || fx.size) && ready(g)) {
       for (const e of stale) ran.has(e) || pass(e, "P");
-      openHolds.add(g), touch(g);
+      reopen(g);
       if (queued(1)) revisit = true;
       else recheck = true;
       continue;
     }
     if (ready(g)) {
-      for (const n of ran) if (n.pv === n.v && n.hold && root(n.hold) === g) keep(n); // (ran, not the members: a hold can be large)
+      for (let i = 0, n; (n = R[i]); i++) if (n.pv === n.v && n.hold && root(n.hold) === g) keep(n); // (ran, not the members: a hold can be large)
       land(g);
       any = true;
     } else {
-      openHolds.add(g);
-      for (const n of ran) if (n.prev && n.hold && root(n.hold) === g) park(n);
+      members(g), openHolds.add(g);
+      for (let i = 0, n; (n = R[i]); i++) if (n.prev && n.hold && root(n.hold) === g) park(n);
       if (ready(g)) revisit = true, touch(g); // parked links changed what it waits on: judge it again
     }
   }
-  for (const n of ran) if (!n.hold && n.prev) keep(n); // pass dropped back to the committed value
+  for (let i = 0, n; (n = R[i]); i++) if (!n.hold && n.prev) keep(n); // pass dropped back to the committed value
   ran.clear();
   if (reframe.size) revisit = true; // a landing moved what an effect's frame read: next round
   stale.clear(); // an effect whose input committed is in fx now; a held one keeps its frame
