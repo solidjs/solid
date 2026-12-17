@@ -212,7 +212,7 @@ const getF = () => (F && !F.up ? F : ((F = new Group(false)).imp = true, F));
 // (once the commit step judges holds, `ran` is about to be dropped: what joins
 // then, such as a write by a cleanup a landing runs, joins the set and lands next round)
 let sealed = false;
-const join = (g, n) => (!g.imp || n.watched ? g.members.add(n) : sealed ? (g.members.add(n), touch(g)) : ran.add(n));
+const join = (g, n) => (sealed ? (g.members.add(n), touch(g)) : g.imp && !n.watched ? ran.add(n) : g.members.add(n));
 function members(g) {
   if (g.imp) {
     g.imp = false;

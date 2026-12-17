@@ -242,7 +242,7 @@ const getF = () => (F && !F.up ? F : ((F = new Group(false)).imp = true, F));
 // (once the commit step judges holds, `ran` is about to be dropped: what joins
 // then, such as a write by a cleanup a landing runs, joins the set and lands next round)
 let sealed = false;
-const join = (g, n) => (!g.imp || n.watched ? g.members.add(n) : sealed ? (g.members.add(n), touch(g)) : ran.add(n));
+const join = (g, n) => (sealed ? (g.members.add(n), touch(g)) : g.imp && !n.watched ? ran.add(n) : g.members.add(n));
 function members(g) {
   if (g.imp) {
     g.imp = false;
@@ -1189,7 +1189,7 @@ function adoptDisplay(n) {
   let h = n.hold ? root(n.hold) : getF();
   for (const l of n.deps) if (!l.obs && l.src.hold && l.src.pv !== NONE) h = merge(h, l.src.hold);
   n.hold = h;
-  h.members.add(n);
+  join(h, n);
   unlinkAll(n.pdeps);
   n.pdeps = relink(n.deps, 1);
   n.pt = n.dt;
@@ -1839,7 +1839,7 @@ export function setOptimistic(g, val) {
     n.pt = ++clock;
   }
   n.hold = merge(h, n.hold);
-  root(n.hold).members.add(n);
+  join(root(n.hold), n);
   n.lane = merge(getG(), n.lane);
   root(n.lane).members.add(n);
   if (n.pdeps === null && n.kind !== "s") {
@@ -1856,7 +1856,7 @@ export function setOptimistic(g, val) {
 export function refresh(g) {
   const n = g.node;
   n.hold = merge(curHold || getF(), n.hold);
-  root(n.hold).members.add(n);
+  join(root(n.hold), n);
   n.__quiet = true;
   n.cclean = false; // force the pass
   p1(n);

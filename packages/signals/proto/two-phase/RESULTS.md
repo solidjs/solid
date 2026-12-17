@@ -1195,3 +1195,23 @@ round judged its group again; the touch fixes that too). v37 28/28.
 All suites green (base build too, GROUPED posture); retention 10/10; assessment 341/744,
 0 lost, 0 gained vs v35. Bench unchanged vs v36 (chain100/fan100, none and flight, within
 noise). Size: engine 8,623 B br (+29 vs v36), base 6,119 (+14).
+
+## v38: commit-step joins independent of membership form (12-17)
+
+Reviewer: v37's `join()` checked explicit membership before `sealed`, so with a `latest(z)`
+binding in the same effect (the flush group goes explicit) a cleanup write read only by that
+effect skipped the re-judge: `[1,0,10]` for good, while split bindings or `z()` were right.
+Grouping changed a committed value.
+
+Fix: `join` checks `sealed` first for every group (explicit or implicit): a join while the
+commit step judges holds goes into the set and touches the group. setOptimistic, refresh and
+adoptDisplay now join through `join` too (they added to the set directly).
+
+landing-writes.test.js: every binding goes through `view()`, so `GROUPED=1` runs each case in
+all layouts; variants with a `latest()` binding; the reviewer's shape (cleanup write read only
+by the screen, beside `latest(z)` and beside `z()`). v37 fails the reviewer's shape as written
+and in 4+ of 24 layouts; v38 passes all (58 checks plain, 21 grouped summaries; base build 30
+/ 11, optimism cases skipped there).
+
+All suites green (base too, GROUPED posture/release); retention 10/10; assessment 341/744,
+0 lost/0 gained. Engine 8,619 B br, base 6,125.
