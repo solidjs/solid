@@ -226,8 +226,15 @@ function merge(a, b) {
   if (b.members.size > a.members.size) [a.members, b.members] = [b.members, a.members];
   if (b.pending.size > a.pending.size) [a.pending, b.pending] = [b.pending, a.pending];
   for (const m of b.members) a.members.add(m);
-  // an effect's frame computed one hold alone: merged, it shows the screen at the landing
-  for (const m of a.members) if (m.kind === "e") (m.pv = NONE), reframe.add(m);
+  for (const m of a.members) {
+    // an effect's frame computed one hold alone: merged, it shows the screen at the landing
+    if (m.kind === "e") (m.pv = NONE), reframe.add(m);
+    //@opt
+    // so does a result computed as one hold lands alone that read the other hold's node
+    // (its verdict, or its value as committed): it computes again for the merged hold
+    else if (m.pvia && readsHold(m, root(m.pvia) === a ? b : a)) (m.pvia = null), p1(m, a);
+    //@end
+  }
   for (const m of b.pending) a.pending.add(m);
   a.open += b.open;
   //@opt
@@ -237,6 +244,10 @@ function merge(a, b) {
   touch(a);
   return a;
 }
+//@opt
+// an owned result read a node the other hold changes: merged, it differs
+const readsHold = (m, h) => (m.pdeps || m.deps).some(l => l.src.hold && root(l.src.hold) === h);
+//@end
 // A pass's holds (or lanes): one group, or an array once it reads a second one.
 const addG = (list, g) => {
   if (!list) return g;
@@ -769,6 +780,7 @@ function write(n, val) {
 // ---- notification ------------------------------------------------------------------------
 // The proposal changed (value or flight): proposal readers re-derive; display
 // readers that observe it ahead re-derive in phase 2.
+let takeVia = null;
 function pChange(n, lc = true) {
   //@opt
   const pf = moved(n), lw = laneWork(n);
@@ -776,7 +788,7 @@ function pChange(n, lc = true) {
   //@opt
   if (n.hold) for (let l = n.sh; l; l = l.ns) if ((l.role === 1 || l.role === 2) && l.obs) mark(l.sub, root(n.hold));
   //@end
-  if (n.n2) for (let l = n.sh; l; l = l.ns) if (l.role === 2 && (!l.obs || (l.obs === "l" && lc))) p1(l.sub, n.hold);
+  if (n.n2) for (let l = n.sh; l; l = l.ns) if (l.role === 2 && (!l.obs || (l.obs === "l" && lc))) p1(l.sub, n.hold || takeVia);
   if (n.n3) for (let l = n.sh; l; l = l.ns) {
     if (l.role !== 3) continue;
     const s = l.sub;
@@ -803,7 +815,7 @@ function pChange(n, lc = true) {
     //@opt
     if (s.readsAhead && !l.obs && n.hold && n.hold.imp) members(n.hold); // its landing reaches this reader first (prepare)
     //@end
-    if (s.pdeps === null && (!l.obs || (l.obs === "l" && lc))) p1(s, n.hold); // undiverged: display links are proposal links
+    if (s.pdeps === null && (!l.obs || (l.obs === "l" && lc))) p1(s, n.hold || takeVia); // undiverged: display links are proposal links
     else if (
       s.kind !== "e" && // an effect's committed frame is the screen: it re-runs when the input commits
       !l.obs &&
@@ -1001,7 +1013,10 @@ function pass0(n, view) {
     // it continues here after that one (a node computes for one origin at a time)
     // (only for a hold that is landing; an owned frame of a hold that is not is taken over)
     if (via && root(via) === L && root(n.pvia).landing) return void (root(L).open++, later.add([n, L]));
-    drop(n, view);
+    // the pass computes for `via` next: readers told of the drop are reached by that
+    // hold, not by no hold (else a reader runs for none and reads `via`'s proposal beside
+    // the committed value of `via`'s own result: 1/11 beside 01)
+    (takeVia = via), drop(n, view), (takeVia = null);
   }
   //@end
   //@opt

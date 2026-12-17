@@ -1419,3 +1419,42 @@ gained vs step 1). Held update through the chain (160, min of 15 x 50): latest v
 v42 238, step 1 235, step 2 242; isPending 252 / 234 / 250 / 254. Sync bench level with step
 1 (3 alternating runs; the commit-time mark clear is guarded so sync writes nothing).
 Engine 9,084 (+64 vs step 1), base 6,133.
+
+## v44: a frame computed for one hold is not the merged hold's (sync competing holds)
+
+Reviewer (21:59Z) reduced competing marks to sync memos: `v = isPending(x)+isPending(y)`,
+`ma = x/v`, `mb = y/v`, separate effects, two actions write 1 (then 2), end A, end B.
+Main `2/00 2/00 00`; v38 and v43 `2/01 2/01 01` (both verdicts false). Single writes: v43
+showed `1/11 0/01 01` when A landed (ma disagrees with v beside it).
+
+Which world does that pass compute for? Traced (superseding writes, A ends): mb runs via A
+(A's landing reached it through v), is held by B, reads B's `y` proposal (joins B, D-10)
+and v as A lands it (A alone: `isPending(y)` true), computes `2/01`, merges A and B. The
+pass's world is not fixed when it starts: each read decides for itself (a plain proposal
+joins its hold, a verdict or owned result is judged against `via`), so the result mixes A's
+landing with B's proposal. The merge then kept v's A-alone result (`01`) as the merged
+hold's and committed it at B's end.
+
+Two causes, two changes, no new state:
+1. merge(): a result computed as one hold lands alone (`pvia`) that read a node the other
+   hold changes (verdict, or value as committed) is computed again for the merged hold
+   (pvia dropped, p1). The same rule merge() already applied to render effects ("an effect's
+   frame computed one hold alone: merged, it shows the screen at the landing"); a link scan
+   of owned members only.
+2. The single-write tear: A's landing took v over from B's owned result; that drop told
+   v's readers with no hold, so ma ran for no hold, read A's `x` proposal but v's committed
+   value (owned results are read only by their hold's passes): `1/11` beside `01`. The
+   takeover's drop now reaches readers with the pass's `via`.
+
+Sync results: superseding writes `2/00 2/00 00` both orders (= main: holds merge, nothing lands
+at the first end). Single writes: A lands alone `1/01 0/01 01`, then `1/00 1/00 00` (main
+merges and shows nothing at A's end; ours keeps D-9 independent landing, no tear).
+Async competing (questions in ma/mb): both land `2/00`, one merged question per key; the
+pass that met both holds still asks `2/01` (A first) or `2/10` (B first) once before the merge
+shows its world (main asks only `2/00`); pinned as known. GROUPED ownership now 0 failed
+(v43: 4 of 24 layouts asked A twice).
+Tests: ownership.test.js "competing holds, sync readers" (single/superseding x both orders:
+landed values + no screen where a memo disagrees with v; v43 fails 6, v38 fails more),
+competing marks rewritten for the merged outcome.
+All suites green (ownership 208 + 7 known), GROUPED green, base green, retention 12/0.
+Assessment 355 (0/0 vs v43). Sync bench level. Engine 9,125 (+41), base 6,134.
