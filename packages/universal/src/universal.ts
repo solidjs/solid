@@ -228,10 +228,11 @@ export function createRenderer({
   function normalize(value, multi, doNotUnwrap) {
     value = flatten(value, { skipNonRendered: true, doNotUnwrap });
     if (doNotUnwrap && typeof value === "function") return value;
-    if (multi && !Array.isArray(value)) value = [value != null ? value : ""];
-    // An empty region keeps a sentinel: with a `null` marker it is the only
-    // thing holding the region's slot among its siblings (#4274).
-    else if (multi && !value.length) value = [createSentinel()];
+    // An empty region keeps its slot among siblings (#4274). A host sentinel
+    // is already a node, even when its handle is a number or a string.
+    if (multi && (value == null || (Array.isArray(value) && !value.length)))
+      return [createSentinel()];
+    if (multi && !Array.isArray(value)) value = [value];
     if (Array.isArray(value)) {
       for (let i = 0, len = value.length; i < len; i++) {
         const item = value[i],
