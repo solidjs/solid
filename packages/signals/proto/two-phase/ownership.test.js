@@ -100,6 +100,48 @@ for (const shape of ["signals", "memos"])
       (obs ? known : eq)("one question per key", [qa.take(), qb.take()].map(l => l.length === new Set(l).size), [true, true]);
     });
 
+// A landing hold (X, its question for r out) takes in an ordinary hold with an open action
+// (B's write reaches m, held by X: D-10). X is no longer landing: Y, waiting for X's result
+// in r, takes r and lands on its own; X lands with B. Nothing stranded, no question twice.
+test("landing hold merges with an ordinary hold (open action)", async E => {
+  const q = server("r");
+  const [s, setS] = E.createSignal(0, "s"), [w, setW] = E.createSignal(0, "w"), [u, setU] = E.createSignal(0, "u");
+  const m = E.createMemo(() => `${s()}${u()}`, "m");
+  const r = E.createMemo(() => q(`${+E.isPending(s)}${+E.isPending(w)}`), "r");
+  const log = [];
+  view(E, [() => m(), () => w(), () => r()], vs => vs.join(" "), v => log.at(-1) !== v && log.push(v));
+  E.flush();
+  await q.answer("00", "R00");
+  await settle(E);
+  q.take();
+  const X = E.action(), Y = E.action(), B = E.action();
+  X.run(() => setS(1));
+  Y.run(() => setW(1));
+  E.flush();
+  await settle(E);
+  await all(q, k => "R" + k);
+  await settle(E);
+  X.end();
+  E.flush();
+  await settle(E);
+  eq("X landing: its question out", q.outstanding(), ["01"]);
+  Y.end();
+  E.flush();
+  await settle(E);
+  B.run(() => setU(1));
+  E.flush();
+  await settle(E);
+  for (let i = 0; i < 3; i++) await all(q, k => "R" + k), await settle(E);
+  eq("Y landed while B's action holds X", log.at(-1), "00 1 R10");
+  B.end();
+  E.flush();
+  await settle(E);
+  for (let i = 0; i < 3; i++) await all(q, k => "R" + k), await settle(E);
+  eq("all landed", [log.at(-1), q.outstanding()], ["11 1 R00", []]);
+  const asks = q.take();
+  eq("one question per key", asks.length, new Set(asks).size);
+});
+
 // an unrelated update reading a verdict memo another hold is changing sees the screen
 test("unrelated update beside another hold's verdict memo (cx1)", async E => {
   const [id, set] = E.createSignal(0, "id");

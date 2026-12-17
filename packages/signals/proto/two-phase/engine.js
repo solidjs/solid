@@ -137,17 +137,9 @@ const p1 = (n, via) => {
   enqueue(n, 1);
 };
 //@opt
-// A hold is landing once it is ready, or once nothing but its landing's own work is out:
-// its actions ended and every question it waits on is a result it owns. A hold still
-// waiting on a question of its ordinary work (or an open action) is not (D-9).
-function landing(h) {
-  if (h.open) return false;
-  for (const k of h.pending) if (!(k.n.pvia && root(k.n.pvia) === h)) return ready(h);
-  return true;
-}
-// a result owned by the hold whose landing is propagating now (an owned result of
-// a hold that is not landing is that hold's ordinary frame: a write still joins it, D-10)
-const landingRes = s => s.pvia !== null && L !== null && root(s.pvia) === L;
+// a result owned by a landing hold (an owned result of a hold that is not landing is
+// that hold's ordinary frame: a write still joins it, D-10)
+const landingRes = s => s.pvia !== null && root(s.pvia).landing;
 const p2 = n => n.kind !== "e" && enqueue(n, 2);
 //@end
 function drain(bit, fn) {
@@ -167,6 +159,11 @@ class Group {
     this.lane = lane;
     this.imp = false; // members are implicit: the nodes in `ran` it holds (the flush group, until it needs a set)
     this.ended = false;
+    //@opt
+    // Landing: its landing work went out (prepare) and it lands when that work is done.
+    // Scheduling state only (which landing waits for which): reads never consult it.
+    this.landing = false;
+    //@end
     this.r = this.t = 0; // landing round and time (`stamp`)
   }
 }
@@ -219,6 +216,12 @@ function merge(a, b) {
   b = root(b);
   if (a === b) return a;
   members(a), members(b);
+  //@opt
+  // a landing hold stays landing when it takes in work that is already judged (its own
+  // landing passes' flush group); work with an open action or a question out ends it:
+  // it is judged again, and a landing waiting on its results takes them (D-9)
+  const lg = a.landing || b.landing ? (a.landing && b.landing) || !((a.landing ? b : a).open || (a.landing ? b : a).pending.size) : false;
+  //@end
   // `a` stays the group (its identity matters); it takes the larger sets and adds the smaller
   if (b.members.size > a.members.size) [a.members, b.members] = [b.members, a.members];
   if (b.pending.size > a.pending.size) [a.pending, b.pending] = [b.pending, a.pending];
@@ -227,6 +230,9 @@ function merge(a, b) {
   for (const m of a.members) if (m.kind === "e") (m.pv = NONE), reframe.add(m);
   for (const m of b.pending) a.pending.add(m);
   a.open += b.open;
+  //@opt
+  a.landing = lg;
+  //@end
   b.up = a;
   touch(a);
   return a;
@@ -990,7 +996,7 @@ function pass0(n, view) {
     // the landing now propagating meets another landing's unfinished result:
     // it continues here after that one (a node computes for one origin at a time)
     // (only for a hold that is landing; an owned frame of a hold that is not is taken over)
-    if (via && root(via) === L && landing(root(n.pvia))) return void (root(L).open++, later.add([n, L]));
+    if (via && root(via) === L && root(n.pvia).landing) return void (root(L).open++, later.add([n, L]));
     drop(n, view);
   }
   //@end
@@ -1705,6 +1711,7 @@ function commitStep() {
       reopen(g); // its readers re-derive the truth first; the hold lands after them
       revisit = true; // landing continues next round even if propagation queued nothing
       L = g;
+      g.landing = true;
       continue;
     }
     //@end
@@ -1722,7 +1729,7 @@ function commitStep() {
   // a landing that met another landing's unfinished result continues there once
   // that result has landed or gone, one landing per round like any other
   for (const e of later)
-    if (!L && (e[0].disposed || !e[0].pvia)) later.delete(e), root(e[1]).open--, touch(e[1]), p1(e[0], (L = root(e[1]))), (revisit = true);
+    if (!L && (e[0].disposed || !e[0].pvia || !root(e[0].pvia).landing)) later.delete(e), root(e[1]).open--, touch(e[1]), p1(e[0], (L = root(e[1]))), (revisit = true);
   //@end
   for (let i = 0, n; (n = R[i]); i++) if (!n.hold && n.prev) keep(n); // pass dropped back to the committed value
   ran.clear();
