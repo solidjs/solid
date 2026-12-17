@@ -15,8 +15,8 @@
  * (as hydration/loading-lazy-resume-3749.spec.tsx builds its preload).
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { createSignal, flush } from "solid-js";
-import { hydrate } from "@solidjs/web";
+import { createSignal, flush, Loading } from "solid-js";
+import { getNextElement, hydrate } from "@solidjs/web";
 import {
   bootHy,
   hydrationInProgress,
@@ -586,5 +586,47 @@ describe("GH6 — disposing a root during its module preload cancels the deferre
     setT("y");
     flush();
     expect(A.querySelector("div")).toBeNull();
+  });
+
+  // A streamed <Loading> swap can land while the root still waits on its
+  // module preload: the fallback node gathered before the wait is detached
+  // and replaced by content carrying the same _hk. The boundary's later
+  // gather must claim the live node, not keep the detached fallback (#5411).
+  test("streamed swap during the preload wait: the live node is claimed, not the detached fallback", async () => {
+    const fr: any = Object.assign(Promise.resolve(), { s: 0 });
+    const hy = bootHy({
+      r: { _assets: { chunk: "/assets/chunk.js" }, "0_fr": fr },
+      modules: {},
+      loading: {}
+    });
+    const land = pendingPreload(hy, "chunk");
+    const host = document.createElement("div");
+    document.body.append(host);
+    host.innerHTML = `<template id="pl-0"></template><section _hk="0000" data-kind="skeleton"><i>loading</i></section><!--pl-0-->`;
+    let claimed: Element | undefined;
+    disposers.push(
+      hydrate(
+        () => (
+          <Loading fallback={null}>
+            {(() => {
+              claimed = getNextElement();
+              return claimed;
+            })()}
+          </Loading>
+        ),
+        host
+      )
+    );
+    // The streamed chunk arrives before the preload finishes: $df swaps the
+    // fallback DOM for the content and marks the fragment resolved.
+    host.innerHTML = `<section _hk="0000" data-kind="content"><h2>Profile</h2></section>`;
+    fr.s = 1;
+    land();
+    await macrotask();
+    await macrotask();
+    flush();
+    expect(claimed).toBeDefined();
+    expect(claimed!.isConnected).toBe(true);
+    expect((claimed as HTMLElement).dataset.kind).toBe("content");
   });
 });
