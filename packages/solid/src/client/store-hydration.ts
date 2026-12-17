@@ -34,8 +34,8 @@
 import {
   getOwner,
   peekNextChildId,
-  setSnapshotCapture,
-  createSignal as coreSignal
+  createHydrationGate,
+  setSnapshotCapture
 } from "@solidjs/signals";
 import * as h from "./hydration.js";
 
@@ -377,12 +377,12 @@ function hydrateStoreLikeFn(
       takeover = h.isAsyncIterable(r);
       return r;
     };
-    const [hydrated, setHydrated] = coreSignal(false, { ownedWrite: true });
+    const gate = createHydrationGate();
     let live = false;
     // A late flip — a queued microtask, or a landing the engine kept for a
     // flight this store has since abandoned — must not run a live store again.
     const flip = () => {
-      if (!live) setHydrated(true);
+      if (!live) gate(true);
     };
     let adopted = false;
     let creating = true;
@@ -395,7 +395,7 @@ function hydrateStoreLikeFn(
         // later run (dependency change, refresh()) re-adopts the serialized
         // answer while hydration is open and runs fn live once it is done.
         if (takeover === false) return h.readSerializedOrCompute(() => fn(draft), draft, options);
-        if (hydrated()) {
+        if (gate()) {
           // The handoff run (rule 5: quiet through its duplicate).
           live = true;
           const { proxy, activate } = createShadowDraft(draft, options?.shallow);
@@ -435,7 +435,7 @@ function hydrateStoreLikeFn(
         // flips, and later runs take the `takeover === false` branch above.
         if (!takeover) return answer;
         adopted = true;
-        if (answer != null && typeof answer.then === "function")
+        if (typeof answer?.then === "function")
           return h.adoptedAnswerStream(answer, flip, () => (live = true));
         // Settled, landing synchronously in this run. The creation run flips
         // right after construction (below, outside the compute — as the gate

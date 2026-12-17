@@ -7,6 +7,10 @@ import {
   flush,
   getOwner,
   isPending,
+  setSignalIdentities,
+  setWriteHook,
+  signalName,
+  storeName,
   NotReadyError,
   createSignal as coreSignal,
   createMemo as coreMemo
@@ -70,6 +74,89 @@ function stopHydration() {
   (sharedConfig as any).cleanupFragment = undefined;
   (sharedConfig as any).loadModuleAssets = undefined;
 }
+
+describe("deferred hydration identities (#5430)", () => {
+  afterEach(() => {
+    setWriteHook(null);
+    setSignalIdentities(false);
+    stopHydration();
+  });
+
+  test.each(["client", "hybrid", "server"] as const)(
+    "%s gates preserve the positions of plain signals and store roots",
+    ssrSource => {
+      startHydration({ t0: { s: 1, v: 42 }, t1: { s: 1, v: { n: 42 } } });
+      setSignalIdentities(true);
+      const [dispose, setCount, store] = createRoot(
+        dispose => {
+          createMemo(() => 1, { ssrSource });
+          const [, setCount] = createSignal(0, { ownedWrite: true });
+          createProjection(() => ({ n: 1 }), { n: 0 }, { ssrSource });
+          const [store] = createStore({ n: 0 });
+          return [dispose, setCount, store] as const;
+        },
+        { id: "t" }
+      );
+      try {
+        stopHydration();
+        flush();
+        const writes: (string | undefined)[] = [];
+        setWriteHook(node => writes.push(signalName(node)));
+        setCount(1);
+        flush();
+        expect(writes).toEqual(["t~0"]);
+        expect(storeName(store)).toBe("t~1");
+      } finally {
+        dispose();
+      }
+    }
+  );
+
+  test("a hybrid retry opens its gate without routing a deferred write", async () => {
+    startHydration({ t1: { s: 1, v: 5 } });
+    const finish = sharedConfig.holdHydration!();
+    setSignalIdentities(true);
+    let release!: () => void;
+    const step = new Promise<void>(resolve => (release = resolve));
+    const [dispose, read] = createRoot(
+      dispose => {
+        const sibling = createMemo(() => 40, { ssrSource: "client" });
+        const read = createMemo(
+          () => {
+            const n = sibling();
+            return (async function* () {
+              await step;
+              yield n + 1;
+              yield n + 2;
+            })();
+          },
+          { ssrSource: "hybrid" }
+        );
+        return [dispose, read] as const;
+      },
+      { id: "t" }
+    );
+    try {
+      flush();
+      expect(() => read()).toThrow(NotReadyError);
+      sharedConfig.hydrating = false;
+      const hook = vi.fn();
+      setWriteHook(hook);
+      flush();
+      await tick();
+      expect(read()).toBe(5);
+      expect(hook).not.toHaveBeenCalled();
+      release();
+      await tick();
+      expect(read()).toBe(42);
+      expect(hook).toHaveBeenCalled();
+    } finally {
+      release();
+      dispose();
+      finish();
+    }
+  });
+});
 
 describe("Error Boundary Hydration", () => {
   afterEach(() => {
