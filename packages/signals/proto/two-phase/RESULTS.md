@@ -1281,3 +1281,55 @@ All suites green (base, GROUPED posture/landing-writes/frame-identity/mirror); r
 10/10; frame-identity 0 known. Assessment 355/744 (+14 vs v35, 0 lost): matrix 12, second-write
 2; matrix duplicates 4 -> 0. Bench chain100/held100 level with v38. Size: engine 8,857 B br
 (+202 vs v39: mirrors/endMirrors, the mirror read rule, laneInputs), base 6,122.
+
+## v41: frame ownership at compute time (from v38)
+
+Reviewer (15:45Z) rejected v40's mirror: an unrelated update read another hold's mirror (cx1),
+and the latest duplicate came back with a second identity memo (cx2). v41 starts again from v38
+with one invariant instead of a mirror:
+
+A frame value computed by reading an observation (isPending or latest) for hold g, as g lands
+it, belongs to g (`pvia` = g), and so does anything that reads it plainly in g's frame. Only
+passes running for g see it; every other pass reads the screen; it never entangles another hold.
+Owning a result does not ask anything earlier (S-51): see "Timing" below.
+
+Changes against v38:
+- read(): a P-view verdict read for the source's hold owns the result without v38's `cp` gate;
+  a latest() read for the source's hold owns it too (before: lane work). landsFor drops the
+  same `cp` gate. track(): such a read leaves the pass clean (v39's change, now for both
+  observations: the value is the one the hold lands).
+- `landingRes(s)`: a landing's result (pvia = the landing now propagating) still starts over
+  for a write and entangles nothing; an owned result of a hold that is not landing is that
+  hold's ordinary frame, so a write to a committed input still joins it (D-10, R2b).
+- Display of an owned result (`adoptProposal`, `shares`): when the display would read what the
+  owned frame read (agrees), the display shows that frame's value or shares its flight in the
+  lane, instead of being dropped to the committed value. One computation and one question
+  for a latest-only reader (F-6, R1). Not when the owned pass made children (a branch the
+  display mounts itself: verdict-seat-merged-lane latest mount) or waits without a flight.
+  P passes now keep `pFlight`.
+- Timing (`own(n, g)`): a verdict memo's frame for g is computed when a pass running for g
+  reads it plainly (before the read, like pull: sources first, each node once per read).
+  A hold's change does NOT push frame passes to verdict readers: a direct
+  `fetch(isPending(s))` still asks its frame question at the landing (S-51; pushing them
+  asked it mid-hold, invalidation "badge direct" and pending pair Y failed). A pass that
+  computes a source this way does not queue itself again.
+- Competing holds over one node (one pv slot), two condition changes, no new state:
+  1. A landing meeting another hold's owned result waits (v20 `later`) only if that hold's
+     actions have ended (it is landing); if its action still runs, the landing takes the node
+     and the other hold computes its frame again when its own work or landing reads it.
+  2. releaseFace: a frame owned by another hold that read this verdict as the screen showed it
+     computes again for its owner (two holds, B lands first: p's B frame read a's unrevealed
+     verdict false and kept "00").
+
+ownership.test.js (all groupings): two holds, shared `isPending(a)`/`isPending(b)` memo + identity
+chain 0/1/3, signal and async, both landing orders, superseding second write: `00|11`,
+`10|01` / `01|10`, `11|00`, one question per key. cx1 (unrelated update keeps `1/true`), cx2
+with 1/2/3/5 memos (one question per key). v38 fails cx2 (8), v40 fails cx1 + cx2 (7), v41 0.
+
+All suites green (accept 84, adversarial 46, review 41, s57 23, pending 42, invalidation 132,
+base-review 18, cost 36, demand 28, release 35, grouping 6, posture 96, landing-writes 58,
+frame-identity 92 (v38: 10 fail), mirror 7 (v38: 1 fail), ownership 123); GROUPED ownership,
+frame-identity, landing-writes, posture, release, mirror green; base green; retention 12/0.
+Assessment 355/744 (= v40, +14 vs v35, 0 lost). Bench none/flight/hold level with v38 and v40
+(min of 4 alternating runs; within ±4%). Size: engine 8,918 B br (+299 vs v38, +61 vs v40),
+base 6,125 (flat).

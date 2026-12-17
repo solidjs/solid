@@ -464,7 +464,7 @@ function track(n, obs) {
   if (!cur) return;
   if (n.dormant) rouse(n), cur.view === "P" ? (dequeue(n, 1), pass(n, "P")) : cur.view === "D" && pass(n, "D"); // read again: it computes
   // an observation of a diverged source may change under the computation; a frame
-  // pass's verdict read for the hold it runs for is the verdict as that hold lands it (D-25)
+  // pass's observation for the hold it runs for is the one that hold lands (owned, D-25)
   if (
     obs &&
     diverged(n) &&
@@ -501,11 +501,7 @@ function read(n, obs) {
       if (n.hold) cur.holds = addG(cur.holds, n.hold);
       throw NOT_READY;
     }
-    if (
-      n.pv !== NONE &&
-      !n.pGuess &&
-      1
-    ) {
+    if (n.pv !== NONE && !n.pGuess) {
       if (n.hold)
           cur.holds = addG(cur.holds, n.hold);
       return n.pv;
@@ -901,11 +897,7 @@ function land(g) {
   const landing = imp ? R : g.members;
   const changed = [];
   if (!imp) g.members = new Set();
-  let extra = null;
-  for (const n of landing)
-    if (!imp || n.hold === g) {
-      n.lt = lt;
-    }
+  for (const n of landing) if (!imp || n.hold === g) n.lt = lt;
   if (out) for (const n of out) n.lt = lt; // what stayed out read it already
   for (const n of landing) {
     if (n.lt !== lt) continue; // in this round's work for another hold

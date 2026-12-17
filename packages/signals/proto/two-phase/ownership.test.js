@@ -1,0 +1,128 @@
+// Frame ownership (v41): a frame value computed by reading an observation for hold g
+// belongs to g; only g's passes see it, it never entangles another hold, and owning it
+// asks no question earlier (S-51). Every screen goes through view().
+import { fresh, tick, eq, known, summary, view, runGrouped, server } from "./harness.js";
+const T = {};
+const test = (n, f) => (T[n] = f);
+const settle = async E => { for (let i = 0; i < 4; i++) await tick(), E.flush(); };
+const all = async (q, f) => { for (const k of [...new Set(q.outstanding())]) await q.answer(k, f(k)); };
+
+// two independent holds, a shared verdict memo and an identity chain below it
+function two(E, kind, chain) {
+  const qa = server("a"), qb = server("b");
+  const [sa, setA] = E.createSignal(0, "sa");
+  const [sb, setB] = E.createSignal(0, "sb");
+  const a = kind === "signal" ? sa : E.createMemo(() => qa("a" + sa()), "a");
+  const b = kind === "signal" ? sb : E.createMemo(() => qb("b" + sb()), "b");
+  const p = E.createMemo(() => `${+E.isPending(a)}${+E.isPending(b)}`, "p");
+  let c = p;
+  for (let i = 0; i < chain; i++) { const u = c; c = E.createMemo(() => u(), "c" + i); }
+  const log = [];
+  view(E, [() => a(), () => b(), () => c()], ([x, y, z]) => `${x}${y}|${z}`, x => log.at(-1) !== x && log.push(x));
+  return { qa, qb, setA, setB, log };
+}
+const ans = k => +k.slice(1) && 1; // a1 -> 1, a0 -> 0, a2 -> 1
+for (const kind of ["signal", "async"])
+  for (const chain of [0, 1, 3])
+    for (const first of ["A", "B"])
+      for (const sup of kind === "async" ? [false, true] : [false]) {
+        test(`${kind} chain ${chain}: ${first} lands first${sup ? ", superseded" : ""}`, async E => {
+          const g = two(E, kind, chain);
+          E.flush();
+          if (kind === "async") { await g.qa.answer("a0", 0); await g.qb.answer("b0", 0); E.flush(); g.qa.take(); g.qb.take(); }
+          eq("start", g.log.at(-1), "00|00");
+          const A = E.action(), B = E.action();
+          A.run(() => g.setA(1));
+          B.run(() => g.setB(1));
+          E.flush();
+          await settle(E);
+          eq("both open", g.log.at(-1), "00|11");
+          if (sup) {
+            A.run(() => g.setA(2));
+            E.flush();
+            await settle(E);
+            eq("superseded write, both still open", g.log.at(-1), "00|11");
+          }
+          const [X, Y] = first === "A" ? [A, B] : [B, A];
+          const one = first === "A" ? "10|01" : "01|10";
+          X.end();
+          E.flush();
+          await settle(E);
+          if (kind === "async") {
+            const q = first === "A" ? g.qa : g.qb;
+            await all(q, ans);
+            await settle(E);
+          }
+          eq(`${first} landed`, g.log.at(-1), one);
+          Y.end();
+          E.flush();
+          await settle(E);
+          if (kind === "async") { await all(g.qa, ans); await all(g.qb, ans); await settle(E); }
+          eq("both landed", g.log.at(-1), "11|00");
+          eq("never 11 beside a pending bit", g.log.filter(x => x.startsWith("11|") && x !== "11|00"), []);
+          if (kind === "async") eq("one question per key", [g.qa.take(), g.qb.take()].map(l => l.length === new Set(l).size), [true, true]);
+        });
+      }
+
+// an unrelated update reading a verdict memo another hold is changing sees the screen
+test("unrelated update beside another hold's verdict memo (cx1)", async E => {
+  const [id, set] = E.createSignal(0, "id");
+  const [k, bump] = E.createSignal(0, "k");
+  const v = E.createMemo(() => E.isPending(id), "v");
+  const m = E.createMemo(() => `${id()}/${v()}`, "m");
+  E.createRenderEffect(m, () => {});
+  const other = E.createMemo(() => `${k()}/${v()}`, "other");
+  const log = [];
+  view(E, [() => v(), () => other()], vs => JSON.stringify(vs), x => log.push(x));
+  E.flush();
+  const a = E.action();
+  a.run(() => set(1));
+  E.flush();
+  eq("pending shown", log.at(-1), JSON.stringify([true, "0/true"]));
+  bump(1);
+  E.flush();
+  eq("unrelated update keeps the screen verdict", log.at(-1), JSON.stringify([true, "1/true"]));
+  a.end();
+  E.flush();
+  eq("landed", log.at(-1), JSON.stringify([false, "1/false"]));
+});
+
+// latest through an identity chain: the frame's question is asked once (cx2)
+for (const n of [1, 2, 3, 5])
+  test(`latest through ${n} memo(s): one question per key`, async E => {
+    const q = server("q");
+    const [id, set] = E.createSignal(0, "id");
+    let c = E.createMemo(() => E.latest(id), "v");
+    for (let i = 1; i < n; i++) { const p = c; c = E.createMemo(() => p(), "c" + i); }
+    const m = E.createMemo(() => q(`${id()}/${c()}`), "m");
+    const log = [];
+    view(E, [() => id(), () => m()], vs => vs.join("|"), x => log.at(-1) !== x && log.push(x));
+    E.flush();
+    await q.answer("0/0", "A0");
+    q.take();
+    const a = E.action();
+    a.run(() => set(1));
+    E.flush();
+    await settle(E);
+    a.end();
+    E.flush();
+    await all(q, k => "A:" + k);
+    await settle(E);
+    await all(q, k => "A:" + k);
+    await settle(E);
+    const asks = q.take();
+    eq("one question per key", asks.length, new Set(asks).size);
+    eq("never the frame's question twice", asks.filter(k => k === "1/1").length, 1);
+    eq("landed", log.at(-1), "1|A:1/1");
+  });
+
+const only = process.argv[2];
+if (process.env.GROUPED) await runGrouped(T, process.env.ENGINE || "./engine.js", only);
+else
+  for (const [name, f] of Object.entries(T)) {
+    if (only && !name.includes(only)) continue;
+    console.log(name);
+    const E = await fresh(process.env.ENGINE || "./engine.js");
+    try { await f(E); } catch (e) { eq("threw", String(e.stack || e).split("\n").slice(0, 2).join(" / "), null); }
+  }
+summary();
