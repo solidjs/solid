@@ -880,3 +880,37 @@ base); grouped demand/release/posture green. Main's tests 341 (0 lost, 0 gained;
 one interim loss came from link additions not touching: a verdict reader linked
 to a held question must be re-derived by its landing first, so adding a reader
 touches too). Engine 6,954 B (+140 incl. stats counters), base 4,564 (+157).
+
+## v32: demand loss travels upstream
+
+Reviewer (v31): (1) m -> a -> b, an owned memo reading b never rendered, effects
+s and show() ? b() : "hidden" (separate); s(1), flush, show(false), flush: main
+1 | hidden, v31 0 | hidden forever. The unrendered memo keeps b subscribed; b has
+no hold, so losing its shown reader told no hold. Demand was transitive,
+invalidating it was not. (2) cost.test.js built the unrelated graph after the
+hold opened, which flushed leftover work before counting: the first unrelated
+update really ran 4 readiness checks / 408 visits.
+
+- (2) cause: park() marked its own hold (directly and through toRole) after the
+  hold had been judged, so the next flush, however unrelated, judged it again.
+  A hold parking its readers is judged right after anyway; park tells only other
+  holds. Link/unlink tell a hold only when the reader really starts or stops
+  reading the node (a relink of the same input is no change).
+- (1): a reader really lost while any question is out climbs the node's inputs
+  (deps, proposal deps, parked committed deps) and tells each hold met (the node's
+  own hold and its question's hold). Each input is climbed once per flush however
+  many readers it lost. Holds told during the effect phase are judged in the same
+  flush (the flush loop also runs again for them).
+cost.test.js: unrelated graph built before the holds; it also has a binding whose
+inputs change every update (drops a 20-memo chain, then reads it again). All 36
+checks: 0 readiness checks, 0 demand visits, 0 landings with questions out, from
+the first update. Reported, not asserted: open holds scanned for order (one per
+open hold, 2 or 4), inputs climbed after the unrelated binding dropped its chain
+(41 on the update that drops it, 1 on the next; without the per-flush set it was
+441).
+demand.test.js adds the reviewer's case at depth 1 and 2 (all layouts).
+All suites green (grouped too); main's tests 341 (0/0). Engine 7,137 B (+183),
+base 4,734 (+170). Async bench level within noise.
+Open: the climb is a traversal on unrelated structural work (inputs of a dropped
+reader, upstream only, linear) while any question is out. Bounding it further
+needs knowing whether an input reaches a hold, i.e. per-node state.

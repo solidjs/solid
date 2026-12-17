@@ -102,6 +102,27 @@ test("unread top-level memo", async E => {
   eq("lands at once", last, "1|static");
 });
 
+// reviewer (v31): demand lost further down a chain wakes the hold even when an
+// unrendered memo keeps the chain subscribed (being subscribed is not being demanded)
+for (const depth of [1, 2])
+  test(`losing the last shown reader below an unrendered subscriber (depth ${depth})`, async E => {
+    const [s, setS] = E.createSignal(0, "s");
+    const [show, setShow] = E.createSignal(true, "show");
+    let last = null;
+    E.createRoot(() => {
+      const m = E.createMemo(() => (s() ? never() : "a0"), "m");
+      const a = E.createMemo(() => m(), "a");
+      const b = depth > 1 ? E.createMemo(() => a(), "b") : a;
+      E.createMemo(() => b(), "unrendered");
+      view(E, [s, () => (show() ? b() : "hidden")], v => v.join("|"), f => (last = f));
+    });
+    E.flush();
+    setS(1), E.flush();
+    eq("waits", last, "0|a0");
+    setShow(false), E.flush();
+    eq("lands once nothing shown needs it", last, "1|hidden");
+  });
+
 // the write landed without the question nothing needed: a reader mounted later
 // waits for that answer, never showing the old answer beside the new input (main too)
 for (const [shape, make] of Object.entries(shapes))

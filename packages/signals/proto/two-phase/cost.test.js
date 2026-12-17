@@ -22,15 +22,27 @@ const shapes = {
   "unobserved chain of 100": (E, m) => chain(E, m, 100),
   "12 shared diamonds": (E, m) => E.createRenderEffect(diamonds(E, m, 12), () => {})
 };
-const unrelated = async (E, label) => {
+// the unrelated graph is built before any hold opens: its first update counts too
+const unrelatedGraph = E => {
   const [u, setU] = E.createSignal(0, "u");
+  const [p] = E.createSignal("p", "p"), [q] = E.createSignal("q", "q");
+  const deep = chain(E, p, 20); // an unrelated memo chain the toggle reads and drops
   const shown = [];
   E.createRenderEffect(() => u() * 2, v => shown.push(v));
+  // an unrelated binding whose inputs change with u: it loses readers every update
+  E.createRenderEffect(() => (u() % 2 ? q() : deep()), () => {});
   E.flush();
+  return { setU, shown };
+};
+const unrelated = async (E, { setU, shown }, label) => {
   for (let i = 1; i <= 3; i++) {
     E.resetStats();
     setU(i), E.flush();
     eq(`${label}: update ${i}: no demand work`, { ready: E.stats.ready, visit: E.stats.visit, land: E.stats.land }, { ready: 0, visit: 0, land: 0 });
+    // open holds looked at (not judged) to keep their order; linear in open holds, reported only
+    // reported, not asserted: open holds looked at (to keep their order) and inputs
+    // climbed after an unrelated binding dropped a reader (structural change)
+    if (i <= 2) console.log(`       update ${i}: open-hold scans ${E.stats.scan}, climbed ${E.stats.climb}`);
   }
   eq(`${label}: shown`, shown, [0, 2, 4, 6]);
 };
@@ -49,11 +61,12 @@ for (const [name, make] of Object.entries(shapes))
         }
       });
       E.flush();
+      const u = unrelatedGraph(E);
       if (held === "unheld flight") setS(1);
       else { const t = E.action(); t.run(() => setS(1)); t.end(); }
       if (held === "two overlapping holds") { const t = E.action(); t.run(() => setR(1)); t.end(); }
       E.flush();
-      await unrelated(E, "after");
+      await unrelated(E, u, "after");
     });
 
 const only = process.argv[2];

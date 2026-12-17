@@ -38,14 +38,14 @@ const reframe = new Set(); // effects whose hold merged after their frame pass: 
 const stale = new Set(); // render effects whose inputs have a proposal this flush
 const deferred = new Set(); // zombies: children whose owner may replace them in this flush
 
-export const stats = { p: 0, d: 0, e: 0, ready: 0, visit: 0, land: 0, byName: {} };
+export const stats = { p: 0, d: 0, e: 0, ready: 0, visit: 0, land: 0, scan: 0, climb: 0, byName: {} };
 function count(n, k) {
   stats[k]++;
   const b = (stats.byName[n.name] ||= { p: 0, d: 0, e: 0 });
   b[k]++;
 }
 export function resetStats() {
-  stats.p = stats.d = stats.e = stats.ready = stats.visit = stats.land = 0;
+  stats.p = stats.d = stats.e = stats.ready = stats.visit = stats.land = stats.scan = stats.climb = 0;
   stats.byName = {};
 }
 
@@ -179,7 +179,7 @@ function link(src, sub, obs, role) {
   const l = { src, sub };
   (role ? src.psubs : src.subs).add(l);
   if (sub.h <= src.h) sub.h = src.h + 1;
-  readersChanged(src); // a new reader of what a hold holds: that hold's landing may now re-derive it first
+  if ((src.hold || src.pKey) && !reads(sub, src)) readersChanged(src); // a new reader of what a hold holds
   return l;
 }
 function unlinkAll(list) {
@@ -188,7 +188,7 @@ function unlinkAll(list) {
       const s = l.src;
       s.subs.delete(l), s.psubs.delete(l), s.csubs && s.csubs.delete(l);
       if (s.kind === "m" && !s.subs.size && !s.psubs.size) idle.add(s); // maybe its last reader
-      readersChanged(s);
+      if (waits && !reads(l.sub, s, list)) lostReader(s); // it stopped reading it
     }
 }
 // F-3: a memo nobody reads any more holds nothing. Checked after the readers'
@@ -230,11 +230,31 @@ function setRec(n, list) {
 }
 const relink = (list, role) => (list ? list.map(l => link(l.src, l.sub, l.obs, role)) : []);
 // A node a hold holds gained or lost a reader (or a reader changed role): that hold's demand,
-// or what its landing re-derives first, may have changed.
-const readersChanged = s => (touch(s.hold), s.pKey && touch(s.pKey.g));
-function toRole(list, role) {
+// or what its landing re-derives first, may have changed. A hold judging itself (park)
+// is judged again right after, so it need not be told (`self`).
+const readersChanged = (s, self) => {
+  for (const g of [s.hold, s.pKey && s.pKey.g]) if (g && root(g) !== self) touch(g);
+};
+// A node stopped being read: demand may have dropped for every hold upstream of it.
+// Climb its inputs (being subscribed is not being demanded: an unrendered memo can
+// keep the chain subscribed) and tell each hold met, each node once. Only a reader
+// really lost, and only while a question is out anywhere.
+const climbed = new Set(); // this flush's: each input is climbed once however many readers it lost
+function lostReader(x) {
+  if (climbed.has(x)) return;
+  climbed.add(x);
+  const todo = [x];
+  for (const n of todo) {
+    stats.climb++;
+    readersChanged(n);
+    for (const d of [n.deps, n.pdeps, n.prev]) if (d) for (const { src } of d) climbed.has(src) || (climbed.add(src), todo.push(src));
+  }
+}
+// does sub read src through a list other than `skip` (a relink of the same input changes nothing)
+const reads = (sub, src, skip) => [sub.deps, sub.pdeps, sub.prev].some(d => d && d !== skip && d.some(l => l.src === src));
+function toRole(list, role, self) {
   for (const l of list) {
-    readersChanged(l.src);
+    readersChanged(l.src, self);
     (role ? l.src.subs : l.src.psubs).delete(l);
     l.src.csubs && l.src.csubs.delete(l);
     (role ? l.src.psubs : l.src.subs).add(l);
@@ -705,8 +725,7 @@ function land(g) {
 // A frame pass that holds keeps the committed links as the display set (D-10).
 function park(n) {
   if (n.prev === null) return;
-  touch(n.hold);
-  n.pdeps = toRole(n.deps, 1);
+  n.pdeps = toRole(n.deps, 1, root(n.hold));
   n.deps = n.prev;
   for (const l of n.deps) l.src.subs.add(l), l.src.csubs && l.src.csubs.delete(l);
   n.prev = null;
@@ -757,7 +776,7 @@ function commitStep() {
     if (queued(1)) return void (revisit = true);
   }
   const groups = new Set();
-  for (const g of openHolds) if (dirty.has(root(g))) groups.add(g); // in the order they opened
+  for (const g of openHolds) stats.scan++, dirty.has(root(g)) && groups.add(g); // in the order they opened
   for (const g of dirty) groups.add(g);
   dirty.clear();
   for (const n of ran)
@@ -822,9 +841,10 @@ export function flush() {
   } finally {
     flushing = false;
   }
-  // effects let go of something, or a question waited for them: the same flush
+  // effects let go of something, a hold must be judged again, or a question waited for them: the same flush
   // takes another commit step (no later flush is needed to release or land it)
-  if (idle.size || recheck || queued(1)) (recheck = false), flush();
+  climbed.clear();
+  if (idle.size || recheck || dirty.size || queued(1)) (recheck = false), flush();
 }
 function schedule() {
   if (scheduled || flushing) return;
