@@ -1360,8 +1360,8 @@ export function spread(node, props, skipChildren, skip, name, loc) {
   };
   effect(read(collect), apply);
   if ("_SOLID_DEV_") unscopedByDesign = node;
-  if (!skipChildren && !(skip !== undefined && skip("children"))) {
-    if (typeof props !== "function" && props != null && hasStaticKeys(props)) {
+  if (!skipChildren && !(skip !== undefined && skip("children")) && props) {
+    if (typeof props !== "function" && hasStaticKeys(props)) {
       // A plain object's key set can't change reactively — nor can a
       // merge/omit view's over plain objects, and its descriptor trap tells
       // the truth about the owning leaf: no `children` key means nothing to
