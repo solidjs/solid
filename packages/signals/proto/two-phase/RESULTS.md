@@ -1248,3 +1248,36 @@ Matrix after v39: duplicates 28 -> 4 (the latest lane-work gap); order-only 80 (
 main asks more than we do in 16. Assessment 351/744 (+10, 0 lost vs v35): 8 matrix
 `isPending self` rows, 2 second-write `isPending memoFirst/memoLast cond`. All suites green.
 Engine 8,655 B br (+30), base 6,125 (0).
+
+## v40: mirror lifetime; lane work lands with its reader (12-17)
+
+Reviewer on v39: the kept mirror outlived its reason. After `action` set 1 then 0 and ended
+(no hold, lane or question left), `v = memo(() => ({ pending: isPending(id) }))` still had the
+old object as `pv`; a new reader got it (`copy() !== v()`) and it was retained. `heldReaders()`
+said when to keep a mirror, never when to stop.
+
+Fix (no new value storage):
+- `mirrors`: the nodes whose mirror a display landing kept (scheduling state, like `dirty`).
+  `endMirrors()` after every commit step and at the end of the flush drops each one no open
+  hold's reader reads any more (landing, netting, reader disposed, branch changed), or forgets
+  it once the node has a frame of its own. Empty for sync work.
+- A kept mirror is the frame only for passes a hold's change reached (`cur.via`); any other
+  frame pass reads the committed value, so a new unrelated reader never captures it.
+
+mirror.test.js (object identity, `--expose-gc`): netted action (the reviewer's case), a held
+write landing with an async reader (identity checked while held and after), the reader
+disposed mid-hold, the reader branching away mid-hold, the old object collected. v39 fails 2,
+v38 fails 1 (branch away: a display mirror left without a frame of its own), v40 0; all
+groupings.
+
+Latest duplicate (the 4 remaining matrix duplicates, frame-identity KNOWN): `v =
+memo(latest(id))` beside a plain read is lane work; m's frame read v's lane value, m landed with
+the hold, v committed later with its lane, and vChange re-ran m: `1/1` asked again, a false
+pending period, and a second reveal if the answer differed. Now a landing also commits the lane
+work its members' frames read, when that lane work reads ahead only of what this landing
+commits (`laneInputs`, only members with a proposal list): its value is the landing's (F-1).
+
+All suites green (base, GROUPED posture/landing-writes/frame-identity/mirror); retention
+10/10; frame-identity 0 known. Assessment 355/744 (+14 vs v35, 0 lost): matrix 12, second-write
+2; matrix duplicates 4 -> 0. Bench chain100/held100 level with v38. Size: engine 8,857 B br
+(+202 vs v39: mirrors/endMirrors, the mirror read rule, laneInputs), base 6,122.

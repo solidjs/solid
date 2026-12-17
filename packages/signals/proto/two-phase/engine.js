@@ -618,7 +618,14 @@ function read(n, obs) {
       //@end
       throw NOT_READY;
     }
-    if (n.pv !== NONE && !n.pGuess) {
+    if (
+      n.pv !== NONE &&
+      !n.pGuess &&
+      //@opt
+      (n.hold || cur.via || !mirrors.has(n)) && // a kept mirror is the frame only for passes a hold's change reached
+      //@end
+      1
+    ) {
       if (n.hold)
         //@opt
         if (laneWork(n)) cur.lanes = addG(cur.lanes, n.hold); // lane work: read as the lane's display, it holds nothing
@@ -1342,6 +1349,21 @@ function ready(g) {
 let round = 0;
 let revisit = false; // a hold postponed its landing this round
 const stamp = g => (g.r === round ? g.t : ((g.r = round), (g.t = ++clock)));
+//@opt
+function laneInputs(n, g, lt, out) {
+  for (const l of n.pdeps) {
+    const x = l.src;
+    if (l.obs || x.lt === lt || x.pv === NONE || x.pPend || !laneWork(x) || (out && out.includes(x))) continue;
+    let ok = true;
+    for (const k of x.pdeps || x.deps) {
+      const s = k.src;
+      if (s.hold && root(s.hold) !== g && (s.pv !== NONE || s.pPend)) ok = false;
+    }
+    if (ok) (out ||= []).push(x);
+  }
+  return out;
+}
+//@end
 function land(g) {
   if (g.pending.size) stats.land++; // a landing with questions still out
   // the flush group with nothing out lands from this round's work, no set made
@@ -1370,7 +1392,24 @@ function land(g) {
   const landing = imp ? R : g.members;
   const changed = [];
   if (!imp) g.members = new Set();
-  for (const n of landing) if (!imp || n.hold === g) n.lt = lt;
+  let extra = null;
+  for (const n of landing)
+    if (!imp || n.hold === g) {
+      n.lt = lt;
+      //@opt
+      if (n.pdeps !== null) extra = laneInputs(n, g, lt, extra);
+      //@end
+    }
+  //@opt
+  // lane work a member's frame read, reading ahead only of what this landing commits:
+  // its value is this landing's, so it commits here, not after (F-1)
+  if (extra)
+    for (const x of extra) {
+      root(x.hold).members.delete(x);
+      (x.hold = g), (x.lt = lt);
+      imp ? landing.push(x) : landing.add(x);
+    }
+  //@end
   if (out) for (const n of out) n.lt = lt; // what stayed out read it already
   for (const n of landing) {
     if (n.lt !== lt) continue; // in this round's work for another hold
@@ -1654,6 +1693,9 @@ function commitStep() {
   if (reframe.size) revisit = true; // a landing moved what an effect's frame read: next round
   stale.clear(); // an effect whose input committed is in fx now; a held one keeps its frame
   wake(false);
+  //@opt
+  if (mirrors.size) endMirrors();
+  //@end
   return any;
 }
 
@@ -1677,6 +1719,15 @@ function releaseFace(n, g) {
     }
     for (let x = n.sh; x; x = x.ns) if (x.role === 1 && x.obs === "p" && x.sub.kind === "e") rerun(x.sub);
   }
+}
+// mirrors kept for held readers: each ends once no open hold's reader reads it
+// (checked after every commit step and at the end of a flush; a mirror is not a value)
+const mirrors = new Set();
+const unmirror = n => (unlinkAll(n.pdeps), (n.pdeps = null), (n.pv = NONE), (n.ahead = false));
+function endMirrors() {
+  for (const n of mirrors)
+    if (n.disposed || n.hold || n.pdeps === null || n.pv === NONE) mirrors.delete(n); // a frame of its own now, or gone
+    else if (!heldReaders(n)) mirrors.delete(n), unmirror(n);
 }
 const heldReaders = n => {
   for (let x = n.sh; x; x = x.ns) if (x.role === 2 && x.sub.hold && x.sub.kind !== "e") return true;
@@ -1706,7 +1757,7 @@ function landLane(l) {
     // no frame of its own: the proposal mirrored the old value. While frame passes of
     // an open hold read that mirror it stays their frame (the display moved, not the
     // frame); otherwise the frame is the screen again
-    if (!n.hold && n.pdeps !== null && !(n.pv !== NONE && heldReaders(n))) unlinkAll(n.pdeps), (n.pdeps = null), (n.pv = NONE), (n.ahead = false);
+    if (!n.hold && n.pdeps !== null) n.pv !== NONE && heldReaders(n) ? mirrors.add(n) : unmirror(n);
     changed.push(n);
   }
   for (const n of changed) {
@@ -1755,6 +1806,9 @@ export function flush() {
       }
     }
     wake(true);
+    //@opt
+    if (mirrors.size) endMirrors(); // effects disposed or moved readers
+    //@end
   } finally {
     flushing = false;
   }

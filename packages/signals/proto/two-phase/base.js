@@ -501,7 +501,11 @@ function read(n, obs) {
       if (n.hold) cur.holds = addG(cur.holds, n.hold);
       throw NOT_READY;
     }
-    if (n.pv !== NONE && !n.pGuess) {
+    if (
+      n.pv !== NONE &&
+      !n.pGuess &&
+      1
+    ) {
       if (n.hold)
           cur.holds = addG(cur.holds, n.hold);
       return n.pv;
@@ -897,7 +901,11 @@ function land(g) {
   const landing = imp ? R : g.members;
   const changed = [];
   if (!imp) g.members = new Set();
-  for (const n of landing) if (!imp || n.hold === g) n.lt = lt;
+  let extra = null;
+  for (const n of landing)
+    if (!imp || n.hold === g) {
+      n.lt = lt;
+    }
   if (out) for (const n of out) n.lt = lt; // what stayed out read it already
   for (const n of landing) {
     if (n.lt !== lt) continue; // in this round's work for another hold

@@ -70,9 +70,9 @@ for (const shape of shapes)
       await all(g.q, k => "A:" + k);
       await settle(E);
       eq("lands with its answer", g.log.at(-1), `1|A:${frameKey(kind, 1)}`);
-      // KNOWN (v38 too): an extracted latest() memo beside a plain read is lane work; it
-      // commits with its lane after the reader's hold landed, and the reader re-asks
-      (kind === "latest" && shape.includes("lus") ? known : eq)("nothing re-asked", g.q.take(), []);
+      // an extracted latest() memo beside a plain read is lane work: it commits with the
+      // reader's landing (v40), not after it (the reader asked again before)
+      eq("nothing re-asked", g.q.take(), []);
     });
     // a write that changes the question supersedes it: asked again, the old answer is not adopted
     test(`${shape} ${kind}: superseded by a second write`, async E => {
