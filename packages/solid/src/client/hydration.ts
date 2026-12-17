@@ -924,7 +924,7 @@ function armLiveTakeover(o: Owner, streaming?: boolean) {
     let entry = liveGates.get(scope);
     if (!entry) {
       // A boundary's cleanup can end hydration, and write this (dev: `ownedWrite`).
-      entry = gateSignal();
+      entry = IS_DEV ? coreSignal(false, { ownedWrite: true }) : coreSignal(false);
       liveGates.set(scope, entry);
       if (scope === null)
         onHydrationEnd(() => {
@@ -1246,14 +1246,6 @@ function hydrateSignalFromAsyncIterable(coreFn: Function, compute: any, options:
 
 // --- Hydration-aware implementations ---
 
-// A client-only gate signal: created under no owner, so it takes no
-// plain-signal identity the server never assigned (deferred hydration names
-// signals by position under their owner). `ownedWrite`: written in the
-// node's creation scope, or by a boundary's cleanup ending hydration.
-function gateSignal() {
-  return runWithOwner(null, () => coreSignal(false, { ownedWrite: true }));
-}
-
 // The shared pre-hydration gate lifecycle for the ssrSource branches
 // (signal × client, store × client): create the node with a compute that
 // branches on the gate, then flip it — the flip's recompute is the node's
@@ -1263,7 +1255,9 @@ function gateSignal() {
 // hydrateSignalLike's hybrid branch.)
 /** @internal — shared with the store adapter module (store-hydration.ts). */
 export function withHydrationGate(create: (hydrated: () => boolean) => any) {
-  const [hydrated, setHydrated] = gateSignal();
+  // No owner: the server never creates this signal, so it must take no
+  // plain-signal identity (deferred hydration names signals by position).
+  const [hydrated, setHydrated] = runWithOwner(null, () => coreSignal(false, { ownedWrite: true }));
   const result = create(hydrated);
   setHydrated(true);
   return result;
