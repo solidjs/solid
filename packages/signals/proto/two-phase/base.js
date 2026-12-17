@@ -141,6 +141,8 @@ class Group {
     this.pending = new Set();
     this.open = 0;
     this.lane = lane;
+    this.ended = false;
+    this.r = this.t = 0; // landing round and time (`stamp`)
   }
 }
 // A group waits on executions, not nodes: one key per outstanding question.
@@ -239,22 +241,24 @@ class Node {
     this.pkids = null;
     this.pt = 0;
     this.pclean = false;
+    // every node has every field from birth: one shape, so code that sees an async or
+    // optimistic node once stays monomorphic for ordinary ones (no lazily added fields)
+    this.__kids = null; // children of the running pass
+    this.__old = this.__nw = this.__pd = undefined; // landing scratch
+    this.__quiet = false;
+    this.cb = null; // render effect callback
+    this.dormant = false; // released: no reader, no links, computes again when read (F-3)
+    this.apply = NONE; // a render effect's landed frame value, applied in the effect phase
+    this.pPend = false;
+    this.pq = 0;
+    this.pKey = this.dKey = null;
+    this.pFlight = null;
+    this.via = null; // the hold whose change reached it
+    this.qn2 = this.qp2 = null; // display heap
+    this.qh2 = 0;
     if (owner) (owner.__kids ||= []).push(this);
   }
 }
-// State only async work, effects, release or optimism sets: defaults on the
-// prototype, so an ordinary node carries none of it (written when first needed).
-Object.assign(Node.prototype, {
-  dormant: false, // released: no reader, no links, computes again when read (F-3)
-  apply: NONE, // a render effect's landed frame value, applied in the effect phase
-  pPend: false,
-  pq: 0,
-  pKey: null,
-  dKey: null,
-  qn2: null, // display heap
-  qp2: null,
-  qh2: 0
-});
 
 // ---- links: positional, reused (main's links) -------------------------------------------
 // A source keeps one intrusive list of its readers' links; a link's role says what
@@ -321,6 +325,11 @@ function unlinkAll(list, same) {
 // after its start); `rdc`/`rdo` on the source drop a repeated read in O(1).
 const RS = [], RO = [], RA = [];
 let rn = 0;
+// the region from `r0` is done: its reads are dropped (the buffer holds no node after a pass)
+function cut(r0) {
+  for (let i = r0; i < rn; i++) (RS[i] = null), (RO[i] = undefined);
+  rn = r0;
+}
 const OBIT = { undefined: 1, l: 2, p: 4 };
 // Reconcile the reads of `ctx` against `old` (the list in this role it replaces):
 // a link at the cursor reading the same source the same way is reused; any other
@@ -343,7 +352,7 @@ function reconcile(ctx, old, role, keep) {
     if (!out) out = j ? old.slice(0, j) : [];
     out.push(link(src, n, obs, role, true, RA[i]));
   }
-  rn = start;
+  cut(start);
   if (!out) {
     if (j === ol && old) return old; // unchanged: the same list, untouched
     out = j ? old.slice(0, j) : [];
@@ -360,8 +369,9 @@ function reconcile(ctx, old, role, keep) {
 const idle = new Set();
 function fresh(n) {
   const ctx = run(n, "S"), { value, err } = ctx;
-  rn = ctx.r0; // read from outside: links nothing
+  cut(ctx.r0); // read from outside: links nothing
   disposeKids(ctx.kids);
+  if (!depth) ctx.n = ctx.kids = ctx.value = ctx.err = null;
   if (err || thenable(value)) throw NOT_READY;
   return value;
 }
@@ -567,6 +577,10 @@ function vChange(n, landing, lChanged, pFlip, fromP) {
 // ---- one pass function for both views --------------------------------------------------------
 const thenable = x => x && typeof x.then === "function";
 const pool = [];
+// pass records keep nothing once no pass runs (called when work goes idle)
+function clearPool() {
+  for (const c of pool) c.n = c.via = c.g = c.holds = c.lanes = c.kids = c.value = c.err = c.restart = null;
+}
 let depth = 0,
   passes = 0;
 function run(n, view, via, ahead = false, g = null) {
@@ -597,7 +611,7 @@ function run(n, view, via, ahead = false, g = null) {
   // a source that changed after this pass read it re-queues the pass
   ctx.r1 = rn;
   for (let i = ctx.r0; i < rn; i++) if (RS[i].pt > RA[i] || RS[i].vt > RA[i]) enqueue(n, view === "P" ? 1 : 2);
-  if (err && !(err instanceof NotReady)) throw ((rn = ctx.r0), err);
+  if (err && !(err instanceof NotReady)) throw (cut(ctx.r0), err);
   (ctx.value = value), (ctx.err = err);
   return ctx;
 }
@@ -1050,6 +1064,7 @@ export function flush() {
   // effects let go of something, a hold must be judged again, or a question waited for them: the same flush
   // takes another commit step (no later flush is needed to release or land it)
   climbed.clear();
+  if (!depth) clearPool(), (seen = null); // nothing kept from this flush's passes
   if (idle.size || recheck || dirty.size || queued(1)) (recheck = false), flush();
 }
 function schedule() {

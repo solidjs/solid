@@ -1025,3 +1025,61 @@ base-review 18, cost 36, demand 28, release 35, grouping 6, posture 96, base 9; 
 base builds too). review.test.js R2c now reads the reader counts instead of the old Sets.
 Assessment 341/744, 0 lost, 0 gained. Size: engine 8,231 B br (+1,041 vs v33), base 5,827
 (+1,056).
+
+## v35: retention fix and stable node shape
+
+Reviewer (07:20Z): wide1000 in one engine instance was 23 µs before any async, 39 µs while a
+question was out, and stayed at 39 µs after it settled (no holds, no questions left): a
+persistent JIT/shape effect, not work. Also a root reading 1,000 signals stayed retained after
+disposal because the read buffer kept references.
+
+Retention:
+- The read buffer is cleared when a pass's region is done (`cut`), not just truncated.
+- Pooled pass records are cleared when no pass runs (end of flush, end of an outside read).
+- The demand cache of the last readiness check (`seen`) is dropped at the end of a flush.
+  This one predates v34: v33 kept the payloads of a graph disposed while a question was out,
+  and of one whose held write had landed.
+- `retention.test.js` (node --expose-gc): 1,000-signal effect, memo chain after updates,
+  disposed with a question out, held write landed, outside read of a released memo; payloads
+  tracked by WeakRef after dispose + GC. v33 fails 2, v34 fails 5, v35 passes 5 (base too).
+
+Shapes: v34 put async and optimism fields on the prototype and many fields were written
+lazily (`via`, `pvia`, `readsAhead`, `watched`, `__quiet`, `__old`, `cb`, group `r`/`t`/
+`ended`). The first async or optimistic node gave nodes new maps; hot functions deopted with
+"wrong map" and stayed polymorphic for ordinary nodes afterwards. Now every node and group
+has every field from birth (one shape). `rep/phases.mjs` measures one instance through never
+async, pending, settled, pending again, settled again (µs per update):
+
+| bench | build | never | pending | settled | pending 2 | settled 2 |
+|---|---|---|---|---|---|---|
+| wide1000 | v34 | 45.4 | 65.2 | 66.4 | 65.1 | 65.0 |
+| wide1000 | v35 | 40.4 | 38.6 | 38.6 | 37.8 | 37.6 |
+| chain100 | v34 | 51.3 | 62.2 | 84.4 | 95.0 | 93.3 |
+| chain100 | v35 | 42.4 | 43.5 | 41.7 | 43.0 | 43.2 |
+| diamonds | v35 | 127.5 | 139.4 | 128.1 | 139.0 | 128.7 |
+| effects100 | v35 | 23.6 | 23.3 | 21.3 | 22.7 | 22.5 |
+| wide1000 | main | 31.5 | 30.1 | 27.0 | 28.5 | 27.2 |
+| chain100 | main | 27.6 | 31.4 | 29.4 | 28.0 | 27.3 |
+
+(Control: the same five timings with no async stay flat, within 10%.)
+
+What remains while a question is out (algorithmic, only while pending):
+- D-10 fixpoint: with any hold open it walks every committed link of every node that ran this
+  flush. diamonds pending 138 -> 127 µs with it disabled (same as never).
+- Lost-reader climb (provisionally accepted in v32): churn50 climbs 50 per update while a
+  question is out (5.3 -> 8.7 µs).
+
+Sync only now (v35, µs / bytes per update; main in parentheses): chain100 47 / 16 KB (29 /
+7.4 KB), fan100 80 / 31 KB (56 / 13.5 KB), effects100 24 / 17 KB (24 / 7.2 KB), diamond20 12 /
+5 KB (8 / 3 KB), diamonds 112 / 24 KB (96 / 46 KB), wide1000 37 / 2 KB (29 / 41 KB), churn50
+5.3 / 7.8 KB (5.0 / 6.6 KB), branch 2.2 / 5.8 KB (1.9 / 1.5 KB), rows100 166 / 245 KB (72 / 103
+KB), zombie100 70 / 139 KB (44 / 67 KB), held100 97 / 52 KB (92 / 21 KB), park100 150 / 183 KB.
+The full-field node costs rows100 about 20 KB more per 200 nodes created (lazy state would
+need main's `_x` extension object with its own fixed shape, not prototype defaults).
+
+chain100 profile (never async): pass/pass0 ~29%, landing (land, commitStep, ready, prepare)
+~19%, reads 6%, run 5.5%, notification 5%: the remaining gap is the frame pass bookkeeping
+and the commit step per node (staging), not links or scheduling.
+
+All suites green; assessment 341/744, 0 lost, 0 gained. Engine 8,341 B br (+110 vs v34),
+base 5,935 (+108).
