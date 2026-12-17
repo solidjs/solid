@@ -58,7 +58,7 @@ import { sweepDormant, trimStaleDeps } from "./graph.js";
 import { deleteFromHeap, enqueueSub, markNode, runHeap, type Heap } from "./heap.js";
 import { devCheckQuiescent } from "./invariants.js";
 import { rethrowCleanupError } from "./owner.js";
-import type { Computed, Owner, Signal } from "./types.js";
+import type { Computed, Owner, Root, Signal } from "./types.js";
 
 // Optional-module hooks: module bindings, not `GlobalQueue` statics, so a
 // bundle that never imports the installing module never assigns them — its
@@ -85,6 +85,9 @@ export let laneWriteHook: (<T>(el: Signal<T> | Computed<T>, v: T) => T) | null =
 export let applyGuessesHook: ((parent: Transaction | null) => void) | null = null;
 export let laneSeamsHook: ((t: Transaction | null) => void) | null = null;
 export let laneCorrectionsHook: (() => boolean) | null = null;
+export let laneRowHook:
+  | ((data: any, run: (this: any, a: any, b: any) => void, a: any, b: any) => void)
+  | null = null;
 export let endLanesHook: ((u: Transaction) => void) | null = null;
 export let lanesBlockedHook: ((t: Transaction) => boolean) | null = null;
 /** R5 (verdict.ts: the seam parks a frame flight of a reader that reads
@@ -140,11 +143,13 @@ export function installLaneHooks(
 export function installGuessHooks(
   outcome: NonNullable<typeof laneOutcomeHook>,
   applyGuesses: NonNullable<typeof applyGuessesHook>,
-  corrections: NonNullable<typeof laneCorrectionsHook>
+  corrections: NonNullable<typeof laneCorrectionsHook>,
+  row: NonNullable<typeof laneRowHook>
 ): void {
   laneOutcomeHook = outcome;
   applyGuessesHook = applyGuesses;
   laneCorrectionsHook = corrections;
+  laneRowHook = row;
 }
 // Boundaries (boundaries.ts): the display consumers between an observer
 // and the root. `catch` — status from a frame reader, nearest boundary

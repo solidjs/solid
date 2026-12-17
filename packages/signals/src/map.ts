@@ -11,6 +11,7 @@ import {
   type Root,
   type Signal
 } from "./core/index.js";
+import { laneRowHook } from "./core/scheduler.js";
 import { accessor, type Accessor } from "./signals.js";
 import { attrHooks } from "./core/attribution-hooks.js";
 import { $TRACK } from "./store/types.js";
@@ -406,7 +407,12 @@ function updateKeyedMap<Item, MappedItem>(this: MapData<Item, MappedItem>): any[
   (newItems as any)[$TRACK]; // top level tracking (a store array's container node)
   const newLen = newItems.length;
 
-  runWithOwner(this._owner, (updateKeyedRows<Item, MappedItem>).bind(this, newItems, newLen));
+  runWithOwner(
+    this._owner,
+    laneRowHook
+      ? laneRowHook.bind(null, this, updateKeyedRows, newItems, newLen)
+      : (updateKeyedRows<Item, MappedItem>).bind(this, newItems, newLen)
+  );
 
   return this._mappings;
 }
@@ -763,7 +769,12 @@ function updateRepeat<MappedItem>(this: RepeatData<MappedItem>): any[] {
   (this._owner as Root)._parentComputed = getOwner() as Root["_parentComputed"];
   const newLen = this._count();
   const from = this._from?.() || 0;
-  runWithOwner(this._owner, (updateRepeatRows<MappedItem>).bind(this, newLen, from));
+  runWithOwner(
+    this._owner,
+    laneRowHook
+      ? laneRowHook.bind(null, this, updateRepeatRows, newLen, from)
+      : (updateRepeatRows<MappedItem>).bind(this, newLen, from)
+  );
   return this._mappings;
 }
 
