@@ -28,19 +28,24 @@ let flushing = false;
 let scheduled = false;
 const fx = new Set(); // render effects to re-run
 const openHolds = new Set();
+// Holds to judge again: a hold is reconsidered only when something about it
+// changed (a question asked, answered or superseded, its action ended, its
+// membership, or a reader lost by a node it holds); unrelated work judges none.
+const dirty = new Set();
+const touch = g => g && !(g = root(g)).lane && dirty.add(g); // lanes land in their own phase
 const ran = new Set(); // nodes whose frame pass ran this flush
 const reframe = new Set(); // effects whose hold merged after their frame pass: computed again for the merged hold
 const stale = new Set(); // render effects whose inputs have a proposal this flush
 const deferred = new Set(); // zombies: children whose owner may replace them in this flush
 
-export const stats = { p: 0, d: 0, e: 0, byName: {} };
+export const stats = { p: 0, d: 0, e: 0, ready: 0, visit: 0, land: 0, byName: {} };
 function count(n, k) {
   stats[k]++;
   const b = (stats.byName[n.name] ||= { p: 0, d: 0, e: 0 });
   b[k]++;
 }
 export function resetStats() {
-  stats.p = stats.d = stats.e = 0;
+  stats.p = stats.d = stats.e = stats.ready = stats.visit = stats.land = 0;
   stats.byName = {};
 }
 
@@ -98,13 +103,13 @@ let waits = 0, // questions some hold waits on
 function wait(n, P, g) {
   unwait(n, P);
   const k = { n, g };
-  root(g).pending.add(k), waits++;
+  root(g).pending.add(k), waits++, touch(g);
   if (P) n.pKey = k;
   else n.dKey = k;
 }
 function unwait(n, P) {
   const k = P ? n.pKey : n.dKey;
-  if (k) root(k.g).pending.delete(k), waits--;
+  if (k) root(k.g).pending.delete(k), waits--, touch(k.g), root(k.g).lane && openHolds.forEach(touch); // a lane's question gates holds through faces
   if (P) n.pKey = null;
   else n.dKey = null;
 }
@@ -124,6 +129,7 @@ function merge(a, b) {
   for (const m of b.pending) a.pending.add(m);
   a.open += b.open;
   b.up = a;
+  touch(a);
   return a;
 }
 const getF = () => (F && !F.up ? F : (F = new Group(false)));
@@ -173,6 +179,7 @@ function link(src, sub, obs, role) {
   const l = { src, sub };
   (role ? src.psubs : src.subs).add(l);
   if (sub.h <= src.h) sub.h = src.h + 1;
+  readersChanged(src); // a new reader of what a hold holds: that hold's landing may now re-derive it first
   return l;
 }
 function unlinkAll(list) {
@@ -181,6 +188,7 @@ function unlinkAll(list) {
       const s = l.src;
       s.subs.delete(l), s.psubs.delete(l), s.csubs && s.csubs.delete(l);
       if (s.kind === "m" && !s.subs.size && !s.psubs.size) idle.add(s); // maybe its last reader
+      readersChanged(s);
     }
 }
 // F-3: a memo nobody reads any more holds nothing. Checked after the readers'
@@ -221,8 +229,12 @@ function setRec(n, list) {
   n.rec = list;
 }
 const relink = (list, role) => (list ? list.map(l => link(l.src, l.sub, l.obs, role)) : []);
+// A node a hold holds gained or lost a reader (or a reader changed role): that hold's demand,
+// or what its landing re-derives first, may have changed.
+const readersChanged = s => (touch(s.hold), s.pKey && touch(s.pKey.g));
 function toRole(list, role) {
   for (const l of list) {
+    readersChanged(l.src);
     (role ? l.src.subs : l.src.psubs).delete(l);
     l.src.csubs && l.src.csubs.delete(l);
     (role ? l.src.psubs : l.src.subs).add(l);
@@ -493,7 +505,7 @@ function drop(n, view) {
     if (n.pv === NONE && !n.pPend) return;
     if (n.hold && root(n.hold) !== (n.lane && root(n.lane))) {
       const h = root(n.hold);
-      h.members.delete(n);
+      h.members.delete(n), touch(h);
     }
     unwait(n, true);
     const was = n.pv !== NONE ? n.pv : n.v;
@@ -580,6 +592,7 @@ function swapKids(n, kids) {
 // `seen` caches one readiness check: each node is judged at most once per check.
 let seen = null;
 function demanded(n, g) {
+  stats.visit++;
   if (n.kind === "e") return true;
   if (n.kind !== "m") return true;
   const c = seen.get(n);
@@ -595,7 +608,7 @@ function demanded(n, g) {
 }
 function ready(g) {
   if (g.up || g.open) return false;
-  seen = new Map();
+  if (g.pending.size) (seen = new Map()), stats.ready++;
   for (const k of g.pending) if (demanded(k.n, g)) return false;
   return true;
 }
@@ -604,6 +617,7 @@ let round = 0;
 let revisit = false; // a hold postponed its landing this round
 const stamp = g => (g.r === round ? g.t : ((g.r = round), (g.t = ++clock)));
 function land(g) {
+  if (g.pending.size) stats.land++; // a landing with questions still out
   let out = null;
   if (g.pending.size) {
     // Ready with questions nothing in the display needs (F-3): they hold nothing.
@@ -678,10 +692,9 @@ function land(g) {
   // is gone until its answer lands (a new reader waits, as for a born-held mount)
   if (out) {
     const gone = [...out].filter(n => n.init && n.rec && n.rec.some(l => l.src.vt > n.ct));
-    for (const n of gone) {
-      n.init = false;
-      for (const set of [n.subs, n.psubs, n.csubs || []]) for (const { sub: r } of set) r.kind === "m" && r.init && gone.push(r);
-    }
+    for (const n of gone) n.init = false; // marked when queued: each node once
+    for (const n of gone)
+      for (const set of [n.subs, n.psubs, n.csubs || []]) for (const { sub: r } of set) r.kind === "m" && r.init && ((r.init = false), gone.push(r));
   }
   for (const n of changed) {
     let lc = n.v !== n.__old,
@@ -692,6 +705,7 @@ function land(g) {
 // A frame pass that holds keeps the committed links as the display set (D-10).
 function park(n) {
   if (n.prev === null) return;
+  touch(n.hold);
   n.pdeps = toRole(n.deps, 1);
   n.deps = n.prev;
   for (const l of n.deps) l.src.subs.add(l), l.src.csubs && l.src.csubs.delete(l);
@@ -742,7 +756,10 @@ function commitStep() {
     reframe.clear();
     if (queued(1)) return void (revisit = true);
   }
-  const groups = new Set(openHolds);
+  const groups = new Set();
+  for (const g of openHolds) if (dirty.has(root(g))) groups.add(g); // in the order they opened
+  for (const g of dirty) groups.add(g);
+  dirty.clear();
   for (const n of ran)
     if (
       n.hold &&
@@ -758,7 +775,7 @@ function commitStep() {
     // so it goes only once they have framed or run
     if (g.pending.size && (stale.size || fx.size) && ready(g)) {
       for (const e of stale) ran.has(e) || pass(e, "P");
-      openHolds.add(g);
+      openHolds.add(g), touch(g);
       if (queued(1)) revisit = true;
       else recheck = true;
       continue;
@@ -770,7 +787,7 @@ function commitStep() {
     } else {
       openHolds.add(g);
       for (const n of g.members) if (ran.has(n)) park(n);
-      if (ready(g)) revisit = true; // parked links changed what it waits on: judge it again
+      if (ready(g)) revisit = true, touch(g); // parked links changed what it waits on: judge it again
     }
   }
   for (const n of ran) if (!n.hold && n.prev) keep(n); // pass dropped back to the committed value
@@ -884,7 +901,7 @@ export function action() {
       }
     },
     end() {
-      if (!h.ended) (h.ended = true), root(h).open--;
+      if (!h.ended) (h.ended = true), root(h).open--, touch(h);
       schedule();
     }
   };

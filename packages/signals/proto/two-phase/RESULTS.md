@@ -849,3 +849,34 @@ bench-async.js "deep" (the outstanding question reaches its effect through 100
 memos), us per unrelated sync update: v29 -> v30 effects100 87 -> 173, diamond
 35 -> 140, branch 11 -> 112. The other modes are level. So this is the traversal
 the reviewer warned about; not yet solved.
+
+## v31: holds are judged only when something about them changes
+
+Reviewer (v30): one unrelated sync update with a 100-memo pending chain ran four
+readiness checks and 408 demand visits (an unobserved chain 303, plus a landing
+attempt every update); and land()'s "gone" walk was exponential (12 shared
+diamonds: 16,381 visits) because nodes were marked when processed, not queued.
+
+- gone: nodes are marked when queued (12 diamonds: 16,380 -> 48 visits).
+- The commit step no longer reconsiders every open hold. A hold is judged when
+  something about it changed, recorded in a transient set of holds to judge:
+  a question asked, answered or superseded (wait/unwait), its action ended, a
+  merge, a member dropped, a landing that met another landing released (`later`),
+  a parked reader, and a reader gained, lost or changing role on a node the hold
+  holds (link, unlinkAll, toRole touch the source's hold and its question's
+  hold). A lane's question changing touches the open holds (faces gate them;
+  optimism only). Holds a pass ran in this round and this flush's group are
+  judged as before. Holds are judged in the order they opened.
+  No per-hold subscriptions: the touch reads fields the node already has
+  (`hold`, `pKey`). Unrelated sync work touches only its own flush group.
+cost.test.js (36): observed chain of 100, unobserved chain of 100, 12 shared
+diamonds x unheld flight, ended action, two overlapping holds sharing a reader:
+three unrelated updates each run 0 readiness checks, 0 demand visits, 0 landings
+of a hold with questions out (v30: 4 checks / 408 visits; 3 / 303 + a landing).
+bench-async "deep" (us per unrelated update, v29 / v30 / v31): effects100
+76.8 / 146.5 / 76.0, diamond 30.7 / 128.5 / 30.9, branch 8.4 / 90.9 / 7.4; other
+modes level. All suites green on engine (and the ones the base supports on
+base); grouped demand/release/posture green. Main's tests 341 (0 lost, 0 gained;
+one interim loss came from link additions not touching: a verdict reader linked
+to a held question must be re-derived by its landing first, so adding a reader
+touches too). Engine 6,954 B (+140 incl. stats counters), base 4,564 (+157).
