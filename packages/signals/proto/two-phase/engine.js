@@ -226,24 +226,31 @@ class Node {
   }
 }
 
-function link(src, sub, obs, role) {
+function link(src, sub, obs, role, tell = true) {
   const l = { src, sub };
   //@opt
   if (obs) (l.obs = obs), src.watched || (src.cp = src.pl = isPend(src)), (src.watched = true);
   //@end
   (role ? src.psubs : src.subs).add(l);
   if (sub.h <= src.h) sub.h = src.h + 1;
-  if ((src.hold || src.pKey) && !reads(sub, src)) readersChanged(src); // a new reader of what a hold holds
+  if (tell && (src.hold || src.pKey)) readersChanged(src); // a new reader of what a hold holds
   return l;
 }
-function unlinkAll(list) {
+// `same`: the list that replaces this one. Links are reconciled by position: one
+// at the same position reading the same source is no change, so a reader that
+// reads what it read before tells nobody (no search for additions or removals).
+function unlinkAll(list, same) {
   if (list)
-    for (const l of list) {
-      const s = l.src;
+    for (let i = 0; i < list.length; i++) {
+      const l = list[i], s = l.src;
       s.subs.delete(l), s.psubs.delete(l), s.csubs && s.csubs.delete(l);
       if (s.kind === "m" && !s.subs.size && !s.psubs.size) idle.add(s); // maybe its last reader
-      if (waits && !reads(l.sub, s, list)) lostReader(s); // it stopped reading it
+      if (waits && !(same && same[i] && same[i].src === s)) lostReader(s); // it stopped reading it
     }
+}
+// a pass's new links; positions reading what `was` read at the same position tell nobody
+function relinkTo(links, n, role, was) {
+  return links.map((l, i) => link(l.src, n, l.obs, role, !(was && was[i] && was[i].src === l.src)));
 }
 // F-3: a memo nobody reads any more holds nothing. Checked after the readers'
 // passes relinked, so a reader that re-runs and reads it again keeps it.
@@ -307,8 +314,6 @@ function lostReader(x) {
     for (const d of [n.deps, n.pdeps, n.prev]) if (d) for (const { src } of d) climbed.has(src) || (climbed.add(src), todo.push(src));
   }
 }
-// does sub read src through a list other than `skip` (a relink of the same input changes nothing)
-const reads = (sub, src, skip) => [sub.deps, sub.pdeps, sub.prev].some(d => d && d !== skip && d.some(l => l.src === src));
 function toRole(list, role, self) {
   for (const l of list) {
     readersChanged(l.src, self);
@@ -748,14 +753,15 @@ function pass0(n, view) {
     g ||= getF();
     if (n.pdeps !== null) {
       const old = n.pdeps;
-      n.pdeps = ctx.links.map(l => link(l.src, n, l.obs, 1));
-      unlinkAll(old);
+      n.pdeps = relinkTo(ctx.links, n, 1, old);
+      unlinkAll(old, n.pdeps);
     } else {
       // replace the display links; the committed ones wait in `prev` for the commit step
       if (n.prev === null) n.prev = n.deps;
-      else unlinkAll(n.deps);
+      const old = n.deps === n.prev ? null : n.deps;
       for (const l of n.deps) l.src.subs.delete(l);
-      n.deps = ctx.links.map(l => link(l.src, n, l.obs, 0));
+      n.deps = relinkTo(ctx.links, n, 0, n.prev);
+      unlinkAll(old, n.deps);
     }
     if (n.pkids) disposeKids(n.pkids);
     n.pkids = ctx.kids;
@@ -780,11 +786,12 @@ function pass0(n, view) {
       // first display pass: the committed links now serve the proposal only
       n.pdeps = toRole(n.deps, 1);
       if (n.pv === NONE) n.pv = n.v;
-      n.deps = ctx.links.map(l => link(l.src, n, l.obs, 0));
+      n.deps = relinkTo(ctx.links, n, 0, n.pdeps);
     } else {
-      if (n.deps !== n.rec) unlinkAll(n.deps);
-      else for (const l of n.deps) l.src.subs.delete(l);
-      n.deps = ctx.links.map(l => link(l.src, n, l.obs, 0));
+      const old = n.deps;
+      if (n.deps === n.rec) for (const l of n.deps) l.src.subs.delete(l);
+      n.deps = relinkTo(ctx.links, n, 0, old);
+      if (old !== n.rec) unlinkAll(old, n.deps);
     }
     if (n.dkids) disposeKids(n.dkids);
     n.dkids = ctx.kids;
@@ -1006,8 +1013,8 @@ function execE(n) {
   count(n, "e");
   const { ctx, value, err } = run(n, "S");
   const old = n.deps; // link before unlinking: a source read again never looks unread
-  n.deps = ctx.links.map(l => link(l.src, n, l.obs, 0));
-  unlinkAll(old);
+  n.deps = relinkTo(ctx.links, n, 0, old);
+  unlinkAll(old, n.deps);
   disposeKids(n.kids);
   n.kids = ctx.kids;
   adopt(n.kids);
@@ -1143,10 +1150,10 @@ function land(g) {
       // a stale frame's links say nothing: the screen run relinks from the committed ones
       if (n.pdeps !== null) {
         if (v === NONE) unlinkAll(n.pdeps);
-        else unlinkAll(n.deps), (n.deps = toRole(n.pdeps, 0));
+        else unlinkAll(n.deps, n.pdeps), (n.deps = toRole(n.pdeps, 0));
         n.pdeps = null;
       }
-      if (n.prev) unlinkAll(n.prev), (n.prev = null);
+      if (n.prev) unlinkAll(n.prev, n.deps), (n.prev = null);
       // the screen at the landing is its frame: no second compute
       if (v !== NONE && !n.readsAhead) (n.apply = v), n.pkids && swapKids(n, n.pkids);
       else disposeKids(n.pkids); // it computes again for the screen
@@ -1177,12 +1184,12 @@ function land(g) {
     n.init = true;
     if (n.kind !== "s") {
       if (n.pdeps !== null) {
-        if (n.deps !== n.rec) unlinkAll(n.deps);
-        unlinkAll(n.rec);
+        if (n.deps !== n.rec) unlinkAll(n.deps, n.pdeps);
+        unlinkAll(n.rec, n.pdeps);
         n.deps = toRole(n.pdeps, 0);
         n.pdeps = null;
       }
-      if (n.prev) unlinkAll(n.prev), (n.prev = null);
+      if (n.prev) unlinkAll(n.prev, n.deps), (n.prev = null);
       setRec(n, n.deps);
       n.ct = g.t; // a group's members computed together: current as of its landing
       n.cclean = n.pclean;
@@ -1243,7 +1250,7 @@ function park(n) {
 }
 // A frame pass whose value commits in this step: its links are the display set.
 function keep(n) {
-  if (n.prev) unlinkAll(n.prev), (n.prev = null);
+  if (n.prev) unlinkAll(n.prev, n.deps), (n.prev = null);
   if (n.pdeps === null && n.kind !== "s") setRec(n, n.deps), (n.ct = n.pt), (n.cclean = n.pclean);
   if (n.pkids) swapKids(n, n.pkids), (n.pkids = null);
 }

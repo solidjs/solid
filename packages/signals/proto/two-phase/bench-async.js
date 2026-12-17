@@ -60,4 +60,11 @@ out.push(bench("branch", () => {
   E.createMemo(() => { if (c()) E.createRenderEffect(() => x(), () => {}); else E.createRenderEffect(() => -x(), () => {}); });
   return i => { setC(i % 2 === 0); E.flush(); };
 }, 5000));
+for (const w of [100, 500, 1000])
+  out.push(bench(`wide${w}`, () => {
+    // one effect reading w inputs, one of them written: its dependency list is stable
+    const sigs = Array.from({ length: w }, () => E.createSignal(0));
+    E.createRenderEffect(() => { let t = 0; for (const [g] of sigs) t += g(); return t; }, () => {});
+    return i => { sigs[0][1](i + 1); E.flush(); };
+  }, w >= 500 ? 200 : 1000));
 console.log(file, mode, out.map(x => x.join(" ")).join("  "));

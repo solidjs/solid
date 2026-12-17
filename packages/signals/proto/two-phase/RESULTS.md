@@ -914,3 +914,33 @@ base 4,734 (+170). Async bench level within noise.
 Open: the climb is a traversal on unrelated structural work (inputs of a dropped
 reader, upstream only, linear) while any question is out. Bounding it further
 needs knowing whether an input reaches a hold, i.e. per-node state.
+
+## v33: positional link reconciliation (replaces `reads()`)
+
+Reviewer (05:29Z): v32's `reads()` searched the old dep list for every new link while a
+question was outstanding, O(n²) on unchanged lists. Asked whether main's positional
+reconciliation removes it, or document it as a limit of the disposable link lists.
+
+It removes it. Relinking now compares the new list with the old one by position
+(`relinkTo(links, n, role, was)`, `unlinkAll(list, same)`): a link at the same position with
+the same source is no change, so a reader that reads what it read before tells nobody. Only a
+real addition (`link` tells the source's holds) or a real removal (`lostReader` climbs) does
+work. `reads()` deleted. No per-node reachability state added. Same caveat as main: a
+reordered read list counts as removals plus additions (extra touches, never a missed one).
+
+Wide bench (one effect reads w signals, first written; µs per update, min of 3 runs):
+
+| case | mode | v31 | v32 | v33 |
+|---|---|---|---|---|
+| wide100 | none | 23.9 | 25.0 | 24.9 |
+| wide100 | flight | 26.1 | 33.6 | 27.1 |
+| wide500 | none | 264.2 | 256.7 | 258.6 |
+| wide500 | flight | 263.5 | 429.6 | 268.5 |
+| wide1000 | none | 1002.7 | 989.2 | 973.7 |
+| wide1000 | flight | 982.3 | 1620.2 | 1022.4 |
+
+Climb kept as provisionally accepted: it still runs when another reader keeps displaying the
+chain (reviewer measured 101 visits); cost test update 1 climbs 41, unchanged.
+
+All suites green (cost 36, demand 28 / GROUPED 18, posture 96, release 35, grouping 6).
+Assessment 341/744, 0 lost, 0 gained vs v32. Engine 7,190 B br (+53), base 4,771 (+37).
