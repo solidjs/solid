@@ -1032,17 +1032,28 @@ function swapKids(n, kids) {
 // F-3 with F-1 and D-9: demand is judged against the display that would exist if
 // this hold alone committed. A reader this hold replaces counts by its replacement
 // links; any other reader counts by its committed (or live) links.
+// Demand is transitive (F-3, D-9): a reader's read counts only if the display this
+// hold would commit still needs that reader. Render effects are where it ends;
+// a memo nothing needs computes, but its question holds nothing.
+// `seen` caches one readiness check: each node is judged at most once per check.
+let seen = null;
 function demanded(n, g) {
+  if (n.kind === "e") return true;
   if (n.kind !== "m") return true;
-  let any = false;
+  const c = seen.get(n);
+  if (c !== undefined) return c;
+  seen.set(n, false); // a cycle needs something outside it
   const mine = s => s.hold && root(s.hold) === g;
-  for (const { sub: s } of n.psubs) if (((any = true), mine(s))) return true;
-  for (const { sub: s } of n.subs) if (((any = true), s.pdeps === null || s.ahead || !mine(s))) return true;
-  if (n.csubs) for (const { sub: s } of n.csubs) if (((any = true), !mine(s))) return true;
-  return !any; // a node with no link yet is being read for the first time
+  let d = false;
+  for (const { sub: s } of n.psubs) if (mine(s) && demanded(s, g)) { d = true; break; }
+  if (!d) for (const { sub: s } of n.subs) if ((s.pdeps === null || s.ahead || !mine(s)) && demanded(s, g)) { d = true; break; }
+  if (!d && n.csubs) for (const { sub: s } of n.csubs) if (!mine(s) && demanded(s, g)) { d = true; break; }
+  seen.set(n, d);
+  return d;
 }
 function ready(g) {
   if (g.up || g.open) return false;
+  seen = new Map();
   for (const k of g.pending) if (demanded(k.n, g)) return false;
   //@opt
   // a lane that derives from a member's staged value keeps it (a blocked lane blocks its parent)
@@ -1059,6 +1070,24 @@ let round = 0;
 let revisit = false; // a hold postponed its landing this round
 const stamp = g => (g.r === round ? g.t : ((g.r = round), (g.t = ++clock)));
 function land(g) {
+  let out = null;
+  if (g.pending.size) {
+    // Ready with questions nothing in the display needs (F-3): they hold nothing.
+    // They, and members whose frame read them or waits, stay out as their own
+    // hold, open until answered; the rest lands now.
+    out = new Set([...g.pending].map(k => k.n));
+    for (let more = true; more; ) {
+      more = false;
+      for (const n of g.members)
+        if (!out.has(n) && (n.pPend || (n.pdeps || n.deps).some(l => out.has(l.src)))) out.add(n), (more = true);
+    }
+    if ([...g.members].every(n => out.has(n))) return void openHolds.add(g); // nothing else to land
+    const h = new Group(false);
+    for (const n of out) if (g.members.delete(n)) h.members.add(n), (n.hold = h);
+    for (const k of g.pending) (k.g = h), h.pending.add(k);
+    g.pending.clear();
+    openHolds.add(h);
+  }
   stamp(g);
   const landing = g.members;
   const changed = [];
@@ -1145,13 +1174,22 @@ function land(g) {
     if (old !== n.v || n.equals === false) n.vt = g.t;
     changed.push(n);
   }
+  // what stayed out no longer follows what landed under it: its committed value
+  // is gone until its answer lands (a new reader waits, as for a born-held mount)
+  if (out) {
+    const gone = [...out].filter(n => n.init && n.rec && n.rec.some(l => l.src.vt > n.ct));
+    for (const n of gone) {
+      n.init = false;
+      for (const set of [n.subs, n.psubs, n.csubs || []]) for (const { sub: r } of set) r.kind === "m" && r.init && gone.push(r);
+    }
+  }
   for (const n of changed) {
     let lc = n.v !== n.__old,
       pf = false;
     //@opt
     if (n.watched) (lc = newest(n) !== n.__nw), (pf = isPend(n) !== n.__pd), (n.pl = isPend(n)), n.pface || (n.cp = n.pl); // the verdict commits with the hold
     //@end
-    vChange(n, landing, lc, pf, true);
+    vChange(n, out ? new Set([...landing, ...out]) : landing, lc, pf, true); // what stayed out read it already
   }
   //@opt
   // a landed pass that read ahead of a hold still out shows that verdict again

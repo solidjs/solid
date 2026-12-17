@@ -810,3 +810,42 @@ Found, not fixed: a top-level memo that nothing reads still computes and holds a
 write it reads (making memos idle at creation broke most suites: top-level memos
 are read from outside). Main's tests 340 (0 lost, 0 gained). Engine 6,584 B
 (-4), base 4,143 (+3). Async bench unchanged within noise.
+
+## v30: demand is transitive
+
+Reviewer (v29): m = s() ? never : "a0"; copy = memo(m); effects s and
+show() ? copy() : "hidden"; primed, setShow(false); setS(1); flush(). Main shows
+1 | hidden at once; v29 stayed 0 | a0 (both builds, both groupings). A proposal
+reader in the same hold counted as demand although nothing displayed that reader.
+A memo computing a value and the screen needing it are independent facts (F-3, D-9).
+
+Change:
+- demanded(n, g) asks the same question of each reader whose read counts (proposal
+  readers in g; committed readers not replaced by g, reading ahead, or of other
+  holds; committed-only links of other holds) and ends at render effects. A memo
+  with no reader is not demanded (the old "no link yet = first read" rule is
+  gone). One readiness check judges each node once (cache per check).
+- A hold that is ready with questions nothing needs lands without them: those
+  questions, and the members that waited on them or read them in the frame, stay
+  out as their own open hold (keys move with them); if nothing else is left, the
+  hold just stays open. What stayed out does not re-run for the landing (it read
+  it already). Its committed value no longer follows what landed under it, so it
+  and the memos reading it are marked uncomputed: a reader mounted later waits
+  for the answer instead of showing the old answer beside the new input (main
+  does the same).
+Two re-pins (both also pass on v29): accept "variant 1" now also shows `result`,
+pending "S-54 extended" also shows `total`: in both the case's waiting came from
+an async memo nothing showed, which under transitive demand holds nothing.
+
+demand.test.js (24 checks; GROUPED=1 runs all layouts, 16): direct / copy / chain /
+diamond x (gate away and write, still read, mounted after the write landed without
+it), a diamond with one arm still shown elsewhere, owned memos never rendered
+(depth 1, 2), an unread top-level memo. v29 fails 12 of the grouped ones.
+All suites green on engine; release, grouping, demand on base too. Main's tests 341
+(+1: pending-gated-landing-replay, 0 lost). Engine 6,814 B (+230), base 4,407 (+264).
+
+Cost: the walk runs on every readiness check of a hold with a question out.
+bench-async.js "deep" (the outstanding question reaches its effect through 100
+memos), us per unrelated sync update: v29 -> v30 effects100 87 -> 173, diamond
+35 -> 140, branch 11 -> 112. The other modes are level. So this is the traversal
+the reviewer warned about; not yet solved.

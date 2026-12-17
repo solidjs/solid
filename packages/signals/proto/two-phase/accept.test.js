@@ -285,6 +285,9 @@ test("variant 1: b() replaced by latest(b) (hole 1)", async E => {
   w.q.take();
   const log = [];
   E.createRenderEffect(w.selected, v => log.push(v));
+  // result is shown too: an async reader nothing shows holds nothing (F-3,
+  // transitive demand), so the lane would have no question to wait on
+  E.createRenderEffect(w.result, () => {});
   const t = E.action();
   t.run(() => w.setEnabled(true));
   E.flush();

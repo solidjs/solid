@@ -147,6 +147,8 @@ test("S-54 extended: latest(left) advances while pending stays (D-23)", async E 
   x.q.take();
   const log = [];
   E.createRenderEffect(() => `${x.left()} ${E.latest(x.left)} ${E.isPending(x.left)}`, v => log.push(v), "row");
+  // total is shown: it ties left's value to right (an unshown total holds nothing, F-3)
+  E.createRenderEffect(x.total, () => {}, "total");
   const t = E.action();
   t.run(() => {
     E.setOptimistic(x.a, 1);

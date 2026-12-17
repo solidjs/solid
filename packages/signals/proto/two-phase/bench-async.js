@@ -9,7 +9,14 @@ function outstanding() {
   const m = E.createMemo(() => (k() ? new Promise(() => {}) : 0), "far");
   E.createRenderEffect(m, () => {});
   E.flush();
-  if (mode === "flight") setK(1), E.flush();
+  if (mode === "deep") {
+    // the outstanding question reaches its render effect through 100 memos
+    let x = m;
+    for (let i = 0; i < 100; i++) { const p = x; x = E.createMemo(() => p(), "d" + i); }
+    E.createRenderEffect(x, () => {});
+    E.flush();
+  }
+  if (mode === "flight" || mode === "deep") setK(1), E.flush();
   else { const t = E.action(); t.run(() => setK(1)); E.flush(); }
 }
 function bench(name, setup, iters) {
