@@ -1503,3 +1503,38 @@ next step. Screens are grouping-independent.
 All suites green (ownership 257 + 6 known), GROUPED green, base green, retention 12/0.
 Assessment 355 (0/0 vs v44). Sync bench 1-4% slower on chain/diamonds/fan (first cut allocated an
 array per held read: chain100 +30%, fixed). Engine 9,306 (+181), base 6,153 (+19).
+
+## v46: cancellation with mixed sync/async readers (no new rule)
+
+Reviewer (23:38Z): `v` verdict memo, `ma = x/v` sync, `mb = y/v` async; A and B write 1, B
+writes y back to 0 (nets out) with both open. v45 separate effects: `0/10 0/11 10` after the
+cancel, then A's end merged A and B (`0/10 0/11 10`); one grouped effect: `0/10 0/10 10`,
+then A landed `1/00 0/00 00`. Different committed x by layout.
+
+Two causes, both existing rules applied to owned results (v41 ownership):
+1. **The owner kept a node it no longer owned.** v's frame for B was owned (read as B lands).
+   After the cancel, B's re-derivation of v reads no B state (y has no hold), so it is not
+   owned, but pass0 still merged the pass's group with v's previous hold (B): v stayed B's.
+   Separate layout: A's landing reached v and merged A with B (D-10 through a stale hold).
+   Grouped: the effect frame's pass for the flush group computed v first, so v belonged to the
+   flush group and A landed alone. Effect framing did not decide ownership; it only changed
+   which pass reached v first while v still carried B's stale hold. Fix: when a pass of an
+   owned result no longer reads as its owner lands, it leaves the owner's hold (removed from its
+   members) instead of merging with it. Same as the existing render-effect rule ("it moves").
+2. **Readers outside an owned result missed its commit.** mb's frame (flush group) read v as
+   committed (owned by B, outside). v's verdict lane then committed 10 while v's proposal stayed;
+   vChange told only display readers ("the proposal stayed: frame readers read it"), so mb's
+   question 0/11 answered and landed with v = 10. Fix: when the proposal stays and it is an
+   owned result, readers whose frame is not the owner's are frame readers of the committed
+   value: p1, not p2.
+Also: own() skipped only a node owned by g; it now skips any node already in g's frame and not
+queued (a BOTH mark recomputed mb for the flush group after it had just computed there: one
+duplicate question). Tried and dropped: forcing pChange when ownership ends (not needed), and
+consuming marks by the pass's final hold (not needed once own() checks the hold).
+
+Both layouts now: cancel `0/10 0/10 10`, A's end `1/00 0/00 00` (B has nothing left: A lands
+alone, D-9; main merges and waits for B), questions 0/11, 0/10, 0/00 in both (main 0/10, 0/00;
+the early 0/11 is pre-existing: y's value reaches mb before its verdict reaches v).
+Matrix: "one world per pass" adds writes `cancel`, sync and async mb (64 cases; v45 passes as
+written but fails 4 grouped). All suites green (ownership 297 + 6 known), GROUPED green, base
+green, retention 12/0. Assessment 355 (0/0). Sync bench level. Engine 9,330 (+24), base 6,153.

@@ -224,14 +224,16 @@ for (const sup of [false, true])
 // another's; the merged cases land together as on main.
 for (const inl of [false, true])
   for (const ord of ["xv", "vx"])
-    for (const w of ["one", "both", "bonly"])
+    for (const w of ["one", "both", "bonly", "cancel"])
       for (const first of ["A", "B"])
-        test(`one world per pass: ${inl ? "inline" : "extracted"} verdict, reads ${ord}, writes ${w}, ${first} ends first`, async E => {
+        for (const amb of w === "cancel" ? [false, true] : [false])
+        test(`one world per pass: ${inl ? "inline" : "extracted"} verdict, reads ${ord}, writes ${w}${amb ? " (mb async)" : ""}, ${first} ends first`, async E => {
           const [x, setX] = E.createSignal(0, "x"), [y, setY] = E.createSignal(0, "y");
           const vf = () => `${+E.isPending(x)}${+E.isPending(y)}`;
           const v = inl ? vf : E.createMemo(vf, "v");
           const f = s => (ord === "xv" ? () => `${s()}/${v()}` : () => { const z = v(); return `${s()}/${z}`; });
-          const ma = E.createMemo(f(x), "ma"), mb = E.createMemo(f(y), "mb");
+          const fb = f(y);
+          const ma = E.createMemo(f(x), "ma"), mb = E.createMemo(amb ? async () => fb() : fb, "mb");
           const log = [];
           view(E, inl ? [() => ma(), () => mb()] : [() => ma(), () => mb(), () => v()], vs => vs.join(" "), z => log.at(-1) !== z && log.push(z));
           E.flush();
@@ -240,14 +242,17 @@ for (const inl of [false, true])
           B.run(() => setY(1));
           E.flush(); await settle(E);
           if (w === "both") A.run(() => setX(2));
-          if (w !== "one") B.run(() => setY(2));
+          if (w === "both" || w === "bonly") B.run(() => setY(2));
+          if (w === "cancel") B.run(() => setY(0)); // B's write nets back to committed
           E.flush(); await settle(E);
+          if (w === "cancel") eq("B cancelled", log.at(-1), inl ? "0/10 0/10" : "0/10 0/10 10");
           const [X, Y] = first === "A" ? [A, B] : [B, A];
           X.end(); E.flush(); await settle(E);
           Y.end(); E.flush(); await settle(E);
-          const end = { one: "1/00 1/00", both: "2/00 2/00", bonly: "1/00 2/00" }[w] + (inl ? "" : " 00");
+          const end = { one: "1/00 1/00", both: "2/00 2/00", bonly: "1/00 2/00", cancel: "1/00 0/00" }[w] + (inl ? "" : " 00");
           eq("both landed", log.at(-1), end);
-          eq("no screen tears", log.filter(z => new Set(z.split(" ").map(p => p.split("/").at(-1))).size > 1), []);
+          // (an async mb shows its previous answer while its new question is out)
+          if (!amb) eq("no screen tears", log.filter(z => new Set(z.split(" ").map(p => p.split("/").at(-1))).size > 1), []);
         });
 
 // an unrelated update reading a verdict memo another hold is changing sees the screen

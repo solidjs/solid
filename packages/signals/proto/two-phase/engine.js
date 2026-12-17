@@ -597,7 +597,7 @@ function mark(n, g) {
 const marked = (n, g) => n.om === BOTH || (n.om !== null && root(n.om) === g);
 function own(n, g) {
   stats.own++;
-  if (n.kind === "e" || !marked(n, g) || (n.pvia && root(n.pvia) === g)) return; // unmarked, or already g's
+  if (n.kind === "e" || !marked(n, g) || (n.hold && root(n.hold) === g && !(n.q & 1))) return; // unmarked, or already g's frame
   if (n.q & 1) dequeue(n, 1);
   n.via = g;
   pass(n, "P"); // reads its sources: a marked one computes for g first (and uses g's mark)
@@ -918,7 +918,9 @@ function vChange(n, lt, lChanged, pFlip, fromP) {
       if (l.obs === "l" ? lChanged : pFlip) both && s.pdeps === null && l.obs === "l" ? p1(s) : p2(s);
       continue;
     }
-    if (s.ahead || !both) {
+    // the proposal stayed: frame readers read it, except readers outside the hold that
+    // owns it (they read the committed value that just moved)
+    if (s.ahead || (!both && !(n.pvia && !(s.hold && root(s.hold) === root(n.pvia))))) {
       p2(s);
       continue;
     }
@@ -1099,7 +1101,14 @@ function pass0(n, view) {
   if (!g && ctx.lanes) g = mergeAll(g, ctx.lanes); // read only ahead: lane work (F-6)
   //@end
   if (P) {
-    if (n.hold && n.kind !== "e") g = merge(g, n.hold);
+    if (n.hold && n.kind !== "e")
+      //@opt
+      // a hold that had this node only because it read as that hold landed (owned) does
+      // not keep it once a pass no longer reads so: nothing of that hold is in it now
+      if (n.pvia && !ctx.landing) root(n.hold).members.delete(n), touch(root(n.hold));
+      else
+      //@end
+        g = merge(g, n.hold);
     g ||= getF();
     if (n.pdeps !== null) n.pdeps = reconcile(ctx, n.pdeps, 1, 0); // diverged: against the proposal
     else {
