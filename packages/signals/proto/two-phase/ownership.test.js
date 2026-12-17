@@ -180,8 +180,11 @@ for (const first of ["A", "B"])
     const asks = [qa.take(), qb.take()];
     eq("merged question once each", [asks[0].filter(k => k === "2/00").length, asks[1].filter(k => k === "2/00").length], [1, 1]);
     eq("one question per key", asks.map(l => l.length === new Set(l).size), [true, true]);
-    // the pass that met both holds asked before the merge showed its world (main asks 2/00 only)
-    known("no question for a world that never lands", asks.flat().filter(k => k === (first === "A" ? "2/01" : "2/10")).length, first === "A" ? 1 : 1);
+    // the pass that meets both holds starts over for the merged hold before it asks. Known
+    // (grouped layouts [ma v][mb]): mb's pass for B alone is coherent and asks 2/10 before ma's
+    // pass for B finds ma holding A's proposal (D-10) and merges; entanglement is found in
+    // pass order, not at propagation
+    (process.env.GROUPED ? known : eq)("no question for a world that never lands", asks[1].filter(k => k === "2/01" || k === "2/10").length, 0);
   });
 
 // The same with no async: every shown memo agrees with the verdict memo beside it (F-1),
@@ -215,6 +218,37 @@ for (const sup of [false, true])
       eq("both landed", log.at(-1), `${w}/00 ${w}/00 00`);
       eq("no screen tears (each memo shows the verdict beside it)", log.filter(z => { const [a, b, c] = z.split(" "); return a.split("/")[1] !== c || b.split("/")[1] !== c; }), []);
     });
+
+// The pass's world (F-1): inline or extracted verdict, either read order, one-sided or
+// both-sided supersession. No screen shows a memo whose verdict part disagrees with
+// another's; the merged cases land together as on main.
+for (const inl of [false, true])
+  for (const ord of ["xv", "vx"])
+    for (const w of ["one", "both", "bonly"])
+      for (const first of ["A", "B"])
+        test(`one world per pass: ${inl ? "inline" : "extracted"} verdict, reads ${ord}, writes ${w}, ${first} ends first`, async E => {
+          const [x, setX] = E.createSignal(0, "x"), [y, setY] = E.createSignal(0, "y");
+          const vf = () => `${+E.isPending(x)}${+E.isPending(y)}`;
+          const v = inl ? vf : E.createMemo(vf, "v");
+          const f = s => (ord === "xv" ? () => `${s()}/${v()}` : () => { const z = v(); return `${s()}/${z}`; });
+          const ma = E.createMemo(f(x), "ma"), mb = E.createMemo(f(y), "mb");
+          const log = [];
+          view(E, inl ? [() => ma(), () => mb()] : [() => ma(), () => mb(), () => v()], vs => vs.join(" "), z => log.at(-1) !== z && log.push(z));
+          E.flush();
+          const A = E.action(), B = E.action();
+          A.run(() => setX(1));
+          B.run(() => setY(1));
+          E.flush(); await settle(E);
+          if (w === "both") A.run(() => setX(2));
+          if (w !== "one") B.run(() => setY(2));
+          E.flush(); await settle(E);
+          const [X, Y] = first === "A" ? [A, B] : [B, A];
+          X.end(); E.flush(); await settle(E);
+          Y.end(); E.flush(); await settle(E);
+          const end = { one: "1/00 1/00", both: "2/00 2/00", bonly: "1/00 2/00" }[w] + (inl ? "" : " 00");
+          eq("both landed", log.at(-1), end);
+          eq("no screen tears", log.filter(z => new Set(z.split(" ").map(p => p.split("/").at(-1))).size > 1), []);
+        });
 
 // an unrelated update reading a verdict memo another hold is changing sees the screen
 test("unrelated update beside another hold's verdict memo (cx1)", async E => {

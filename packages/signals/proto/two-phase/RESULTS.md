@@ -1458,3 +1458,48 @@ landed values + no screen where a memo disagrees with v; v43 fails 6, v38 fails 
 competing marks rewritten for the merged outcome.
 All suites green (ownership 208 + 7 known), GROUPED green, base green, retention 12/0.
 Assessment 355 (0/0 vs v43). Sync bench level. Engine 9,125 (+41), base 6,134.
+
+## v45: one world per frame pass (restart on a mixed read)
+
+Reviewer (23:01Z): two more sync F-1 counterexamples on v44. Inline verdict (`v` a plain
+function), superseding writes: v44 `2/00 2/01` (mb's pass computes `2/01`, triggers the merge,
+but is not yet a member when merge() scans, so its invalid result is installed). One-sided
+supersession (B writes 2 only): v44 `1/11 2/00 00` (ma runs with no `via`, reads A's proposal
+beside the committed verdict).
+
+Invariant: a pass cannot finish with observations from a different world than the proposals
+it consumed; detected during the reads, before the computation can ask anything. Each frame
+pass records the holds whose state it read as another world's (`ctx.out`: a verdict read as
+pending, a landing result read as committed). It starts over (the existing restart, now
+carrying the merged hold to run for) when it
+- consumes the proposal of a hold in `out`;
+- reads a hold's state as outside after consuming that hold's proposal;
+- reads as `via` lands (verdict, latest, owned result) and has consumed, or then consumes, the
+  proposal of another hold with work left (open action or question out).
+A read that consumes nothing (a reader ahead reading a held value as the screen shows it,
+D-25) records nothing and merges nothing. Render effect frames are exempt (they read other
+holds as committed by design, grouping independence).
+
+Matrix (ownership.test.js "one world per pass", 48 cases: inline/extracted verdict x read
+order x/v and v/x x writes one/both/B-only x either end first; landed values + no screen
+whose memos disagree on the verdict): v45 all pass, v44 fails 15, v43 29. Merged cases land
+together as on main (`2/00`, `1/00 2/00`). Single writes land each hold alone (D-9), main
+merges them. The async competing test no longer asks the mixed question (`2/01`).
+
+Can the invariant remove v44's two changes? Tried each (scratch e45-noscan/notake):
+- merge-time scan: still needed. Restart covers the running pass only; a pass that already
+  finished coherently for A alone (inline: ma read `isPending(y)` as pending) becomes wrong when
+  a later pass merges A and B. 6 sync tears without it.
+- takeover propagation: the sync tear it fixed is now caught by the restart, but the async
+  case asks `2/11` and `2/10` again without it: a reader reached by the drop with no hold reads
+  an unowned verdict memo, whose value carries no world to conflict with.
+
+Left (known, grouped only): layouts [ma v][mb] ask B's frame question `2/10` once before the
+merge. mb's pass for B alone is coherent when it runs; ma's pass for B then finds ma holding A's
+proposal (D-10) and merges. Entanglement is found in pass order, not at propagation; deciding
+it when v's B result propagates to a reader holding another unfinished proposal would be the
+next step. Screens are grouping-independent.
+
+All suites green (ownership 257 + 6 known), GROUPED green, base green, retention 12/0.
+Assessment 355 (0/0 vs v44). Sync bench 1-4% slower on chain/diamonds/fan (first cut allocated an
+array per held read: chain100 +30%, fixed). Engine 9,306 (+181), base 6,153 (+19).

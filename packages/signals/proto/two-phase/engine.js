@@ -609,6 +609,31 @@ function pull(x, bit, h, e = ++pulls) {
   for (const l of (bit === 1 && x.pdeps) || x.deps) pull(l.src, bit, h, e);
   if (x.q & bit) dequeue(x, bit), pass(x, bit === 1 ? "P" : "D");
 }
+//@opt
+// One world per frame pass (F-1): the holds whose proposals it consumes are the
+// holds it computes for. A pass that read a hold's state as another world's (its
+// verdict as pending, its landing result as committed) and then consumes that
+// hold's proposal, or that read as `via` lands alone and consumes another
+// unfinished hold's proposal, starts over for the merged hold before it finishes
+// (or asks anything). A read that consumes nothing (a reader ahead reading a held
+// value as the screen shows it) is not a conflict and merges nothing.
+const has = (l, h) => !!l && (Array.isArray(l) ? l.some(x => root(x) === root(h)) : root(l) === root(h));
+const other = h => root(h) !== root(cur.via) && (root(h).open || root(h).pending.size);
+function again(h) {
+  throw (cur.restart = merge(cur.via, h)); // starts over for the merged hold
+}
+function outside(h) {
+  if (!cur.g && has(cur.holds, h)) again(h);
+  cur.out = addG(cur.out, h);
+}
+function landingRead() {
+  cur.landing = true;
+  const hs = !cur.g && cur.holds, h = hs && (Array.isArray(hs) ? hs.find(other) : other(hs) && hs);
+  if (h) again(h);
+}
+// consuming h's proposal after reading another world's state: start over
+const mixed = h => !cur.g && (has(cur.out, h) || (cur.landing && other(h))) && again(h);
+//@end
 function read(n, obs) {
   if (!cur && n.dormant) return fresh(n); // read from outside: computes from the screen's values, stays asleep
   //@opt
@@ -635,8 +660,11 @@ function read(n, obs) {
     // other pass reads the verdict the screen shows. Which hold a pass runs for is
     // the propagation that reached it, not the read. It joins nothing (D-25).
     if (view === "P") {
-      if (!(cur.via && n.hold && root(n.hold) === root(cur.via))) return n.pface ? n.cp : isPend(n);
-      cur.landing = true; // read as this hold lands it: the result is this hold's (owned, F-1)
+      if (!(cur.via && n.hold && root(n.hold) === root(cur.via))) {
+        if (n.hold) outside(n.hold);
+        return n.pface ? n.cp : isPend(n);
+      }
+      landingRead(); // read as this hold lands it: the result is this hold's (owned, F-1)
       return false;
     }
     if (n.pface && view === "S") return n.cp; // every screen reader sees the committed verdict until its lane lands
@@ -646,7 +674,7 @@ function read(n, obs) {
   if (obs === "l") {
     // every screen reader sees latest()'s committed value until its lane lands
     if (n.face && view === "S") return n.lv !== NONE ? n.lv : n.v;
-    if (view === "P" && cur.via && n.hold && root(n.hold) === root(cur.via)) cur.landing = true; // read for the hold that makes it: the result is that hold's
+    if (view === "P" && cur.via && n.hold && root(n.hold) === root(cur.via)) landingRead(); // read for the hold that makes it: the result is that hold's
     else if (n.face && cur) cur.lanes = addG(cur.lanes, n.face);
     const x = newest(n);
     if (x === NONE) throw NOT_READY;
@@ -659,8 +687,8 @@ function read(n, obs) {
   // runs for that hold: the frame's question waits for the hold (D-25, S-51)
   if (P && cur.ahead && n.hold && !n.pGuess && !laneWork(n) && !runsFor(n.hold)) P = false;
   else if (P && n.pvia) {
-    if (cur.via && root(cur.via) === root(n.pvia)) cur.landing = true; // the landing's result: so is this one
-    else P = false; // a landing's result, not this pass's
+    if (cur.via && root(cur.via) === root(n.pvia)) landingRead(); // the landing's result: so is this one
+    else outside(n.pvia), (P = false); // a landing's result, not this pass's
   }
   //@end
   if (P && cur.g && n.hold && root(n.hold) !== cur.g) P = false; // another hold's value: committed for this hold's effect
@@ -674,7 +702,12 @@ function read(n, obs) {
     }
     //@end
     if (n.pPend) {
-      if (n.hold) cur.holds = addG(cur.holds, n.hold);
+      if (n.hold) {
+        //@opt
+        if (cur.out || cur.landing) mixed(n.hold);
+        //@end
+        cur.holds = addG(cur.holds, n.hold);
+      }
       //@opt
       if (!n.pQuiet) cur.loud = true;
       //@end
@@ -686,7 +719,12 @@ function read(n, obs) {
         if (laneWork(n)) cur.lanes = addG(cur.lanes, n.hold); // lane work: read as the lane's display, it holds nothing
         else
         //@end
+        {
+          //@opt
+          if (cur.out || cur.landing) mixed(n.hold);
+          //@end
           cur.holds = addG(cur.holds, n.hold);
+        }
       return n.pv;
     }
 
@@ -908,10 +946,10 @@ let depth = 0,
   passes = 0;
 function run(n, view, via, ahead = false, g = null) {
   // pass records are reused by depth: one is read only until the next pass at its depth starts
-  const ctx = pool[depth] || (pool[depth] = { id: 0, n, view, via, g, r0: 0, r1: 0, holds: null, lanes: null, kids: null, clean: true, loud: false, ahead, value: undefined, err: null, restart: null, landing: false });
+  const ctx = pool[depth] || (pool[depth] = { id: 0, n, view, via, g, r0: 0, r1: 0, holds: null, lanes: null, kids: null, clean: true, loud: false, ahead, value: undefined, err: null, restart: null, landing: false, out: null });
   depth++;
   (ctx.id = ++passes), (ctx.n = n), (ctx.view = view), (ctx.via = via), (ctx.g = g), (ctx.r0 = rn), (ctx.r1 = 0);
-  (ctx.holds = ctx.lanes = ctx.kids = ctx.restart = null), (ctx.clean = true), (ctx.loud = ctx.landing = false), (ctx.ahead = ahead);
+  (ctx.holds = ctx.lanes = ctx.kids = ctx.restart = ctx.out = null), (ctx.clean = true), (ctx.loud = ctx.landing = false), (ctx.ahead = ahead);
   (ctx.value = undefined), (ctx.err = null);
   const pc = cur,
     po = owner;
@@ -936,7 +974,7 @@ function run(n, view, via, ahead = false, g = null) {
     disposeKids(n.__kids);
     cut(ctx.r0);
     depth--;
-    return run(n, view, via, true, g);
+    return ctx.restart === RESTART ? run(n, view, via, true, g) : run(n, view, ctx.restart, ahead, g);
   }
   n.readsAhead = ctx.ahead; // the current computation's posture, replaced by every pass
   //@end
@@ -1046,6 +1084,9 @@ function pass0(n, view) {
   if (P && n.kind === "e") (g = via || n.via), (n.via = null), (g = (g && root(g)) || getF()); // re-framed: its own hold
   if (P && n.kind === "e") reframe.delete(n); // computed after any merge so far: nothing to compute again
   const ctx = run(n, view, via, false, g), { value, err } = ctx;
+  //@opt
+  if (P) via = ctx.via; // a pass that started over for a merged hold computes for it
+  //@end
   if (g) {
     if (n.hold && root(n.hold) !== g) root(n.hold).members.delete(n); // it moves: its old hold's landing re-runs it as a reader
   } else if (ctx.holds) g = mergeAll(g, ctx.holds);
