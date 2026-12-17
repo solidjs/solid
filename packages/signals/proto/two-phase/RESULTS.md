@@ -737,3 +737,47 @@ Change (no new reader state; `own` deleted):
 Main's tests 340 (0 lost, 0 gained; one interim loss, optimistic refetch hold,
 was the stale-frame case above). All suites green. Engine 6,496 B (+65 vs v26),
 base 4,058 (+71). Sync bench level within noise.
+
+## v28: base keeps effect origins; unrelated sync work stays cheap while async is out
+
+Reviewer: the stripped base failed all 24 "foreign hold lands first" layouts.
+Cause: which hold reached an effect (`via`) was optimism-only code, so in base a
+re-framed effect joined a new frame group. An effect's frame pass now takes
+`via || n.via` in base too (ordinary async needs it). Base: grouping 5/5,
+release 34, base-review 18.
+
+bench-async.js: the same graphs as bench.js plus 100 separate effects on one
+signal, timed with nothing outstanding ("none"), an unrelated async memo asked
+and never answered ("flight"), or an action holding a write read by an
+unanswered async memo ("hold"). Min of 15 batches x 3 runs, us per update:
+
+| case | mode | v25 | v26 | v27 | v28 |
+|---|---|---|---|---|---|
+| effects100 | none | 67.1 | 63.4 | 73.9 | 75.0 |
+| effects100 | flight | 69.8 | 139.9 | 148.9 | 75.1 |
+| effects100 | hold | 60.3 | 152.9 | 148.2 | 75.8 |
+| fan100 | none | 143.3 | 147.0 | 145.7 | 162.5 |
+| fan100 | flight | 167.5 | 242.6 | 260.4 | 174.8 |
+| fan100 | hold | 141.2 | 257.9 | 262.3 | 166.7 |
+| chain100 | none | 83.1 | 82.6 | 79.1 | 80.4 |
+| chain100 | flight | 82.9 | 98.2 | 101.3 | 86.8 |
+| chain100 | hold | 85.6 | 99.9 | 103.9 | 92.6 |
+| diamond | none | 27.9 | 28.8 | 24.6 | 25.1 |
+| diamond | flight | 29.9 | 29.2 | 35.2 | 33.2 |
+| diamond | hold | 23.7 | 31.5 | 33.9 | 32.9 |
+
+The cost was v26's effect staging (every stale render effect ran a frame pass
+whenever any question was outstanding anywhere), not v27's grouping
+independence (v26 -> v27 flat). v28 frames a stale effect only where it can
+decide demand:
+- the hold that reached it waits on a question, or
+- a question is about to go (its group is ready with keys nobody demands) while
+  effects are stale or still queued to run: the question waits one round for
+  them to frame or run (F-3), then goes.
+Found on the way: an effect whose frame went stale landed by swapping in that
+stale frame's links (a pass cut short by a pending read lacks later reads), so a
+memo it still read was released and re-asked when read again (S-51 inline r1
+first asked 20 twice). A stale frame's links are now dropped; the screen run
+relinks from the committed ones.
+All suites green (grouping 5/5 and release 34 on engine and base). Main's tests
+340 (0 lost, 0 gained). Engine 6,588 B (+92 vs v27), base 4,140 (+82).

@@ -108,7 +108,8 @@ class Group {
   }
 }
 // A group waits on executions, not nodes: one key per outstanding question.
-let waits = 0; // questions some hold waits on
+let waits = 0, // questions some hold waits on
+  recheck = false; // a question waited for effects to run
 function wait(n, P, g) {
   unwait(n, P);
   const k = { n, g };
@@ -696,7 +697,8 @@ function pass0(n, view) {
   // next if that hold alone committed (F-1): it joins that hold only (an unheld
   // change, or two holds, reached it: this flush), reads every other hold's
   // values as committed, and entangles nothing it reads
-  let g = P && n.kind === "e" ? (via && root(via)) || getF() : null;
+  let g = null;
+  if (P && n.kind === "e") (g = via || n.via), (n.via = null), (g = (g && root(g)) || getF()); // re-framed: its own hold
   const { ctx, value, err } = run(n, view, via, false, g);
   if (g) {
     if (n.hold && root(n.hold) !== g) root(n.hold).members.delete(n); // it moves: its old hold's landing re-runs it as a reader
@@ -1075,9 +1077,10 @@ function land(g) {
       //@opt
       n.pvia = null;
       //@end
+      // a stale frame's links say nothing: the screen run relinks from the committed ones
       if (n.pdeps !== null) {
-        unlinkAll(n.deps);
-        n.deps = toRole(n.pdeps, 0);
+        if (v === NONE) unlinkAll(n.pdeps);
+        else unlinkAll(n.deps), (n.deps = toRole(n.pdeps, 0));
         n.pdeps = null;
       }
       if (n.prev) unlinkAll(n.prev), (n.prev = null);
@@ -1223,7 +1226,9 @@ function prepare(g) {
 function commitStep() {
   release();
   if (waits && stale.size) {
-    for (const e of stale) if (!ran.has(e)) pass(e, "P");
+    // only where it can decide demand: the hold that reached it waits on a question
+    const f = root(getF()).pending.size;
+    for (const e of stale) if (!ran.has(e) && (e.via ? root(e.via).pending.size : f)) pass(e, "P");
     if (queued(1)) return void (revisit = true); // what they read again computes first
   }
   // A held pass that dropped a committed input this flush keeps that input's
@@ -1273,6 +1278,15 @@ function commitStep() {
   for (const g0 of groups) {
     const g = root(g0);
     openHolds.delete(g0);
+    // a question is about to go: render effects not yet run may still read it (F-3),
+    // so it goes only once they have framed or run
+    if (g.pending.size && (stale.size || fx.size) && ready(g)) {
+      for (const e of stale) ran.has(e) || pass(e, "P");
+      openHolds.add(g);
+      if (queued(1)) revisit = true;
+      else recheck = true;
+      continue;
+    }
     //@opt
     // Ready landings propagate one at a time: one starts per round, the others
     // wait for the next round (the graph decides where they meet, not us)
@@ -1398,7 +1412,7 @@ export function flush() {
   } finally {
     flushing = false;
   }
-  if (idle.size) schedule(); // effects let go of something: the next commit step releases it
+  if (idle.size || recheck) (recheck = false), schedule(); // effects let go of something: the next commit step releases it
   if (queued(1)) flush();
 }
 function schedule() {
