@@ -2,13 +2,12 @@
 // goes away it is released: its proposal and flight drop, its links go, and it
 // computes again only when something reads it. Cases built before the action
 // and while its hold is up.
-import { fresh, tick, server, eq, known, summary } from "./harness.js";
+import { fresh, tick, server, eq, known, summary, view, runGrouped } from "./harness.js";
 
 const T = {};
 const test = (n, f) => (T[n] = f);
-const settle = async E => {
-  for (let i = 0; i < 4; i++) await tick(), E.flush();
-};
+// Assertions follow an explicit flush directly where no further answer is needed:
+// a wakeup the engine forgets is not covered by a later flush.
 
 // Gating the only reader away from a flight that never answers lets the write land.
 for (const when of ["before", "during"])
@@ -19,7 +18,7 @@ for (const when of ["before", "during"])
     const frames = [];
     const build = () => {
       const m = E.createMemo(() => q(`m${s()}`), "m");
-      E.createRenderEffect(() => `${s()}|${show() ? m() : "hidden"}`, f => frames.push(f));
+      view(E, [s, () => (show() ? m() : "hidden")], v => v.join("|"), f => frames.push(f));
     };
     if (when === "before") build(), E.flush(), await q.answer("m0", "a0"), E.flush();
     const t = E.action();
@@ -27,15 +26,17 @@ for (const when of ["before", "during"])
     E.flush();
     if (when === "during") build(), E.flush();
     t.end();
-    await settle(E);
-    eq("the hold waits on the reader's question", frames.at(-1) ?? null, when === "before" ? "0|a0" : null);
+    E.flush();
+    // the data binding waits (a mount built during the hold shows nothing for it;
+    // a separate binding of s alone shows the committed 0 at once, as on main)
+    eq("the hold waits on the reader's question", (frames.at(-1) ?? "").split("|")[1] || null, when === "before" ? "a0" : null);
     setShow(false);
-    await settle(E);
+    E.flush();
     eq("released: the write lands without the answer", frames.at(-1), "1|hidden");
     eq("nothing more asked", q.take().filter(k => k !== "m0"), ["m1"]);
     // reading again wakes it with the current input
     setShow(true);
-    await settle(E);
+    E.flush();
     eq("read again: it asks with the current input", q.take(), ["m1"]);
     eq("never shows its old value beside the new input", frames.at(-1), "1|hidden");
     // the released flight may still answer (main leaves it outstanding too): it is not the reader's
@@ -76,7 +77,7 @@ test("reader handover in one flush keeps the question", async E => {
   E.createRoot(() => {
     const details = E.createMemo(() => q(`d${c()}`), "details");
     const copy = E.createMemo(() => details(), "copy");
-    E.createRenderEffect(() => `${c()}|${direct() ? details() : "gone"}|${show() ? copy() : "hidden"}`, f => frames.push(f));
+    view(E, [c, () => (direct() ? details() : "gone"), () => (show() ? copy() : "hidden")], v => v.join("|"), f => frames.push(f));
   });
   E.flush();
   await q.answer("d0", "x0"), E.flush();
@@ -85,7 +86,7 @@ test("reader handover in one flush keeps the question", async E => {
   E.flush();
   setShow(true);
   setDirect(false);
-  await settle(E);
+  E.flush();
   eq("asked once", q.take(), ["d1"]);
   await q.answer("d1", "x1"), E.flush();
   eq("lands", frames.at(-1), "1|gone|x1");
@@ -99,29 +100,26 @@ test("handover through a released memo, separate effects", async E => {
   const [c, setC] = E.createSignal(0, "c");
   const [show, setShow] = E.createSignal(true, "show");
   const [direct, setDirect] = E.createSignal(true, "direct");
-  const shown = {};
   const frames = [];
-  const put = (k, v) => ((shown[k] = v), frames.push(JSON.stringify(shown)));
   let details;
   E.createRoot(() => {
     details = E.createMemo(() => q(`d${c()}`), "details");
     const copy = E.createMemo(() => details(), "copy");
-    E.createRenderEffect(() => `${c()}`, v => put("count", v));
-    E.createRenderEffect(() => (direct() ? details() : "gone"), v => put("direct", v));
-    E.createRenderEffect(() => (show() ? copy() : "hidden"), v => put("copy", v));
+    view(E, [c, () => (direct() ? details() : "gone"), () => (show() ? copy() : "hidden")], v => v.join("|"), f => frames.push(f));
   });
   E.flush();
   await q.answer("d0", "x0"), E.flush();
   setShow(false);
-  await settle(E);
+  E.flush();
   setC(1);
-  await settle(E);
+  E.flush();
   setShow(true);
   setDirect(false);
-  await settle(E);
-  eq("held: count waits with the copy", shown, { count: "0", direct: "gone", copy: "x0" });
+  E.flush();
+  eq("held: count waits with the copy", frames.at(-1), "0|gone|x0");
   await q.answer("d1", "x1"), E.flush();
-  eq("lands", shown, { count: "1", direct: "gone", copy: "x1" }); // one flush: callbacks of one landing
+  eq("lands", frames.at(-1), "1|gone|x1");
+  eq("never torn", frames.filter(f => f.startsWith("1|") !== f.endsWith("x1")), []);
 });
 
 // Read again with nothing it read changed: its committed value still follows its
@@ -133,16 +131,16 @@ for (const held of [false, true])
     const [show, setShow] = E.createSignal(true, "show");
     const frames = [];
     const m = E.createMemo(() => q(`m${s()}`), "m");
-    E.createRenderEffect(() => `${s()}|${show() ? m() : "hidden"}`, f => frames.push(f));
+    view(E, [s, () => (show() ? m() : "hidden")], v => v.join("|"), f => frames.push(f));
     E.flush();
     await q.answer("m0", "a0"), E.flush();
     setShow(false);
-    await settle(E);
+    E.flush();
     q.take();
     const t = E.action();
     if (held) t.run(() => setS(1)), E.flush();
     setShow(true);
-    await settle(E);
+    E.flush();
     eq("shows its committed value at once", frames.at(-1), "0|a0");
     eq("asks only what the hold asks", q.take(), held ? ["m1"] : []);
     t.end();
@@ -162,13 +160,13 @@ test("gate memo and write in one flush", async E => {
   E.createRoot(() => {
     const m = E.createMemo(() => q(`m${s()}`), "m");
     const gate = E.createMemo(() => (show() ? m() : "hidden"), "gate");
-    E.createRenderEffect(() => `${s()}|${gate()}`, f => frames.push(f));
+    view(E, [s, gate], v => v.join("|"), f => frames.push(f));
   });
   E.flush();
   await q.answer("m0", "a0"), E.flush();
   setShow(false);
   setS(1);
-  await settle(E);
+  E.flush();
   eq("lands without the memo's answer", frames.at(-1), "1|hidden");
   eq("never torn", frames.filter(f => f === "1|a0"), []);
 });
@@ -186,7 +184,6 @@ test("gate and write in one flush", async E => {
   setShow(false);
   setS(1);
   E.flush();
-  await settle(E);
   eq("the write lands", s(), 1);
 });
 
@@ -202,41 +199,42 @@ for (const shape of ["other hold removes the reader", "direct handover"])
     const pend = new Promise(r => (answer = r));
     const [s, setS] = E.createSignal(0, "s");
     const [show, setShow] = E.createSignal(true, "show");
-    const shown = {};
+    let last = null;
     E.createRoot(() => {
       const m = E.createMemo(() => (s() ? pend : "a0"), "m");
-      E.createRenderEffect(s, v => (shown.count = v), "count");
-      E.createRenderEffect(() => (show() ? m() : "hidden"), v => (shown.data = v), "data");
-      if (shape === "direct handover") E.createRenderEffect(() => (show() ? "gone" : m()), v => (shown.copy = v), "copy");
+      const parts = [s, () => (show() ? m() : "hidden")];
+      if (shape === "direct handover") parts.push(() => (show() ? "gone" : m()));
+      view(E, parts, v => v.join("|"), f => (last = f));
     });
     E.flush();
-    const snap = () => JSON.stringify(shown);
+    const snap = () => last;
     if (shape === "direct handover") {
       setShow(false);
       setS(1);
-      await settle(E);
-      eq("waits", snap(), JSON.stringify({ count: 0, data: "a0", copy: "gone" }));
+      E.flush();
+      eq("waits", snap(), "0|a0|gone");
       answer("a1");
-      await settle(E);
-      eq("lands", snap(), JSON.stringify({ count: 1, data: "hidden", copy: "a1" }));
+      await tick(), E.flush(); // the answer arrives
+      eq("lands", snap(), "1|hidden|a1");
     } else {
       const t = E.action();
       t.run(() => setShow(false));
-      await settle(E);
+      E.flush();
       setS(1);
-      await settle(E);
-      eq("waits", snap(), JSON.stringify({ count: 0, data: "a0" }));
+      E.flush();
+      eq("waits", snap(), "0|a0");
       answer("a1");
-      await settle(E);
-      eq("the write lands with its answer", snap(), JSON.stringify({ count: 1, data: "a1" }));
+      await tick(), E.flush(); // the answer arrives
+      eq("the write lands with its answer", snap(), "1|a1");
       t.end();
-      await settle(E);
-      eq("the action lands", snap(), JSON.stringify({ count: 1, data: "hidden" }));
+      E.flush();
+      eq("the action lands", snap(), "1|hidden");
     }
   });
 
 const only = process.argv[2];
-for (const [name, fn] of Object.entries(T)) {
+if (process.env.GROUPED) await runGrouped(T, process.env.ENGINE || "./engine.js", only);
+else for (const [name, fn] of Object.entries(T)) {
   if (only && !name.includes(only)) continue;
   console.log(name);
   const E = await fresh(process.env.ENGINE || "./engine.js");

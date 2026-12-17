@@ -732,6 +732,7 @@ function commitStep() {
     } else {
       openHolds.add(g);
       for (const n of g.members) if (ran.has(n)) park(n);
+      if (ready(g)) revisit = true; // parked links changed what it waits on: judge it again
     }
   }
   for (const n of ran) if (!n.hold && n.prev) keep(n); // pass dropped back to the committed value
@@ -766,8 +767,9 @@ export function flush() {
   } finally {
     flushing = false;
   }
-  if (idle.size || recheck) (recheck = false), schedule(); // effects let go of something: the next commit step releases it
-  if (queued(1)) flush();
+  // effects let go of something, or a question waited for them: the same flush
+  // takes another commit step (no later flush is needed to release or land it)
+  if (idle.size || recheck || queued(1)) (recheck = false), flush();
 }
 function schedule() {
   if (scheduled || flushing) return;

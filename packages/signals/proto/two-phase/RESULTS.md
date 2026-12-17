@@ -781,3 +781,32 @@ first asked 20 twice). A stale frame's links are now dropped; the screen run
 relinks from the committed ones.
 All suites green (grouping 5/5 and release 34 on engine and base). Main's tests
 340 (0 lost, 0 gained). Engine 6,588 B (+92 vs v27), base 4,140 (+82).
+
+## v29: no missed wakeup after release; grouped posture and release coverage
+
+Reviewer (v28): m = s() ? never : "a0"; effect show() ? m() : "hidden"; primed,
+then setShow(false); setS(1); flush(). Main shows hidden with s = 1 at once; v28
+stayed at a0 / s = 0 until a second flush (both builds, inline and extracted).
+The tests' repeated flushes hid it. Two missing wakeups:
+- the first readiness check runs before park() restores the replacement's
+  committed links, so demanded() sees no link and says "demanded"; parking
+  changed the answer but nothing judged the group again. A group that parked
+  members is judged again when it is now ready (revisit);
+- a reader let go in the effect phase (idle) and a question waiting one round
+  for effects (recheck) were left to a scheduled microtask flush. The same flush
+  now takes another commit step for them.
+
+Tests: release.test.js and grouping.test.js assert right after explicit flushes
+(a tick only where an answer must arrive). grouping.test.js adds the reviewer's
+case ("gate and write in one flush", inline binding beside a gate memo).
+harness.js: view(E, parts, join, push) renders bindings as one effect as written;
+GROUPED=1 runs every test of release.test.js and posture.test.js in every ordered
+set partition of its view's bindings (frame = one per flush). release: 11 tests
+x all layouts; posture: 28 tests (22 with 2-binding views). All pass on engine;
+release also on base. One expectation made per binding: a view built during the
+hold with a separate s-only binding shows committed 0 at once (main does too);
+only the data binding must wait.
+Found, not fixed: a top-level memo that nothing reads still computes and holds a
+write it reads (making memos idle at creation broke most suites: top-level memos
+are read from outside). Main's tests 340 (0 lost, 0 gained). Engine 6,584 B
+(-4), base 4,143 (+3). Async bench unchanged within noise.

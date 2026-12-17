@@ -1,6 +1,6 @@
 // Display-ahead posture through extraction and changing dependencies (C2, C3).
 // Every case is built before the action and again while its hold is up.
-import { fresh, tick, server, eq, summary } from "./harness.js";
+import { fresh, tick, server, eq, summary, view, runGrouped } from "./harness.js";
 
 const T = {};
 const test = (n, f) => (T[n] = f);
@@ -30,7 +30,7 @@ for (const [shape, make] of Object.entries(shapes))
       const frames = [];
       const build = () => {
         const m = make(E, id, q);
-        E.createRenderEffect(() => `${id()}|${m()}`, f => frames.push(f));
+        view(E, [id, m], v => v.join("|"), f => frames.push(f));
       };
       if (when === "before") build(), E.flush(), await q.answer("0/0", "0/0");
       const t = E.action();
@@ -62,7 +62,7 @@ for (const when of ["before", "during"])
     const build = () => {
       const v = E.createMemo(() => `${E.latest(id)}`, "v");
       const m = E.createMemo(() => q(v()), "m");
-      E.createRenderEffect(() => `${id()}|${m()}`, x => log.push(x));
+      view(E, [id, m], v => v.join("|"), x => log.push(x));
     };
     if (when === "before") build(), E.flush(), await q.answer("0", "0");
     const t = E.action();
@@ -96,7 +96,7 @@ for (const kind of ["latest", "isPending"])
         return body === "async" ? q(k) : k;
       }, "data");
       const log = [];
-      E.createRenderEffect(() => `${id()} ${data()}`, x => log.push(x));
+      view(E, [id, data], v => v.join(" "), x => log.push(x));
       E.flush();
       const t = E.action();
       t.run(() => setId(1));
@@ -117,7 +117,7 @@ for (const when of ["before", "during"])
     let log = [];
     const build = () => {
       const m = E.createMemo(() => (on() ? q(`${id()}/${E.latest(id)}`) : "off"), "m");
-      E.createRenderEffect(() => `${id()} ${m()}`, x => log.push(x));
+      view(E, [id, m], v => v.join(" "), x => log.push(x));
     };
     if (when === "before") build(), E.flush();
     const t = E.action();
@@ -145,7 +145,7 @@ for (const form of ["inline", "extracted"])
       const build = () => {
         const lx = form === "extracted" ? E.createMemo(() => E.latest(x), "lx") : () => E.latest(x);
         const m = E.createMemo(() => (on() ? id() : lx()), "m");
-        E.createRenderEffect(() => `${on()} | ${m()}`, v => log.push(v));
+        view(E, [on, m], v => v.join(" | "), v => log.push(v));
       };
       if (when === "before") build(), E.flush();
       t.run(() => setId(1));
@@ -179,7 +179,7 @@ for (const body of ["async function", "try/catch"])
       "data"
     );
     const log = [];
-    E.createRenderEffect(() => `${id()} ${data()}`, v => log.push(v));
+    view(E, [id, data], v => v.join(" "), v => log.push(v));
     E.flush();
     await tick();
     E.flush();
@@ -266,7 +266,8 @@ for (const order of ["held first", "outside first"])
     });
 
 const only = process.argv[2];
-for (const [name, fn] of Object.entries(T)) {
+if (process.env.GROUPED) await runGrouped(T, process.env.ENGINE || "./engine.js", only);
+else for (const [name, fn] of Object.entries(T)) {
   if (only && !name.includes(only)) continue;
   console.log(name);
   const E = await fresh(process.env.ENGINE || "./engine.js");

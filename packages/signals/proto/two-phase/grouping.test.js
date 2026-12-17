@@ -16,14 +16,15 @@ function layouts(n) {
     }
   return out;
 }
-const settle = async E => {
-  for (let i = 0; i < 6; i++) await tick(), E.flush();
-};
+// Frames are read right after an explicit flush; only an answer needs a tick first
+// (a wakeup the engine forgets is not covered by a later flush).
+const now = E => E.flush();
+const answered = async E => (await tick(), E.flush());
 const holdAllow = async (c, E) => {
   const t = E.action();
   t.run(() => c.setAllow(false));
   c.end = () => t.end();
-  await settle(E);
+  now(E);
 };
 const CASES = {
   // the incoming reader never read m before: keeping committed links is not enough
@@ -32,9 +33,9 @@ const CASES = {
     m: (c, s) => (s ? c.pend : "a0"),
     async script(c, E, snap) {
       await holdAllow(c, E), snap();
-      c.setShow(false), c.setS(1), await settle(E), snap();
-      c.answer("a1"), await settle(E), snap();
-      c.end(), await settle(E), snap();
+      c.setShow(false), c.setS(1), now(E), snap();
+      c.answer("a1"), await answered(E), snap();
+      c.end(), now(E), snap();
     },
     want: ["0 | a0 | gone", "0 | a0 | gone", "0 | a0 | gone", "1 | hidden | a1", "1 | hidden | blocked"]
   },
@@ -44,8 +45,8 @@ const CASES = {
     m: (c, s) => (s ? new Promise(() => {}) : "a0"),
     async script(c, E, snap) {
       await holdAllow(c, E), snap();
-      c.setShow(false), c.setS(1), await settle(E), snap();
-      c.end(), await settle(E), snap();
+      c.setShow(false), c.setS(1), now(E), snap();
+      c.end(), now(E), snap();
     },
     want: ["0 | a0 | true", "0 | a0 | true", "1 | hidden | true", "1 | hidden | false"]
   },
@@ -56,9 +57,9 @@ const CASES = {
     m: (c, s) => (s ? c.pend : "a0"),
     async script(c, E, snap) {
       await holdAllow(c, E), snap();
-      c.setShow(false), c.setS(1), await settle(E), snap();
-      c.end(), await settle(E), snap();
-      c.answer("a1"), await settle(E), snap();
+      c.setShow(false), c.setS(1), now(E), snap();
+      c.end(), now(E), snap();
+      c.answer("a1"), await answered(E), snap();
     },
     want: ["0 | a0 | gone", "0 | a0 | gone", "0 | a0 | gone", "1 | hidden | blocked", "1 | hidden | blocked"]
   },
@@ -69,20 +70,31 @@ const CASES = {
     async script(c, E, snap) {
       const t = E.action();
       t.run(() => c.setShow(false));
-      await settle(E), snap();
-      c.setS(1), await settle(E), snap();
-      c.answer("a1"), await settle(E), snap();
-      t.end(), await settle(E), snap();
+      now(E), snap();
+      c.setS(1), now(E), snap();
+      c.answer("a1"), await answered(E), snap();
+      t.end(), now(E), snap();
     },
     want: ["0 | a0", "0 | a0", "0 | a0", "1 | a1", "1 | hidden"]
+  },
+  // reviewer (v28): the only reader gates away and the source is written in one
+  // flush; the memo never answers. Inline and through a gate memo.
+  "gate and write in one flush": {
+    bindings: c => [() => c.s(), () => (c.show() ? c.m() : "hidden"), () => c.gate()],
+    m: (c, s) => (s ? new Promise(() => {}) : "a0"),
+    async script(c, E, snap) {
+      c.setShow(false), c.setS(1), now(E), snap();
+    },
+    gate: true,
+    want: ["0 | a0 | a0", "1 | hidden | hidden"]
   },
   // v25 reviewer case 2: direct handover in one flush
   "direct handover": {
     bindings: c => [() => c.s(), () => (c.show() ? c.m() : "hidden"), () => (c.show() ? "gone" : c.m())],
     m: (c, s) => (s ? c.pend : "a0"),
     async script(c, E, snap) {
-      c.setShow(false), c.setS(1), await settle(E), snap();
-      c.answer("a1"), await settle(E), snap();
+      c.setShow(false), c.setS(1), now(E), snap();
+      c.answer("a1"), await answered(E), snap();
     },
     want: ["0 | a0 | gone", "0 | a0 | gone", "1 | hidden | a1"]
   }
@@ -101,10 +113,11 @@ for (const [name, C] of Object.entries(CASES)) {
     const [s, setS] = E.createSignal(0, "s"), [show, setShow] = E.createSignal(true, "show"), [allow, setAllow] = E.createSignal(true, "allow");
     Object.assign(c, { s, setS, show, setShow, allow, setAllow });
     c.m = E.createMemo(() => C.m(c, s()), "m");
+    if (C.gate) c.gate = E.createMemo(() => (show() ? c.m() : "hidden"), "gate");
     const b = C.bindings(c);
     for (const g of lay) E.createRenderEffect(() => g.map(i => b[i]()), vs => g.forEach((i, k) => (shown[i] = vs[k])), "e" + g.join(""));
     E.flush();
-    await settle(E);
+    now(E);
     const log = [];
     const snap = () => log.push(shown.join(" | "));
     snap();

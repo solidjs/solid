@@ -48,10 +48,12 @@ export function eq(label, got, want) {
   const g = JSON.stringify(got),
     w = JSON.stringify(want);
   if (g === w) {
+    if (quiet) return;
     passes++;
     console.log(`  ok   ${label}`);
   } else {
     failures++;
+    if (quiet) return void (lastFail ??= `${label}: got ${g} want ${w}`);
     console.log(`  FAIL ${label}\n       got  ${g}\n       want ${w}`);
   }
 }
@@ -68,3 +70,65 @@ export function summary() {
   console.log(`\n${passes} passed, ${failures} failed${knowns ? `, ${knowns} known gaps` : ""}${dups ? `, ${dups} duplicate requests` : ""}`);
   process.exitCode = failures ? 1 : 0;
 }
+
+// ---- grouping (the compiler groups render effects; users see each binding as its own)
+// view(E, parts, join, push) renders bindings `parts` and pushes the joined frame.
+// With no layout it is one effect (as written). Under runGrouped every view of the
+// test's binding count is split by the current layout: each group its own effect,
+// in that order; a frame is pushed once per flush (callbacks of one flush are one
+// frame), so frames compare across layouts.
+let LAYOUT = null,
+  seen = 0,
+  quiet = false;
+const recs = new Set();
+export function layouts(n) {
+  const out = [];
+  const perms = a => (a.length <= 1 ? [a] : a.flatMap((x, i) => perms([...a.slice(0, i), ...a.slice(i + 1)]).map(p => [x, ...p])));
+  for (const p of perms([...Array(n).keys()]))
+    for (let mask = 0; mask < 1 << (n - 1); mask++) {
+      const gs = [[p[0]]];
+      for (let i = 1; i < n; i++) (mask >> (i - 1)) & 1 ? gs.push([p[i]]) : gs.at(-1).push(p[i]);
+      out.push(gs);
+    }
+  return out;
+}
+export function view(E, parts, join, push) {
+  seen = Math.max(seen, parts.length);
+  if (!LAYOUT || LAYOUT.flat().length !== parts.length) {
+    E.createRenderEffect(() => join(parts.map(p => p())), push);
+    return;
+  }
+  const shown = [];
+  let dirty = false;
+  const rec = () => dirty && ((dirty = false), push(join(shown)));
+  recs.add(rec);
+  for (const g of LAYOUT)
+    E.createRenderEffect(
+      () => g.map(i => parts[i]()),
+      vs => (g.forEach((i, k) => (shown[i] = vs[k])), dirty || ((dirty = true), queueMicrotask(rec)))
+    );
+}
+// engine wrapper whose explicit flush ends with the frame of that flush
+const wrap = E => ({ ...E, flush: () => (E.flush(), recs.forEach(r => r())) });
+export async function runGrouped(tests, file, only) {
+  for (const [name, fn] of Object.entries(tests)) {
+    if (only && !name.includes(only)) continue;
+    (LAYOUT = null), (seen = 0), (quiet = true), recs.clear();
+    const f0 = failures;
+    try { await fn(wrap(await fresh(file))); } catch (e) { failures++; }
+    const n = seen, base = failures - f0;
+    const bad = [];
+    if (n > 1)
+      for (const lay of layouts(n)) {
+        (LAYOUT = lay), recs.clear(), (lastFail = null);
+        const f1 = failures;
+        try { await fn(wrap(await fresh(file))); } catch (e) { failures++, (lastFail = String(e)); }
+        if (failures > f1) bad.push(`${lay.map(g => `[${g.join("")}]`).join("")}: ${lastFail}`);
+      }
+    (LAYOUT = null), (quiet = false), (failures -= failures - f0);
+    if (base) eq(`${name}: as written`, "fails", "passes");
+    eq(`${name}: all ${n > 1 ? layouts(n).length : 1} groupings`, bad.slice(0, 4), []);
+    if (bad.length > 4) console.log(`       (${bad.length} layouts fail)`);
+  }
+}
+let lastFail = null;
