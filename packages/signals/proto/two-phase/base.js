@@ -463,7 +463,14 @@ const diverged = n => {
 function track(n, obs) {
   if (!cur) return;
   if (n.dormant) rouse(n), cur.view === "P" ? (dequeue(n, 1), pass(n, "P")) : cur.view === "D" && pass(n, "D"); // read again: it computes
-  if (obs && diverged(n)) cur.clean = false; // a plain read joins the group that lands what it read
+  // an observation of a diverged source may change under the computation; a frame
+  // pass's verdict read for the hold it runs for is the verdict as that hold lands it (D-25)
+  if (
+    obs &&
+    diverged(n) &&
+    1
+  )
+    cur.clean = false;
   const b = OBIT[obs];
   if (n.rdc === cur.id) {
     if (n.rdo & b) return;

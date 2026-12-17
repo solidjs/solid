@@ -525,7 +525,17 @@ const diverged = n => {
 function track(n, obs) {
   if (!cur) return;
   if (n.dormant) rouse(n), cur.view === "P" ? (dequeue(n, 1), pass(n, "P")) : cur.view === "D" && pass(n, "D"); // read again: it computes
-  if (obs && diverged(n)) cur.clean = false; // a plain read joins the group that lands what it read
+  // an observation of a diverged source may change under the computation; a frame
+  // pass's verdict read for the hold it runs for is the verdict as that hold lands it (D-25)
+  if (
+    obs &&
+    diverged(n) &&
+    //@opt
+    !(obs === "p" && cur.view === "P" && cur.via && n.hold && root(n.hold) === root(cur.via)) &&
+    //@end
+    1
+  )
+    cur.clean = false;
   const b = OBIT[obs];
   if (n.rdc === cur.id) {
     if (n.rdo & b) return;
@@ -1668,6 +1678,10 @@ function releaseFace(n, g) {
     for (let x = n.sh; x; x = x.ns) if (x.role === 1 && x.obs === "p" && x.sub.kind === "e") rerun(x.sub);
   }
 }
+const heldReaders = n => {
+  for (let x = n.sh; x; x = x.ns) if (x.role === 2 && x.sub.hold && x.sub.kind !== "e") return true;
+  return false;
+};
 function landLane(l) {
   const changed = [];
   const members = l.members;
@@ -1680,6 +1694,8 @@ function landLane(l) {
     if (n.lane && root(n.lane) !== l) continue;
     n.lane = null;
     if (n.disposed || n.dPend || n.dv === NONE) continue;
+    // frame passes of open holds read the value this lane replaces: for them it is
+    // still the frame (the display moved, not the frame), so it stays staged with them
     n.v = n.dv;
     n.dv = NONE;
     n.init = true;
@@ -1687,7 +1703,10 @@ function landLane(l) {
     n.cclean = n.dclean;
     setRec(n, n.deps);
     if (n.dkids) swapKids(n, n.dkids), (n.dkids = null);
-    if (!n.hold && n.pdeps !== null) unlinkAll(n.pdeps), (n.pdeps = null), (n.pv = NONE), (n.ahead = false); // no frame of its own: the proposal mirrored the old value
+    // no frame of its own: the proposal mirrored the old value. While frame passes of
+    // an open hold read that mirror it stays their frame (the display moved, not the
+    // frame); otherwise the frame is the screen again
+    if (!n.hold && n.pdeps !== null && !(n.pv !== NONE && heldReaders(n))) unlinkAll(n.pdeps), (n.pdeps = null), (n.pv = NONE), (n.ahead = false);
     changed.push(n);
   }
   for (const n of changed) {

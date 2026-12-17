@@ -1215,3 +1215,36 @@ and in 4+ of 24 layouts; v38 passes all (58 checks plain, 21 grouped summaries; 
 
 All suites green (base too, GROUPED posture/release); retention 10/10; assessment 341/744,
 0 lost/0 gained. Engine 8,619 B br, base 6,125.
+
+## v39: the landing keeps the frame's question (C1, 12-17)
+
+Two causes, both "the landing invalidates a valid proposal", neither needs request caching or
+value history.
+
+1. Self-held (`inline, isPending self`): the frame pass that opens the hold reads the verdict
+   as that hold lands it (false). The read marked the computation unclean (an observation of a
+   diverged source), so when the verdict's reveal lane landed afterwards, `current()` failed and
+   the reader asked `1/false` again. A frame pass's verdict read for the hold it runs for is the
+   verdict as that hold commits it (D-25): it no longer marks the pass unclean (opt only).
+2. Extracted verdict memo beside a plain read (`plainPlusMemo`/`memoPlusPlain`, action and
+   holderFirst; the reviewer's case): `v = memo(isPending(id))` showed `true` through its reveal
+   lane, and landLane dropped v's mirrored frame value (`pv` = the old committed value, no hold),
+   so the committed value moved under m's staged proposal. At the action's end `prepare`
+   re-derived v for the landing (`false`), compared it with the revealed `true`, and pChange
+   re-ran m: `1/false` asked again with its answer already staged, and the reveal waited for it.
+   Now a lane landing keeps that mirror while proposal readers in an open hold read it (the
+   display moved, not the frame); v's landing pass then equals it and m's proposal is adopted.
+   The mirror joins no hold (a first try staged it in the readers' hold: the verdict memo's
+   display then waited for the hold, a pending that should clear at an equal answer stuck).
+
+frame-identity.test.js (5 shapes x isPending/latest x answered / still out / superseded, plus
+a verdict memo settling mid-hold; all through view(), GROUPED=1 all layouts): v38 failed 10
+checks, v39 0. KNOWN (v38 too, 2 cases): an extracted `latest()` memo beside a plain read is
+lane work, commits with its lane after the reader's hold landed, and the reader asks `1/1`
+again (vChange from the lane's landing; same family as the remaining matrix `latest self`
+duplicates).
+
+Matrix after v39: duplicates 28 -> 4 (the latest lane-work gap); order-only 80 (left alone);
+main asks more than we do in 16. Assessment 351/744 (+10, 0 lost vs v35): 8 matrix
+`isPending self` rows, 2 second-write `isPending memoFirst/memoLast cond`. All suites green.
+Engine 8,655 B br (+30), base 6,125 (0).
