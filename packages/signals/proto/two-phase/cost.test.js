@@ -110,6 +110,35 @@ test("ownership walk: 50 hold readers of an unaffected chain of 40 walk it once"
   E.flush();
 });
 
+// Two holds, one signal per reader, every reader also reading one shared unaffected
+// chain over latest(o): the walk must not depend on write order (clustered vs alternating).
+for (const order of ["clustered", "alternating"])
+  test(`ownership walk: two holds, readers of a shared unaffected chain (${order})`, async E => {
+    const rows = [];
+    for (const n of [40, 80]) {
+      const [o] = E.createSignal(0, "o");
+      let c = E.createMemo(() => E.latest(o), "v");
+      for (let i = 1; i < n; i++) { const p = c; c = E.createMemo(() => p(), "c" + i); }
+      const sets = [];
+      for (let i = 0; i < n; i++) {
+        const [s, set] = E.createSignal(0, "s" + i);
+        sets.push(set);
+        E.createRenderEffect(E.createMemo(() => `${s()}/${c()}`, "r" + i), () => {});
+      }
+      E.flush();
+      const A = E.action(), B = E.action();
+      E.resetStats();
+      const by = i => (order === "clustered" ? (i < n / 2 ? A : B) : i % 2 ? B : A);
+      for (let i = 0; i < n; i++) by(i).run(() => sets[i](1));
+      E.flush();
+      rows.push([n, E.stats.own]);
+      A.end(), B.end();
+      E.flush();
+    }
+    console.log(`       own visits (readers = chain length): ${rows.map(r => r.join(":")).join(" ")}`);
+    eq("at most chain + readers per hold", rows.filter(([n, v]) => v > 2 * (2 * n + 1)), []);
+  });
+
 const only = process.argv[2];
 for (const [name, fn] of Object.entries(T)) {
   if (only && !name.includes(only)) continue;

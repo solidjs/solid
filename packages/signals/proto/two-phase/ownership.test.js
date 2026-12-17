@@ -68,30 +68,36 @@ for (const kind of ["signal", "async"])
 // each landing is independent of the other's outstanding question (D-9). An ended or
 // absent action is not a landing hold.
 for (const shape of ["signals", "memos"])
+  for (const obs of ["", "isPending", "latest"])
   for (const first of ["a", "b"])
-    test(`sequential writes, independent async (${shape}), ${first} answers first`, async E => {
+    test(`sequential writes, independent async (${shape}${obs && `, B's question also reads ${obs}(b)`}), ${first} answers first`, async E => {
       const qa = server("a"), qb = server("b");
       const [sa, setA] = E.createSignal(0, "sa");
       const [sb, setB] = E.createSignal(0, "sb");
+      const o = x => (obs === "isPending" ? E.isPending(x) : obs === "latest" ? E.latest(x) : "");
       const ma = E.createMemo(() => qa("a" + sa()), "ma");
-      const mb = E.createMemo(() => qb("b" + sb()), "mb");
+      const mb = E.createMemo(() => qb("b" + sb() + o(sb)), "mb");
       let a = ma, b = mb;
       if (shape === "signals") { a = sa; b = sb; E.createRenderEffect(ma, () => {}); E.createRenderEffect(mb, () => {}); }
       const p = E.createMemo(() => `${+E.isPending(a)}${+E.isPending(b)}`, "p");
       const log = [];
       view(E, [() => a(), () => b(), () => p()], ([x, y, z]) => `${x}${y}|${z}`, x => log.at(-1) !== x && log.push(x));
       E.flush();
-      await qa.answer("a0", 0); await qb.answer("b0", 0);
+      await qa.answer("a0", 0); await qb.answer("b0" + (obs === "isPending" ? "false" : obs === "latest" ? "0" : ""), 0);
       await settle(E);
       setA(1); E.flush(); await settle(E);
       setB(1); E.flush(); await settle(E);
-      eq("both out", log.at(-1), "00|11");
+      // a question that reads its own source's verdict: v38 already shows b's bit 0 here
+      // (the hold's question reads isPending(b) as landed); the landing order is what is pinned
+      (obs ? known : eq)("both out", log.at(-1), "00|11");
+      if (process.env.DBG) console.log("   ", log.join(" -> "), qa.outstanding(), qb.outstanding());
       const [q1, q2] = first === "a" ? [qa, qb] : [qb, qa];
       await all(q1, () => 1); await settle(E);
-      eq(`${first} landed alone`, log.at(-1), first === "a" ? "10|01" : "01|10");
+      eq(`${first} landed alone (values)`, log.at(-1).split("|")[0], first === "a" ? "10" : "01");
+      (obs ? known : eq)(`${first} landed alone`, log.at(-1), first === "a" ? "10|01" : "01|10");
       await all(q2, () => 1); await settle(E);
       eq("both landed", log.at(-1), "11|00");
-      eq("one question per key", [qa.take(), qb.take()].map(l => l.length === new Set(l).size), [true, true]);
+      (obs ? known : eq)("one question per key", [qa.take(), qb.take()].map(l => l.length === new Set(l).size), [true, true]);
     });
 
 // an unrelated update reading a verdict memo another hold is changing sees the screen
