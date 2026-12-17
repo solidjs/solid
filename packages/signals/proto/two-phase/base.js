@@ -209,7 +209,10 @@ const getF = () => (F && !F.up ? F : ((F = new Group(false)).imp = true, F));
 // a hold that stays open, a landing with questions out), from the passes and
 // writes it holds this round.
 // a node joins a group; the flush group's ordinary members join by being in `ran`
-const join = (g, n) => (g.imp && !n.watched ? ran.add(n) : g.members.add(n));
+// (once the commit step judges holds, `ran` is about to be dropped: what joins
+// then, such as a write by a cleanup a landing runs, joins the set and lands next round)
+let sealed = false;
+const join = (g, n) => (!g.imp || n.watched ? g.members.add(n) : sealed ? (g.members.add(n), touch(g)) : ran.add(n));
 function members(g) {
   if (g.imp) {
     g.imp = false;
@@ -1015,6 +1018,7 @@ function commitStep() {
     if (queued(1)) return void (revisit = true);
   }
   const groups = new Set();
+  sealed = true;
   for (const g of openHolds) stats.scan++, dirty.has(root(g)) && groups.add(g); // in the order they opened
   for (const g of dirty) groups.add(g);
   dirty.clear();
@@ -1050,6 +1054,7 @@ function commitStep() {
   }
   for (let i = 0, n; (n = R[i]); i++) if (!n.hold && n.prev) keep(n); // pass dropped back to the committed value
   ran.clear();
+  sealed = false;
   if (reframe.size) revisit = true; // a landing moved what an effect's frame read: next round
   stale.clear(); // an effect whose input committed is in fx now; a held one keeps its frame
   wake(false);

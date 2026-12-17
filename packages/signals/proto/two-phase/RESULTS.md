@@ -1171,3 +1171,27 @@ and the "no hold open" restriction (which would bring back the unrelated-async c
 All suites green (base build too, GROUPED posture); retention 10/10; assessment 341/744,
 0 lost, 0 gained. Size: engine 8,594 B br (+244 vs v35), base 6,105 (+170): `members`/`join`/
 `reopen`, the `lt` stamp, and land's implicit walk. Not trimmed yet.
+
+## v37: joins during the commit step (12-17)
+
+Reviewer's regression on v36: a memo's cleanup writing another signal during the landing
+(`onCleanup(() => setX(v + 1))`) left `[1,0,2]` on screen for good. The write joined the
+implicit flush group by `ran`, after the landing had chosen its members and just before `ran`
+was cleared, so b committed with the new x but x itself never did (F-1).
+
+Fix: once commitStep starts judging holds (`sealed`, until `ran` clears), anything that joins
+the flush group joins its explicit set and touches it; the next round lands it (v35's timing:
+v35 put such a join into the new members set). That covers every commit-time path, not only
+land's loop: the keep loops (unchanged value), children disposed by a landing, the final keep
+of a dropped pass, a guess's landing. `release()` runs before the seal, so its cleanups join by
+`ran` and land in the same round.
+
+landing-writes.test.js (11 cases, 28 checks): memo cleanup, unchanged-value memo cleanup,
+disposed child cleanup, effect cleanup, each with and without an unrelated question out; a
+cleanup write nobody reads; a cleanup write to a signal an open action holds; a cleanup write
+while a guess lands. v36 failed 13 checks, v35 failed one (the unread write stayed staged: no
+round judged its group again; the touch fixes that too). v37 28/28.
+
+All suites green (base build too, GROUPED posture); retention 10/10; assessment 341/744,
+0 lost, 0 gained vs v35. Bench unchanged vs v36 (chain100/fan100, none and flight, within
+noise). Size: engine 8,623 B br (+29 vs v36), base 6,119 (+14).
