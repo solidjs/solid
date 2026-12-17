@@ -21,6 +21,7 @@ import {
   CONFIG_AUTO_DISPOSE,
   CONFIG_VERDICT,
   STATUS_ERROR,
+  REACTIVE_DISPOSED,
   STATUS_PENDING,
   STATUS_UNINITIALIZED
 } from "../core/constants.js";
@@ -534,5 +535,7 @@ export function makeDerivedStore<T extends object = {}>(
  * lanes (A17, #2864: a guess mid-refetch stands in for the flight) and
  * marks (an ambient `affects()` over a declared reload lives to the
  * landing) read it. */
-GlobalQueue._slotFlight = (n: Signal<any>): boolean =>
-  ((n as any)._host?._fam?.node?._statusFlags & STATUS_PENDING) !== 0;
+GlobalQueue._slotFlight = (n: Signal<any>): boolean => {
+  const derive = (n as any)._host?._fam?.node;
+  return (derive?._statusFlags & STATUS_PENDING) !== 0 && !(derive._flags & REACTIVE_DISPOSED);
+};

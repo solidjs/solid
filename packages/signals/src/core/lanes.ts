@@ -210,7 +210,8 @@ export function rerun(n: Signal<any>, t: Transaction): void {
  * installs the resolver). A17: the guess stands in for the flight. */
 export function inFlight(n: Signal<any>): unknown {
   return (
-    (n as Computed<any>)._statusFlags & STATUS_PENDING ||
+    ((n as Computed<any>)._statusFlags & STATUS_PENDING &&
+      !((n as Computed<any>)._flags & REACTIVE_DISPOSED)) ||
     (n._config & CONFIG_SLOT_NODE && GlobalQueue._slotFlight?.(n))
   );
 }
