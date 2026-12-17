@@ -90,7 +90,6 @@ for (const shape of ["signals", "memos"])
       // a question that reads its own source's verdict: v38 already shows b's bit 0 here
       // (the hold's question reads isPending(b) as landed); the landing order is what is pinned
       (obs ? known : eq)("both out", log.at(-1), "00|11");
-      if (process.env.DBG) console.log("   ", log.join(" -> "), qa.outstanding(), qb.outstanding());
       const [q1, q2] = first === "a" ? [qa, qb] : [qb, qa];
       await all(q1, () => 1); await settle(E);
       eq(`${first} landed alone (values)`, log.at(-1).split("|")[0], first === "a" ? "10" : "01");
@@ -141,6 +140,53 @@ test("landing hold merges with an ordinary hold (open action)", async E => {
   const asks = q.take();
   eq("one question per key", asks.length, new Set(asks).size);
 });
+
+// Two holds mark one verdict memo (BOTH). A's work computes it for A; that must not
+// lose B's need (BOTH survives A's pass). With one proposal slot, B's frame of v cannot
+// coexist with A's, so B falls back to its landing re-ask as on v38 (known below).
+for (const first of ["A", "B"])
+  test(`competing marks: both holds' frames of a shared verdict memo (${first} lands first)`, async E => {
+    const qa = server("qa"), qb = server("qb");
+    const [x, setX] = E.createSignal(0, "x"), [y, setY] = E.createSignal(0, "y");
+    const v = E.createMemo(() => `${+E.isPending(x)}${+E.isPending(y)}`, "v");
+    const ma = E.createMemo(() => qa(`${x()}/${v()}`), "ma");
+    const mb = E.createMemo(() => qb(`${y()}/${v()}`), "mb");
+    const log = [];
+    view(E, [() => ma(), () => mb(), () => v()], vs => vs.join(" "), z => log.at(-1) !== z && log.push(z));
+    E.flush();
+    const answer = async () => { for (let i = 0; i < 2; i++) await all(qa, k => "A:" + k), await all(qb, k => "B:" + k), await settle(E); };
+    await answer();
+    const A = E.action(), B = E.action();
+    A.run(() => setX(1));
+    B.run(() => setY(1));
+    E.flush();
+    await settle(E);
+    await answer();
+    eq("both verdicts shown", log.at(-1).split(" ").at(-1), "11");
+    qa.take(); qb.take();
+    // both holds change again in one flush: v is marked by both
+    A.run(() => setX(2));
+    B.run(() => setY(2));
+    E.flush();
+    await settle(E);
+    eq("A's frame read v as A lands it", qa.outstanding().includes("2/01"), true);
+    // one proposal per node: A's work took v for A; B's work reads the screen's v and its
+    // frame is asked again at B's landing (v38 asks both from the screen)
+    known("B's frame read v as B lands it", qb.outstanding().includes("2/10"), true);
+    await answer();
+    const [X, Y] = first === "A" ? [A, B] : [B, A];
+    X.end(); E.flush(); await settle(E);
+    await answer();
+    Y.end(); E.flush(); await settle(E);
+    await answer();
+    // pre-existing (v38 too): A waits, A and B land together and v keeps A's frame "01"
+    known("both landed", log.at(-1).split(" ").at(-1), "00");
+    const asks = [qa.take(), qb.take()];
+    eq("A's frame question once", asks[0].filter(k => k === "2/01").length, 1);
+    known("B's frame question once", asks[1].filter(k => k === "2/10").length, 1);
+    // B's screen-read frame is re-asked at landing (same as v38)
+    known("one question per key", asks.map(l => l.length === new Set(l).size), [true, true]);
+  });
 
 // an unrelated update reading a verdict memo another hold is changing sees the screen
 test("unrelated update beside another hold's verdict memo (cx1)", async E => {

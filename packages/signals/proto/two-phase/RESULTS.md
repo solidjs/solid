@@ -1366,3 +1366,56 @@ ownership state.
 All suites green, ownership 139 (grouped 27), cost 39; base green; retention 12/0.
 Assessment 355/744 (= v41, 0 lost, 0 gained). Size: engine 8,993 B br (+75 vs v41: landing(),
 the walk stamp, the `own` counter), base 6,131 (+6, counter).
+
+## v43: landing as explicit state, ownership by propagation marking (two steps)
+
+Reviewer (21:06Z) showed both v42 fixes were inferences that fail in other shapes: B's
+question reading `isPending(b)`/`latest(b)` made `landing()` call B landing (A waited), and
+`own()` was quadratic across alternating holds (1,600 / 6,400). Both facts are produced by
+the scheduler and were being re-inferred afterwards.
+
+### Step 1 (e9eacfe8): landing bit
+
+`Group.landing` is set where commitStep starts a landing (`L = g`, after `prepare`). It is
+arbitration only: no read consults it. `landingRes(s)` = `s.pvia` whose hold is landing;
+pass0 waits (`later`) only behind a landing hold; a waiting landing is released when the
+owner lands, drops, or stops landing. `landing()` and the `!open` rule are deleted.
+Merge rule: the bit survives a merge only when the absorbed hold's work is already judged
+(no open action, no pending question, e.g. the landing's own flush group); absorbing an
+open action or an outstanding question clears it, and the next round re-decides. Tried:
+AND (the landing's own propagation merged the round's F, cleared the bit, two initial F holds
+ping-ponged); OR (the landing absorbed B's open action and kept the bit, so Y waited for B).
+Test "landing hold merges with an ordinary hold (open action)": Y lands alone, then the merged
+hold, one question per key (v38, v42 and the OR variant fail). Assessment 355 (0/0). Engine
+9,020 (+27), base 6,131.
+
+### Step 2: propagation mark replaces the ownership walk
+
+pChange of a held node marks its observation readers (`om` = the hold, or `BOTH` once a
+second hold marks it), continuing through plain readers that read ahead. A mark is a hint,
+never ownership: it computes and asks nothing. A frame pass for g reading a node marked for
+g (or BOTH) computes it for g first (`own`, no walk; an unmarked node is never visited). A
+pass via g consumes only g's own mark; BOTH is cleared only when the node's proposal commits,
+so A's use cannot discard B's need. No hold identities beyond one-or-many are retained.
+Deleted: the recursive walk, ownG/ownR/ownE.
+
+Work (cost.test.js, `stats.mark` + `stats.own`): chains 10/40/160 = 10/40/160 own visits;
+50 hold readers of an unaffected chain 50; two holds alternating = clustered = 40/80 (v42
+1,600/6,400); shared diamonds 12 (37 nodes): mark 51 + own 49; 48 (145): 195 + 193; wide
+100: 301 + 200; wide 1000: 3001 + 2000. Asserted mark + own <= 3 per affected node.
+
+Competing marks (ownership.test.js, both landing orders): A and B both rewrite in one flush,
+so `v = isPending(x)+isPending(y)` is marked BOTH. A's frame reads v as A lands it (asked
+once). B's need is kept, but with one proposal slot per node B's frame of v cannot coexist
+with A's, so B's question reads the screen's v and is asked again at B's landing, as on v38
+(known). Giving B its own frame there would need a second value slot (out of bounds). Found
+on the way, pre-existing on v38: in this scenario A does not land when its action ends; A and
+B land together and v keeps A's frame "01" (known). GROUPED: 4 of 24 layouts ask A's frame
+twice in the A-first order (v43a identical; same scenario).
+
+All suites green, ownership 188 + 13 known, cost 43; GROUPED frame-identity, landing-writes,
+posture, release, mirror green; base green; retention 12/0. Assessment 355/744 (0 lost, 0
+gained vs step 1). Held update through the chain (160, min of 15 x 50): latest v38 203 us,
+v42 238, step 1 235, step 2 242; isPending 252 / 234 / 250 / 254. Sync bench level with step
+1 (3 alternating runs; the commit-time mark clear is guarded so sync writes nothing).
+Engine 9,084 (+64 vs step 1), base 6,133.

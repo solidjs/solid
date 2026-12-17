@@ -139,6 +139,34 @@ for (const order of ["clustered", "alternating"])
     eq("at most chain + readers per hold", rows.filter(([n, v]) => v > 2 * (2 * n + 1)), []);
   });
 
+// Marking and ownership work together on shared diamonds and wide fans over a verdict:
+// one held update, counted as mark visits + own visits, bounded by the affected graph.
+const affected = {
+  "diamonds": (E, top, n) => { let x = top; for (let i = 0; i < n; i++) { const p = x, a = E.createMemo(() => p(), "a" + i), b = E.createMemo(() => p(), "b" + i); x = E.createMemo(() => `${a()}${b()}`.slice(0, 4), "j" + i); } return [x]; },
+  "wide": (E, top, n) => Array.from({ length: n }, (_, i) => E.createMemo(() => `${top()}${i}`, "w" + i))
+};
+for (const [shape, build] of Object.entries(affected))
+  test(`marking + ownership on ${shape} over isPending`, async E => {
+    const rows = [];
+    for (const n of shape === "wide" ? [100, 1000] : [12, 48]) {
+      const [s, set] = E.createSignal(0, "s");
+      const v = E.createMemo(() => `${E.isPending(s)}`, "v");
+      const ends = build(E, v, n);
+      for (const x of ends) E.createRenderEffect(E.createMemo(() => `${s()}/${x()}`), () => {});
+      E.flush();
+      const a = E.action();
+      E.resetStats();
+      a.run(() => set(1));
+      E.flush();
+      const nodes = shape === "wide" ? 2 * n + 1 : 3 * n + 1;
+      rows.push([n, nodes, E.stats.mark, E.stats.own]);
+      a.end();
+      E.flush();
+    }
+    console.log(`       [n, nodes, mark, own]: ${rows.map(r => r.join("/")).join("  ")}`);
+    eq("mark + own within 3 per affected node", rows.filter(([, nodes, m, o]) => m + o > 3 * nodes + 3), []);
+  });
+
 const only = process.argv[2];
 for (const [name, fn] of Object.entries(T)) {
   if (only && !name.includes(only)) continue;

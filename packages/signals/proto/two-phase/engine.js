@@ -64,7 +64,7 @@ let G = null; // this flush's display group (a lane)
 const openLanes = new Set();
 //@end
 
-export const stats = { p: 0, d: 0, e: 0, ready: 0, visit: 0, land: 0, scan: 0, climb: 0, own: 0, byName: {}, names: true }; // `names: false` skips per-name counts (benchmarks)
+export const stats = { p: 0, d: 0, e: 0, ready: 0, visit: 0, land: 0, scan: 0, climb: 0, own: 0, mark: 0, byName: {}, names: true }; // `names: false` skips per-name counts (benchmarks)
 function count(n, k) {
   stats[k]++;
   if (!stats.names) return; // per-name counts once a test resets the stats
@@ -72,7 +72,7 @@ function count(n, k) {
   b[k]++;
 }
 export function resetStats() {
-  stats.p = stats.d = stats.e = stats.ready = stats.visit = stats.land = stats.scan = stats.climb = stats.own = 0;
+  stats.p = stats.d = stats.e = stats.ready = stats.visit = stats.land = stats.scan = stats.climb = stats.own = stats.mark = 0;
   stats.byName = {};
 }
 
@@ -324,6 +324,7 @@ class Node {
     this.qh2 = 0;
     //@opt
     this.pvia = null;
+    this.om = null; // ownership mark: a hold whose change may make this node differ for it (or BOTH)
     this.readsAhead = this.watched = false;
     this.dv = NONE;
     this.lane = null;
@@ -567,25 +568,28 @@ function track(n, obs) {
 // only grow, sources sit below readers): nothing there can be waiting to run.
 let pulls = 0;
 //@opt
-// A frame pass for hold g reads a node whose value g's landing changes through an
-// observation: that node's frame for g is computed now, by the pass that needs it
-// (owned by g), rather than re-derived at the landing. Nothing reads ahead of its
-// demand: a question nobody in g's frame reads is still asked at the landing (S-51).
-let ownG = null, ownR = -1, ownE = 0;
-function own(n, g, e) {
+// A hold's change that crosses an observation link marks the reader (and the plain
+// readers that read ahead through it) as possibly different for that hold (`om`: the hold,
+// or BOTH once a second hold marks it). A mark computes nothing and asks nothing; it is
+// a conservative hint, never ownership. A frame pass for g that reads a marked node
+// computes it for g first (owned by g, F-1), as a height-ordered pull would; an unmarked
+// node is never visited. Consuming g's own mark clears it; a BOTH mark stays until the
+// node's proposal commits, so no other hold's need is lost (S-51: nothing nobody in g's
+// frame reads is computed early).
+const BOTH = {};
+function mark(n, g) {
+  stats.mark++;
+  if (n.kind === "e" || n.om === BOTH || n.om === g) return;
+  n.om = n.om && root(n.om) !== g ? BOTH : g;
+  for (let l = n.sh; l; l = l.ns) if ((l.role === 1 || l.role === 2) && !l.obs && l.sub.readsAhead) mark(l.sub, g);
+}
+const marked = (n, g) => n.om === BOTH || (n.om !== null && root(n.om) === g);
+function own(n, g) {
   stats.own++;
-  if (n.pe === e || n.kind === "e" || (n.pvia && root(n.pvia) === g)) return; // already g's: nothing below to visit
-  n.pe = e;
-  let any = false;
-  for (const l of n.pdeps || n.deps) {
-    const x = l.src;
-    if (l.obs) any ||= x.hold !== null && root(x.hold) === g;
-    else if (x.readsAhead) own(x, g, e), (any ||= x.pvia !== null && root(x.pvia) === g);
-  }
-  if (!any) return;
+  if (n.kind === "e" || !marked(n, g) || (n.pvia && root(n.pvia) === g)) return; // unmarked, or already g's
   if (n.q & 1) dequeue(n, 1);
   n.via = g;
-  pass(n, "P");
+  pass(n, "P"); // reads its sources: a marked one computes for g first (and uses g's mark)
 }
 //@end
 function pull(x, bit, h, e = ++pulls) {
@@ -599,10 +603,7 @@ function read(n, obs) {
   //@opt
   if (cur && cur.via && !obs && n.readsAhead && cur.view === "P") {
     const r = cur.n, q = r.q & 1;
-    const g = root(cur.via);
-    // one walk per hold per round: a node visited and left alone is not visited again
-    if (ownG !== g || ownR !== round) (ownG = g), (ownR = round), (ownE = ++pulls);
-    own(n, g, ownE);
+    own(n, root(cur.via));
     if (!q && r.q & 1) dequeue(r, 1), (r.via = null); // this pass reads what it computed
   }
   //@end
@@ -771,6 +772,9 @@ function write(n, val) {
 function pChange(n, lc = true) {
   //@opt
   const pf = moved(n), lw = laneWork(n);
+  //@end
+  //@opt
+  if (n.hold) for (let l = n.sh; l; l = l.ns) if ((l.role === 1 || l.role === 2) && l.obs) mark(l.sub, root(n.hold));
   //@end
   if (n.n2) for (let l = n.sh; l; l = l.ns) if (l.role === 2 && (!l.obs || (l.obs === "l" && lc))) p1(l.sub, n.hold);
   if (n.n3) for (let l = n.sh; l; l = l.ns) {
@@ -1001,7 +1005,7 @@ function pass0(n, view) {
   }
   //@end
   //@opt
-  const lands = P && landsFor(n, via);
+  const lands = P && (landsFor(n, via) || (via !== null && marked(n, root(via))));
   //@end
   if (
     //@opt
@@ -1056,6 +1060,7 @@ function pass0(n, view) {
     n.hold = g;
     //@opt
     n.pvia = ctx.landing ? root(via) : null;
+    if (via && n.om !== BOTH && n.om && root(n.om) === root(via)) n.om = null; // computed for that hold: its mark is used
     //@end
     ran.add(n);
     //@opt
@@ -1495,6 +1500,9 @@ function land(g) {
     //@end
     const old = n.v;
     n.v = n.pv;
+    //@opt
+    if (n.om !== null) n.om = null; // its proposal committed: no hold's need is left on it
+    //@end
     //@opt
     if (n.lv === n.v) n.lv = NONE;
     //@end
