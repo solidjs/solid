@@ -98,6 +98,91 @@ test("read from outside (fresh) of a released memo", async E => {
   eq("payloads retained", await collected(refs), 0);
 });
 
+// Live nodes: values replaced while the graph stays up. Only current values may stay.
+test("live: 1,000 signals read by an effect, every value replaced", async E => {
+  const refs = [];
+  let sigs = null;
+  E.createRoot(() => {
+    sigs = Array.from({ length: 1000 }, () => E.createSignal(payload(refs)));
+    E.createRenderEffect(() => sigs.reduce((a, [g]) => a + (g().big ? 1 : 0), 0), () => {});
+  });
+  E.flush();
+  const old = refs.splice(0);
+  for (const [, set] of sigs) set(payload(refs));
+  E.flush();
+  E.flush();
+  eq("old payloads retained", await collected(old), 0);
+  eq("current payloads alive", 1000 - (await collected(refs)), 0);
+});
+test("live: memo chain values replaced", async E => {
+  const refs = [];
+  let set;
+  E.createRoot(() => {
+    const [s, st] = E.createSignal(0); set = st;
+    let m = E.createMemo(() => ({ n: s(), p: payload(refs) }));
+    for (let i = 0; i < 20; i++) { const p = m; m = E.createMemo(() => ({ ...p(), i })); }
+    E.createRenderEffect(m, () => {});
+  });
+  E.flush();
+  for (let i = 1; i < 6; i++) set(i), E.flush();
+  const old = refs.slice(0, -1);
+  eq("old payloads retained", await collected(old), 0);
+});
+test("live: held write landed", async E => {
+  const refs = [];
+  let set, answer;
+  E.createRoot(() => {
+    const [s, st] = E.createSignal(payload(refs)); set = st;
+    const q = E.createMemo(() => { s(); return new Promise(r => (answer = r)); });
+    const m = E.createMemo(() => s().big.length);
+    E.createRenderEffect(q, () => {});
+    E.createRenderEffect(m, () => {});
+  });
+  E.flush();
+  answer(1); await tick(); E.flush();
+  const t = E.action();
+  t.run(() => set(payload(refs)));
+  E.flush();
+  answer(2); await tick(); E.flush();
+  t.end(); E.flush(); await tick(); E.flush();
+  answer = null;
+  eq("old payload retained", await collected(refs.slice(0, 1)), 0);
+});
+test("live: async answers replaced", async E => {
+  const refs = [];
+  let set, answer;
+  E.createRoot(() => {
+    const [s, st] = E.createSignal(0); set = st;
+    const q = E.createMemo(() => { s(); return new Promise(r => (answer = r)); });
+    E.createRenderEffect(q, () => {});
+  });
+  E.flush();
+  for (let i = 0; i < 5; i++) { answer(payload(refs)); await tick(); E.flush(); set(i + 1); E.flush(); }
+  answer(payload(refs)); await tick(); E.flush(); answer = null;
+  eq("old answers retained", await collected(refs.slice(0, -1)), 0);
+});
+test("live: optimistic guess replaced, then the hold lands", async E => {
+  if (!E.setOptimistic) return;
+  const refs = [];
+  let g, set, answers = [];
+  const answerAll = v => { const a = answers; answers = []; a.forEach(r => r(v)); };
+  E.createRoot(() => {
+    const [s, st] = E.createSignal(payload(refs)); g = s; set = st;
+    const q = E.createMemo(() => { s(); return new Promise(r => answers.push(r)); });
+    E.createRenderEffect(q, () => {});
+    E.createRenderEffect(() => s().big.length, () => {});
+  });
+  E.flush();
+  answerAll(1); await tick(); E.flush();
+  const t = E.action();
+  t.run(() => { E.setOptimistic(g, payload(refs)); set(payload(refs)); });
+  E.flush();
+  t.end();
+  for (let i = 0; i < 3; i++) answerAll(2), await tick(), E.flush();
+  eq("landed", g() === refs[2].deref(), true);
+  eq("old value and guess retained", await collected(refs.slice(0, 2)), 0);
+});
+
 const only = process.argv[2];
 for (const [name, f] of Object.entries(T)) {
   if (only && !name.includes(only)) continue;

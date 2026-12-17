@@ -244,7 +244,8 @@ class Node {
     // every node has every field from birth: one shape, so code that sees an async or
     // optimistic node once stays monomorphic for ordinary ones (no lazily added fields)
     this.__kids = null; // children of the running pass
-    this.__old = this.__nw = this.__pd = undefined; // landing scratch
+    this.__nw = undefined; // landing scratch: newest value before the landing, dropped after
+    this.__lc = this.__pd = false;
     this.__quiet = false;
     this.cb = null; // render effect callback
     this.dormant = false; // released: no reader, no links, computes again when read (F-3)
@@ -736,6 +737,7 @@ function drop(n, view) {
     n.pv = NONE;
     n.pPend = false;
     n.pq++;
+    n.pFlight = null; // the question went away: its promise is not kept
     n.hold = null;
     disposeKids(n.pkids);
     n.pkids = null;
@@ -913,7 +915,7 @@ function land(g) {
       n.cclean = n.pclean;
       if (n.pkids) swapKids(n, n.pkids), (n.pkids = null);
     }
-    n.__old = old;
+    n.__lc = old !== n.v; // the value moved (a flag: the old value is not kept)
     if (old !== n.v || n.equals === false) n.vt = g.t;
     changed.push(n);
   }
@@ -926,7 +928,7 @@ function land(g) {
       for (let l = n.sh; l; l = l.ns) { const r = l.sub; r.kind === "m" && r.init && ((r.init = false), gone.push(r)); }
   }
   for (const n of changed) {
-    let lc = n.v !== n.__old,
+    let lc = n.__lc,
       pf = false;
     vChange(n, out ? new Set([...landing, ...out]) : landing, lc, pf, true); // what stayed out read it already
   }
