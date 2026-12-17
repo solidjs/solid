@@ -14,26 +14,46 @@
 // (bit 1 frame, bit 2 display) and drains them in sequence.
 
 export const NONE = Symbol("none");
+const EMPTY = Object.freeze([]); // no children, no links
 export class NotReady extends Error {}
 const RESTART = new NotReady(); // a pass starts over (thrown through user code like NotReady)
+const NOT_READY = new NotReady(); // thrown as is: no stack captured per read
 
 let clock = 0;
 let hid = 0;
 let nid = 0;
+let rid = 0; // run ids: a child records the run of its owner that made it
 let cur = null; // running pass {n, view, links, holds, lanes, kids, clean, loud}
 let owner = null;
 let curHold = null; // hold of the running action body
 let F = null; // this flush's frame group
 let flushing = false;
 let scheduled = false;
-const fx = new Set(); // render effects to re-run
+const fx = new Set(); // render effects to re-run, in creation order
+let fxLow = Infinity; // the lowest id added since the effect phase sorted them
+const fxAdd = e => (fx.add(e), e.id < fxLow && (fxLow = e.id));
 const openHolds = new Set();
 // Holds to judge again: a hold is reconsidered only when something about it
 // changed (a question asked, answered or superseded, its action ended, its
 // membership, or a reader lost by a node it holds); unrelated work judges none.
 const dirty = new Set();
 const touch = g => g && !(g = root(g)).lane && dirty.add(g); // lanes land in their own phase
-const ran = new Set(); // nodes whose frame pass ran this flush
+// nodes whose frame pass ran this flush: a list and a stamp on the node (no hash table regrown every flush)
+const ran = {
+  list: [],
+  ep: 1,
+  has: n => n.ranEp === ran.ep,
+  add(n) {
+    if (n.ranEp !== this.ep) (n.ranEp = this.ep), this.list.push(n);
+  },
+  clear() {
+    this.ep++;
+    this.list.length = 0;
+  },
+  [Symbol.iterator]() {
+    return this.list[Symbol.iterator]();
+  }
+};
 const reframe = new Set(); // effects whose hold merged after their frame pass: computed again for the merged hold
 const stale = new Set(); // render effects whose inputs have a proposal this flush
 //@opt
@@ -46,9 +66,10 @@ let G = null; // this flush's display group (a lane)
 const openLanes = new Set();
 //@end
 
-export const stats = { p: 0, d: 0, e: 0, ready: 0, visit: 0, land: 0, scan: 0, climb: 0, byName: {} };
+export const stats = { p: 0, d: 0, e: 0, ready: 0, visit: 0, land: 0, scan: 0, climb: 0, byName: {}, names: true }; // `names: false` skips per-name counts (benchmarks)
 function count(n, k) {
   stats[k]++;
+  if (!stats.names) return; // per-name counts once a test resets the stats
   const b = (stats.byName[n.name] ||= { p: 0, d: 0, e: 0 });
   b[k]++;
 }
@@ -57,17 +78,52 @@ export function resetStats() {
   stats.byName = {};
 }
 
-// ---- heap: buckets by height; a node's bits say which phase wants it ----------------
-const buckets = [];
-let low = Infinity;
+// ---- heap: one per phase, intrusive lists by height (main's heap) --------------------
+// A node's bit says which phase wants it; it sits once in each phase's heap, at
+// the height it had when queued, so it can leave in O(1).
+function makeHeap(NX, PV, AT) {
+  const b = [];
+  let min = Infinity,
+    size = 0;
+  const del = n => {
+    const h = n[AT], head = b[h], nx = n[NX];
+    if (n === head) {
+      b[h] = nx;
+      if (nx) nx[PV] = n[PV];
+    } else (n[PV][NX] = nx), ((nx || head)[PV] = n[PV]);
+    n[NX] = n[PV] = null;
+    size--;
+  };
+  return {
+    add(n) {
+      const h = (n[AT] = n.h), head = b[h];
+      n[NX] = null;
+      if (!head) (b[h] = n), (n[PV] = n);
+      else (n[PV] = head[PV]), (head[PV][NX] = n), (head[PV] = n);
+      size++;
+      if (h < min) min = h;
+    },
+    del,
+    pop() {
+      for (; min < b.length; min++) {
+        const n = b[min];
+        if (n) return del(n), n;
+      }
+      min = Infinity;
+      return null;
+    },
+    size: () => size,
+    min: () => min
+  };
+}
+const heaps = [null, makeHeap("qn1", "qp1", "qh1"), makeHeap("qn2", "qp2", "qh2")];
 function enqueue(n, bit) {
   if (n.disposed || n.q & bit) return;
   n.q |= bit;
-  if (!n.inQ) {
-    n.inQ = true;
-    (buckets[n.h] ||= []).push(n);
-  }
-  if (n.h < low) low = n.h;
+  heaps[bit].add(n);
+}
+function dequeue(n, bit) {
+  if (n.q & bit) (n.q &= ~bit), heaps[bit].del(n);
 }
 const reach = (n, via) => {
   //@opt
@@ -86,20 +142,10 @@ const p1 = (n, via) => {
 const p2 = n => n.kind !== "e" && enqueue(n, 2);
 //@end
 function drain(bit, fn) {
-  low = 0;
-  while (low < buckets.length) {
-    const h = low, list = buckets[h];
-    low = Infinity;
-    let n = list && list.find(n => n.q & bit);
-    if (!n) { if (low === Infinity) low = h + 1; continue; }
-    n.q &= ~bit;
-    if (!n.q) { n.inQ = false; list.splice(list.indexOf(n), 1); }
-    fn(n);
-    if (low > h) low = h;
-  }
-  low = Infinity;
+  const H = heaps[bit];
+  for (let n; (n = H.pop()); ) (n.q &= ~bit), fn(n);
 }
-const queued = bit => buckets.some(l => l && l.some(n => n.q & bit));
+const queued = bit => heaps[bit].size() > 0;
 
 // ---- holds and lanes: groups that land together --------------------------------------
 class Group {
@@ -143,9 +189,16 @@ const runsFor = h => {
   return false;
 };
 //@end
+// union-find: the root names the group; paths are compressed as they are walked
 const root = g => {
-  while (g.up) g = g.up;
-  return g;
+  let r = g;
+  while (r.up) r = r.up;
+  while (g.up && g.up !== r) {
+    const n = g.up;
+    g.up = r;
+    g = n;
+  }
+  return r;
 };
 function merge(a, b) {
   if (!a) return b && root(b);
@@ -153,6 +206,9 @@ function merge(a, b) {
   a = root(a);
   b = root(b);
   if (a === b) return a;
+  // `a` stays the group (its identity matters); it takes the larger sets and adds the smaller
+  if (b.members.size > a.members.size) [a.members, b.members] = [b.members, a.members];
+  if (b.pending.size > a.pending.size) [a.pending, b.pending] = [b.pending, a.pending];
   for (const m of b.members) a.members.add(m);
   // an effect's frame computed one hold alone: merged, it shows the screen at the landing
   for (const m of a.members) if (m.kind === "e") (m.pv = NONE), reframe.add(m);
@@ -162,6 +218,20 @@ function merge(a, b) {
   touch(a);
   return a;
 }
+// A pass's holds (or lanes): one group, or an array once it reads a second one.
+const addG = (list, g) => {
+  if (!list) return g;
+  g = root(g);
+  if (!Array.isArray(list)) return root(list) === g ? list : [list, g];
+  for (const x of list) if (root(x) === g) return list;
+  list.push(g);
+  return list;
+};
+const mergeAll = (g, list) => {
+  if (!Array.isArray(list)) return merge(g, list);
+  for (const x of list) g = merge(g, x);
+  return g;
+};
 const getF = () => (F && !F.up ? F : (F = new Group(false)));
 //@opt
 const getG = () => (G && !G.up ? G : (G = new Group(true)));
@@ -179,17 +249,19 @@ class Node {
     this.vt = 0; // time v last changed
     this.ct = 0; // time the computation behind v ran
     this.cclean = false; // that computation read only undiverged sources
-    this.dormant = false;
-    this.apply = NONE; // a render effect's landed frame value, applied in the effect phase // released: no reader, no links, computes again when read (F-3)
-    this.deps = []; // display role
+    this.deps = EMPTY; // display role (lists are replaced, never changed in place)
     this.rec = null; // links of the computation behind v (same array unless a display pass replaced deps)
-    this.subs = new Set();
-    this.psubs = new Set();
-    this.csubs = null; // made on first use: committed links no live pass holds: entanglement only
+    this.sh = this.st = null; // its readers' links (all roles)
+    this.n1 = this.n2 = this.n3 = 0; // how many serve display, proposal, committed only
+    this.rdc = 0; // the pass that read it last, and how (`rdo`)
+    this.rdo = 0;
     this.owner = owner;
+    this.born = owner ? owner.rid : 0;
+    this.rid = this.prun = 0;
     this.h = owner ? owner.h + 1 : 0; // children run after their owner
-    this.q = 0;
-    this.inQ = false;
+    this.q = 0; // phases that want it (bit 1 frame, bit 2 display)
+    this.qn1 = this.qp1 = null;
+    this.qh1 = this.pe = this.ranEp = 0;
     this.kids = null;
     this.disposed = false;
     // frame
@@ -200,71 +272,159 @@ class Node {
     this.pkids = null;
     this.pt = 0;
     this.pclean = false;
-    this.pPend = false;
-    this.pq = 0;
-    this.pKey = null;
-    this.dKey = null;
-    //@opt
-    this.dv = NONE;
-    this.lane = null;
-    this.dkids = null;
-    this.dt = 0;
-    this.dclean = false;
-    this.dPend = false;
-    this.dq = 0;
-    this.dFlight = null;
-    this.pQuiet = false;
-    this.pGuess = false;
-    this.ahead = false; // has a display pass of its own
-    this.face = null; // the lane that reveals this node's newest value to latest() readers
-    this.pface = null; // the lane that reveals its verdict to isPending() readers
-    this.lv = NONE; // the value latest() last revealed, while it differs from v (S-30)
-    this.cp = false; // the verdict isPending() last revealed (committed pending bit)
-    this.pl = false; // the verdict last told to its readers (live)
-    //@end
     if (owner) (owner.__kids ||= []).push(this);
   }
 }
+// State only async work, effects, release or optimism sets: defaults on the
+// prototype, so an ordinary node carries none of it (written when first needed).
+Object.assign(Node.prototype, {
+  dormant: false, // released: no reader, no links, computes again when read (F-3)
+  apply: NONE, // a render effect's landed frame value, applied in the effect phase
+  pPend: false,
+  pq: 0,
+  pKey: null,
+  dKey: null,
+  qn2: null, // display heap
+  qp2: null,
+  qh2: 0
+});
+//@opt
+Object.assign(Node.prototype, {
+  dv: NONE,
+  lane: null,
+  dkids: null,
+  dt: 0,
+  dclean: false,
+  dPend: false,
+  dq: 0,
+  dFlight: null,
+  pQuiet: false,
+  pGuess: false,
+  ahead: false, // has a display pass of its own
+  face: null, // the lane that reveals this node's newest value to latest() readers
+  pface: null, // the lane that reveals its verdict to isPending() readers
+  lv: NONE, // the value latest() last revealed, while it differs from v (S-30)
+  cp: false, // the verdict isPending() last revealed (committed pending bit)
+  pl: false // the verdict last told to its readers (live)
+});
+//@end
 
-function link(src, sub, obs, role, tell = true) {
-  const l = { src, sub };
+// ---- links: positional, reused (main's links) -------------------------------------------
+// A source keeps one intrusive list of its readers' links; a link's role says what
+// it serves: 1 display (live), 2 proposal, 3 committed only (D-10 entanglement);
+// 0 is detached (a record: what a committed computation read). A reader keeps
+// arrays of links; a pass reconciles its reads against the list it replaces by
+// position, so an unchanged list is reused as is: no link made, no list touched.
+let lid = 0; // list stamps: membership tests without searching
+function count3(s, r, d) {
+  if (r === 1) s.n1 += d;
+  else if (r === 2) s.n2 += d;
+  else s.n3 += d;
+}
+function setRole(l, r) {
+  const s = l.src, o = l.role;
+  if (o === r) return;
+  if (!o) {
+    l.ns = null;
+    l.ps = s.st;
+    if (s.st) s.st.ns = l;
+    else s.sh = l;
+    s.st = l;
+  } else if (!r) {
+    if (l.ps) l.ps.ns = l.ns;
+    else s.sh = l.ns;
+    if (l.ns) l.ns.ps = l.ps;
+    else s.st = l.ps;
+  }
+  if (o) count3(s, o, -1);
+  if (r) count3(s, r, 1);
+  l.role = r;
+}
+function link(src, sub, obs, role, tell = true, at = 0) {
+  const l = { src, sub, obs: undefined, at, role: 0, ps: null, ns: null, m: 0 };
   //@opt
   if (obs) (l.obs = obs), src.watched || (src.cp = src.pl = isPend(src)), (src.watched = true);
   //@end
-  (role ? src.psubs : src.subs).add(l);
+  setRole(l, role ? 2 : 1);
   if (sub.h <= src.h) sub.h = src.h + 1;
   if (tell && (src.hold || src.pKey)) readersChanged(src); // a new reader of what a hold holds
   return l;
 }
-// `same`: the list that replaces this one. Links are reconciled by position: one
-// at the same position reading the same source is no change, so a reader that
-// reads what it read before tells nobody (no search for additions or removals).
-function unlinkAll(list, same) {
-  if (list)
-    for (let i = 0; i < list.length; i++) {
-      const l = list[i], s = l.src;
-      s.subs.delete(l), s.psubs.delete(l), s.csubs && s.csubs.delete(l);
-      if (s.kind === "m" && !s.subs.size && !s.psubs.size) idle.add(s); // maybe its last reader
-      if (waits && !(same && same[i] && same[i].src === s)) lostReader(s); // it stopped reading it
-    }
+const stampList = list => {
+  const s = ++lid;
+  for (const l of list) l.m = s;
+  return s;
+};
+// A link no list of its reader keeps any more.
+function unlink(l, lost) {
+  const s = l.src;
+  if (l.role) setRole(l, 0);
+  if (s.kind === "m" && !s.n1 && !s.n2) idle.add(s); // maybe its last reader
+  if (waits && lost) lostReader(s); // it stopped reading it
 }
-// a pass's new links; positions reading what `was` read at the same position tell nobody
-function relinkTo(links, n, role, was) {
-  return links.map((l, i) => link(l.src, n, l.obs, role, !(was && was[i] && was[i].src === l.src)));
+// `same`: the list that replaces this one; links it shares stay. A source read at
+// the same position in `same` was not lost.
+function unlinkAll(list, same) {
+  if (!list || list === same) return;
+  const st = same ? stampList(same) : 0;
+  for (let i = 0; i < list.length; i++) {
+    const l = list[i];
+    if (st && l.m === st) continue;
+    unlink(l, !(same && same[i] && same[i].src === l.src));
+  }
+}
+// The running pass's reads, in a buffer nested passes share (each owns the region
+// after its start); `rdc`/`rdo` on the source drop a repeated read in O(1).
+const RS = [], RO = [], RA = [];
+let rn = 0;
+const OBIT = { undefined: 1, l: 2, p: 4 };
+// Reconcile the reads of `ctx` against `old` (the list in this role it replaces):
+// a link at the cursor reading the same source the same way is reused; any other
+// read makes a link (the cursor stays, as in main). Links of `old` left over are
+// displaced: kept as records (detached) when `keep` says they are committed
+// (-1: all of them; a stamp: those carrying it), else unlinked.
+function reconcile(ctx, old, role, keep) {
+  const n = ctx.n, r = role ? 2 : 1, start = ctx.r0, end = ctx.r1;
+  let out = null, j = 0;
+  const ol = old ? old.length : 0;
+  for (let i = start; i < end; i++) {
+    const src = RS[i], obs = RO[i], o = j < ol ? old[j] : null;
+    if (o && o.src === src && o.obs === obs) {
+      o.at = RA[i];
+      if (o.role !== r) setRole(o, r);
+      j++;
+      if (out) out.push(o);
+      continue;
+    }
+    if (!out) out = j ? old.slice(0, j) : [];
+    out.push(link(src, n, obs, role, true, RA[i]));
+  }
+  rn = start;
+  if (!out) {
+    if (j === ol && old) return old; // unchanged: the same list, untouched
+    out = j ? old.slice(0, j) : [];
+  }
+  for (let k = j; k < ol; k++) {
+    const l = old[k];
+    if (keep === -1 || (keep && l.m === keep)) l.role && setRole(l, 0);
+    else unlink(l, true);
+  }
+  return out;
 }
 // F-3: a memo nobody reads any more holds nothing. Checked after the readers'
 // passes relinked, so a reader that re-runs and reads it again keeps it.
 const idle = new Set();
 function fresh(n) {
-  const { ctx, value, err } = run(n, "S");
+  const ctx = run(n, "S"), { value, err } = ctx;
+  rn = ctx.r0; // read from outside: links nothing
   disposeKids(ctx.kids);
-  if (err || thenable(value)) throw new NotReady();
+  if (err || thenable(value)) throw NOT_READY;
   return value;
 }
 function release() {
   for (const n of idle) {
     idle.delete(n);
-    if (n.disposed || n.dormant || n.subs.size || n.psubs.size || (n.csubs && n.csubs.size)) continue;
+    if (n.disposed || n.dormant || n.n1 || n.n2 || n.n3) continue;
     n.dormant = true;
     drop(n, "P");
     //@opt
@@ -272,25 +432,31 @@ function release() {
     //@end
     unlinkAll(n.deps), unlinkAll(n.pdeps), unlinkAll(n.prev), unlinkAll(n.rec);
     (n.deps = n.rec || []), (n.pdeps = n.prev = null); // kept, unsubscribed: what its value was computed from
-    n.q = 0;
+    dequeue(n, 1), dequeue(n, 2);
   }
 }
 // Read again: it subscribes to what its value was computed from. If any of that
 // committed since, its value no longer follows its inputs and a reader waits.
 function rouse(n) {
   n.dormant = false;
-  for (const l of n.deps) l.src.dormant && rouse(l.src), l.src.subs.add(l);
+  for (const l of n.deps) l.src.dormant && rouse(l.src), setRole(l, 1);
   if (!n.rec || n.rec.some(l => l.src.vt > n.ct || !l.src.init)) n.init = false;
   enqueue(n, 1);
 }
 // The committed computation's links keep the committed frame atomic until it is
 // replaced: a link no live pass holds stays subscribed in the committed role.
 function holdRec(n) {
-  if (n.rec) for (const l of n.rec) if (!l.src.subs.has(l) && !l.src.psubs.has(l)) (l.src.csubs ||= new Set()).add(l);
+  if (n.rec) for (const l of n.rec) if (!l.role) setRole(l, 3);
 }
 function setRec(n, list) {
-  if (n.rec && n.rec !== list) for (const l of n.rec) l.src.csubs && l.src.csubs.delete(l);
+  if (n.rec && n.rec !== list) for (const l of n.rec) l.role === 3 && setRole(l, 0);
   n.rec = list;
+}
+// all links of `n` in the given roles (cold paths only)
+function readers(n, a, b) {
+  const out = [];
+  for (let l = n.sh; l; l = l.ns) if (l.role === a || l.role === b) out.push(l);
+  return out;
 }
 const relink = (list, role) => (list ? list.map(l => link(l.src, l.sub, l.obs, role)) : []);
 // A node a hold holds gained or lost a reader (or a reader changed role): that hold's demand,
@@ -317,9 +483,7 @@ function lostReader(x) {
 function toRole(list, role, self) {
   for (const l of list) {
     readersChanged(l.src, self);
-    (role ? l.src.subs : l.src.psubs).delete(l);
-    l.src.csubs && l.src.csubs.delete(l);
-    (role ? l.src.psubs : l.src.subs).add(l);
+    setRole(l, role ? 2 : 1);
   }
   return list;
 }
@@ -334,18 +498,26 @@ const diverged = n => {
 };
 function track(n, obs) {
   if (!cur) return;
-  if (n.dormant) rouse(n), cur.view === "P" ? ((n.q &= ~1), pass(n, "P")) : cur.view === "D" && pass(n, "D"); // read again: it computes
+  if (n.dormant) rouse(n), cur.view === "P" ? (dequeue(n, 1), pass(n, "P")) : cur.view === "D" && pass(n, "D"); // read again: it computes
   if (obs && diverged(n)) cur.clean = false; // a plain read joins the group that lands what it read
-  for (const l of cur.links) if (l.src === n && l.obs === obs) return;
+  const b = OBIT[obs];
+  if (n.rdc === cur.id) {
+    if (n.rdo & b) return;
+    n.rdo |= b;
+  } else (n.rdc = cur.id), (n.rdo = b);
   if (n.h >= cur.n.h && cur.view !== "S") pull(n, cur.view === "P" ? 1 : 2, cur.n.h);
-  cur.links.push({ src: n, sub: cur.n, obs, at: clock });
+  (RS[rn] = n), (RO[rn] = obs), (RA[rn++] = clock);
 }
 // A pass reads a node not yet settled in this order (a new or moved dependency):
 // settle it first, as a height-ordered pull would.
-function pull(x, bit, h) {
-  if (x.h < h || x.kind === "e") return;
-  for (const l of (bit === 1 && x.pdeps) || x.deps) pull(l.src, bit, h);
-  if (x.q & bit) (x.q &= ~bit), pass(x, bit === 1 ? "P" : "D");
+// Each node once per pull, and nothing below the lowest queued height (heights
+// only grow, sources sit below readers): nothing there can be waiting to run.
+let pulls = 0;
+function pull(x, bit, h, e = ++pulls) {
+  if (x.h < h || x.kind === "e" || x.pe === e || x.h < heaps[bit].min()) return;
+  x.pe = e;
+  for (const l of (bit === 1 && x.pdeps) || x.deps) pull(l.src, bit, h, e);
+  if (x.q & bit) dequeue(x, bit), pass(x, bit === 1 ? "P" : "D");
 }
 function read(n, obs) {
   if (!cur && n.dormant) return fresh(n); // read from outside: computes from the screen's values, stays asleep
@@ -359,7 +531,7 @@ function read(n, obs) {
   // already read a held value plainly for a hold it does not run for starts over.
   if (cur && (obs || n.readsAhead) && !cur.ahead) {
     cur.ahead = true;
-    if (view === "P") for (const h of cur.holds) if (!runsFor(h)) throw (cur.restart = RESTART);
+    if (view === "P" && cur.holds && (Array.isArray(cur.holds) ? cur.holds.some(h => !runsFor(h)) : !runsFor(cur.holds))) throw (cur.restart = RESTART);
   }
   if (obs === "p") {
     // A frame pass reads a verdict as the hold it runs for lands it (false); any
@@ -371,15 +543,15 @@ function read(n, obs) {
       return false;
     }
     if (n.pface && view === "S") return n.cp; // every screen reader sees the committed verdict until its lane lands
-    if (n.pface && cur) cur.lanes.add(n.pface);
+    if (n.pface && cur) cur.lanes = addG(cur.lanes, n.pface);
     return isPend(n);
   }
   if (obs === "l") {
     // every screen reader sees latest()'s committed value until its lane lands
     if (n.face && view === "S") return n.lv !== NONE ? n.lv : n.v;
-    if (n.face && cur) cur.lanes.add(n.face);
+    if (n.face && cur) cur.lanes = addG(cur.lanes, n.face);
     const x = newest(n);
-    if (x === NONE) throw new NotReady();
+    if (x === NONE) throw NOT_READY;
     return x;
   }
   //@end
@@ -399,24 +571,24 @@ function read(n, obs) {
     // a guessed slot is inert in the frame: it reads as shown, and while its
     // lane still carries it, the frame pass waits with that lane (S-57)
     if (n.pGuess && n.dv !== NONE) {
-      cur.holds.add(n.lane);
+      cur.holds = addG(cur.holds, n.lane);
       return n.dv;
     }
     //@end
     if (n.pPend) {
-      if (n.hold) cur.holds.add(n.hold);
+      if (n.hold) cur.holds = addG(cur.holds, n.hold);
       //@opt
       if (!n.pQuiet) cur.loud = true;
       //@end
-      throw new NotReady();
+      throw NOT_READY;
     }
     if (n.pv !== NONE && !n.pGuess) {
       if (n.hold)
         //@opt
-        if (laneWork(n)) cur.lanes.add(n.hold); // lane work: read as the lane's display, it holds nothing
+        if (laneWork(n)) cur.lanes = addG(cur.lanes, n.hold); // lane work: read as the lane's display, it holds nothing
         else
         //@end
-          cur.holds.add(n.hold);
+          cur.holds = addG(cur.holds, n.hold);
       return n.pv;
     }
 
@@ -424,16 +596,16 @@ function read(n, obs) {
   //@opt
   if (view === "D") {
     if (n.dv === NONE && !n.dPend && laneWork(n)) {
-      cur.lanes.add(n.hold);
-      if (n.pPend) throw new NotReady();
+      cur.lanes = addG(cur.lanes, n.hold);
+      if (n.pPend) throw NOT_READY;
       if (n.pv !== NONE) return n.pv;
     }
-    if (n.dv !== NONE || n.dPend) cur.lanes.add(n.lane);
-    if (n.dPend) throw new NotReady();
+    if (n.dv !== NONE || n.dPend) cur.lanes = addG(cur.lanes, n.lane);
+    if (n.dPend) throw NOT_READY;
     if (n.dv !== NONE) return n.dv;
   }
   //@end
-  if (!n.init) throw new NotReady();
+  if (!n.init) throw NOT_READY;
   return n.v;
 }
 //@opt
@@ -514,8 +686,9 @@ function pChange(n, lc = true) {
   //@opt
   const pf = moved(n), lw = laneWork(n);
   //@end
-  for (const l of n.psubs) if (!l.obs || (l.obs === "l" && lc)) p1(l.sub, n.hold);
-  if (n.csubs) for (const l of n.csubs) {
+  if (n.n2) for (let l = n.sh; l; l = l.ns) if (l.role === 2 && (!l.obs || (l.obs === "l" && lc))) p1(l.sub, n.hold);
+  if (n.n3) for (let l = n.sh; l; l = l.ns) {
+    if (l.role !== 3) continue;
     const s = l.sub;
     if (l.obs) continue; // an ahead observation of the committed frame entangles nothing
     if (s.kind === "e") continue; // an effect's committed frame is the screen: it re-runs when the input commits
@@ -531,7 +704,8 @@ function pChange(n, lc = true) {
       n.hold = merge(n.hold, s.hold);
     else p1(s); // the committed frame re-derives (D-10)
   }
-  for (const l of n.subs) {
+  for (let l = n.sh; l; l = l.ns) {
+    if (l.role !== 1) continue;
     const s = l.sub;
     if (s.pdeps === null && (!l.obs || (l.obs === "l" && lc))) p1(s, n.hold); // undiverged: display links are proposal links
     else if (
@@ -559,7 +733,8 @@ function pChange(n, lc = true) {
 // The display proposal changed (phase 2).
 function dChange(n, lc = true) {
   const pf = moved(n);
-  for (const l of n.subs) {
+  for (let l = n.sh; l; l = l.ns) {
+    if (l.role !== 1) continue;
     const s = l.sub;
     if (!(l.obs === "l" ? lc : l.obs ? pf : 1)) continue; // only readers of what changed
     if (s.kind !== "e") p2(s);
@@ -571,7 +746,7 @@ function dChange(n, lc = true) {
 // readers when the live verdict flipped (`pl`, the verdict last told). A moved
 // verdict gets its reveal lane first, so its readers join it on their first pass.
 function told(n) {
-  if (moved(n)) for (const l of n.subs) if (l.obs === "p" && l.sub.kind !== "e") p2(l.sub);
+  if (moved(n)) for (let l = n.sh; l; l = l.ns) if (l.role === 1 && l.obs === "p" && l.sub.kind !== "e") p2(l.sub);
 }
 function moved(n) {
   if (!n.watched || isPend(n) === n.pl) return false;
@@ -583,7 +758,8 @@ function moved(n) {
 // The committed value changed. Readers committing in the same step are skipped.
 function vChange(n, landing, lChanged, pFlip, fromP) {
   const both = n.pv === NONE; // the proposal moved with it
-  for (const l of n.subs) {
+  for (let l = n.sh; l; l = l.ns) {
+    if (l.role !== 1) continue;
     const s = l.sub;
     if (landing && landing.has(s)) continue;
     if (s.kind === "e") {
@@ -604,21 +780,32 @@ function vChange(n, landing, lChanged, pFlip, fromP) {
     p1(s); // undiverged: both views; held: re-derive (D-10)
   }
   if (both)
-    for (const { sub: s, obs } of n.psubs)
-      if (landing && landing.has(s)) continue;
+    for (let l = n.sh; l; l = l.ns) {
+      const s = l.sub, obs = l.obs;
+      if (l.role !== 2 || (landing && landing.has(s))) continue;
       // an effect's frame read another hold's value as committed: that hold landing changes it
       else if (s.kind === "e") s.hold && reframe.add(s);
       else if (obs !== "p" && (obs ? lChanged : !fromP)) p1(s); // a landed proposal reads the same to frame readers
+    }
 }
 
 // ---- one pass function for both views --------------------------------------------------------
 const thenable = x => x && typeof x.then === "function";
+const pool = [];
+let depth = 0,
+  passes = 0;
 function run(n, view, via, ahead = false, g = null) {
-  const ctx = { n, view, via, g, links: [], holds: new Set(), lanes: new Set(), kids: null, clean: true, loud: false, ahead };
+  // pass records are reused by depth: one is read only until the next pass at its depth starts
+  const ctx = pool[depth] || (pool[depth] = { id: 0, n, view, via, g, r0: 0, r1: 0, holds: null, lanes: null, kids: null, clean: true, loud: false, ahead, value: undefined, err: null, restart: null, landing: false });
+  depth++;
+  (ctx.id = ++passes), (ctx.n = n), (ctx.view = view), (ctx.via = via), (ctx.g = g), (ctx.r0 = rn), (ctx.r1 = 0);
+  (ctx.holds = ctx.lanes = ctx.kids = ctx.restart = null), (ctx.clean = true), (ctx.loud = ctx.landing = false), (ctx.ahead = ahead);
+  (ctx.value = undefined), (ctx.err = null);
   const pc = cur,
     po = owner;
   cur = ctx;
   owner = n;
+  n.rid = ++rid;
   n.__kids = null;
   let value,
     err = null;
@@ -635,18 +822,23 @@ function run(n, view, via, ahead = false, g = null) {
     cur = pc;
     owner = po;
     disposeKids(n.__kids);
+    rn = ctx.r0;
+    depth--;
     return run(n, view, via, true, g);
   }
   n.readsAhead = ctx.ahead; // the current computation's posture, replaced by every pass
   //@end
   cur = pc;
   owner = po;
-  ctx.kids = n.__kids || [];
+  depth--;
+  ctx.kids = n.__kids || EMPTY;
   n.__kids = null;
   // a source that changed after this pass read it re-queues the pass
-  for (const l of ctx.links) if (l.src.pt > l.at || l.src.vt > l.at) enqueue(n, view === "P" ? 1 : 2);
-  if (err && !(err instanceof NotReady)) throw err;
-  return { ctx, value, err };
+  ctx.r1 = rn;
+  for (let i = ctx.r0; i < rn; i++) if (RS[i].pt > RA[i] || RS[i].vt > RA[i]) enqueue(n, view === "P" ? 1 : 2);
+  if (err && !(err instanceof NotReady)) throw ((rn = ctx.r0), err);
+  (ctx.value = value), (ctx.err = err);
+  return ctx;
 }
 
 //@opt
@@ -687,7 +879,7 @@ function current(n, view) {
 // only if the owner keeps it, and never if the replacement commits (D-9).
 function zombie(n) {
   for (let k = n, o = n.owner; o; k = o, o = o.owner)
-    if (o.kind === "e" ? stale.has(o) || fx.has(o) : ran.has(o) && o.pkids && !o.pkids.includes(k)) return true;
+    if (o.kind === "e" ? stale.has(o) || fx.has(o) : ran.has(o) && o.pkids && k.born !== o.prun) return true; // not made by its frame pass
   return false;
 }
 function pass(n, view) {
@@ -736,35 +928,32 @@ function pass0(n, view) {
   // values as committed, and entangles nothing it reads
   let g = null;
   if (P && n.kind === "e") (g = via || n.via), (n.via = null), (g = (g && root(g)) || getF()); // re-framed: its own hold
-  const { ctx, value, err } = run(n, view, via, false, g);
+  if (P && n.kind === "e") reframe.delete(n); // computed after any merge so far: nothing to compute again
+  const ctx = run(n, view, via, false, g), { value, err } = ctx;
   if (g) {
     if (n.hold && root(n.hold) !== g) root(n.hold).members.delete(n); // it moves: its old hold's landing re-runs it as a reader
-  } else for (const x of ctx.holds) g = merge(g, x);
+  } else if (ctx.holds) g = mergeAll(g, ctx.holds);
   //@opt
   // it read something as a landing makes it: what it computes is the landing's
   // (F-1), and only passes that run for that landing see it
   if (ctx.landing) g = merge(g, via);
   //@end
   //@opt
-  if (!g) for (const x of ctx.lanes) g = merge(g, x); // read only ahead: lane work (F-6)
+  if (!g && ctx.lanes) g = mergeAll(g, ctx.lanes); // read only ahead: lane work (F-6)
   //@end
   if (P) {
     if (n.hold && n.kind !== "e") g = merge(g, n.hold);
     g ||= getF();
-    if (n.pdeps !== null) {
-      const old = n.pdeps;
-      n.pdeps = relinkTo(ctx.links, n, 1, old);
-      unlinkAll(old, n.pdeps);
-    } else {
+    if (n.pdeps !== null) n.pdeps = reconcile(ctx, n.pdeps, 1, 0); // diverged: against the proposal
+    else {
       // replace the display links; the committed ones wait in `prev` for the commit step
+      // (shared where the pass read the same: only displaced ones are set aside)
       if (n.prev === null) n.prev = n.deps;
-      const old = n.deps === n.prev ? null : n.deps;
-      for (const l of n.deps) l.src.subs.delete(l);
-      n.deps = relinkTo(ctx.links, n, 0, n.prev);
-      unlinkAll(old, n.deps);
+      n.deps = reconcile(ctx, n.deps, 0, n.deps === n.prev ? -1 : stampList(n.prev));
     }
     if (n.pkids) disposeKids(n.pkids);
     n.pkids = ctx.kids;
+    n.prun = n.rid; // children this pass made carry its id (`born`)
     n.pt = ++clock;
     n.pclean = ctx.clean;
     n.hold = g;
@@ -786,13 +975,8 @@ function pass0(n, view) {
       // first display pass: the committed links now serve the proposal only
       n.pdeps = toRole(n.deps, 1);
       if (n.pv === NONE) n.pv = n.v;
-      n.deps = relinkTo(ctx.links, n, 0, n.pdeps);
-    } else {
-      const old = n.deps;
-      if (n.deps === n.rec) for (const l of n.deps) l.src.subs.delete(l);
-      n.deps = relinkTo(ctx.links, n, 0, old);
-      if (old !== n.rec) unlinkAll(old, n.deps);
-    }
+      n.deps = reconcile(ctx, null, 0, 0); // copied once, on divergence
+    } else n.deps = reconcile(ctx, n.deps, 0, !n.rec ? 0 : n.deps === n.rec ? -1 : stampList(n.rec));
     if (n.dkids) disposeKids(n.dkids);
     n.dkids = ctx.kids;
     n.dt = ++clock;
@@ -1001,7 +1185,7 @@ function agrees(n) {
 //@end
 
 // the screen changed under it: it computes again (a landed frame value is stale)
-const rerun = e => ((e.apply = NONE), fx.add(e));
+const rerun = e => ((e.apply = NONE), fxAdd(e));
 function execE(n) {
   if (n.disposed) return;
   if (n.apply !== NONE) {
@@ -1011,10 +1195,8 @@ function execE(n) {
     return;
   }
   count(n, "e");
-  const { ctx, value, err } = run(n, "S");
-  const old = n.deps; // link before unlinking: a source read again never looks unread
-  n.deps = relinkTo(ctx.links, n, 0, old);
-  unlinkAll(old, n.deps);
+  const ctx = run(n, "S"), { value, err } = ctx;
+  n.deps = reconcile(ctx, n.deps, 0, 0); // links before unlinking: a source read again never looks unread
   disposeKids(n.kids);
   n.kids = ctx.kids;
   adopt(n.kids);
@@ -1047,15 +1229,15 @@ function dispose(n) {
   if (n.lane) root(n.lane).members.delete(n);
   unwait(n, false);
   //@end
-  n.q = 0;
+  dequeue(n, 1), dequeue(n, 2);
   fx.delete(n);
 }
 function disposeKids(list) {
-  if (list) for (const k of list) dispose(k);
+  if (list) for (let i = 0; i < list.length; i++) dispose(list[i]);
 }
 // Children of a committed pass attach: their effects run.
 function adopt(list) {
-  if (list) for (const k of list) if (k.kind === "e" && !k.init && !k.disposed) fx.add(k);
+  if (list) for (let i = 0, k; i < list.length; i++) (k = list[i]), k.kind === "e" && !k.init && !k.disposed && fxAdd(k);
 }
 // The pass's children replace the displayed ones (zombies until now).
 function swapKids(n, kids) {
@@ -1085,23 +1267,26 @@ function demanded(n, g) {
   seen.set(n, false); // a cycle needs something outside it
   const mine = s => s.hold && root(s.hold) === g;
   let d = false;
-  for (const { sub: s } of n.psubs) if (mine(s) && demanded(s, g)) { d = true; break; }
-  if (!d) for (const { sub: s } of n.subs) if ((s.pdeps === null || s.ahead || !mine(s)) && demanded(s, g)) { d = true; break; }
-  if (!d && n.csubs) for (const { sub: s } of n.csubs) if (!mine(s) && demanded(s, g)) { d = true; break; }
+  for (let l = n.sh; l && !d; l = l.ns) if (l.role === 2 && mine(l.sub) && demanded(l.sub, g)) d = true;
+  for (let l = n.sh; l && !d; l = l.ns) { const s = l.sub; if (l.role === 1 && (s.pdeps === null || s.ahead || !mine(s)) && demanded(s, g)) d = true; }
+  for (let l = n.sh; l && !d; l = l.ns) if (l.role === 3 && !mine(l.sub) && demanded(l.sub, g)) d = true;
   seen.set(n, d);
   return d;
 }
+// landing g supersedes its own members' display flights
+const blocks = (l, g) => {
+  if (l === g) return false;
+  if (l.open) return true;
+  for (const k of l.pending) if (!g.members.has(k.n)) return true;
+  return false;
+};
 function ready(g) {
   if (g.up || g.open) return false;
   if (g.pending.size) (seen = new Map()), stats.ready++;
   for (const k of g.pending) if (demanded(k.n, g)) return false;
   //@opt
   // a lane that derives from a member's staged value keeps it (a blocked lane blocks its parent)
-  for (const m of g.members)
-    for (const f of [m.face, m.pface]) if (f) {
-      const l = root(f);
-      if (l !== g && (l.open || [...l.pending].some(k => !g.members.has(k.n)))) return false; // landing g supersedes its own members' display flights
-    }
+  for (const m of g.members) if ((m.face && blocks(root(m.face), g)) || (m.pface && blocks(root(m.pface), g))) return false;
   //@end
   return true;
 }
@@ -1158,7 +1343,7 @@ function land(g) {
       if (v !== NONE && !n.readsAhead) (n.apply = v), n.pkids && swapKids(n, n.pkids);
       else disposeKids(n.pkids); // it computes again for the screen
       n.pkids = null;
-      fx.add(n);
+      fxAdd(n);
       continue;
     }
     if (n.hold && root(n.hold) !== g) {
@@ -1221,7 +1406,7 @@ function land(g) {
     const gone = [...out].filter(n => n.init && n.rec && n.rec.some(l => l.src.vt > n.ct));
     for (const n of gone) n.init = false; // marked when queued: each node once
     for (const n of gone)
-      for (const set of [n.subs, n.psubs, n.csubs || []]) for (const { sub: r } of set) r.kind === "m" && r.init && ((r.init = false), gone.push(r));
+      for (let l = n.sh; l; l = l.ns) { const r = l.sub; r.kind === "m" && r.init && ((r.init = false), gone.push(r)); }
   }
   for (const n of changed) {
     let lc = n.v !== n.__old,
@@ -1242,9 +1427,17 @@ function land(g) {
 // A frame pass that holds keeps the committed links as the display set (D-10).
 function park(n) {
   if (n.prev === null) return;
-  n.pdeps = toRole(n.deps, 1, root(n.hold));
+  // the proposal is the pass's links; a link it shares with the committed list
+  // serves the committed role, so the proposal gets its own (copied once, here)
+  const self = root(n.hold), st = n.deps === n.prev ? 0 : stampList(n.prev);
+  n.pdeps = n.deps.map(l => {
+    readersChanged(l.src, self);
+    if (!st || l.m === st) return link(l.src, n, l.obs, 1, false, l.at);
+    setRole(l, 2);
+    return l;
+  });
   n.deps = n.prev;
-  for (const l of n.deps) l.src.subs.add(l), l.src.csubs && l.src.csubs.delete(l);
+  for (const l of n.deps) setRole(l, 1);
   n.prev = null;
   holdRec(n);
 }
@@ -1282,22 +1475,22 @@ function prepare(g) {
   let any = false;
   // readers ahead of a member that hold no pass for this landing: the landing
   // reaches them now, so their frame's question is asked before it commits (S-51)
-  for (const m of [...g.members])
+  for (const m of g.members) {
     if (m.pv !== NONE && m.pv !== m.v)
-      for (const l of [...m.subs, ...(m.csubs || [])]) {
+      for (let l = m.sh; l; l = l.ns) {
         const s = l.sub;
-        if (l.obs || !s.readsAhead || s.kind === "e" || (s.hold && root(s.hold) === g) || s.pvia) continue;
+        if ((l.role !== 1 && l.role !== 3) || l.obs || !s.readsAhead || s.kind === "e" || (s.hold && root(s.hold) === g) || s.pvia) continue;
         p1(s, g);
         any = true;
       }
-  for (const m of [...g.members])
     if (m.watched && m.cp && isPend(m))
-      for (const l of [...m.subs, ...m.psubs]) {
+      for (let l = m.sh; l; l = l.ns) {
         const s = l.sub;
-        if (l.obs !== "p" || s.kind === "e" || (s.hold && root(s.hold) === g)) continue; // a question it has out read the screen's verdict
+        if ((l.role !== 1 && l.role !== 2) || l.obs !== "p" || s.kind === "e" || (s.hold && root(s.hold) === g)) continue; // a question it has out read the screen's verdict
         p1(s, g); // reached by this landing: reads the verdict as it lands
         any = true; // its readers re-derive for the landing before it commits
       }
+  }
   return any;
 }
 //@end
@@ -1383,12 +1576,12 @@ function commitStep() {
     }
     //@end
     if (ready(g)) {
-      for (const n of g.members) if (ran.has(n) && n.pv === n.v) keep(n);
+      for (const n of ran) if (n.pv === n.v && n.hold && root(n.hold) === g) keep(n); // (ran, not the members: a hold can be large)
       land(g);
       any = true;
     } else {
       openHolds.add(g);
-      for (const n of g.members) if (ran.has(n)) park(n);
+      for (const n of ran) if (n.prev && n.hold && root(n.hold) === g) park(n);
       if (ready(g)) revisit = true, touch(g); // parked links changed what it waits on: judge it again
     }
   }
@@ -1414,17 +1607,17 @@ function releaseFace(n, g) {
     n.face = null;
     const x = newest(n);
     n.lv = x !== n.v ? x : NONE; // latest()'s committed value while it is ahead of v
-    for (const x of n.subs) if (x.obs === "l" && x.sub.kind === "e") rerun(x.sub); // effects compare their output
+    for (let x = n.sh; x; x = x.ns) if (x.role === 1 && x.obs === "l" && x.sub.kind === "e") rerun(x.sub); // effects compare their output
   }
   if (n.pface && root(n.pface) === g) {
     n.pface = null;
     n.cp = isPend(n);
     // frame passes that ran for no hold of this verdict read the screen's verdict: it changed
-    for (const x of n.subs) {
+    for (let x = n.sh; x; x = x.ns) {
       const r = x.sub;
-      if (x.obs === "p" && r.kind !== "e" && !r.ahead && !(r.hold && n.hold && root(r.hold) === root(n.hold))) p1(r);
+      if (x.role === 1 && x.obs === "p" && r.kind !== "e" && !r.ahead && !(r.hold && n.hold && root(r.hold) === root(n.hold))) p1(r);
     }
-    for (const x of n.subs) if (x.obs === "p" && x.sub.kind === "e") rerun(x.sub);
+    for (let x = n.sh; x; x = x.ns) if (x.role === 1 && x.obs === "p" && x.sub.kind === "e") rerun(x.sub);
   }
 }
 function landLane(l) {
@@ -1484,11 +1677,14 @@ export function flush() {
       break;
     }
     F = null;
+    // in creation order: sorted once; an effect added below the one about to run sorts again
     while (fx.size) {
-      let e = null;
-      for (const x of fx) if (!e || x.id < e.id) e = x;
-      fx.delete(e);
-      execE(e);
+      const order = [...fx].sort((a, b) => a.id - b.id);
+      fxLow = Infinity;
+      for (const e of order) {
+        if (fxLow < e.id) break;
+        if (fx.delete(e)) execE(e);
+      }
     }
     wake(true);
   } finally {
@@ -1525,7 +1721,7 @@ export function createRenderEffect(fn, cb, name) {
   const n = new Node("e", fn, NONE, name);
   n.cb = cb;
   // an effect a pass creates attaches when that pass's value commits
-  if (!cur || cur.view === "S") fx.add(n);
+  if (!cur || cur.view === "S") fxAdd(n);
   if (!flushing) flush();
   return n;
 }

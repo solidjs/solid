@@ -81,7 +81,7 @@ test("R2c disposing the three-relationship reader releases its committed links (
   E.flush();
   eq("asks", q.take().sort(), ["b0", "c0"]);
   dispose();
-  eq("no committed link left on a", (a.node.csubs ? a.node.csubs.size : 0) + a.node.subs.size + a.node.psubs.size, 0);
+  eq("no committed link left on a", a.node.n1 + a.node.n2 + a.node.n3, 0);
   const aLog = [];
   E.createRenderEffect(a, v => aLog.push(v));
   E.flush();

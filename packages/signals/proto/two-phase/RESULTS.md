@@ -944,3 +944,84 @@ chain (reviewer measured 101 visits); cost test update 1 climbs 41, unchanged.
 
 All suites green (cost 36, demand 28 / GROUPED 18, posture 96, release 35, grouping 6).
 Assessment 341/744, 0 lost, 0 gained vs v32. Engine 7,190 B br (+53), base 4,771 (+37).
+
+## v34: production representation (from v33, frozen as reference)
+
+Reviewer (05:50Z): keep the two-phase architecture, adopt main's data structures (intrusive
+positional links, heap, zombie marking, lazy async state), import none of main's async,
+transaction or lane machinery; measure each change against v33 and main, time and allocation.
+Approved adaptation (06:24Z): share the matching prefix, keep the displaced committed suffix,
+make separate lists only when the frame parks.
+
+Benchmark: `rep/bench.mjs` (+ `rep/run.sh`), µs per update (min of 15 batches) and bytes
+allocated per update (heap delta with a 128 MB young generation, min of 3 GC-free samples).
+Modes: none, flight (unrelated question out), hold (action holding a write read by an
+unanswered question), deep (flight reaching its effect through 100 memos). Main is 59c0ad9c
+(prod build) behind `rep/main-adapter.mjs`. v33 column is v33 + the pull fix below (v33 hangs
+on `diamonds` with a question out).
+
+What changed:
+- Heap: two of main's intrusive heaps (per height, head.prev = tail), O(1) insert and removal.
+  v33 searched a bucket (`find` + `splice`) for every pop. Display-heap fields sit on the
+  prototype, so a node never queued for the display carries none.
+- pull: each node once per pull, nothing below the lowest queued height. v33's pull walked
+  every path of a DAG: exponential on layered diamonds (10x10 never finished setting up).
+- Links: a source keeps one intrusive reader list; a link's role (1 display, 2 proposal,
+  3 committed only, 0 detached record) changes in O(1), no list move. Reads go to a buffer
+  shared by nested passes; a repeated read is dropped by a stamp on the source (v33 scanned
+  the pass's reads: the 499,500 comparisons). After the pass the reads are reconciled with
+  the list they replace by position: an unchanged list is reused as is (no link made, no
+  reader list touched). The first frame pass reconciles against the committed list: the
+  matching prefix is shared, displaced committed links are detached but kept (records, D-10);
+  keep drops them, park gives the proposal its own copies of the shared ones (once, on
+  divergence). Once diverged, frame passes reconcile against the proposal list.
+- Zombie check by run id (`born`/`prun`) instead of searching the owner's child list.
+- Per pass: pass records pooled by depth; a pass reading one hold keeps it without a Set;
+  not-ready is thrown as one preallocated value (v33 built an Error with a stack per not-ready
+  read); `ran` is a list plus a stamp; the effect phase sorts once (v33 scanned for the
+  lowest id per effect: quadratic); per-name stats off in benchmarks.
+- Groups: union-find with path compression; merge keeps the larger sets. v33's group chain
+  grew by one per update while a hold was open, so held updates slowed down over time.
+- Async/optimism node state defaults on the prototype (written only when first used).
+- Compute: an effect whose frame pass ran after a merge is not framed again for that merge
+  (held100: 201 -> 101 effect computes per update). Readiness no longer allocates per member.
+
+Sync only (µs / bytes per update):
+
+| bench | main | v33 | v34 |
+|---|---|---|---|
+| chain100 | 28.7 / 7.4 KB | 108.0 / 189 KB | 55.3 / 16.0 KB |
+| fan100 | 56.0 / 13.5 KB | 195.7 / 287 KB | 94.2 / 31.4 KB |
+| effects100 | 23.7 / 7.2 KB | 77.3 / 147 KB | 25.0 / 24.2 KB |
+| diamond20 | 8.1 / 3.1 KB | 34.1 / 63 KB | 15.9 / 5.1 KB |
+| diamonds (10x10) | 95.8 / 45.8 KB | 293.4 / 302 KB | 142.9 / 24.0 KB |
+| wide100 | 3.2 / 4.9 KB | 31.0 / 45 KB | 5.0 / 2.2 KB |
+| wide1000 | 29.0 / 40.9 KB | 1029.2 / 198 KB | 39.9 / 2.7 KB |
+| churn50 | 5.0 / 6.6 KB | 16.6 / 39 KB | 5.0 / 7.7 KB |
+| branch | 1.9 / 1.5 KB | 9.5 / 34 KB | 2.3 / 3.3 KB |
+| rows100 | 72.2 / 103 KB | 897.3 / 703 KB | 173.2 / 225 KB |
+| zombie100 | 43.7 / 67 KB | 219.1 / 278 KB | 65.0 / 119 KB |
+| held100 | 91.9 / 21 KB | 576.6 / 422 KB | 159.5 / 52 KB |
+| park100 | n/a | 472.1 / 804 KB | 265.0 / 199 KB |
+
+(park100 on main: the action shim resumes asynchronously, so a synchronous loop does not
+measure it.) Full four-mode table: `rep/RESULTS-v34.md`.
+
+With a question out (flight; hold and deep are within noise of it), v34 vs none: chain100
++20%, fan100 +13%, effects100 +34%, diamonds +53%, wide1000 +65% (main: +0..8%). Part is the
+D-10 fixpoint, which walks every ran node's committed links whenever any hold is open
+(diamonds 211 -> 184 µs with it off); the rest is not yet attributed.
+
+What remains architectural (not representation):
+- Every sync update stages each node in the frame group (Set membership) and lands it.
+- An effect created by an effect run reads its new memo before that memo's frame lands,
+  so it runs twice (rows100).
+- park100: netting a held write back re-runs all 100 effects on the screen with equal values.
+- Held updates: 1 frame pass per memo and effect, no links made, no park; 52 KB per update
+  for 200 passes is pass bookkeeping (group membership, stale/reframe sets).
+
+All suites green (accept 84, adversarial 46, review 41, s57 23, pending 42, invalidation 132,
+base-review 18, cost 36, demand 28, release 35, grouping 6, posture 96, base 9; GROUPED and
+base builds too). review.test.js R2c now reads the reader counts instead of the old Sets.
+Assessment 341/744, 0 lost, 0 gained. Size: engine 8,231 B br (+1,041 vs v33), base 5,827
+(+1,056).
