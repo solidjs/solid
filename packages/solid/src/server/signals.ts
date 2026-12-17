@@ -4307,6 +4307,13 @@ export function createErrorBoundary<T, U>(
       // A slot retry can drop this aggregate; the boundary still handles the rejection.
       all.catch(() => {});
       if (pending.p.some(p => (p as any).$clientHole)) all.$clientHole = true;
+      if (IS_DEV) {
+        // #5428: preserve the latest input start through the aggregate.
+        const origins = pending.p.map(p => flightOrigin(p));
+        if (origins.every((origin): origin is number => origin !== undefined)) {
+          markFlight(all, Math.max(...origins));
+        }
+      }
       throw new NotReadyError(all);
     }
     return resolved;
