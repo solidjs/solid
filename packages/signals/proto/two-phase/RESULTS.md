@@ -1083,3 +1083,46 @@ and the commit step per node (staging), not links or scheduling.
 
 All suites green; assessment 341/744, 0 lost, 0 gained. Engine 8,341 B br (+110 vs v34),
 base 5,935 (+108).
+
+## Deferring sync staging (paper analysis, no implementation; 12-17)
+
+Question: can an ordinary sync computation skip staging (pv/hold, F membership, land) until it
+meets something that needs holding? D-10 and the lost-reader climb left alone.
+
+Probes (prototype and main 59c0ad9c agree on all three; /tmp/claude-0/sem*.mjs):
+1. s -> d (sync memo), s -> q (async memo, rendered), unrelated u written in the same flush.
+   After `setS(1); setU(1)`: `A:0|0 B:q0 U:0`; after the answer `A:1|10 B:q1 U:1`. A question
+   discovered downstream holds the whole flush, including effects that read only sync nodes
+   and the unrelated write (frame atomicity).
+2. Same graph, q not rendered: `A:1|10` at once, outside `d()` = 10 (F-3: no demand, no hold).
+3. While held, an outside `d()` returns 0 (committed) in both. So once a flush holds, the
+   committed/proposed split must exist for every node the flush computed.
+
+Verdict: the semantics allow deferral only as "compute in place, retro-stage exactly if the
+flush turns out to hold". A flush cannot know before propagation ends: in probe 1, d has
+computed before q is discovered. Deferring further than the flush (lazily staging a node when
+someone later needs its old value) is not allowed: probe 3's outside read needs v = 0.
+
+Invariants an implementation would need:
+- I1: nothing computed in place is observable outside the flush before the commit step
+  (effects already run after it; S-view reads inside passes are owned and follow the frame).
+- I2: in-place nodes are implicit members of F. A read of one registers F (the merge with
+  another hold must still happen); any merge into F, or a pending key on F, retro-stages them
+  (D-10 at write time, csubs, the fixpoint, a pass's group).
+- I3: retro-staging restores v, vt, ct, cclean, rec/prev (displaced links kept until commit),
+  children (disposal deferred zombie-style) and init.
+- I4: watched, optimistic, guessed or otherwise held nodes, and passes that hold anything
+  other than F, stage as now.
+
+Caveat: render-effect frames of another open hold H read F's nodes as committed (ctx.g)
+during the same flush. While other holds are open the old value must stay readable, so the
+value split cannot be dropped then; only the bookkeeping can (F.members, the land loop,
+ready(F) member scans, the keep loop). Simplest safe rule: in-place only when no hold is open
+at flush start, convert at commitStep if F then holds. "Async discovered downstream" then
+costs one conversion over the flush's in-place nodes, only when F actually holds.
+
+Main's precedent: main computes memos in place and holds the screen by deferring effects plus
+signals' `_pendingValue`, i.e. it already relies on I1 for memos.
+
+Estimate: chain100 profile puts landing at ~19% plus part of pass0 in staging; deferral could
+win 25-35% on never-async sync updates. Not measured.
