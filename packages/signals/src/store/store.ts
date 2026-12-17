@@ -16,6 +16,7 @@ import {
   REACTIVE_DIRTY,
   REACTIVE_LANE_DIRTY,
   CONFIG_NO_SNAPSHOT,
+  REACTIVE_DISPOSED,
   REACTIVE_RECOMPUTING_DEPS,
   REACTIVE_ZOMBIE,
   CONFIG_SLOT_NODE,
@@ -166,8 +167,12 @@ export function releaseSettled(live: (n: any) => boolean): void {
   const s = laneCarried;
   if (s !== null) {
     laneCarried = null;
-    for (const n of s)
-      live(n) || n._host._fam?.node ? (laneCarried ??= new Set()).add(n) : release(n, true);
+    for (const n of s) {
+      const derive = n._host._fam?.node;
+      live(n) || (derive && !(derive._flags & REACTIVE_DISPOSED))
+        ? (laneCarried ??= new Set()).add(n)
+        : release(n, true);
+    }
   }
 }
 const ABSENT: any = Symbol(__DEV__ ? "ABSENT" : 0);
