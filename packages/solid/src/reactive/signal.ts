@@ -1787,7 +1787,10 @@ function cleanNode(node: Owner, recompute?: boolean) {
     node.cleanups = null;
   }
   if (Transition && Transition.running) (node as Computation<any>).tState = 0;
-  else (node as Computation<any>).state = 0;
+  else {
+    (node as Computation<any>).state = 0;
+    if (!recompute) (node as Computation<any>).tState = 0;
+  }
   IS_DEV && delete node.sourceMap;
 }
 
