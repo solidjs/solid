@@ -21,6 +21,37 @@ export function setSlotUnobserved(fn: (node: Signal<any>) => void): void {
   slotUnobservedHook = fn;
 }
 
+/** A render effect's proposal parks: the links its pass read are the
+ * proposal's (2); the display's (1) are the kept tail and every link the pass
+ * reused rather than made — the list held the applied run's reads alone. */
+export function parkMembership(n: Computed<any>): void {
+  for (let l = n._deps; l !== null; l = l._nextDep) {
+    const cur = l._gen === n._depGen;
+    l._m = -((cur ? 2 : 0) | (!cur || l._m < n._depGen ? 1 : 0));
+  }
+}
+/** After a pass of a render effect holding a proposal (`bit` 1 display, 2
+ * proposal): what it read gains the bit, the rest lose it, a link neither
+ * reads unlinks. `bit` 0 is the landing: the proposal's links stay, as
+ * ordinary links, the list's last its tail. */
+export function sweepMembership(n: Computed<any>, bit: number): void {
+  let prev: Link | null = null,
+    l = n._deps;
+  while (l !== null) {
+    let b = l._m < 0 ? -l._m : 0;
+    b = !bit ? b & 2 : l._gen === n._depGen ? b | bit : b & ~bit;
+    if (b) {
+      l._m = bit ? -b : 0;
+      l = (prev = l)._nextDep;
+    } else {
+      l = unlinkSubs(l);
+      if (prev !== null) prev._nextDep = l;
+      else n._deps = l;
+    }
+  }
+  if (!bit) n._depsTail = prev;
+}
+
 // https://github.com/stackblitz/alien-signals/blob/v2.0.3/src/system.ts#L100
 export function unlinkSubs(link: Link): Link | null {
   const dep = link._dep;
@@ -179,7 +210,8 @@ export function link(dep: Signal<any> | Computed<any>, sub: Computed<any>): unkn
         _nextDep: nextDep,
         _prevSub: prevSub,
         _nextSub: null,
-        _gen: sub._depGen
+        _gen: sub._depGen,
+        _m: sub._depGen
       });
   if (prevDep !== null) prevDep._nextDep = newLink;
   else sub._deps = newLink;

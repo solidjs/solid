@@ -55,7 +55,7 @@ import {
   reportDiagnostic,
   type DiagnosticSubject
 } from "./dev.js";
-import { sweepDormant, trimStaleDeps } from "./graph.js";
+import { parkMembership, sweepDormant, sweepMembership, trimStaleDeps } from "./graph.js";
 import { deleteFromHeap, enqueueSub, markNode, runHeap, type Heap } from "./heap.js";
 import { devCheckQuiescent } from "./invariants.js";
 import { disposeChildren, rethrowCleanupError } from "./owner.js";
@@ -672,11 +672,11 @@ function blockedBy(
       // nothing.
       if (
         (((r as any)._type === EFFECT_RENDER &&
-          r._statusFlags & STATUS_PENDING &&
+          (r._statusFlags & STATUS_PENDING || r._x?._split) &&
           !(observeFlightHook && r._config & CONFIG_AHEAD && !owner._lane)) ||
           r._flags & REACTIVE_FRAME_READ ||
           (r._config & CONFIG_REDERIVE && r._statusFlags === STATUS_PENDING)) &&
-        (s._gen === r._depGen || r._x?._error != null) &&
+        (r._x?._split ? s._m < 0 && -s._m & 2 : s._gen === r._depGen || r._x?._error != null) &&
         !(r._flags & REACTIVE_DISPOSED) &&
         onScreen(r, judge ?? owner)
       )
@@ -1227,6 +1227,16 @@ export class GlobalQueue implements IQueue {
             continue;
           }
           holdNode(n, t);
+          // A render effect whose proposal is still asking (pending, nothing
+          // staged) keeps its display beside it, as one with a value does.
+          if (
+            (n as any)._type === EFFECT_RENDER &&
+            (n as Computed<any>)._statusFlags === STATUS_PENDING &&
+            n._pendingValue === NOT_PENDING
+          ) {
+            parkMembership(n as Computed<any>);
+            ext(n)._split = 1;
+          }
         } else if (guessing && n._config & CONFIG_GUESS)
           // A re-ask in a hold over a guess merges the holds (D-31, D-33).
           merge(txOf(n)._parent!, t);
@@ -1350,13 +1360,21 @@ export class GlobalQueue implements IQueue {
         // last applied is its value again, and the landing's commit runs it.
         for (let j = 0, q = own[i]; j < q.length; j++) {
           const n = (q[j] as any)._node;
-          if (n && n._modified && n._type === EFFECT_RENDER && !(n._config & CONFIG_HELD)) {
+          if (
+            n &&
+            n._modified &&
+            n._type === EFFECT_RENDER &&
+            n._pendingValue === NOT_PENDING &&
+            !(n._statusFlags & STATUS_UNINITIALIZED)
+          ) {
             n._pendingValue = n._value;
             n._value = n._prevValue;
             n._modified = false;
             n._config |= CONFIG_STAGED;
-            holdNode(n, live!);
+            if (!(n._config & CONFIG_HELD)) holdNode(n, live!);
             holdFrame(n, live!);
+            parkMembership(n);
+            ext(n)._split = 1;
           } else live!._queues[i].push(q[j]);
         }
       }
@@ -1642,6 +1660,10 @@ export function insertSubs(node: Signal<any> | Computed<any>): void {
       sub._flags |= REACTIVE_SNAPSHOT_STALE;
       continue;
     }
+    // A write reaching a held render effect's proposal (link membership 2,
+    // `parkMembership`) makes that proposal stale: its display pass drops it
+    // and the landing re-derives (D-3: the write joins nothing).
+    if (s._m < -1) sub._x!._split = 2;
     enqueueSub(sub);
     if (sub._flags & REACTIVE_OWNER_READS) markNode(sub._parent as Computed<any>, REACTIVE_CHECK);
   }
@@ -1808,7 +1830,10 @@ export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>): 
   // pass or by the node's own landing (whose pass was clean), so a set
   // `_error` means the last pass threw, kept its full list, and `_depsTail`
   // marks where it stopped.
-  if (n._x?._error == null) trimStaleDeps(n as Computed<unknown>);
+  if (n._x?._split) {
+    n._x._split = 0;
+    sweepMembership(n as Computed<unknown>, 0);
+  } else if (n._x?._error == null) trimStaleDeps(n as Computed<unknown>);
   if (!(n._statusFlags! & STATUS_PENDING)) n._statusFlags! &= ~STATUS_UNINITIALIZED;
   // L2: the children this commit publishes are the frame's now — the frame
   // they replace, parked by the pass (`recompute`), goes.

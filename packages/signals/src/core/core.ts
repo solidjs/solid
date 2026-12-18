@@ -91,7 +91,8 @@ import {
   deferredReleases,
   dormantNodes,
   link,
-  trimStaleDeps
+  trimStaleDeps,
+  sweepMembership,
 } from "./graph.js";
 import {
   deleteFromHeap,
@@ -363,7 +364,12 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   let display = false,
     proposalKids: Owner | null = null,
     proposalDisposal: unknown = null,
-    proposalCount = 0;
+    proposalCount = 0,
+    displayKids: Owner | null = null,
+    displayDisposal: unknown = null,
+    // The hold whose landing re-derives this pass's proposal: a stale one, or
+    // one still asking (no value to promote).
+    rederive: Transaction | null = null;
   // Lanes: a pass is seated by its node. A node carrying a lane's value runs
   // as the lane's whoever dirtied it; a guess's own pass is its truth arriving,
   // the frame's (F-11). A first pass takes its creator's lane, except under a
@@ -467,8 +473,12 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
         !(el._statusFlags & STATUS_UNINITIALIZED || el._config & CONFIG_HELD_FRAME)
       ) {
         // A render effect holding a proposal keeps it: this pass is its display.
-        if (isEffect === EFFECT_RENDER && el._pendingValue !== NOT_PENDING) display = true;
-        else {
+        if (isEffect === EFFECT_RENDER && el._x?._split === 1) {
+          display = true;
+          if (el._pendingValue === NOT_PENDING) rederive = tx;
+        } else {
+          // A stale proposal (a write reached its reads): the landing re-derives it.
+          if (el._x?._split) (el._x._split = 0), (rederive = tx);
           // Published mainline, the frame is replaced on the spot and the landing
           // re-derives a held one (#3404). Readers of the superseded staging re-derive
           // even if the value is unchanged (#4378).
@@ -476,15 +486,17 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
           el._pendingValue = NOT_PENDING;
           el._config &= ~CONFIG_HELD;
         }
-      }
+      } else if (el._x?._split) el._x._split = 1; // the proposal's own pass: current again
     }
     // Children of a pass still awaiting its commit were never shown and die now;
     // otherwise they are the frame and park until this pass commits.
     if (display) {
       // The display's children are the parked set (they pair with `_value`):
-      // the last display's go now; the proposal's stand aside for the pass.
-      if (el._x!._pendingFirstChild !== null || el._x!._pendingDisposal !== null)
-        disposeChildren(el, false, true);
+      // the last display's go when this pass ends, as a commit would replace
+      // them; the proposal's stand aside for the pass.
+      displayKids = el._x!._pendingFirstChild;
+      displayDisposal = el._x!._pendingDisposal;
+      el._x!._pendingFirstChild = el._x!._pendingDisposal = null;
       proposalKids = el._firstChild;
       proposalDisposal = el._disposal;
       proposalCount = el._childCount;
@@ -560,6 +572,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   // Read before the end-of-pass wipe clears it: the guess layer's outcome needs it.
   const refreshed = el._flags & REACTIVE_REASK;
   el._flags = REACTIVE_RECOMPUTING_DEPS | (el._flags & (REACTIVE_ZOMBIE | REACTIVE_REASK));
+  if (rederive !== null) staleReader(el, rederive);
   el._time = clock;
   // The previous value: the staging, else the committed value.
   let value = el._pendingValue !== NOT_PENDING && !display ? el._pendingValue : el._value;
@@ -695,8 +708,13 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       (create ? el._flags & REACTIVE_SNAPSHOT_STALE : 0);
     context = oldcontext;
     if (display) {
-      // The display's children park (zombies: the displayed frame of a held
-      // pass); the proposal's are the node's again.
+      // The replaced display's children go; this display's park (zombies: the
+      // displayed frame of a held pass); the proposal's are the node's again.
+      if (displayKids !== null || displayDisposal !== null) {
+        el._x!._pendingFirstChild = displayKids;
+        el._x!._pendingDisposal = displayDisposal as any;
+        disposeChildren(el, false, true);
+      }
       if (el._firstChild !== null || el._disposal !== null) parkChildren(el);
       el._firstChild = proposalKids;
       el._disposal = proposalDisposal as any;
@@ -886,6 +904,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     if (create || isEffect === EFFECT_TRACKED) trimStaleDeps(el);
     else heldTrim(el);
   }
+  // A render effect holding a proposal beside its display: each keeps its own
+  // reads (an errored pass keeps its full list).
+  else if (el._x?._split && !el._x._error) sweepMembership(el, display ? 1 : 2);
   // Observe: the posture the run executed under.
   if (__OBSERVE__ && attrHooks !== null)
     attrHooks.recomputeEnd(

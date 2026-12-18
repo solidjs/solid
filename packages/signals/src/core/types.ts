@@ -13,6 +13,10 @@ export interface Link {
   /** The subscriber's `_depGen` when this link was last validated: equal means
    * it is inside the `[deps.._depsTail]` prefix, an O(1) membership test. */
   _gen: number;
+  /** Ordinary: the subscriber's `_depGen` when the link was made. While the
+   * subscriber, a render effect, holds a proposal: the negated set of its
+   * readers — 1 the display, 2 the proposal (`parkMembership`). */
+  _m: number;
   /** The subscriber's `_depGen` when its pass was served a kept guess
    * through this link (lanes.ts `keptEdge`, D-34). */
   _keptGen?: number;
@@ -77,6 +81,9 @@ export interface NodeExtension {
    * node's commit disposes them. */
   _pendingFirstChild: Owner | null;
   _pendingDisposal: Disposable | Disposable[] | null;
+  /** A render effect holding a proposal beside its display: its links carry
+   * membership (`parkMembership`) until the landing. */
+  _split?: number;
   /** The hold holding this node while CONFIG_HELD is set; resolve with `txOf`. */
   _transaction: Transaction | null;
   /** The current flight re-asks the same question: quiet through its commit (F-9). */
