@@ -215,6 +215,18 @@ export function installMarkHooks(
   releaseMarksHook = release;
   releaseAmbientMarksHook = releaseAmbient;
 }
+/** Action-owned first answers (action.ts); absent from builds without action. */
+export let firstAnswerHook:
+  | ((source: Computed<any>, flight: object, tx: Transaction) => () => void)
+  | undefined;
+export let firstAnswerEffectHook: ((effect: Computed<any>) => boolean) | undefined;
+export function installFirstAnswerHooks(
+  remember: NonNullable<typeof firstAnswerHook>,
+  defer: NonNullable<typeof firstAnswerEffectHook>
+): void {
+  firstAnswerHook = remember;
+  firstAnswerEffectHook = defer;
+}
 /** Verdicts (verdict.ts). */
 export let observeFlightHook: ((c: Computed<any>, el: Computed<any>) => boolean) | null = null;
 /** D-25's hold work (verdict.ts `holdWork`): on `source` going pending,
