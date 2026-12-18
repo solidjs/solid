@@ -1826,7 +1826,7 @@ export function createDeepProxy<T extends object>(
             const len = obj.length;
             const s = start < 0 ? Math.max(len + start, 0) : Math.min(start, len);
             const d =
-              deleteCount === undefined ? len - s : Math.min(Math.max(deleteCount, 0), len - s);
+              arguments.length === 1 ? len - s : Math.min(Math.max(deleteCount ?? 0, 0), len - s);
             const removed = Array.prototype.splice.apply(obj, [s, d, ...items]);
             childProxies.clear();
             for (let i = 0; i < d; i++) patches.push([[...basePath, s]]);

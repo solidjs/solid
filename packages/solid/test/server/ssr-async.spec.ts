@@ -4213,6 +4213,22 @@ describe("createDeepProxy unit tests", () => {
     expect(target.items).toEqual(["a", "x", "y", "d"]);
   });
 
+  test("array splice removes the suffix only when deleteCount is omitted", async () => {
+    const { createDeepProxy: deepProxy } = await import("../../src/server/signals.js");
+    type P = import("../../src/server/signals.js").PatchOp;
+    const patches: P[] = [];
+    const target = { items: ["a", "b", "c"] };
+    const proxy = deepProxy(target, patches);
+
+    expect(proxy.items.splice(1, undefined)).toEqual([]);
+    expect(target.items).toEqual(["a", "b", "c"]);
+    expect(patches).toEqual([]);
+
+    expect(proxy.items.splice(1)).toEqual(["b", "c"]);
+    expect(target.items).toEqual(["a"]);
+    expect(patches).toEqual([[["items", 1]], [["items", 1]]]);
+  });
+
   test("array pop uses raw set traps", async () => {
     const { createDeepProxy: deepProxy } = await import("../../src/server/signals.js");
     type P = import("../../src/server/signals.js").PatchOp;
