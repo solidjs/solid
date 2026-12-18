@@ -92,7 +92,7 @@ import {
   dormantNodes,
   link,
   trimStaleDeps,
-  sweepMembership,
+  sweepMembership
 } from "./graph.js";
 import {
   deleteFromHeap,
@@ -473,12 +473,11 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
         !(el._statusFlags & STATUS_UNINITIALIZED || el._config & CONFIG_HELD_FRAME)
       ) {
         // A render effect holding a proposal keeps it: this pass is its display.
-        if (isEffect === EFFECT_RENDER && el._x?._split === 1) {
+        // A stale one is asked again in its hold's own flush (`insertSubs`).
+        if (isEffect === EFFECT_RENDER && el._x?._split) {
           display = true;
-          if (el._pendingValue === NOT_PENDING) rederive = tx;
+          if (el._x._split === 1 && el._pendingValue === NOT_PENDING) rederive = tx;
         } else {
-          // A stale proposal (a write reached its reads): the landing re-derives it.
-          if (el._x?._split) (el._x._split = 0), (rederive = tx);
           // Published mainline, the frame is replaced on the spot and the landing
           // re-derives a held one (#3404). Readers of the superseded staging re-derive
           // even if the value is unchanged (#4378).
@@ -564,6 +563,11 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     );
   const oldcontext = context;
   context = el;
+  // A render effect's pass while its last is unapplied: that pass's links were
+  // never shown, so they count as born in this one (`parkMembership`).
+  if (isEffect === EFFECT_RENDER && (el as any)._modified && !el._x?._split) {
+    for (let l = el._deps; l !== null; l = l._nextDep) if (l._m === el._depGen) l._m = el._depGen + 1;
+  }
   el._depsTail = null;
   el._depGen++;
   // REACTIVE_ZOMBIE is position (on its owner's parked frame), so every per-pass

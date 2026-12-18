@@ -676,7 +676,11 @@ function blockedBy(
           !(observeFlightHook && r._config & CONFIG_AHEAD && !owner._lane)) ||
           r._flags & REACTIVE_FRAME_READ ||
           (r._config & CONFIG_REDERIVE && r._statusFlags === STATUS_PENDING)) &&
-        (r._x?._split ? s._m < 0 && -s._m & 2 : s._gen === r._depGen || r._x?._error != null) &&
+        // A held render effect: a read of its proposal alone waits for its
+        // own hold only.
+        (r._x?._split
+          ? s._m === -3 || (s._m === -2 && txOf(r) === owner)
+          : s._gen === r._depGen || r._x?._error != null) &&
         !(r._flags & REACTIVE_DISPOSED) &&
         onScreen(r, judge ?? owner)
       )
@@ -1135,6 +1139,20 @@ export class GlobalQueue implements IQueue {
       scheduled = dirtyQueue._max >= dirtyQueue._min || pendingNodes.length !== 0;
       this.run(EFFECT_RENDER);
       this.run(EFFECT_USER);
+      // Stale proposals re-run in their hold's own flush, once nothing else is
+      // queued: one hold per round, never merged with the flush that staled them.
+      if (!scheduled && owedProposals.length) {
+        let t: Transaction | null = null;
+        for (let i = owedProposals.length; i--; ) {
+          const n = owedProposals[i];
+          // Gone, landed, or re-run in its hold's flush since (`_split` back to 1).
+          if (n._x!._split !== 2 || !(n._config & CONFIG_HELD && n._x!._transaction) || n._flags & REACTIVE_DISPOSED)
+            owedProposals.splice(i, 1);
+          else if ((t ??= txOf(n)) === txOf(n))
+            owedProposals.splice(i, 1), enqueueSub(n), (scheduled = true);
+        }
+        if (t !== null) joinFuture(t);
+      }
       if (__OBSERVE__ && holding) {
         holding = false;
         attrHooks!.holdEnd();
@@ -1234,7 +1252,7 @@ export class GlobalQueue implements IQueue {
             (n as Computed<any>)._statusFlags === STATUS_PENDING &&
             n._pendingValue === NOT_PENDING
           ) {
-            parkMembership(n as Computed<any>);
+            parkMembership(n as Computed<any>, 1);
             ext(n)._split = 1;
           }
         } else if (guessing && n._config & CONFIG_GUESS)
@@ -1574,6 +1592,8 @@ function append<T>(a: T[], b: T[]): void {
   for (let i = 0; i < b.length; i++) a.push(b[i]);
 }
 
+/** Held render effects whose proposal a write staled (core.ts). */
+export const owedProposals: Computed<any>[] = [];
 /** Nodes staged this flush (`_pendingValue` set), committed at its end. */
 export const pendingNodes: Signal<any>[] = [];
 /** Held slots rewritten since the last flush, with the verdict engine (D-8: `revertHook`). */
@@ -1661,9 +1681,18 @@ export function insertSubs(node: Signal<any> | Computed<any>): void {
       continue;
     }
     // A write reaching a held render effect's proposal (link membership 2,
-    // `parkMembership`) makes that proposal stale: its display pass drops it
-    // and the landing re-derives (D-3: the write joins nothing).
-    if (s._m < -1) sub._x!._split = 2;
+    // `parkMembership`) makes that proposal stale: it is asked again in its
+    // hold's own flush (`owedProposals`), the display re-runs only if the
+    // write reached it too (D-3: the write joins nothing).
+    if (
+      s._m < -1 &&
+      !(cfg & CONFIG_OVERRIDE) &&
+      sub._x!._transaction &&
+      (flushTransaction === null || resolveTx(flushTransaction) !== txOf(sub))
+    ) {
+      if (sub._x!._split === 1) (sub._x!._split = 2), owedProposals.push(sub);
+      if (s._m === -2) continue;
+    }
     enqueueSub(sub);
     if (sub._flags & REACTIVE_OWNER_READS) markNode(sub._parent as Computed<any>, REACTIVE_CHECK);
   }

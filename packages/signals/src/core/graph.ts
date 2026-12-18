@@ -22,12 +22,24 @@ export function setSlotUnobserved(fn: (node: Signal<any>) => void): void {
 }
 
 /** A render effect's proposal parks: the links its pass read are the
- * proposal's (2); the display's (1) are the kept tail and every link the pass
- * reused rather than made — the list held the applied run's reads alone. */
-export function parkMembership(n: Computed<any>): void {
-  for (let l = n._deps; l !== null; l = l._nextDep) {
-    const cur = l._gen === n._depGen;
-    l._m = -((cur ? 2 : 0) | (!cur || l._m < n._depGen ? 1 : 0));
+ * proposal's (2); the display's (1) are those made before that pass (the
+ * applied run's; a pass that ran while an earlier one was still unapplied
+ * re-stamped that one's links as its own); a link neither read unlinks. `all`: a
+ * pending mark parked the effect without a pass, so its last pass is the
+ * display, and stands for the proposal until the proposal runs. */
+export function parkMembership(n: Computed<any>, all?: unknown): void {
+  let prev: Link | null = null,
+    l = n._deps;
+  while (l !== null) {
+    const b = all ? 3 : (l._gen === n._depGen ? 2 : 0) | (l._m < n._depGen ? 1 : 0);
+    if (b) {
+      l._m = -b;
+      l = (prev = l)._nextDep;
+    } else {
+      l = unlinkSubs(l);
+      if (prev !== null) prev._nextDep = l;
+      else n._deps = l;
+    }
   }
 }
 /** After a pass of a render effect holding a proposal (`bit` 1 display, 2
