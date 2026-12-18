@@ -92,7 +92,8 @@ import {
   dormantNodes,
   link,
   trimStaleDeps,
-  sweepMembership
+  sweepMembership,
+  parkMembership
 } from "./graph.js";
 import {
   deleteFromHeap,
@@ -474,9 +475,11 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       ) {
         // A render effect holding a proposal keeps it: this pass is its display.
         // A stale one is asked again in its hold's own flush (`insertSubs`).
-        if (isEffect === EFFECT_RENDER && el._x?._split) {
+        // Every held render effect is split here: one held by another route
+        // (born held, a pending mark) parks its links as both.
+        if (isEffect === EFFECT_RENDER) {
+          if (!el._x?._split) parkMembership(el, 1), (ext(el)._split = 1);
           display = true;
-          if (el._x._split === 1 && el._pendingValue === NOT_PENDING) rederive = tx;
         } else {
           // Published mainline, the frame is replaced on the spot and the landing
           // re-derives a held one (#3404). Readers of the superseded staging re-derive
@@ -576,7 +579,6 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   // Read before the end-of-pass wipe clears it: the guess layer's outcome needs it.
   const refreshed = el._flags & REACTIVE_REASK;
   el._flags = REACTIVE_RECOMPUTING_DEPS | (el._flags & (REACTIVE_ZOMBIE | REACTIVE_REASK));
-  if (rederive !== null) staleReader(el, rederive);
   el._time = clock;
   // The previous value: the staging, else the committed value.
   let value = el._pendingValue !== NOT_PENDING && !display ? el._pendingValue : el._value;
