@@ -215,7 +215,9 @@ test("committed verdict is not derivable from hold and lane state", async E => {
   eq("X: never revealed, waits for B (D-23)", X.shown, "false B0");
   eq("Y: revealed true stays (no backwards)", Y.shown, "true B1");
   eq("X asks each question once", X.asks, ["m1", "btrue"]);
-  eq("Y asks", Y.asks, ["m1", "btrue", "bfalse", "m1", "btrue"]);
+  // v49: the rewrite unstages the netted verdict and drops what B computed in that frame:
+  // B is back to no proposal, as before the netting (v48 re-asked the answered btrue)
+  eq("Y asks", Y.asks, ["m1", "btrue", "bfalse", "m1"]);
 });
 
 const only = process.argv[2];

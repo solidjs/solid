@@ -662,9 +662,14 @@ function read(n, obs) {
     if (view === "P") {
       if (!(cur.via && n.hold && root(n.hold) === root(cur.via))) {
         if (n.hold) outside(n.hold);
-        // the screen's verdict while a hold or flight is behind it; with nothing behind
-        // it the frame computes from the live one (its reveal is the frame's landing)
-        return n.pface && (n.hold || n.pPend) ? n.cp : isPend(n);
+        // a verdict staged on a frame (nothing behind it, D-8): the pass computing for that
+        // frame reads it live and joins it (it reveals with it); any other pass, as the screen
+        if (n.pface && !root(n.pface).lane) {
+          if (!(cur.via && root(cur.via) === root(n.pface))) return n.cp;
+          landingRead(); // owned by that frame (pvia), like a verdict read as its hold lands
+          return isPend(n);
+        }
+        return n.pface ? n.cp : isPend(n);
       }
       landingRead(); // read as this hold lands it: the result is this hold's (owned, F-1)
       return false;
@@ -825,7 +830,9 @@ function write(n, val) {
 let takeVia = null;
 function pChange(n, lc = true) {
   //@opt
-  const pf = moved(n), lw = laneWork(n);
+  const pf = moved(n), lw = laneWork(n), tv = takeVia;
+  // nothing behind it and its verdict staged on a frame: its readers compute for that frame
+  if (!n.hold && n.pface && !root(n.pface).lane) takeVia = n.pface;
   //@end
   //@opt
   if (n.hold) for (let l = n.sh; l; l = l.ns) if ((l.role === 1 || l.role === 2) && l.obs) mark(l.sub, root(n.hold));
@@ -878,6 +885,9 @@ function pChange(n, lc = true) {
     if (l.obs === "l" ? lc : l.obs ? pf : lw) p2(s);
     //@end
   }
+  //@opt
+  takeVia = tv;
+  //@end
 }
 //@opt
 // The display proposal changed (phase 2).
@@ -903,12 +913,23 @@ function moved(n) {
   n.pl = !n.pl;
   const f = n.pface && !root(n.pface).lane;
   // moved back to the screen's verdict before the frame revealed it: nothing to reveal
-  if (f && n.pl === n.cp) root(n.pface).members.delete(n), (n.pface = null);
-  else stageVerdict(n);
+  // (its readers are told as for any verdict that moved: the hold behind it decides)
+  if (f && n.pl === n.cp) {
+    const g = root(n.pface);
+    g.members.delete(n), (n.pface = null);
+    // what its readers computed in that frame goes (the display never moved)
+    // (their readers are reached by the hold behind the verdict, like a takeover)
+    const tv = takeVia;
+    takeVia = n.hold;
+    for (let l = n.sh; l; l = l.ns) if (l.obs === "p" && l.sub.pvia && root(l.sub.pvia) === g) drop(l.sub, "P");
+    takeVia = tv;
+    return false;
+  }
+  stageVerdict(n);
   if (!f && !(n.pface && !root(n.pface).lane)) return true;
   // a verdict the frame reveals (nothing behind it): its readers compute in the frame
   // now, the display has nothing new
-  for (let l = n.sh; l; l = l.ns) if (l.obs === "p" && l.role !== 3 && l.sub.kind !== "e") p1(l.sub);
+  for (let l = n.sh; l; l = l.ns) if (l.obs === "p" && l.role !== 3 && l.sub.kind !== "e") p1(l.sub, n.pface);
   return false;
 }
 //@end
@@ -1202,11 +1223,6 @@ function pass0(n, view) {
     return dChange(n, false);
     //@end
   }
-  //@opt
-  // D-8 for a derived value: a frame pass that read no hold's proposal and computes the
-  // committed value proposes nothing (its earlier proposal goes, and holds nothing)
-  if (P && !ctx.holds && !ctx.landing && n.kind !== "e" && n.init && same(n, n.v, value)) return drop(n, view);
-  //@end
   settle(n, P, value);
 }
 function settle(n, P, value) {
@@ -1843,10 +1859,10 @@ function releaseFace(n, g) {
     n.pface = null;
     n.cp = isPend(n);
     // frame passes that ran for no hold of this verdict read the screen's verdict: it changed
-    // (not when a frame revealed it: they computed from the live verdict already)
-    if (g.lane) for (let x = n.sh; x; x = x.ns) {
+    // (a frame's reveal: only readers outside that frame, the ones in it read it live)
+    for (let x = n.sh; x; x = x.ns) {
       const r = x.sub;
-      if (x.role === 1 && x.obs === "p" && r.kind !== "e" && !(r.hold && n.hold && root(r.hold) === root(n.hold)))
+      if (x.role === 1 && x.obs === "p" && r.kind !== "e" && !(r.hold && n.hold && root(r.hold) === root(n.hold)) && (g.lane || !(r.hold && root(r.hold) === g)))
         if (r.pvia) p1(r, r.pvia); // another hold's frame read it as the screen showed it
         else if (!r.ahead) p1(r);
     }

@@ -353,6 +353,39 @@ for (const inl of [false, true])
       eq("both landed", log.at(-1), extra === "rewrite" ? "1/00 1/00 00 " + (extra === "unrelated" ? "10" : "00") : "1/00 0/00 00 " + (extra === "unrelated" ? "10" : "00"));
     });
 
+// A frame-staged verdict (netted, nothing behind it) is read live only by the passes
+// computing for the frame that reveals it; a fresh memo mounted mid-netting, or a memo
+// that starts reading the verdict, reads the screen's until the reveal (no [true,false]).
+// (main delays such a mount until the answer and shows only [false,false])
+for (const extra of ["mount", "unrelated"])
+  test(`netting: ${extra === "mount" ? "fresh memo mounted" : "unrelated memo starts reading the verdict"} mid-netting`, async E => {
+    const q = server("q");
+    const [y, setY] = E.createSignal(0, "y"), [u, setU] = E.createSignal(0, "u");
+    const badge = E.createMemo(() => q(`b${E.isPending(y)}`), "badge");
+    const blog = [];
+    E.createRenderEffect(() => badge(), z => blog.push(z));
+    E.flush(); await q.answer("bfalse", "Bfalse"); await settle(E);
+    const A = E.action();
+    A.run(() => setY(1)); E.flush(); await settle(E);
+    await q.answer("btrue", "Btrue"); await settle(E);
+    A.run(() => setY(0)); E.flush(); await settle(E);
+    eq("netting asks once", q.outstanding(), ["bfalse"]);
+    const log = [];
+    E.createRoot(() => {
+      const copy = E.createMemo(() => (extra === "mount" || u() ? E.isPending(y) : "-"), "copy");
+      view(E, [() => E.isPending(y), () => copy()], vs => JSON.stringify(vs), z => log.at(-1) !== z && log.push(z));
+    });
+    E.flush(); await settle(E);
+    if (extra === "unrelated") (setU(1), E.flush(), await settle(E));
+    eq("screen's verdict until the reveal", log, extra === "mount" ? ["[true,true]"] : ["[true,\"-\"]", "[true,true]"]);
+    eq("badge kept", blog.at(-1), "Btrue");
+    await q.answer("bfalse", "Bfalse2"); await settle(E);
+    eq("reveals together", [log.at(-1), blog.at(-1)], ["[false,false]", "Bfalse2"]);
+    A.end(); E.flush(); await settle(E);
+    eq("asks", q.take(), ["bfalse", "btrue", "bfalse"]);
+    eq("settled", [log.at(-1), blog.at(-1)], ["[false,false]", "Bfalse2"]);
+  });
+
 // an unrelated update reading a verdict memo another hold is changing sees the screen
 test("unrelated update beside another hold's verdict memo (cx1)", async E => {
   const [id, set] = E.createSignal(0, "id");

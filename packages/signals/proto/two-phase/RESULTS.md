@@ -1604,3 +1604,42 @@ histories no longer reach the same state (Y's flip back unstages `pface`): `cp`'
 should be re-shown with another pair.
 All suites green (ownership 368 + 7 known), GROUPED green, base green, retention 12/0.
 Assessment 355 (0/0). Sync bench level. Engine 9,428 (+82), base 6,153.
+
+## v49: only the revealing frame reads a frame-staged verdict live
+
+Reviewer (via Ryan, 12-18 01:48Z): v48's live read was too broad. A fresh `copy = isPending(y)`
+mounted mid-netting with an effect reading `[isPending(y), copy()]` showed `[true, false]`
+(main delays the mount and shows `[false, false]`). "A pass computing for the frame that will
+reveal the verdict reads the live verdict. Other passes do not acquire that privilege merely by
+being frame passes." Use the existing `pface`; no new state; keep D-8 (a netted write) apart
+from an equal derived result.
+
+How `pface` tells the two apart: the revealing frame is the group `pface` names (F), and the
+passes computing for it are the ones that group reached:
+- `moved()` tells a frame-staged verdict's readers with via = `pface`; a node with no hold whose
+  verdict is frame-staged reaches its value readers with via = `pface` too (pChange `takeVia`;
+  before, the value change came with no hold and `reach()` nulled the pass's via, so an inline
+  `mb` asked 0/11).
+- P-view verdict read: live only when the pass's via is the `pface` group, and that read owns the
+  result for that frame (`landingRead()`, pvia = F, like a verdict read as its hold lands). Any
+  other P pass (a fresh mount, an unrelated memo starting to read it) reads `cp`, as screen and
+  display reads already did.
+- releaseFace re-derives verdict readers outside the revealing frame for frame reveals too (a
+  memo that read `cp` before the reveal goes to false with it; it skips readers held by it).
+- Moving back to `cp` before the reveal (B rewrites) unstages the verdict and drops what readers
+  computed in that frame (drop, reached by the hold now behind the verdict, like a takeover). The
+  display never moved, so it is not told: v48 re-asked B's answered question in the pending pair
+  (`btrue`), and a told display asked the committed 0/11 again.
+- v48's "D-8 for a derived frame value" (a hold-less P pass computing the committed value
+  proposes nothing) is removed: D-8 stays the netted write's rule only. B's rewrite now works by
+  ownership: the F-owned results drop, the hold behind the verdict marks and owns them again.
+
+Results: mount mid-netting `[true,true]` then `[false,false]` with the badge's answer (combined
+and split effects agree); unrelated memo `[true,"-"]`, `[true,true]`, then `[false,false]`.
+No tear; main instead holds the mount back until the answer. Controlled-answer cancel: inline =
+extracted = main. Rewrite: inline and extracted both ask 0/10, 1/10, 1/00 and land `1/00 1/00
+00` (v48 extracted also asked 1/11). pending.test.js pair: Y asks m1, btrue, bfalse, m1 (v48 also
+re-asked btrue). New tests "netting: fresh memo mounted / unrelated memo starts reading the
+verdict mid-netting" (v48 fails both). All suites green (ownership 381 + 6 known), GROUPED
+green, base green, retention 12/0. Assessment 355 (0/0, out-v49). Sync bench level. Engine
+9,479 (+51 vs v48).
