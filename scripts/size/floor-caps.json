@@ -17,7 +17,7 @@
   },
   "page: live server components (base + live/GET + action + isPending/latest)": {
     "cap": "42.16 KB",
-    "minified": 126383
+    "minified": 126463
   },
   "server: floor (getRequestEvent + isServer)": {
     "cap": "1.33 KB",
