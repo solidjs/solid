@@ -279,8 +279,10 @@ function runEffect(node: Effect<any>, type: number): void {
     // effect's trim while a run is owed; the twin of `commitPendingNode`'s
     // trim for a staged pass). An errored compute kept its full list with
     // `_depsTail` marking where it stopped; leave it, as the commit does.
-    // A held proposal keeps the union of both lists until its landing.
-    if (cleanPass && node._pendingValue === NOT_PENDING) trimStaleDeps(node);
+    // A held proposal keeps the union of both lists until its landing; a
+    // split effect (display beside a pending proposal, valued or not) keeps
+    // the proposal's links by membership (`sweepMembership`), not position.
+    if (cleanPass && node._pendingValue === NOT_PENDING && !node._x?._split) trimStaleDeps(node);
   }
   // Outside the try (see the rule in attribution-hooks.ts). Reached whether or
   // not the callback threw — a throw that escapes the catch above halts.
