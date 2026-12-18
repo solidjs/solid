@@ -1813,9 +1813,13 @@ function resent(t: Target, next: any, pv: any): boolean {
 const curOf = (t: Target, key: PropertyKey): any =>
   !t.w && t.c === null ? seed(t, key) : valueOf(t, key);
 /** A row no write moved off its raw keys by the raw (no proxy read). */
-function keyOf(map: WeakMap<object, any>, keyFn: (v: any) => any, p: any): any {
+function keyOf(
+  map: WeakMap<object, any>,
+  keyFn: (v: any) => any,
+  p: any,
+  pt: any = map.get(p)
+): any {
   if (!isWrappable(p)) return undefined;
-  const pt = map.get(p);
   return pt !== undefined && (pt.w || pt.c !== null) ? keyAt(keyFn, pt) : keyFn(p);
 }
 /** A written row's key: a named key (`reconcile(v, "id")`, its keyFn
@@ -1830,10 +1834,6 @@ function keyAt(keyFn: (v: any) => any, pt: Target): any {
   }
   return keyFn(pt.p);
 }
-/** The source last merged into a plain store's row, re-sent and nothing
- * written since: the row stays, with nothing to diff. */
-const kept = (t: Target, next: any, map: WeakMap<object, any>, pv: any, nv: any): boolean =>
-  t._fam === null && map.get(pv)?.sv === nv && !map.has(nv) && !resent(t, next, pv);
 function merge(
   t: Target,
   next: any,
@@ -1841,26 +1841,31 @@ function merge(
   keyFn: ((v: any) => any) | null,
   pv: any,
   nv: any,
-  paired?: boolean
+  paired?: boolean,
+  pt: any = map.get(pv)
 ): any {
   // The same raw re-sent over a row a write moved off it: back to the raw.
   if (pv === nv) {
-    if (isWrappable(nv)) {
-      const pt = map.get(pv);
-      if (pt?.w) ((pt.ws = t.ws), reconcileTarget(pt, nv, keyFn, 0), (pt.w = false));
-    }
+    if (isWrappable(nv) && pt?.w)
+      ((pt.ws = t.ws), reconcileTarget(pt, nv, keyFn, 0), (pt.w = false));
     return nv;
   }
   if (typeof nv !== "object" || nv === null) return nv;
   // A row nothing ever wrapped has no identity or readers to keep.
-  if (t._fam === null && map.get(pv) === undefined && !isStoreProxy(nv)) return nv;
-  if (kept(t, next, map, pv, nv)) return pv;
+  if (t._fam === null && pt === undefined && !isStoreProxy(nv)) return nv;
+  // A re-sent source over a row untouched since its last merge: nothing to diff.
+  if (t._fam === null && pt?.sv === nv && !map.has(nv) && !resent(t, next, pv)) return pv;
   // A store inside a derive's value: the slot chains to it (#2864).
   if (t._fam !== null && isStoreProxy(nv) && nv[$STORE]._fam !== t._fam) return chainSlot(t, nv);
+  const given = nv;
   if (isStoreProxy(nv) && isStoreProxy((nv = held(t, nv)))) return nv;
-  if (pv === nv || !isWrappable(pv) || !isWrappable(nv) || Array.isArray(pv) !== Array.isArray(nv))
+  // A pair the list matched by key: both rows already passed `isWrappable` there.
+  if (
+    pv === nv ||
+    (paired ? nv !== given && !isWrappable(nv) : !isWrappable(pv) || !isWrappable(nv)) ||
+    Array.isArray(pv) !== Array.isArray(nv)
+  )
     return nv;
-  const pt = map.get(pv);
   // A raw already wrapped, or re-sent at another slot, is its own row:
   // identity travels with the raw (#4001).
   // (A row chained to a store is that store's alias, never a plain row's.)
@@ -1944,11 +1949,12 @@ function reconcileTarget(
       // The source last merged into the row at this slot, re-sent and
       // nothing written since: no pairing or diff (`merge`'s identity skip,
       // and the slot keeps its row, so the write is a no-op).
-      if (kept(t, next, map, pv, nv)) continue;
+      let pt = map.get(pv);
+      if (t._fam === null && pt?.sv === nv && !map.has(nv) && !resent(t, next, pv)) continue;
       const nk = keyFn !== null && isWrappable(nv) ? keyFn(nv) : undefined;
       if (
         nk !== undefined &&
-        (oldKeys !== null && i < len ? oldKeys[i] : keyOf(map, keyFn!, pv)) !== nk
+        (oldKeys !== null && i < len ? oldKeys[i] : keyOf(map, keyFn!, pv, pt)) !== nk
       ) {
         if (byKey === null) {
           // Every slot before `i` kept its own row (paired by key at its
@@ -1976,13 +1982,13 @@ function reconcileTarget(
                 if (k !== undefined && !byKey.has(k)) byKey.set(k, c.v);
               }
         }
-        pv = byKey.get(nk);
+        pt = map.get((pv = byKey.get(nk)));
       }
       // The truth of a row the guess made is the guess's hold's until it
       // commits: the screen keeps the row as guessed (D-34).
       const hi = holdIn;
       if (made?.has(pv)) holdIn = L!.hold(t);
-      const m = merge(t, next, map, keyFn, pv, nv, nk !== undefined);
+      const m = merge(t, next, map, keyFn, pv, nv, nk !== undefined, pt);
       holdIn = hi;
       if (t._fam !== null) write(t, i, m);
       else if (!Object.is(cur, m)) write(t, i, m, cur);
@@ -2010,8 +2016,11 @@ function reconcileTarget(
   const keys = ownOf(next);
   // Only a record with a key `Object.keys` leaves out can hide one.
   const hides = Object.keys(next).length !== keys.length;
-  for (const key of keys) {
-    const pv = curOf(t, key);
+  // A key at the index the raw's own keys put it is its own: read it as `seed` does.
+  const mk = !t.w && t.c === null ? t.mk! : null;
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const pv = mk !== null && !t.w && mk[i] === key ? t.v[key] : curOf(t, key);
     const nv = next[key];
     // A key `next` hides keeps its attribute (A29, #3706).
     if (hides && !propertyIsEnumerable.call(next, key)) {
