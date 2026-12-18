@@ -358,6 +358,12 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   const isEffect = (el as any)._type;
   let released: Computed<any>[] | undefined;
   let superseded: unknown = NOT_PENDING;
+  // A held render effect's pass outside its hold's flush is its display: it
+  // publishes `_value` beside the held proposal (D-3), children aside.
+  let display = false,
+    proposalKids: Owner | null = null,
+    proposalDisposal: unknown = null,
+    proposalCount = 0;
   // Lanes: a pass is seated by its node. A node carrying a lane's value runs
   // as the lane's whoever dirtied it; a guess's own pass is its truth arriving,
   // the frame's (F-11). A first pass takes its creator's lane, except under a
@@ -460,17 +466,32 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
         tx !== flushTransaction &&
         !(el._statusFlags & STATUS_UNINITIALIZED || el._config & CONFIG_HELD_FRAME)
       ) {
-        // Published mainline, the frame is replaced on the spot and the landing
-        // re-derives a held one (#3404). Readers of the superseded staging re-derive
-        // even if the value is unchanged (#4378).
-        if ((superseded = el._pendingValue) !== NOT_PENDING) insertSubs(el);
-        el._pendingValue = NOT_PENDING;
-        el._config &= ~CONFIG_HELD;
+        // A render effect holding a proposal keeps it: this pass is its display.
+        if (isEffect === EFFECT_RENDER && el._pendingValue !== NOT_PENDING) display = true;
+        else {
+          // Published mainline, the frame is replaced on the spot and the landing
+          // re-derives a held one (#3404). Readers of the superseded staging re-derive
+          // even if the value is unchanged (#4378).
+          if ((superseded = el._pendingValue) !== NOT_PENDING) insertSubs(el);
+          el._pendingValue = NOT_PENDING;
+          el._config &= ~CONFIG_HELD;
+        }
       }
     }
     // Children of a pass still awaiting its commit were never shown and die now;
     // otherwise they are the frame and park until this pass commits.
-    if (isEffect === EFFECT_TRACKED || el._config & CONFIG_STAGED) {
+    if (display) {
+      // The display's children are the parked set (they pair with `_value`):
+      // the last display's go now; the proposal's stand aside for the pass.
+      if (el._x!._pendingFirstChild !== null || el._x!._pendingDisposal !== null)
+        disposeChildren(el, false, true);
+      proposalKids = el._firstChild;
+      proposalDisposal = el._disposal;
+      proposalCount = el._childCount;
+      el._firstChild = null;
+      el._disposal = null;
+      el._childCount = 0;
+    } else if (isEffect === EFFECT_TRACKED || el._config & CONFIG_STAGED) {
       // Lazy nodes only those children read release at this pass's end unless
       // re-read (#4142). A throwing cleanup is rethrown when the flush ends.
       const prev = deferredReleases;
@@ -541,7 +562,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   el._flags = REACTIVE_RECOMPUTING_DEPS | (el._flags & (REACTIVE_ZOMBIE | REACTIVE_REASK));
   el._time = clock;
   // The previous value: the staging, else the committed value.
-  let value = el._pendingValue !== NOT_PENDING ? el._pendingValue : el._value;
+  let value = el._pendingValue !== NOT_PENDING && !display ? el._pendingValue : el._value;
   let oldHeight = el._height;
   let missedWake = false;
   // Whether this pass read the future, or for a lane's mount, this flush's staging (#3851, #4166).
@@ -673,6 +694,14 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
           REACTIVE_PROBE_UNANSWERED)) |
       (create ? el._flags & REACTIVE_SNAPSHOT_STALE : 0);
     context = oldcontext;
+    if (display) {
+      // The display's children park (zombies: the displayed frame of a held
+      // pass); the proposal's are the node's again.
+      if (el._firstChild !== null || el._disposal !== null) parkChildren(el);
+      el._firstChild = proposalKids;
+      el._disposal = proposalDisposal as any;
+      el._childCount = proposalCount;
+    }
     if (released) for (const node of released) releaseIfSettledUnobserved(node);
     // A pending pass on a `refresh()`, or one that read only committed values,
     // is a quiet re-ask (F-9). Asked only of a pending pass: the dep walk is too dear.
@@ -714,7 +743,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       if (fanIn >= GRAPH_SIZE_WARN_AT) noteFanIn(el, fanIn);
     }
     // INV-11 (#3330): compare against the slot this run publishes to.
-    const unstaged = el._pendingValue === NOT_PENDING;
+    const unstaged = display || el._pendingValue === NOT_PENDING;
     const compareValue = !unstaged ? el._pendingValue : el._value;
     // A throwing comparator is contained in `isSame` (#2837, #4111). Replacing a
     // staged error is a new answer even at the committed value (D-41, #4403); a
@@ -791,7 +820,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
               tx !== null &&
               (joined || (creatorPass(oldcontext)?._flags as number) & REACTIVE_JOINED)
             )
-          : isEffect && el._pendingValue === NOT_PENDING
+          : isEffect && unstaged
       ) {
         // A first pass or an effect publishes directly. A memo stages even in a quiet
         // world: mid-batch pulls must see the fresh value while plain reads stay
@@ -1144,6 +1173,9 @@ function frameRead(c: Computed<any>, el: Signal<any> | Computed<any>): boolean {
     // (F-1, F-7, D-34; #4536, #4576, #4643).
     if (lane && passLane!.over && resolveTx(passLane!.over) === t && !verdict) return false;
     if (!((!lane && t === flushTransaction && !verdict) || bornInto(c, t))) {
+      // A render effect holding a proposal in `t` is served the screen: the
+      // landing promotes its proposal, nothing to re-derive.
+      if (c._config & CONFIG_HELD && (c as any)._type === EFFECT_RENDER && txOf(c) === t) return true;
       staleReader(c, t);
       // They no longer wait on `el`'s flight.
       if (lane || verdict) laneServedHook!(c, el);
