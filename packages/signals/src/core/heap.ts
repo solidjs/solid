@@ -115,7 +115,7 @@ export function markNode(el: Computed<unknown>, newState = REACTIVE_DIRTY) {
   const flags = el._flags;
   if ((flags & (REACTIVE_CHECK | REACTIVE_DIRTY)) >= newState) return;
   el._flags = (flags & ~(REACTIVE_CHECK | REACTIVE_DIRTY)) | newState;
-  for (let link = el._subs; link !== null; link = link._nextSub) {
+  for (let link = el._subs; link; link = link._nextSub) {
     markNode(link._sub, REACTIVE_CHECK);
   }
 }
@@ -146,7 +146,7 @@ function adjustHeight(el: Computed<unknown>, heap: Heap) {
     liftOwned(el, newHeight);
     // (Not an owner reading it: it sits below its child by construction,
     // REACTIVE_OWNER_READS, and a seat below the cursor is never visited.)
-    for (let s = el._subs; s !== null; s = s._nextSub)
+    for (let s = el._subs; s; s = s._nextSub)
       if (s._sub !== el._parent) insertIntoHeapHeight(s._sub, heap);
   }
 }

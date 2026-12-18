@@ -324,7 +324,7 @@ export function trackedEffect(fn: () => void | (() => void), options?: NodeOptio
     // different value is staged commits without a notify to it: its
     // subscriber walk predates the link. Re-run where that value commits
     // (F-1). Writes that net to the committed value stage no change.
-    for (let d = node._deps; d !== null; d = d._nextDep) {
+    for (let d = node._deps; d; d = d._nextDep) {
       const dep = d._dep;
       if (
         dep._pendingValue !== NOT_PENDING &&
