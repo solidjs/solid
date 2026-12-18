@@ -1965,7 +1965,23 @@ function processResult<T>(
   // Async-iterable takes precedence over thenable, mirroring the client
   // runtime's detection order (`handleAsync` in @solidjs/signals core/async.ts).
   if (typeof (result as any)?.[Symbol.asyncIterator] !== "function" && isThenable<T>(result)) {
-    if ((result as any).s === 1) {
+    const slot: SlotRecord | undefined = id && ctx ? (ctx as any)[SLOTS]?.[id] : undefined;
+    const serializes = !!(ctx?.async && ctx.serialize && id && !noHydrate);
+    const status = (result as any).s;
+    // A cached promise can outlive the render that stamped it. Each new
+    // hydration slot still needs its own record, even on a synchronous read.
+    if (!slot && (status === 1 || status === 2)) {
+      const value = (result as any).v;
+      if (serializes && status === 1) refuseRenderedLanding(value, owner);
+      recordSlot(status, value);
+      if (serializes) {
+        const settled = createDeferredPromise<T>();
+        if (status === 1) settled.resolve(value);
+        else settled.reject(value);
+        ctx.serialize(id, settled.promise, deferStream);
+      }
+    }
+    if (status === 1) {
       // Sync-resolved: the window (if any) closes at birth — no loading value
       // ever becomes visible, so normal semantics apply.
       comp.value = (result as any).v;
@@ -1973,12 +1989,12 @@ function processResult<T>(
       comp.errored = false;
       return;
     }
-    if ((result as any).s === 2) {
+    if (status === 2) {
       comp.error = (result as any).v;
       comp.errored = true;
       return;
     }
-    if ((result as any).s === 3) {
+    if (status === 3) {
       // A flattened stream is already consuming this promise's resolution
       // (see the flattening block below): join its deferred. Re-attaching
       // through settleServerAsync would open a SECOND iterator on the same
@@ -2010,7 +2026,6 @@ function processResult<T>(
     // and hold the response open forever). Post-settle re-asks don't exist
     // for async thenable slots on the server (epoch recomputes are
     // sync-memo-only), so a recorded answer is final for the render.
-    const slot: SlotRecord | undefined = id && ctx ? (ctx as any)[SLOTS]?.[id] : undefined;
     if (slot && slot.s) {
       // The just-created flight is abandoned — its answer is already known.
       // Observe its rejection so a rejecting duplicate doesn't surface as an
@@ -2020,7 +2035,6 @@ function processResult<T>(
       return;
     }
     const deferred: DeferredPromise<T> = slot ? slot.d! : createDeferredPromise<T>();
-    const serializes = !!(ctx?.async && ctx.serialize && id && !noHydrate);
     if (!slot) {
       if (IS_DEV) {
         // The boundary waits on the deferred, not on `result`: carry over the
