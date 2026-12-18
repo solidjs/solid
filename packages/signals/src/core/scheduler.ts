@@ -79,7 +79,7 @@ export let laneStageHook:
     ) => boolean)
   | null = null;
 export let laneOutcomeHook:
-  | ((el: Computed<any>, value: unknown, errored: boolean) => boolean)
+  | ((el: Computed<any>, value: unknown, errored: boolean, refreshed: number) => boolean)
   | null = null;
 export let laneWriteHook: (<T>(el: Signal<T> | Computed<T>, v: T) => T) | null = null;
 export let applyGuessesHook: ((parent: Transaction | null) => void) | null = null;

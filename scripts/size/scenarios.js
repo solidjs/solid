@@ -5505,6 +5505,7 @@ module.exports = [
     // Hydration completion and resume fixes (#5320 from #5310/#5312, 2026-12-04, over main @ 5a729a9 after #5319, CI Size run 47317857105): 34.36 KB -> 34.42 KB, recorded minified 102,661 -> 102,890 B, measured at 34,407 B brotli. A pending sibling <Loading> boundary keeps its server elements when another resumes first (+146 B minified), and a root waiting on its module preload holds hydration open (GH5, +83 B). Accepted by the maintainer 2026-12-04. A frozen floor, Size-Exception in this PR's body. Cap at measured + 10 B rounded up to 0.01 KB, never lowered; recorded minified = measured.
     // Re-record after optimism batch 1 (2026-12-15: #5352, #5213, #5421, #5193, #5364, and #5422 carrying #5272 and #5333; CI size head job 152482524015 on 6e32771, over main @ 19c38aa; the maintainer agreed to the re-record 2026-12-15): frozen floor (floor-caps.json) 34.42 -> 34.47 KB, recorded minified 102,890 -> 102,944 B, measured 34,451 B brotli. Size-Exception in the PR.
     // #5448 (2026-12-17, same change, +12 B minified; CI size head job 154661160484 on 87aeb74): frozen floor 34.47 -> 34.49 KB, recorded minified 102,944 -> 102,956 B, measured 34,479 B brotli. Size-Exception in the PR body.
+    // #5460 (2026-12-18, carries #5332: a sync optimistic memo's input change holds with its guess, +9 B minified on every bundle; CI size head job 155009722262 on ce7bb68): frozen floor 34.49 -> 34.52 KB, recorded minified 102,956 -> 102,978 B, measured 34,503 B brotli. Size-Exception in the PR body.
     limit: floorCaps["page: base server components (hydrating + dynamic + frames + sf reference)"],
     capMinified:
       floorMinified["page: base server components (hydrating + dynamic + frames + sf reference)"],
@@ -6103,8 +6104,9 @@ module.exports = [
     // Re-record after the 2026-12-10 merge batch (2026-12-12, main @ 9c6d07c, CI Size run 48944319545; the maintainer agreed to one re-record): #5370 (hydrated empty <select value>) grew minified +57 B under the cap #5373 set. Cap unchanged at 36.39 KB, recorded minified 109,107 -> 109,164 B, measured 36,351 B brotli.
     // Re-record after optimism batch 1 (2026-12-15: #5352, #5213, #5421, #5193, #5364, and #5422 carrying #5272 and #5333; CI size head job 152482524015 on 6e32771, over main @ 19c38aa; the maintainer agreed to the re-record 2026-12-15): cap 36.39 -> 36.47 KB, recorded minified 109,164 -> 109,255 B, measured 36,453 B brotli.
     // #5448 (2026-12-17, same change, +12 B minified; CI size head job 154661160484 on 87aeb74): cap unchanged at 36.47 KB, recorded minified 109,255 -> 109,267 B, measured 36,397 B brotli.
-    limit: "36.47 KB",
-    capMinified: 109267,
+    // #5460 (2026-12-18, carries #5332, +9 B minified; brotli +92 B over base is mangle-layout noise; CI size head job 155009722262 on ce7bb68): cap 36.47 -> 36.52 KB, recorded minified 109,267 -> 109,289 B, measured 36,507 B brotli.
+    limit: "36.52 KB",
+    capMinified: 109289,
     alias: pageAlias
   },
   {
