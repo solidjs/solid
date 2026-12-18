@@ -88,6 +88,11 @@ export let laneSeamsHook: ((t: Transaction | null) => void) | null = null;
 export let laneCorrectionsHook: (() => boolean) | null = null;
 export let endLanesHook: ((u: Transaction) => void) | null = null;
 export let lanesBlockedHook: ((t: Transaction) => boolean) | null = null;
+/** Lanes.ts parent→kids index: merges change `resolveTx(lane._parent)`. */
+export let invalidateLaneKidsHook: (() => void) | null = null;
+export function setInvalidateLaneKidsHook(fn: () => void): void {
+  invalidateLaneKidsHook = fn;
+}
 /** R5 (verdict.ts: the seam parks a frame flight of a reader that reads
  * ahead): the landing's re-derive of the reader adopts the flight instead
  * (`adoptParked`; true: adopted, nothing to queue). */
@@ -493,6 +498,7 @@ export function resolveTx(t: Transaction): Transaction {
  * and every hold the pass's later plain reads merged into it (`merge`, in
  * reverse): each is its own again, as before the pass. */
 export function dropFlushTx(): void {
+  const had = adopted.length !== 0;
   for (let i = adopted.length - 2; i >= 0; i -= 2) {
     const t = adopted[i] as Transaction,
       f = t._into!;
@@ -508,6 +514,8 @@ export function dropFlushTx(): void {
   }
   adopted.length = 0;
   flushTransaction = null;
+  // Un-merge restores each `t` as a resolve root for its lanes (#5444).
+  if (had) invalidateLaneKidsHook?.();
 }
 function unappend(into: unknown[] | null, own: unknown[] | null): void {
   if (own) for (let j = own.length; j--; ) into!.splice(into!.lastIndexOf(own[j]) >>> 0, 1);
@@ -550,6 +558,8 @@ export function merge(t: Transaction, f: Transaction): void {
   append(f._reruns, t._reruns);
   if (t._marks !== null) append((f._marks ??= []), t._marks);
   transactions.splice(transactions.indexOf(t), 1);
+  // Lane kids keyed by `resolveTx(_parent)` move with the merge (#5444).
+  invalidateLaneKidsHook?.();
 }
 /** A15: a hold is a property of the async node — observed pending by a
  * render reader. A transaction is blocked while a node it holds, in flight,
