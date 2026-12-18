@@ -1344,7 +1344,22 @@ export class GlobalQueue implements IQueue {
       holding = true;
     }
     for (let i = 0; i < 2; i++) {
-      if (parked) append(live!._queues[i], own[i]);
+      if (parked) {
+        // A render effect whose pass published this flush is held like any
+        // staged node: its proposal moves to `_pendingValue`, the value it
+        // last applied is its value again, and the landing's commit runs it.
+        for (let j = 0, q = own[i]; j < q.length; j++) {
+          const n = (q[j] as any)._node;
+          if (n && n._modified && n._type === EFFECT_RENDER && !(n._config & CONFIG_HELD)) {
+            n._pendingValue = n._value;
+            n._value = n._prevValue;
+            n._modified = false;
+            n._config |= CONFIG_STAGED;
+            holdNode(n, live!);
+            holdFrame(n, live!);
+          } else live!._queues[i].push(q[j]);
+        }
+      }
       // The plain flush — no reveal, no landing, not parked — has nothing to
       // order around its own runs: they are the queue as they stand (the
       // same array, not a copy; `run` takes it whole). Every other seam
@@ -1689,12 +1704,19 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
   }
 }
 
+/** An effect's one bound runner. It names its effect (`_node`): a flush that
+ * parks learns from its queue which render effects published a proposal. */
+export function runnerOf(el: any): QueueCallback {
+  if (!el._boundRunEffect) ((el._boundRunEffect = GlobalQueue._runEffect.bind(null, el)) as any)._node = el;
+  return el._boundRunEffect;
+}
+
 /** An effect owes a run: marked, and its bound runner queued in its phase. */
 export function queueEffectRun(node: any): void {
   node._modified = true;
   globalQueue.enqueue(
     node._type,
-    (node._boundRunEffect ??= GlobalQueue._runEffect.bind(null, node))
+    runnerOf(node)
   );
 }
 

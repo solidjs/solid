@@ -196,7 +196,8 @@ import {
   wireExternalSourceHook,
   passHook,
   revertHook,
-  heldRewrites
+  heldRewrites,
+  runnerOf,
 } from "./scheduler.js";
 import type { Transaction } from "./scheduler.js";
 import type {
@@ -754,7 +755,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       if (!create)
         globalQueue.enqueue(
           isEffect,
-          ((el as any)._boundRunEffect ??= GlobalQueue._runEffect.bind(null, el)),
+          runnerOf(el),
           lane
         );
     }

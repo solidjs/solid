@@ -112,7 +112,8 @@ import {
   staleReader,
   txOf,
   type Transaction,
-  installVerdictHooks
+  installVerdictHooks,
+  runnerOf,
 } from "./scheduler.js";
 import {
   SLOT_C,
@@ -668,7 +669,7 @@ function attachWaits(node: Computed<any>): boolean {
     return (
       globalQueue.enqueue(
         (node as any)._type,
-        ((node as any)._boundRunEffect ??= GlobalQueue._runEffect.bind(null, node))
+        runnerOf(node)
       ),
       true
     );
