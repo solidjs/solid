@@ -233,11 +233,18 @@ let currentOwner: SSROwner | null = null;
 const OWNER_POOL_MAX = 4096;
 const ownerPool: SSROwner[] = [];
 
+// Only the numeric suffix repeats across requests. Keep the common counters
+// packed and bounded, without retaining any render's prefix.
+const childIdSuffixes: string[] = [];
+
 /** @internal */
 export function formatChildId(prefix: string, id: number): string {
+  if (id < childIdSuffixes.length) return prefix + childIdSuffixes[id];
   const num = id.toString(36);
   const len = num.length - 1;
-  return prefix + (len ? String.fromCharCode(64 + len) : "") + num;
+  const suffix = len ? String.fromCharCode(64 + len) + num : num;
+  if (id === childIdSuffixes.length && id < 4096) childIdSuffixes.push(suffix);
+  return prefix + suffix;
 }
 
 /**
