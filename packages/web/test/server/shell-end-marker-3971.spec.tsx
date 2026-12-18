@@ -107,7 +107,8 @@ describe("shell-end marker (#3971)", () => {
         </main>
       </Doc>
     ));
-    expect(chunks[0].endsWith(MARKER + "</body></html>")).toBe(true);
+    expect(chunks[0].endsWith(MARKER)).toBe(true);
+    expect(html.endsWith("</body></html>")).toBe(true);
     expect(html.split(MARKER).length - 1).toBe(1);
     expect(html.indexOf(MARKER)).toBeLessThan(html.indexOf(">late<"));
   });
