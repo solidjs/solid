@@ -16,8 +16,10 @@
  *
  * A back-reference to an ancestor has no copy-on-write answer (the copy's
  * back-reference would point at the original, unrewritten), and tracking
- * ancestors at every node would tax every walk. So ancestors are tracked
- * only from a depth ordinary payloads never reach (`TRACK`): a cycle is
+ * ancestors at every node would tax every walk. The root is always an
+ * ancestor below depth zero. Its original back-reference is valid until
+ * the first replacement. Other ancestors are tracked only from a
+ * depth ordinary payloads never reach (`TRACK`): a cycle is
  * caught within one cycle-length past it, the pass aborts and the tree is
  * rewritten again as a memoized clone — one copy per container, a back-
  * reference resolving to the ancestor's copy. Only cyclic (or unusually
@@ -49,12 +51,17 @@ const TRACK = 16;
 
 type Visit = (value: object, path: string | undefined) => any;
 
-type State = { memo: Map<any, any> | undefined; ancestors: Set<any> | undefined };
+type State = {
+  root: object;
+  rootCycle: boolean;
+  memo: Map<any, any> | undefined;
+  ancestors: Set<any> | undefined;
+};
 
 export function rewriteTree(value: any, visit: Visit, withPath: boolean): any {
   if (value === null || typeof value !== "object") return value;
   const path = withPath ? "" : undefined;
-  const state: State = { memo: undefined, ancestors: undefined };
+  const state: State = { root: value, rootCycle: false, memo: undefined, ancestors: undefined };
   try {
     return cow(value, visit, path, 0, state);
   } catch (err) {
@@ -76,11 +83,20 @@ function cow(value: any, visit: Visit, path: string | undefined, depth: number, 
   if (memo !== undefined && memo.has(value)) return memo.get(value);
   const r = visit(value, path);
   if (r !== DESCEND) {
-    if (r !== value) (memo || (state.memo = new Map())).set(value, r);
+    if (r !== value) {
+      (memo || (state.memo = new Map())).set(value, r);
+      if (state.rootCycle) throw CYCLE;
+    }
     return r;
   }
   const s = shape(value);
   if (s === 0) return value;
+  // Only a replacement needs a new root for this edge to point at.
+  if (value === state.root && depth !== 0) {
+    if (memo !== undefined) throw CYCLE;
+    state.rootCycle = true;
+    return value;
+  }
   // Deep enough to suspect a cycle: this container joins the ancestors for
   // the walk of its leaves. No try/finally — an abort discards the set, a
   // visitor's error propagates past it.

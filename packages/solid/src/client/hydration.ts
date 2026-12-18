@@ -1255,7 +1255,9 @@ function hydrateSignalFromAsyncIterable(coreFn: Function, compute: any, options:
 // hydrateSignalLike's hybrid branch.)
 /** @internal — shared with the store adapter module (store-hydration.ts). */
 export function withHydrationGate(create: (hydrated: () => boolean) => any) {
-  const [hydrated, setHydrated] = coreSignal(false, { ownedWrite: true });
+  // No owner: the server never creates this signal, so it must take no
+  // plain-signal identity (deferred hydration names signals by position).
+  const [hydrated, setHydrated] = runWithOwner(null, () => coreSignal(false, { ownedWrite: true }));
   const result = create(hydrated);
   setHydrated(true);
   return result;
@@ -1408,7 +1410,6 @@ function hydratedCreateErrorBoundary<T, U>(
   if (sharedConfig.hydrating && !noHydrationId()) {
     markTopLevelSnapshotScope();
     const expectedId = peekNextChildId(getOwner()!);
-    let err: unknown;
     // The server drew the fallback; the client's own run decides. The
     // content runs now with its data adopted by id but claiming no DOM —
     // the markup is the fallback's — so what it throws is the client's
@@ -1416,7 +1417,8 @@ function hydratedCreateErrorBoundary<T, U>(
     // the server's fallback up behind a hold: a render effect in the content
     // throwing the server's error until reset(), disposed with the content
     // when it re-runs (#4273).
-    if (sharedConfig.has!(expectedId) && (err = sharedConfig.load!(expectedId)) !== undefined) {
+    if (sharedConfig.has!(expectedId)) {
+      const err = sharedConfig.load!(expectedId);
       // The content's owner, until a fallback is built.
       let o: any;
       const read = coreErrorBoundary(

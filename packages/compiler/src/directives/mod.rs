@@ -16,20 +16,21 @@ mod transform;
 mod validate;
 pub(crate) mod xxhash;
 
-use napi::bindgen_prelude::*;
+#[cfg(feature = "node")]
 use napi_derive::napi;
 use oxc_allocator::Allocator;
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_parser::{ParseOptions, Parser};
 
-use crate::config::secondary_source_type;
+use crate::error::{Error, Result};
+use crate::pass::secondary_source_type;
 use transform::{DirectivesTransform, Env, ImportDef, ImportKind, Mode, UnsupportedExport};
 
 const DEFAULT_RUNTIME: &str = "@solidjs/web/server-functions";
 
 /// A runtime import override, mirroring the Babel plugin's
 /// `ImportDefinition` (`kind: "named" | "default"`).
-#[napi(object)]
+#[cfg_attr(feature = "node", napi(object))]
 #[derive(Default)]
 pub struct DirectiveImportOption {
     pub kind: Option<String>,
@@ -37,7 +38,7 @@ pub struct DirectiveImportOption {
     pub source: String,
 }
 
-#[napi(object)]
+#[cfg_attr(feature = "node", napi(object))]
 #[derive(Default)]
 pub struct TransformDirectivesOptions {
     pub filename: Option<String>,
@@ -61,7 +62,7 @@ pub struct TransformDirectivesOptions {
 }
 
 /// One extracted server function, for the bundler plugin's manifest.
-#[napi(object)]
+#[cfg_attr(feature = "node", napi(object))]
 pub struct ServerFunctionMeta {
     /// The wire ID (`<name>-<hash>[-<ordinal>]`).
     pub id: String,
@@ -73,7 +74,7 @@ pub struct ServerFunctionMeta {
     pub exports: Vec<String>,
 }
 
-#[napi(object)]
+#[cfg_attr(feature = "node", napi(object))]
 pub struct TransformDirectivesResult {
     pub code: String,
     pub map: Option<String>,

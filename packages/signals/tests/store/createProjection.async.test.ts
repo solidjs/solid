@@ -33,7 +33,7 @@ describe("Projection async behavior", () => {
   // F-10 (ruled 2026-11-13): a continuation's write shows at the flush that
   // carries it — the landing, one hop after the write. The deep engine serves
   // its pending backing to an untracked read before that (a known deviation,
-  // as #3576); the thin engine (spike) follows F-10.
+  // as #3576); the store engine follows F-10.
   it("resolves async draft and transforms into new value", async () => {
     const [$x, setX] = createSignal(1);
 
@@ -132,7 +132,7 @@ describe("Projection async behavior", () => {
   // F-10 (ruled 2026-11-13): a continuation's write shows at the flush that
   // carries it — the landing, one hop after the write. The deep engine serves
   // its pending backing to an untracked read before that (a known deviation,
-  // as #3576); the thin engine (spike) follows F-10.
+  // as #3576); the store engine follows F-10.
   it("async projection preserves identity only for unchanged paths", async () => {
     const [$x, setX] = createSignal({ a: 1, b: 2 });
 
@@ -175,7 +175,7 @@ describe("Projection async behavior", () => {
   // F-10 (ruled 2026-11-13): a continuation's write shows at the flush that
   // carries it — the landing, one hop after the write. The deep engine serves
   // its pending backing to an untracked read before that (a known deviation,
-  // as #3576); the thin engine (spike) follows F-10.
+  // as #3576); the store engine follows F-10.
   it("async iterable projection yields multiple transformed snapshots", async () => {
     let proj;
 

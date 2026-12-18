@@ -53,6 +53,12 @@ describe("CreateComponent", () => {
       );
     });
   });
+
+  test("renders frozen component functions in dev mode", () => {
+    const FrozenComp = Object.freeze((props: { text: string }) => props.text);
+    const result = createRoot(() => createComponent(FrozenComp, { text: "ok" }));
+    expect(result).toBe("ok");
+  });
 });
 
 describe("Strict Read Warning", () => {

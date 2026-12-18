@@ -266,6 +266,26 @@ describe("Error Boundary Hydration", () => {
     expect(result()).toBe("fallback: string error");
   });
 
+  test("createErrorBoundary renders fallback from a serialized undefined error", () => {
+    // A dev rejection with no reason: the record is present, its value undefined
+    startHydration({ t0: undefined });
+
+    let result: any;
+    createRoot(
+      () => {
+        const read = createErrorBoundary(
+          () => "children content",
+          (err: any) => `fallback: ${String(err())}`
+        );
+        result = read;
+      },
+      { id: "t" }
+    );
+    flush();
+
+    expect(result()).toBe("fallback: undefined");
+  });
+
   test("Errored component reads serialized error during hydration", () => {
     startHydration({ t0: new Error("server error") });
 

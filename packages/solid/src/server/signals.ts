@@ -2675,7 +2675,7 @@ export function createRenderEffect<const T>(
  */
 export function createTrackedEffect(
   compute: () => void | (() => void),
-  options?: { name?: string }
+  options?: { name?: string; transparent?: boolean }
 ): void {
   // No-op on server, but allocate computation ID. Its reads are the
   // client's only, so a slot fill running one has edges the server misses.
@@ -3452,9 +3452,13 @@ export function createProjection<T extends object = {}>(
   return state;
 }
 
-export function reconcile<T extends U, U extends object>(value: T): (state: U) => T {
+/**
+ * Server `reconcile`: writes `value`'s keys into the given state in place and
+ * returns nothing, like the client transform (#5379).
+ */
+export function reconcile<T extends U, U extends object>(value: T): (state: U) => void {
   return state => {
-    if (!isWrappable(state) || !isWrappable(value)) return value;
+    if (!isWrappable(state) || !isWrappable(value)) return;
     const targetKeys = Object.keys(value) as (keyof T)[];
     const previousKeys = Object.keys(state) as (keyof T)[];
     for (let i = 0, len = targetKeys.length; i < len; i++) {
@@ -3464,7 +3468,7 @@ export function reconcile<T extends U, U extends object>(value: T): (state: U) =
     for (let i = 0, len = previousKeys.length; i < len; i++) {
       if (value[previousKeys[i]] === undefined) setProperty(state, previousKeys[i], undefined);
     }
-    return state as T;
+    if (Array.isArray(state) && Array.isArray(value)) setProperty(state, "length", value.length);
   };
 }
 
@@ -4304,6 +4308,13 @@ export function createErrorBoundary<T, U>(
       // A slot retry can drop this aggregate; the boundary still handles the rejection.
       all.catch(() => {});
       if (pending.p.some(p => (p as any).$clientHole)) all.$clientHole = true;
+      if (IS_DEV) {
+        // #5428: preserve the latest input start through the aggregate.
+        const origins = pending.p.map(p => flightOrigin(p));
+        if (origins.every((origin): origin is number => origin !== undefined)) {
+          markFlight(all, Math.max(...origins));
+        }
+      }
       throw new NotReadyError(all);
     }
     return resolved;
@@ -4375,7 +4386,7 @@ export function createErrorBoundary<T, U>(
   // `defer`: the outcome path serializes only once it has finished markup to
   // send (`deferredWire`) — a record with no fallback behind it would have
   // the client claim nodes that are not there.
-  let deferredWire: any;
+  let deferredWire: { wire: any } | undefined;
   const handleError = (err: any, defer?: boolean) => {
     if (fallbackSettled) return fallbackResult;
     reportContained(err);
@@ -4387,7 +4398,7 @@ export function createErrorBoundary<T, U>(
       ctx && ctx._errorScope
     );
     if (ctx && ctx.contained) ctx.contained(err, wire);
-    if (defer) deferredWire = wire;
+    if (defer) deferredWire = { wire };
     else serializeError(wire);
     fallbackResult = renderFallback(wire);
     fallbackSettled = true;
@@ -4627,7 +4638,7 @@ export function createErrorBoundary<T, U>(
     const inCtxHere = (run: () => any) => inCtx(run, e => (failed = { e }));
     const finish = (resolved: any) => {
       if (!resolved || (resolved.h && resolved.h.length)) return;
-      if (deferredWire) (serializeError(deferredWire), (deferredWire = undefined));
+      if (deferredWire) (serializeError(deferredWire.wire), (deferredWire = undefined));
       const t = resolved.t;
       return Array.isArray(t) ? t[0] : t;
     };

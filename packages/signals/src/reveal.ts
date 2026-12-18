@@ -76,6 +76,7 @@ class RevealController {
   _ready = true;
   _minReady = true;
   _evaluating = false;
+  _mounting = true;
   constructor(
     public _order: OrderAccessor,
     public _collapse: BoolAccessor
@@ -158,8 +159,9 @@ class RevealController {
           else setSlotState(slot, this, !ready(slot), false);
         });
       } else if (order === "together") {
-        const minReady = this._owned(slotMinReady);
-        this._owned(slot => setSlotState(slot, this, !minReady, false));
+        // Avoid premature graduation or fallback creation mid-registration (#5331).
+        const minReady = !this._mounting && this._owned(slotMinReady);
+        this._owned(slot => setSlotState(slot, this, !minReady, this._mounting));
       } else {
         let pendingSeen = false;
         this._owned(slot => {
@@ -205,6 +207,7 @@ export function createRevealOrder<T>(
   owner._context = { ...owner._context, [REVEAL]: controller };
   return runWithOwner(owner, () => {
     const value = fn();
+    controller._mounting = false;
     const evaluate = computed(() => {
       controller._order();
       controller._collapse();

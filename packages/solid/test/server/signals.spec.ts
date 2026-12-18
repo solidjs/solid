@@ -459,12 +459,59 @@ describe("Server optimistic no-ops", () => {
 
 // === reconcile ===
 describe("Server reconcile", () => {
-  test("reconciles plain objects", () => {
+  test("reconciles plain objects in place and returns nothing", () => {
     const target = { a: 1, b: 2 };
     const result = reconcile({ a: 3, c: 4 })(target);
-    expect(result.a).toBe(3);
-    expect((result as any).c).toBe(4);
-    expect((result as any).b).toBeUndefined();
+    expect(result).toBeUndefined();
+    expect(target.a).toBe(3);
+    expect((target as any).c).toBe(4);
+    expect(target.b).toBeUndefined();
+  });
+
+  test("reconciles a nested draft through the store setter (#5379)", () => {
+    const [store, setStore] = createStore({ item: { name: "before", extra: 1 } as any });
+    setStore(s => {
+      reconcile({ name: "after" })(s.item);
+    });
+    expect(store.item.name).toBe("after");
+    expect(store.item.extra).toBeUndefined();
+  });
+
+  test("shrinks an array to the new length", () => {
+    const target = [1, 2, 3];
+    reconcile([4])(target);
+    expect(target).toEqual([4]);
+    expect(target.length).toBe(1);
+  });
+
+  test("shrinks a nested array in a store", () => {
+    const [store, setStore] = createStore({ list: [{ id: 1 }, { id: 2 }, { id: 3 }] });
+    setStore(s => {
+      reconcile([{ id: 2 }])(s.list);
+    });
+    expect(store.list.length).toBe(1);
+    expect(store.list[0].id).toBe(2);
+  });
+
+  test("shrinks a projection's array", () => {
+    createRoot(
+      () => {
+        const seed = [
+          { id: 1, done: false },
+          { id: 2, done: true },
+          { id: 3, done: false }
+        ];
+        const done = createProjection(
+          draft => {
+            reconcile(seed.filter(t => t.done))(draft);
+          },
+          seed.map(t => ({ ...t }))
+        );
+        expect(done.length).toBe(1);
+        expect(done[0].id).toBe(2);
+      },
+      { id: "test" }
+    );
   });
 });
 

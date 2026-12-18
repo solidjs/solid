@@ -25,10 +25,10 @@ export type {
   ArrayFilterFn
 } from "./storePath.js";
 
-import { $THIN } from "./types.js";
-import { isThin, createThinStore, thinDeep, thinReconcile, thinSnapshot } from "./thin.js";
-import { createThinProjection, createThinStoreDerived } from "./thinProjection.js";
-import { createThinOptimisticStore } from "./thinOptimistic.js";
+import { $STORE } from "./types.js";
+import { isStoreProxy, makeStore, storeDeep, reconcileStore, storeSnapshot } from "./store.js";
+import { makeProjection, makeDerivedStore } from "./projection.js";
+import { makeOptimisticStore } from "./optimistic.js";
 import type { Refreshable } from "../core/index.js";
 import type {
   NoArray,
@@ -44,15 +44,15 @@ import type {
 /** True when `proxy` is a SHALLOW store (children served verbatim, slots
  * replaced by reference — #2932). */
 export function storeIsShallow(proxy: any): boolean {
-  return isThin(proxy) && proxy[$THIN].s === true;
+  return isStoreProxy(proxy) && proxy[$STORE].s === true;
 }
 /** True when `proxy` belongs to a projection family (S3). */
 export function storeHasFamily(proxy: any): boolean {
-  return isThin(proxy) && proxy[$THIN]._fam != null;
+  return isStoreProxy(proxy) && proxy[$STORE]._fam != null;
 }
 /** True when `proxy` belongs to an OPTIMISTIC family (S4). */
 export function storeHasOptimisticFamily(proxy: any): boolean {
-  return isThin(proxy) && !!proxy[$THIN]._fam?.opt;
+  return isStoreProxy(proxy) && !!proxy[$STORE]._fam?.opt;
 }
 
 /**
@@ -75,7 +75,7 @@ export function createOptimisticStore<T extends object = {}>(
   options?: ProjectionOptions
 ): [get: Refreshable<Store<T>>, set: StoreSetter<T>];
 export function createOptimisticStore(a: any, b?: any, c?: any): any {
-  return createThinOptimisticStore(a, b, c);
+  return makeOptimisticStore(a, b, c);
 }
 
 /**
@@ -95,7 +95,7 @@ export function createProjection<T extends object = {}>(
   options?: ProjectionOptions
 ): Refreshable<Store<T>>;
 export function createProjection(fn: any, seed?: any, options?: any): any {
-  return createThinProjection(fn, seed, options);
+  return makeProjection(fn, seed, options);
 }
 /** The store's internal record behind a proxy (`store[$TARGET]`). Kept
  * under `next`'s public name; its shape is the L2 target's (plan plan sec. 31–32:
@@ -153,9 +153,9 @@ export function createStore<T extends object = {}>(
 ): ProjectionStoreReturn<T>;
 export function createStore(first: any, second?: any, third?: any): any {
   if (typeof first === "function") {
-    return createThinStoreDerived(first, second, third) as any;
+    return makeDerivedStore(first, second, third) as any;
   }
-  return createThinStore(first, second?.shallow, second) as any;
+  return makeStore(first, second?.shallow, second) as any;
 }
 
 // One key function per name: the optimizer's code for the merge depends on
@@ -169,17 +169,17 @@ const named = (k: string): ((item: any) => any) => {
 /**
  * A setter transform that reconciles `value` into the store by key
  * (`"id"` by default; `null` positional), preserving store identity for
- * surviving rows.
+ * surviving rows. It mutates the given state in place and returns nothing.
  */
 export function reconcile<T extends U, U>(
   value: T,
   key: string | ((item: NonNullable<any>) => any) | null = "id"
-): (state: U) => T {
-  return (state: U): T => {
-    if (isThin(state)) {
+): (state: U) => void {
+  return (state: U): void => {
+    if (isStoreProxy(state)) {
       const k: any = key;
-      thinReconcile(state, value, k === null ? null : typeof k === "string" ? named(k) : k, 2);
-      return undefined as any;
+      reconcileStore(state, value, k === null ? null : typeof k === "string" ? named(k) : k, 2);
+      return;
     }
     if (state == null) throw new Error(__DEV__ ? "Cannot reconcile null or undefined state" : "");
     throw new Error(__DEV__ ? "reconcile target is not a store proxy" : "");
@@ -189,10 +189,10 @@ export function reconcile<T extends U, U>(
 /** Non-tracking snapshot of a store's current value (source identity for
  * unmodified subtrees). */
 export function snapshot<T>(value: T): T {
-  return isThin(value) ? thinSnapshot(value) : value;
+  return isStoreProxy(value) ? storeSnapshot(value) : value;
 }
 
 /** Tracking snapshot: subscribes to every reachable record. */
 export function deep<T>(value: T): T {
-  return isThin(value) ? thinDeep(value) : value;
+  return isStoreProxy(value) ? storeDeep(value) : value;
 }

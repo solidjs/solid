@@ -78,6 +78,7 @@ import {
   STATUS_ERROR,
   STATUS_NONE,
   STATUS_PENDING,
+  STATUS_NO_VALUE,
   STATUS_UNINITIALIZED,
   EVENT_HANDLER_READ,
   type Refreshable,
@@ -154,6 +155,7 @@ import {
   deferZombie,
   dirtyQueue,
   flushTransaction,
+  zombieState,
   adopted,
   globalQueue,
   GlobalQueue,
@@ -212,6 +214,7 @@ import type {
 // queue: routing through the heap orders the run after the commit whatever
 // phase the write came from (#3291).
 GlobalQueue._update = el => {
+  let s: number;
   if ((el as any)._type === EFFECT_TRACKED) {
     deleteFromHeap(el, dirtyQueue);
     (el as any)._modified = true;
@@ -220,26 +223,20 @@ GlobalQueue._update = el => {
   // A zombie's fate is the seam's; it runs now only for its lane's re-staging,
   // which shows ahead of any park (#3463).
   else if (el._flags & REACTIVE_ZOMBIE && !(el._flags & REACTIVE_LANE_DIRTY)) deferZombie(el);
-  // A lane frame member follows mainline writes only: the lane's dirty is
-  // cancelled (#3698, #4137). Folded away without the lane engine.
-  else if (laneStageHook && el._flags & REACTIVE_ZOMBIE && laneFrameMember(el)) {
-    deleteFromHeap(el, dirtyQueue);
-    el._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK | REACTIVE_LANE_DIRTY);
+  // Under the lane engine, cancel a lane-frame zombie's lane dirty
+  // (#3698, #4137) or defer one whose mainline owner is closing unheld
+  // (#5160). Folded away without the lane engine.
+  else if (laneStageHook && el._flags & REACTIVE_ZOMBIE && (s = zombieState(el))) {
+    if (s > 1) deferZombie(el);
+    else {
+      deleteFromHeap(el, dirtyQueue);
+      el._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK | REACTIVE_LANE_DIRTY);
+    }
   }
   // A reader the landing re-derives whose frame flight the seam parked
   // adopts it at its turn (verdict.ts `adoptParked`, D-25, F-9).
   else if (!(laneAdoptHook && el._x?._parked && laneAdoptHook(el, 1))) recompute(el);
 };
-/** The nearest non-zombie owner carries a lane's value or, an effect, is
- * listed in a lane. */
-function laneFrameMember(el: Computed<any>): boolean {
-  let o: any = el._parent;
-  while (o._flags & REACTIVE_ZOMBIE) o = o._parent;
-  return (
-    (o._config & (CONFIG_OVERRIDE | CONFIG_GUESS)) === CONFIG_OVERRIDE ||
-    (o._type && o._x?._transaction?._lane)
-  );
-}
 GlobalQueue._dispose = disposeChildren;
 
 export const PRIMITIVE_IN_FORBIDDEN_SCOPE_MESSAGE =
@@ -497,7 +494,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     if (__DEV__) clearSignals(el);
   }
 
-  const wasUninitialized = el._statusFlags & STATUS_UNINITIALIZED;
+  const hadNoValue = el._statusFlags & (STATUS_UNINITIALIZED | STATUS_NO_VALUE);
   // Capture error and pending before the compute clears them: a dropped source
   // can leave blocked dependents outside its settle walk.
   const outgoingError = el._statusFlags & STATUS_ERROR && el._x?._error;
@@ -678,7 +675,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // A pending pass on a `refresh()`, or one that read only committed values,
     // is a quiet re-ask (F-9). Asked only of a pending pass: the dep walk is too dear.
     if (linked && !reask && el._statusFlags & STATUS_PENDING) reask = !!passHook!(el, 1);
-    if (el._x !== null) el._x._reask = reask && (el._statusFlags & STATUS_PENDING) !== 0;
+    if (el._x !== null)
+      el._x._reask =
+        reask && ((el._statusFlags & STATUS_PENDING) !== 0 || el._pendingValue !== NOT_PENDING);
   }
 
   // A node that died during its own pass is void: unlink the reads made after
@@ -720,7 +719,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // re-pass equal to a first value staged this frame changes nothing (#4540).
     const tx = flushTransaction ?? passTx;
     const valueChanged =
-      (unstaged && wasUninitialized && !isEffect) ||
+      (unstaged && hadNoValue && !isEffect) ||
       !!el._x?._shownError ||
       // In a flush that joined a hold, a recovery to the last good value is a
       // change of answer (D-41, S-53).
@@ -798,6 +797,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
         el._value = value;
       } else {
         el._pendingValue = value;
+        // A quiet re-ask that answers synchronously stays verdict-quiet while staged in a hold (F-9, D-31).
+        if (reask) ext(el)._reask = true;
         // A staged recovery keeps the error on display until it commits (D-41).
         if (outgoingError) el._x!._shownError = outgoingError;
         // Born held: a read of it this tick is a read of the hold's world.
@@ -910,9 +911,15 @@ function updateIfNecessary(el: Computed<unknown>): void {
     }
   }
 
+  // A guess stands in for its own flight (F-11, D-33): an unrelated check must
+  // not re-run its truth pass and entangle its hold through a shared reader.
   if (
     el._flags & REACTIVE_DIRTY ||
-    (el._statusFlags & STATUS_PENDING && el._x?._error && el._time < clock && !el._x?._inFlight)
+    (el._statusFlags & STATUS_PENDING &&
+      el._x?._error &&
+      !(guessing && el._config & CONFIG_GUESS) &&
+      el._time < clock &&
+      !el._x?._inFlight)
   ) {
     recompute(el);
   }
@@ -1827,7 +1834,16 @@ export function read<T>(el: any): T {
     return verdict(el, c as Computed<any> | null) as T;
   }
 
-  if (typeof el._fn === "function") prepareComputed(el as Computed<unknown>, false);
+  // Dev: a read that wakes a settled dormant memo has a committed value to serve (#5307).
+  let woke = false;
+  if (typeof el._fn === "function") {
+    if (__DEV__)
+      woke =
+        (el._flags & REACTIVE_DISPOSED) !== 0 &&
+        (el._config & CONFIG_AUTO_DISPOSE) !== 0 &&
+        !(el._statusFlags & STATUS_UNINITIALIZED);
+    prepareComputed(el as Computed<unknown>, false);
+  }
 
   if (
     !el._fn &&
@@ -1878,6 +1894,7 @@ export function read<T>(el: any): T {
   if (
     __DEV__ &&
     el._statusFlags & STATUS_PENDING &&
+    !woke &&
     ((strictReadActive() && strictRead) || (strictPending && el._parent === context))
   )
     throwPendingUntrackedRead(((strictReadActive() && strictRead) || strictPending) as string, {

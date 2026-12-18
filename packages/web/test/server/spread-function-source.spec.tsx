@@ -200,6 +200,52 @@ describe("SSR form defaults supplied by spreads", () => {
     );
   });
 
+  test("named defaults after a spread write the initial HTML attributes", () => {
+    const checked = () => true;
+    const html = renderToString(() => (
+      <>
+        <input {...{ type: "checkbox" }} defaultChecked={checked()} />
+        <input {...{ value: "old" }} defaultValue={'A & "B"'} />
+        <option {...{ value: "a" }} defaultSelected>
+          A
+        </option>
+        <video {...{ muted: false }} defaultMuted />
+        <textarea {...{ value: "old" }} defaultValue="A & B" />
+      </>
+    ));
+
+    expect(html.replace(/ _hk=[^\s>]+/g, "")).toBe(
+      '<input type="checkbox" checked /><input value="A &amp; &quot;B&quot;" />' +
+        '<option value="a" selected>A</option><video muted></video><textarea>A &amp; B</textarea>'
+    );
+  });
+
+  test("a named default leaves the live binding for the client, regardless of order", () => {
+    const live = (): boolean => {
+      throw new Error("controlled checked must not run during SSR when defaultChecked is present");
+    };
+    const html = renderToString(() => (
+      <>
+        <input checked={live()} {...{}} defaultChecked />
+        <input defaultChecked {...{ checked: false }} checked={live()} />
+      </>
+    ));
+
+    expect(html.replace(/ _hk=[^\s>]+/g, "")).toBe("<input checked /><input />");
+  });
+
+  test("a false named default does not read the overridden spread binding", () => {
+    const props = {
+      get checked(): boolean {
+        throw new Error("checked should be shadowed by defaultChecked");
+      }
+    };
+
+    expect(renderToString(() => <input {...props} defaultChecked={false} />)).not.toContain(
+      "checked"
+    );
+  });
+
   test("false named defaults after a spread suppress its defaults", () => {
     const html = renderToString(() => (
       <>

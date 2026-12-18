@@ -701,9 +701,13 @@ export function getDelegatedRoot(node) {
   }
 }
 
+// Only a shadow root's `host` is its host: a form's `host` can be a control
+// named "host", and an anchor's `host` is a string (#5365).
+const shadowHost = node => (node.nodeType === 11 ? node.host : undefined);
+
 // The delegated walk's next hop: a portal's mount host, the DOM parent, or a
 // shadow root's host.
-const parentOf = node => node._$host || node.parentNode || node.host;
+const parentOf = node => node._$host || node.parentNode || shadowHost(node);
 
 function findOwner(node, state) {
   let distance = 0;
@@ -717,7 +721,11 @@ export function setProperty(node: Element, name: string, value: any): void;
 
 export function setProperty(node, name, value) {
   if ("_SOLID_DEV_") tagElement(node);
-  if (isHydrating(node)) return;
+  if (
+    isHydrating(node) &&
+    !(name === "value" && value != null && node.nodeName === "SELECT" && !node.length)
+  )
+    return;
   // Stateful DOM properties (DOMWithState) route through here in hydratable
   // builds so the claim pass adopts pre-hydration user state instead of
   // clobbering it (#3182). <select value> remembers the value and
@@ -1352,8 +1360,8 @@ export function spread(node, props, skipChildren, skip, name, loc) {
   };
   effect(read(collect), apply);
   if ("_SOLID_DEV_") unscopedByDesign = node;
-  if (!skipChildren && !(skip !== undefined && skip("children"))) {
-    if (typeof props !== "function" && props != null && hasStaticKeys(props)) {
+  if (!skipChildren && !(skip !== undefined && skip("children")) && props) {
+    if (typeof props !== "function" && hasStaticKeys(props)) {
       // A plain object's key set can't change reactively — nor can a
       // merge/omit view's over plain objects, and its descriptor trap tells
       // the truth about the owning leaf: no `children` key means nothing to
@@ -1537,6 +1545,9 @@ const SCOPE_OPTIONS = { scope: true };
 let unscopedByDesign = null;
 let reportedHoleSites = null;
 let hydrationKeyMisses = 0;
+// Dev: whether any hydration walk asked for a key (claim or miss) since the
+// last hydrate() — non-hydratable client code never does.
+let hydrationWalked = false;
 function unscopedHoleSnapshot(accessor, parent) {
   if (
     accessor.$s ||
@@ -2097,11 +2108,11 @@ export function acquireAsset(descriptor) {
   if (!entry.element || !entry.element.isConnected) {
     entry.element = mountAssetElement(descriptor);
   } else if (descriptor.type === "style" && entry.element.getAttribute("rel") === "preload") {
-    // Warmed (or adopted hand-authored) preload: flip it live. The element
-    // keeps its fetch-identity qualifiers, so the sheet applies straight
-    // from the preload cache — no second fetch.
-    entry.element.removeAttribute("as");
+    // Warmed (or adopted hand-authored) preload: flip it live. Set `rel` before
+    // removing `as` so the link is never `rel="preload"` without `as`, and keep
+    // fetch-identity qualifiers so the sheet applies from the preload cache.
     entry.element.setAttribute("rel", "stylesheet");
+    entry.element.removeAttribute("as");
   }
   let released = false;
   return () => {
@@ -2590,7 +2601,8 @@ export function hydrate(code, element, options = {}) {
       disposer && disposer();
     };
   }
-  if (hy.done) return render(code, element, [...element.childNodes], options);
+  const mount = () => render(code, element, [...element.childNodes], options);
+  if (hy.done) return mount();
   // #3081: the server splices useHead's charset/base prelude immediately
   // after the <head> open tag — a byte-placement constraint (charset within
   // the first 1024 bytes, base before URL-bearing tags) the parser has
@@ -2611,28 +2623,21 @@ export function hydrate(code, element, options = {}) {
     }
   }
   options.renderId ||= "";
-  if (!globalThis._$HY.modules) globalThis._$HY.modules = {};
-  if (!globalThis._$HY.loading) globalThis._$HY.loading = {};
-  sharedConfig.completed = globalThis._$HY.completed;
-  sharedConfig.events = globalThis._$HY.events;
+  hy.modules ||= {};
+  hy.loading ||= {};
+  sharedConfig.completed = hy.completed;
+  sharedConfig.events = hy.events;
   sharedConfig.load = id => globalThis._$HY.r[id];
   sharedConfig.has = id => id in globalThis._$HY.r;
   sharedConfig.gather = root => gatherHydratable(element, root);
   sharedConfig.loadModuleAssets = loadModuleAssets;
+  // Removes the placeholder template and everything after it through its
+  // `<!--pl-id-->` end marker.
   sharedConfig.cleanupFragment = id => {
-    const tpl = document.getElementById("pl-" + id);
-    if (tpl) {
-      let node = tpl.nextSibling;
-      while (node) {
-        const next = node.nextSibling;
-        if (node.nodeType === 8 && node.nodeValue === "pl-" + id) {
-          node.remove();
-          break;
-        }
-        node.remove();
-        node = next;
-      }
-      tpl.remove();
+    for (let node = document.getElementById("pl-" + id), next; node; node = next) {
+      next = node.nextSibling;
+      node.remove();
+      if (node.nodeType === 8 && node.nodeValue === "pl-" + id) break;
     }
   };
   sharedConfig.registry = new Map();
@@ -2654,7 +2659,25 @@ export function hydrate(code, element, options = {}) {
   };
   sharedConfig.hydrating = true;
   if ("_SOLID_DEV_") {
+    hydrationWalked = false;
     sharedConfig.verifyHydration = () => {
+      // Hydration ended, the walk never asked for a key, and the root holds
+      // server elements, none of them keyed (a server-component region,
+      // `data-fid`, is claimed by its own path): neither side was compiled
+      // hydratable (the Vite plugin without `ssr: true`), so nothing was
+      // claimed and the page silently never hydrated. Checked at the end,
+      // not the start: a streamed shell can be key-free until its fragments
+      // land.
+      if (
+        !hydrationWalked &&
+        (element.nodeType === 9 ? element.body : element)?.firstElementChild &&
+        !element.querySelector("[_hk],[data-fid]")
+      )
+        console.warn(
+          `hydrate() found server-rendered elements but no hydration keys, so nothing was ` +
+            `claimed and the page did not hydrate. Compile the server build with hydratable ` +
+            `output (\`solid({ ssr: true })\` with @solidjs/vite-plugin).`
+        );
       if (sharedConfig.registry && sharedConfig.registry.size) {
         const orphaned = [...sharedConfig.registry.values()].filter(node => node.isConnected);
         sharedConfig.registry.clear();
@@ -2673,7 +2696,7 @@ export function hydrate(code, element, options = {}) {
   // single document render (renderId "") whose islands re-enter through
   // Hydration ids — every island's modules live in that one root map, and
   // each hydrate() root preloads it (loadModuleAssets dedupes the fetches).
-  const hyr = globalThis._$HY.r;
+  const hyr = hy.r;
   const rootMapping = hyr && (hyr[options.renderId + "_assets"] || hyr["_assets"]);
   if (rootMapping && typeof rootMapping === "object") {
     const p = loadModuleAssets(rootMapping);
@@ -2692,20 +2715,27 @@ export function hydrate(code, element, options = {}) {
       // This root has claimed nothing yet; another root finishing must not
       // end hydration for the page (preload-hold.spec.tsx).
       const release = sharedConfig.holdHydration?.();
-      let disposer;
+      let disposer, disposed, settled;
       p.then(
         () => {
+          if (disposed) return;
+          settled = 1;
           sharedConfig.registry = registry;
           sharedConfig.gather = gather;
           sharedConfig.hydrating = true;
+          let d;
           try {
-            disposer = render(code, element, [...element.childNodes], options);
+            d = mount();
           } finally {
             sharedConfig.hydrating = false;
             release?.();
           }
+          if (disposed) d();
+          else disposer = d;
         },
         err => {
+          if (disposed) return;
+          settled = 1;
           // A chunk failed to preload; hydration can't claim the server DOM
           // (lazy components have no module). Fall back to a fresh client
           // render replacing the server markup — lazy's own import() gets to
@@ -2732,15 +2762,29 @@ export function hydrate(code, element, options = {}) {
             return;
           }
           console.error("Hydration module preload failed, falling back to client render:", err);
-          disposer = render(code, element, [...element.childNodes], options);
+          if (disposed) return;
+          const d = mount();
+          if (disposed) d();
+          else disposer = d;
         }
       );
-      return () => disposer && disposer();
+      // A root disposed while it waits must not render later (preload-hold.spec.tsx).
+      return () => {
+        if (disposed) return;
+        disposed = 1;
+        if (disposer) return disposer();
+        if (settled) return;
+        // Only dev's unclaimed-node check reads the registry after this.
+        if ("_SOLID_DEV_") registry.clear();
+        // Leave another root's running pass hydrating.
+        if (sharedConfig.registry === registry) sharedConfig.hydrating = false;
+        release?.();
+      };
     }
   }
   try {
     gatherHydratable(element, options.renderId);
-    return render(code, element, [...element.childNodes], options);
+    return mount();
   } finally {
     sharedConfig.hydrating = false;
   }
@@ -2751,6 +2795,7 @@ export function getNextElement(template) {
   // The key is consumed whenever hydration is on, claiming or not: a
   // rejected fragment's fresh render adopts its server answers by id, and
   // the server spent one on this element, so ids after it line up.
+  if ("_SOLID_DEV_" && sharedConfig.hydrating) hydrationWalked = true;
   let key = sharedConfig.hydrating && getHydrationKey(),
     node = isHydrating() && sharedConfig.registry.get(key);
   if (!node) {
@@ -2897,8 +2942,10 @@ export function runHydrationEvents() {
       events.queued = false;
       while (events.length) {
         const [el, e, origin] = events[0];
-        if (!completed.has(el)) return;
+        const claimed = completed.has(el);
+        if (!claimed && el.isConnected) return;
         events.shift();
+        if (!claimed) continue;
         // Once native dispatch ends, a shadow event's target is retargeted to
         // its host and composedPath() is empty. The bootstrap captured the
         // original target while the event was still in flight.
@@ -3110,7 +3157,11 @@ function assignProp(node, prop, value, prev, skipRef, nodeName) {
     DOMWithState[nodeName]?.[prop]
   ) {
     if (hasNamespace) prop = prop.slice(5);
-    else if (isHydrating(node)) return value; // TODO IS this correct?
+    else if (
+      isHydrating(node) &&
+      !(prop === "value" && value != null && nodeName === "SELECT" && !node.length)
+    )
+      return value; // TODO IS this correct?
     if ("_SOLID_DEV_") checkStatefulWrite(node, prop, value);
     if (prop === "value" && nodeName === "SELECT") writeSelectValue(node, value);
     else if (
@@ -3179,11 +3230,8 @@ function eventHandler(e, container, state) {
           : handler.handleEvent(e);
       if (e.cancelBubble) return;
     }
-    node.host &&
-      typeof node.host !== "string" &&
-      !node.host._$host &&
-      node.contains(e.target) &&
-      define("target", node.host);
+    const host = shadowHost(node);
+    host && !host._$host && node.contains(e.target) && define("target", host);
     return true;
   };
   // The walk ends at the owner, the boundary of event delegation.
@@ -3221,6 +3269,32 @@ function eventHandler(e, container, state) {
   delete e.currentTarget;
 }
 
+// A boundary still waiting to resume (on its module or its fragment) claims
+// nothing in the root pass while its siblings claim in place: the claim pass
+// keeps the whole region tracked and marks the nodes nobody claimed (`_$u`;
+// text included: it has no key). A client pass before the boundary resumes
+// renders nothing for it, so while any boundary waits it keeps the marked
+// nodes it would drop, each right after the node it followed: in place for
+// the boundary to claim, or for its fresh render to replace if it gives up
+// (#5166). Its resume releases the wait first; a marked node that shows up
+// among the items again is claimed.
+function keepPending(value, current) {
+  if (!sharedConfig.boundaryScopes?.size || !current?.forEach) return value;
+  const items = [].concat(value ?? []);
+  let kept;
+  current.forEach((n, k) => {
+    const at = items.indexOf(current[k - 1]) + 1;
+    if (items.includes(n)) n._$u = 0;
+    // The same text at its place is its boundary's own render: the text
+    // adoption claims the node there. (An element has no `data`.)
+    else if (n._$u && n.data != "" + items[at]) {
+      items.splice(at, 0, n);
+      kept = items;
+    }
+  });
+  return kept || value;
+}
+
 function insertExpression(parent, value, current, marker) {
   if ("_SOLID_DEV_") tagElement(parent);
   if (hydrationRt !== null && isHydrating(parent)) {
@@ -3252,16 +3326,10 @@ function insertExpression(parent, value, current, marker) {
           return current;
         }
       }
-      // A deferred Loading boundary may claim nothing while its siblings
-      // claim in place. Keep the whole region tracked until a mutation pass
-      // can replace the boundary's server nodes if its module preload fails.
-      if (arr && Array.isArray(current) && value.length < current.length) {
-        let next = 0;
-        for (const node of value) {
-          const index = current.indexOf(node, next);
-          if (index === -1) return value;
-          next = index + 1;
-        }
+      // The claimed nodes are part of the region: a deferred boundary
+      // claimed nothing beside them (see keepPending).
+      if (arr && Array.isArray(current) && value.every(n => current.includes(n))) {
+        current.forEach(n => value.includes(n) || (n._$u = 1));
         return current;
       }
     }
@@ -3284,26 +3352,11 @@ function insertExpression(parent, value, current, marker) {
   if (hydrationRt !== null && sharedConfig.hydrating && value && value.length !== 0) {
     const tracked = [].concat(current ?? []);
     const items = [].concat(value);
-    if (items.every(n => (n === tracked[0] && tracked.shift(), n?.parentNode === parent))) {
-      if (!tracked.length) return value;
-      // A dropped element still unclaimed in the registry belongs to a sibling
-      // boundary that has not resumed: keep the region until it does
-      // (loading-lazy-sibling-boundaries.spec.tsx). Text-only output is not covered.
-      let i = 0,
-        held;
-      if (
-        []
-          .concat(current)
-          .every(n =>
-            n === items[i]
-              ? ++i
-              : n.nodeType !== 1 || (held = sharedConfig.registry?.get(n.getAttribute("_hk")) === n)
-          ) &&
-        held &&
-        i === items.length
-      )
-        return current;
-    }
+    if (
+      items.every(n => (n === tracked[0] && tracked.shift(), n?.parentNode === parent)) &&
+      !tracked.length
+    )
+      return value;
   }
   const t = typeof value;
 
@@ -3433,6 +3486,9 @@ function normalize(value, current, multi, doNotUnwrap) {
   value = flatten(value, { skipNonRendered: true, doNotUnwrap });
   if (doNotUnwrap && typeof value === "function") return value;
   if (multi && !Array.isArray(value)) value = [value != null ? value : ""];
+  // Before the text adoption below, so a waiting boundary's kept nodes hold
+  // their positions (see keepPending).
+  if (hydrationRt !== null) value = keepPending(value, current);
   // Primitives pass through RAW: normalize runs in the compute phase, where
   // a transition fork must not touch the live DOM (and must not pay a text
   // node allocation per changed value only for reconcile to swap it in).
@@ -3577,7 +3633,8 @@ function gatherHydratable(element, root) {
     const node = templates[i];
     if (inFrame !== undefined && inFrame(node)) continue;
     const key = node.getAttribute("_hk");
-    if (!registry.has(key)) registry.set(key, node);
+    // Live node wins over a detached fallback gathered earlier (#5411).
+    if (!registry.get(key)?.isConnected) registry.set(key, node);
   }
 } /** Hydration-walk primitive; not for hand-written code. @internal */
 export function getHydrationKey(): string | undefined;

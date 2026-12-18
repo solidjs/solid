@@ -10,7 +10,7 @@
  */
 import { describe, expect, test, beforeEach, afterEach } from "vitest";
 import { createSignal, flush, enableHydration } from "solid-js";
-import { hydrate } from "@solidjs/web";
+import { For, hydrate } from "@solidjs/web";
 
 enableHydration();
 
@@ -139,6 +139,79 @@ describe("#3182: stateful DOM properties during hydration", () => {
     flush();
     await new Promise(r => setTimeout(r, 0));
     expect(select.value).toBe("c");
+  });
+
+  test("empty select value binding applies once options arrive", async () => {
+    container.innerHTML =
+      '<form _hk="0"><select name="city"></select><select name="cities" multiple></select></form>';
+    const form = container.firstElementChild as HTMLFormElement;
+
+    let setOptions!: (v: string[]) => void;
+    dispose = hydrate(() => {
+      const [options, _setOptions] = createSignal<string[]>([]);
+      const [city] = createSignal("Paris");
+      setOptions = _setOptions;
+      return (
+        <form>
+          <select name="city" value={city()}>
+            <For each={options()}>{item => <option value={item}>{item}</option>}</For>
+          </select>
+          <select name="cities" {...{ multiple: true, value: ["Paris", "Rome"] }}>
+            <For each={options()}>{item => <option value={item}>{item}</option>}</For>
+          </select>
+        </form>
+      );
+    }, container);
+
+    expect(container.firstElementChild).toBe(form);
+    setOptions(["Berlin", "Paris", "Rome"]);
+    flush();
+    await new Promise(r => setTimeout(r, 0));
+
+    const data = new FormData(form);
+    expect(data.getAll("city")).toEqual(["Paris"]);
+    expect(data.getAll("cities")).toEqual(["Paris", "Rome"]);
+  });
+
+  test("empty select with a nullish binding keeps a selected option that arrives", async () => {
+    container.innerHTML =
+      '<form _hk="0"><select name="direct"></select><select name="spread"></select></form>';
+    const form = container.firstElementChild as HTMLFormElement;
+
+    let show!: () => void;
+    dispose = hydrate(() => {
+      const [shown, setShown] = createSignal(false);
+      const [unset] = createSignal<string>();
+      show = () => setShown(true);
+      return (
+        <form>
+          <select name="direct" value={unset()}>
+            {shown() && [
+              <option value="a">a</option>,
+              <option selected value="b">
+                b
+              </option>
+            ]}
+          </select>
+          <select name="spread" {...{ value: unset() }}>
+            {shown() && [
+              <option value="a">a</option>,
+              <option selected value="b">
+                b
+              </option>
+            ]}
+          </select>
+        </form>
+      );
+    }, container);
+
+    show();
+    flush();
+    await new Promise(r => setTimeout(r, 0));
+    expect(Array.from(new FormData(form))).toEqual([
+      ["direct", "b"],
+      ["spread", "b"]
+    ]);
   });
 
   test("post-hydration renders still apply value immediately (control)", () => {

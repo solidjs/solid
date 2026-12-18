@@ -5,6 +5,9 @@
 //! ships, and a host-independent Rust [`compile`] API for embedding the
 //! compiler directly. Frontends that build an Oxc AST themselves instead of
 //! source text hand it to [`compile_program`], which runs the same back ends.
+//! The secondary passes the Node package exports ([`transform_directives`],
+//! [`transform_lazy`], [`transform_refresh`], [`transform_source_names`]) are
+//! available to Rust hosts too.
 //!
 //! # Stability
 //!
@@ -18,18 +21,15 @@
 mod compiler;
 #[cfg(feature = "node")]
 mod config;
-#[cfg(feature = "node")]
 mod directives;
 mod dom;
 mod error;
-#[cfg(feature = "node")]
 mod lazy;
 #[cfg(feature = "node")]
 mod node_adapter;
-#[cfg(feature = "node")]
+mod pass;
 mod refresh;
 mod shared;
-#[cfg(feature = "node")]
 mod source_names;
 mod ssr;
 pub mod style;
@@ -41,7 +41,15 @@ pub use compiler::{
     CompileOptions, CompileOutput, Generate, Renderer, SourceNames, Syntax, Wrapper, compile,
     compile_program,
 };
+pub use directives::{
+    DirectiveImportOption, ServerFunctionMeta, TransformDirectivesOptions,
+    TransformDirectivesResult, transform_directives,
+};
 pub use error::{CompileError, CompileErrorKind};
+pub use lazy::{LAZY_PLACEHOLDER_PREFIX, TransformLazyOptions, transform_lazy};
+pub use pass::TransformResult;
+pub use refresh::{TransformRefreshOptions, transform_refresh};
+pub use source_names::{TransformSourceNamesOptions, transform_source_names};
 #[cfg(feature = "tsrx")]
 pub use tsrx::{
     TsrxEmbeddedRegion, TsrxEmbeddedRegionKind, TsrxTypecheckMapping, TsrxTypecheckProjection,

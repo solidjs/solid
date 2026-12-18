@@ -19,10 +19,12 @@ import { covers, latestOf, underOf } from "./truth.js";
 import {
   armGuessing,
   clock,
+  flushTransaction,
   GlobalQueue,
   holdNode,
   insertSubs,
   installGuessHooks,
+  joinFuture,
   laneDirty,
   list,
   merge,
@@ -56,7 +58,7 @@ import type { Computed, Signal } from "./types.js";
  * Applied at the seam: only then is it known whether there is a hold to
  * guess over (D-33). */
 const pendingGuesses: any[] = [];
-/** How many guesses wait for the seam (a setter that wrote none: store/thinOptimistic.ts). */
+/** How many guesses wait for the seam (a setter that wrote none: store/optimistic.ts). */
 export const guessesWaiting = (): number => pendingGuesses.length;
 /** The lanes this seam's guesses read from (D-33). */
 const readFrom: Transaction[] = [];
@@ -119,6 +121,7 @@ function applyGuesses(parent: Transaction | null): void {
         if (parent === null) continue;
         l = lane ??= newLane(parent);
       }
+      l._parent!._guessed = true;
       // Even a guess equal to the truth beneath it re-derives its readers in
       // the lane: a lane derivation must not show the hold's other writes (F-1).
       n._config |= CONFIG_OVERRIDE | CONFIG_GUESS;
@@ -224,6 +227,8 @@ function guessWrite(el: Signal<any> | Computed<any>, v: unknown): void {
  * beneath (provenance, D-34). */
 function laneOutcome(el: Computed<any>, value: unknown, errored: boolean): boolean {
   if (errored) return true;
+  // A re-ask in a hold over a guess merges the holds (D-31, D-33).
+  if (flushTransaction !== null) joinFuture(txOf(el)._parent);
   if (stale(el, answered(el))) {
     landBeneath(el, value);
     return true;

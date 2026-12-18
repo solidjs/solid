@@ -498,7 +498,10 @@ export function clientOnly<T extends Component<any>>(
     // server half renders nothing; clientOnly's renders the fallback, so the
     // fallback must render DURING the walk (mounted=false branch) to adopt
     // that DOM, and only the post-settle swap is deferred.
-    const [mounted, setMounted] = createSignal(!sharedConfig.hydrating);
+    // A boundary's cleanup can end hydration, and write this (dev: `ownedWrite`).
+    const [mounted, setMounted] = isDev
+      ? createSignal(!sharedConfig.hydrating, { ownedWrite: true })
+      : createSignal(!sharedConfig.hydrating);
     // The gate memo must be the component's ONLY id-consuming child so the
     // fallback's elements derive the same hydration ids as under the server
     // half's mirror memo and get claimed instead of duplicated.

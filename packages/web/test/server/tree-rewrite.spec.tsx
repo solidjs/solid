@@ -111,6 +111,47 @@ describe("rewriteTree", () => {
     expect(taken).toEqual(["s"]);
   });
 
+  it("a back-reference to the root does not repeatedly walk an earlier sibling", () => {
+    const rows = [{ id: 1 }];
+    const meta: { root?: object } = {};
+    const src = { rows, meta, last: swappable("last") };
+    meta.root = src;
+    const { visit, taken } = seats();
+    let walks = 0;
+    const out = rewriteTree(
+      src,
+      value => {
+        if (value === rows) walks++;
+        return visit(value);
+      },
+      false
+    );
+    expect(walks).toBeLessThanOrEqual(2);
+    expect(out.rows).toBe(rows);
+    expect(out.meta.root).toBe(out);
+    expect(out.last).toEqual({ seat: "last" });
+    expect(taken).toEqual(["last"]);
+  });
+
+  it("visits siblings once when root back-references need no rewrite", () => {
+    const rows = [{ id: 1 }];
+    const last = { page: 1 };
+    const refs: object[] = [];
+    const src = { rows, refs, last };
+    refs.push(src, src);
+    const visited: object[] = [];
+    const out = rewriteTree(
+      src,
+      value => {
+        if (value === rows || value === last) visited.push(value);
+        return DESCEND;
+      },
+      false
+    );
+    expect(out).toBe(src);
+    expect(visited).toEqual([rows, last]);
+  });
+
   it("a cycle with nothing to swap comes back as itself, not a stack overflow (#4846)", () => {
     const { taken, visit } = seats();
     const src: any = { a: 1, keep: { k: 1 } };
