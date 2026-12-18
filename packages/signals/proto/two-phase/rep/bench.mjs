@@ -24,17 +24,19 @@ function outstanding() {
   else setK(1), E.flush();
 }
 const tick = () => new Promise(r => setTimeout(r, 0));
+const hop = async () => { for (let i = 0; i < 6; i++) await null; };
+const CHECK = !!process.env.CHECK;
 async function bench(name, setup, iters) {
   if (filter && !name.startsWith(filter)) return;
   let run;
   E.createRoot(() => (run = setup()));
   outstanding();
   await tick(); // let a hold's action body reach its yield
-  for (let i = 0; i < 200; i++) run(i);
+  for (let i = 0; i < 200; i++) { const r = run(i); if (r) await r; }
   let best = Infinity;
   for (let b = 0; b < 15; b++) {
     const t = performance.now();
-    for (let i = 0; i < iters / 5; i++) run(i);
+    for (let i = 0; i < iters / 5; i++) { const r = run(i); if (r) await r; }
     best = Math.min(best, (performance.now() - t) / (iters / 5));
   }
   // allocation: young generation large enough that no GC runs while measuring
@@ -42,7 +44,7 @@ async function bench(name, setup, iters) {
   for (let tries = 0; tries < 8 && ok < 3; tries++) {
     globalThis.gc(); await tick();
     const g0 = gcs, h0 = process.memoryUsage().heapUsed, n = 50;
-    for (let i = 0; i < n; i++) run(i);
+    for (let i = 0; i < n; i++) { const r = run(i); if (r) await r; }
     const h1 = process.memoryUsage().heapUsed;
     await tick();
     await tick();
@@ -131,5 +133,13 @@ await bench("park100", () => {
   const q = E.createMemo(() => (x() ? new Promise(() => {}) : 0));
   E.createRenderEffect(q, () => {});
   E.flush();
-  return () => { const t = E.action(); t.run(() => setX(1)); E.flush(); t.run(() => setX(0)); E.flush(); t.end(); E.flush(); };
+  // async: a generator action (main) resumes its body only after microtasks, so each step
+  // waits for it before flushing; every engine pays the same hops
+  return async () => {
+    const t = E.action();
+    t.run(() => setX(1)); await hop(); E.flush();
+    t.run(() => setX(0)); await hop(); E.flush();
+    t.end(); await hop(); E.flush();
+    if (CHECK && !(t.done === undefined || t.done)) throw new Error("park100: action did not finish");
+  };
 }, 1000);
