@@ -237,7 +237,6 @@ GlobalQueue._update = el => {
   // adopts it at its turn (verdict.ts `adoptParked`, D-25, F-9).
   else if (!(laneAdoptHook && el._x?._parked && laneAdoptHook(el, 1))) recompute(el);
 };
-GlobalQueue._dispose = disposeChildren;
 
 export const PRIMITIVE_IN_FORBIDDEN_SCOPE_MESSAGE =
   "[PRIMITIVE_IN_FORBIDDEN_SCOPE] Cannot create reactive primitives inside createTrackedEffect or owner-backed onSettled";
@@ -1330,9 +1329,7 @@ const lazyOptions = { lazy: true } as const;
 
 function setupComputedNode<T>(self: Computed<T>, options: NodeOptions<T> | undefined): void {
   self._prevHeap = self;
-  const parent = (context as Root)?._root
-    ? (context as Root)._parentComputed
-    : (context as Computed<any> | null);
+  const parent = creatorPass(context);
   if (__DEV__ && context && context._config & CONFIG_CHILDREN_FORBIDDEN) {
     emitDiagnostic({
       code: "PRIMITIVE_IN_FORBIDDEN_SCOPE",
@@ -1818,8 +1815,7 @@ export function read<T>(el: any): T {
   if (__TEST__ && !shadowConsumeBypass()) return shadowRead(el);
   if (__DEV__) devRead(el);
 
-  let c = context;
-  if ((c as Root)?._root) c = (c as Root)._parentComputed;
+  let c: Owner | null = creatorPass(context);
 
   // The verdict windows' read (verdict.ts), off this path. It wakes a lazy or
   // dormant memo outside the window (#4366).

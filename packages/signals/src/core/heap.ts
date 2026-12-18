@@ -1,4 +1,4 @@
-import { ext } from "./core.js";
+import { creatorPass, ext } from "./core.js";
 import {
   REACTIVE_CHECK,
   REACTIVE_DIRTY,
@@ -35,10 +35,7 @@ export function increaseHeapSize(n: number, heap: Heap): void {
 }
 
 function actualInsertIntoHeap(n: Computed<unknown>, heap: Heap) {
-  const parentHeight =
-    ((n._parent as Root)?._root
-      ? (n._parent as Root)._parentComputed?._height
-      : (n._parent as Computed<any> | null)?._height) ?? -1;
+  const parentHeight = creatorPass(n._parent)?._height ?? -1;
   if (parentHeight >= n._height) n._height = parentHeight + 1;
   const height = n._height;
   const heapAtHeight = heap._heap[height];

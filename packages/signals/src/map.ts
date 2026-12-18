@@ -1,5 +1,6 @@
 import { setStrictRead } from "./core/core.js";
 import { CONFIG_HELD, EFFECT_RENDER, STATUS_UNINITIALIZED } from "./core/constants.js";
+import { disposeChildren } from "./core/owner.js";
 import { laneStageHook, passLane } from "./core/scheduler.js";
 import {
   computed,
@@ -443,7 +444,8 @@ function laneRows(d: any): void {
     all: any[] | undefined;
   for (let i = 0; i < d._len; i++) {
     if (bindings(d._nodes[i], 0) === 1) {
-      d._nodes[i].dispose();
+      // Never shown: it dies now, no zombie.
+      disposeChildren(d._nodes[i], true);
       // `_mappings` is the value the list's readers hold: never edited in place.
       all ||= [d._items, d._rows, d._indexes, d._nodes, (d._mappings = d._mappings.slice())];
       k || (d._offset >= 0 && d._offset++);
@@ -504,7 +506,7 @@ function updateKeyedRows<Item, MappedItem>(
   // fast path for empty arrays
   if (newLen === 0) {
     if (this._len !== 0) {
-      this._owner.dispose(false);
+      for (const n of this._nodes) n.dispose();
       this._nodes = [];
       this._items = [];
       this._mappings = [];
@@ -514,8 +516,8 @@ function updateKeyedRows<Item, MappedItem>(
     }
     if (this._fallback && !this._mappings.length) {
       // an aborted fallback attempt leaves an owner without a mapping;
-      // dispose it before re-creating
-      this._nodes[0]?.dispose();
+      // dispose it before re-creating (never shown: it dies now, no zombie)
+      this._nodes[0] && disposeChildren(this._nodes[0], true);
       this._mappings[0] = runWithOwner<MappedItem>(
         (this._nodes[0] = createOwner()),
         this._fallback
@@ -535,7 +537,7 @@ function updateKeyedRows<Item, MappedItem>(
         mappings[j] = runWithOwner<MappedItem>((nodes[j] = createOwner()), mapper)!;
       }
     } catch (err) {
-      for (i = 0; i <= j!; i++) nodes[i]?.dispose();
+      for (i = 0; i <= j!; i++) nodes[i] && disposeChildren(nodes[i], true);
       throw err;
     }
 
@@ -715,7 +717,7 @@ function updateKeyedRows<Item, MappedItem>(
           temp[j] = runWithOwner<MappedItem>(tempNodes[j - start], mapper)!;
         }
       } catch (err) {
-        if (created) for (i = 0; i < created.length; i++) created[i].dispose();
+        if (created) for (i = 0; i < created.length; i++) disposeChildren(created[i], true);
         throw err;
       }
     }
@@ -823,7 +825,7 @@ function updateRepeatRows<MappedItem>(
 ): void {
   if (!(newLen > 0)) {
     if (this._len !== 0) {
-      this._owner.dispose(false);
+      for (const n of this._nodes) n.dispose();
       this._nodes = [];
       this._mappings = [];
       this._len = 0;
@@ -832,8 +834,8 @@ function updateRepeatRows<MappedItem>(
     }
     if (this._fallback && !this._mappings.length) {
       // an aborted fallback attempt leaves an owner without a mapping;
-      // dispose it before re-creating
-      this._nodes[0]?.dispose();
+      // dispose it before re-creating (never shown: it dies now, no zombie)
+      this._nodes[0] && disposeChildren(this._nodes[0], true);
       this._mappings[0] = runWithOwner<MappedItem>(
         (this._nodes[0] = createOwner()),
         this._fallback
@@ -863,7 +865,8 @@ function updateRepeatRows<MappedItem>(
     }
   } catch (err) {
     for (let i = from; i < to; i++)
-      if ((i < keepStart || i >= keepEnd) && nodes[i - from]) nodes[i - from].dispose();
+      if ((i < keepStart || i >= keepEnd) && nodes[i - from])
+        disposeChildren(nodes[i - from], true);
     throw err;
   }
 

@@ -435,7 +435,15 @@ function reads(n: Computed<any>, s: Computed<any>, seen?: Set<any>): any {
 export function prune(b: Boundary, pass?: boolean | 0): number {
   const mask = b._type | STATUS_PENDING;
   for (const [r, s] of b._readers) {
-    if (!((r._flags | s._flags) & REACTIVE_DISPOSED)) {
+    // A parked reader (zombie) was replaced by the pass that parked it: it
+    // waits on nothing that pass shows, as if disposed (#4526, #5459). An
+    // error it read stays the display until that pass commits (D-41).
+    if (
+      !(
+        (r._flags | s._flags) & REACTIVE_DISPOSED ||
+        (r._flags & REACTIVE_ZOMBIE && !(mask & STATUS_ERROR))
+      )
+    ) {
       const k = keeps(b, r);
       // An error staged on its source is not settled: it publishes with the
       // commit (D-41, #4364). Nor a verdict reader queued to re-derive: its pass,

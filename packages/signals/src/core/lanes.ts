@@ -30,6 +30,7 @@
 // core keeps only bit tests and `passLane`: a program with no optimism
 // carries none of this.
 
+import { disposeChildren } from "./owner.js";
 import {
   CONFIG_AUTHORITATIVE,
   CONFIG_CHILDREN_FORBIDDEN,
@@ -625,7 +626,7 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
         else if (l._held && (n as any)._prevValue === undefined) enqueueSub(n as Computed<any>);
       } else {
         if (x._pendingFirstChild !== null || x._pendingDisposal !== null)
-          GlobalQueue._dispose(n as Computed<any>, false, true);
+          disposeChildren(n as Computed<any>, false, true);
         n._config &= ~(CONFIG_STAGED | CONFIG_HELD | CONFIG_HELD_FRAME);
       }
     }
@@ -864,7 +865,7 @@ function laneSeam(l: Transaction, leaked: boolean): void {
     // The frame this pass built is the screen's now; the one it replaced
     // goes (as `commitPendingNode` retires a committed pass's).
     if (x._pendingFirstChild !== null || x._pendingDisposal !== null)
-      GlobalQueue._dispose(n, false, true);
+      disposeChildren(n, false, true);
     n._config &= ~CONFIG_STAGED;
   }
   releaseQueues(l);
