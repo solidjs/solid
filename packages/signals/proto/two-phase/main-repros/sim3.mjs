@@ -31,7 +31,12 @@ function unlinkSub(l) { const d = l._dep;
   if (l._nextSub) l._nextSub._prevSub = l._prevSub; else d._subsTail = l._prevSub; }
 function sweep(sub, keep) { let prev = null, l = sub._deps;
   while (l) { const nx = l._nextDep; if (!keep(l)) { unlinkSub(l); if (prev) prev._nextDep = nx; else sub._deps = nx; if (sub._depsTail === l) sub._depsTail = prev; } else prev = l; l = nx; } }
+const FIX = process.argv[2] === 'fix', BIG = 2 ** 30;
 function pass(role, reads) {
+  // FIX: a pass that starts while an earlier pass is still unapplied (main's
+  // `_modified`) re-stamps the links that pass created as born in this one.
+  if (FIX && e.owed && !e.held) for (let l = e._deps; l; l = l._nextDep) if (l._m === e._depGen) l._m = e._depGen + 1;
+  e.owed = !e.held && role === 'P';
   e._depsTail = null; e._depGen++;
   const bit = role === 'D' ? D : role === 'P' && e.held ? P : 0;
   for (const r of reads) link(S[r], e, bit);
@@ -41,7 +46,7 @@ function pass(role, reads) {
   if (!e.held) { let t = e._depsTail ? e._depsTail._nextDep : e._deps; while (t) { const nx = t._nextDep; unlinkSub(t); t = nx; } if (e._depsTail) e._depsTail._nextDep = null; else e._deps = null; return; }
   sweep(e, l => { const b = l._gen === e._depGen ? bits(l) | bit : bits(l) & ~bit; l._m = -b; return b !== 0; });
 }
-function park() { e.held = true; for (let l = e._deps; l; l = l._nextDep) { const cur = l._gen === e._depGen; l._m = -((cur ? P : 0) | (!cur || l._m < e._depGen ? D : 0)); } }
+function park() { e.held = true; e.owed = false; sweep(e, l => { const cur = l._gen === e._depGen; l._m = -((cur ? P : 0) | ((FIX ? l._m < e._depGen : !cur || l._m < e._depGen) ? D : 0)); return l._m !== 0; }); }
 function land() { sweep(e, l => bits(l) & P); for (let l = e._deps; l; l = l._nextDep) l._m = 0; e.held = false; }
 let exactD = false;
 const show = () => { const a = []; for (let l = e._deps; l; l = l._nextDep) a.push(`${l._dep.n}:${bits(l) & D ? 'D' : ''}${bits(l) & P ? 'P' : ''}`); return '[' + a.join(' ') + ']'; };
@@ -49,7 +54,7 @@ const subs = () => Object.values(S).filter(s => { for (let l = s._subs; l; l = l
 const count = () => { let n = 0; for (let l = e._deps; l; l = l._nextDep) n++; return n; };
 const set = (m) => { const a = new Set(); for (let l = e._deps; l; l = l._nextDep) if (bits(l) & m) a.add(l._dep.n); return [...a].sort().join(','); };
 function run(name, steps, quiet) {
-  S = {}; for (const k of 'x label m y z'.split(' ')) S[k] = src(k);
+  S = {}; for (const k of 'x label m y z a b c'.split(' ')) S[k] = src(k);
   e = { _deps: null, _depsTail: null, _depGen: 0, held: false };
   console.log(`\n== ${name}`); let tp = '', td = '', fails = 0;
   steps.forEach(([role, reads], i) => {
@@ -76,3 +81,7 @@ run('reordered', [['C', ['x', 'label']], ['P', ['x', 'label']], ['park'], ['D', 
 run('removed', [['C', ['x', 'label']], ['P', ['x', 'm', 'label']], ['park'], ['D', ['x', 'label']], ['D', ['label']], ['D', []], ['D', ['y']], ['land']]);
 run('alternating display x1000', [['C', ['x', 'label']], ['P', ['x', 'label']], ['park'], ...Array.from({ length: 1000 }, (_, i) => ['D', i % 2 ? ['x', 'label', 'y'] : ['y', 'label']]), ['land']], true);
 run('interleaved proposals and displays x1000', [['C', ['x', 'label']], ['P', ['x', 'm']], ['park'], ...Array.from({ length: 1000 }, (_, i) => [i % 2 ? 'D' : 'P', [['y', 'x'], ['label', 'z'], ['x', 'm', 'label'], ['z']][i % 4]]), ['land']], true);
+// Consecutive unapplied passes before the first park (Ryan 11:19Z)
+run('two unapplied passes, P1 adds a, P2 adds b', [['C', ['x']], ['P', ['x', 'a']], ['P', ['x', 'b']], ['park'], ['P', ['x', 'b']], ['D', ['x']], ['land']]);
+run('two unapplied passes, both read a', [['C', ['x']], ['P', ['x', 'a']], ['P', ['x', 'a']], ['park'], ['P', ['x', 'a']], ['D', ['x']], ['land']]);
+run('three unapplied passes, a, b, c', [['C', ['x', 'label']], ['P', ['x', 'a']], ['P', ['x', 'b', 'label']], ['P', ['x', 'c']], ['park'], ['P', ['x', 'c']], ['D', ['x', 'label']], ['land']]);

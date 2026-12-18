@@ -1,0 +1,15 @@
+const E = await import(process.argv[2]);
+const [s, setS] = E.createSignal(0, "s"), [show, setShow] = E.createSignal(true, "show"), [allow, setAllow] = E.createSignal(true, "allow");
+const m = E.createMemo(() => (s() ? new Promise(() => {}) : "a0"), "m");
+const shown = [];
+E.createRenderEffect(() => s(), v => (shown[0] = v));
+let EF;
+E.createRenderEffect(() => { EF = E.getOwner(); return [show() ? m() : "hidden", allow()]; }, v => ((shown[1] = v[0]), (shown[2] = v[1])));
+E.flush();
+const t = E.action(); t.run(() => setAllow(false)); E.flush();
+const st = () => { const o = []; for (let l = EF._deps; l; l = l._nextDep) o.push((l._dep.__nm || l._dep._name || "?") + ":" + l._m); return `split ${EF._x?._split} held ${!!(EF._config & 0)} status ${EF._statusFlags} links ${o.join(" ")}`; };
+console.log("after hold ", shown.join(" | "), st());
+setShow(false); setS(1); E.flush();
+console.log("after write", shown.join(" | "), st());
+t.end(); E.flush();
+console.log("after end  ", shown.join(" | "), st());

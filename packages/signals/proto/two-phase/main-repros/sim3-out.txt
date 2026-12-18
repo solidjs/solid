@@ -72,3 +72,34 @@
   D [z]              [z:D x:P m:P label:P]              P {label,m,x} want {label,m,x}  D {z} want {z}  subs {label,m,x,z} need {label,m,x,z}  links 4
   land               [x: m: label:]                     P {} want {}  D {} want {label,m,x}  subs {label,m,x} need {label,m,x}  links 3
   checks failed: 0
+
+== two unapplied passes, P1 adds a, P2 adds b
+  C [x]              [x:]                               P {} want {}  D {} want {x}  subs {x} need {x}  links 1
+  P [x,a]            [x: a:]                            P {} want {a,x}  D {} want {x}  subs {a,x} need {a,x}  links 2
+  P [x,b]            [x: b: a:]                         P {} want {b,x}  D {} want {x}  subs {a,b,x} need {b,x}  links 3
+  park               [x:DP b:P a:D]                     P {b,x} want {b,x}  D {a,x} want {x}  subs {a,b,x} need {b,x}  links 3
+  P [x,b]            [x:DP b:P a:D]                     P {b,x} want {b,x}  D {a,x} want {x}  subs {a,b,x} need {b,x}  links 3
+  D [x]              [x:DP b:P]                         P {b,x} want {b,x}  D {x} want {x}  subs {b,x} need {b,x}  links 2
+  land               [x: b:]                            P {} want {}  D {} want {b,x}  subs {b,x} need {b,x}  links 2
+  checks failed: 2
+
+== two unapplied passes, both read a
+  C [x]              [x:]                               P {} want {}  D {} want {x}  subs {x} need {x}  links 1
+  P [x,a]            [x: a:]                            P {} want {a,x}  D {} want {x}  subs {a,x} need {a,x}  links 2
+  P [x,a]            [x: a:]                            P {} want {a,x}  D {} want {x}  subs {a,x} need {a,x}  links 2
+  park               [x:DP a:DP]                        P {a,x} want {a,x}  D {a,x} want {x}  subs {a,x} need {a,x}  links 2
+  P [x,a]            [x:DP a:DP]                        P {a,x} want {a,x}  D {a,x} want {x}  subs {a,x} need {a,x}  links 2
+  D [x]              [x:DP a:P]                         P {a,x} want {a,x}  D {x} want {x}  subs {a,x} need {a,x}  links 2
+  land               [x: a:]                            P {} want {}  D {} want {a,x}  subs {a,x} need {a,x}  links 2
+  checks failed: 2
+
+== three unapplied passes, a, b, c
+  C [x,label]        [x: label:]                        P {} want {}  D {} want {label,x}  subs {label,x} need {label,x}  links 2
+  P [x,a]            [x: a: label:]                     P {} want {a,x}  D {} want {label,x}  subs {a,label,x} need {a,label,x}  links 3
+  P [x,b,label]      [x: b: label: a: label:]           P {} want {b,label,x}  D {} want {label,x}  subs {a,b,label,x} need {b,label,x}  links 5
+  P [x,c]            [x: c: b: label: a: label:]        P {} want {c,x}  D {} want {label,x}  subs {a,b,c,label,x} need {c,label,x}  links 6
+  park               [x:DP c:P b:D label:D a:D label:D] P {c,x} want {c,x}  D {a,b,label,x} want {label,x}  subs {a,b,c,label,x} need {c,label,x}  links 6
+  P [x,c]            [x:DP c:P b:D label:D a:D label:D] P {c,x} want {c,x}  D {a,b,label,x} want {label,x}  subs {a,b,c,label,x} need {c,label,x}  links 6
+  D [x,label]        [x:DP label:D c:P]                 P {c,x} want {c,x}  D {label,x} want {label,x}  subs {c,label,x} need {c,label,x}  links 3
+  land               [x: c:]                            P {} want {}  D {} want {c,x}  subs {c,x} need {c,x}  links 2
+  checks failed: 2
