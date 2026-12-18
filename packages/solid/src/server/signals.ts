@@ -3706,7 +3706,7 @@ export function repeat<T>(
       const offset = options.from?.() || 0;
       rowOwner._childCount = 0;
       if (edgeHooks !== null) edgeHooks.reset(rowOwner);
-      if (!len) {
+      if (!(len > 0)) {
         if (!options.fallback) return [];
         const fo = runWithOwner(rowOwner as unknown as Owner, () => createOwner());
         return [runWithOwner(fo, () => options.fallback!()) as T];
