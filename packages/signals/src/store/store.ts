@@ -1944,7 +1944,7 @@ function reconcileTarget(
       // The source last merged into the row at this slot, re-sent and
       // nothing written since: no pairing or diff (`merge`'s identity skip,
       // and the slot keeps its row, so the write is a no-op).
-      if (kept(t, next, map, pv, nv)) continue;
+      if ((nv != null || cur === ABSENT) && kept(t, next, map, pv, nv)) continue;
       const nk = keyFn !== null && isWrappable(nv) ? keyFn(nv) : undefined;
       if (
         nk !== undefined &&
