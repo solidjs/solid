@@ -1,0 +1,102 @@
+diff --git a/packages/signals/src/core/core.ts b/packages/signals/src/core/core.ts
+index 230e7d37..e0ae9df1 100644
+--- a/packages/signals/src/core/core.ts
++++ b/packages/signals/src/core/core.ts
+@@ -165,6 +165,7 @@ import {
+   joinFuture,
+   passLane,
+   queuePendingNode,
++  stagedEffects,
+   schedule,
+   setPassLane,
+   txOf,
+@@ -746,7 +747,10 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+         Object.is((el as any)._prevValue, value)
+       ) &&
+       // A re-staging pass owes no run: the commit replays the effect (#3802).
+-      unstaged
++      unstaged &&
++      // A render effect that read this flush's staging stages too: the seam
++      // commits it (its run queued then) or parks it with the hold.
++      !(isEffect === EFFECT_RENDER && !create && lane === null && el._flags & REACTIVE_STAGED_READ)
+     ) {
+       (el as any)._modified = !el._x?._error;
+       // One bound runner per effect. Lane work's run is the lane's; a first pass's
+@@ -790,7 +794,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+               tx !== null &&
+               (joined || (creatorPass(oldcontext)?._flags as number) & REACTIVE_JOINED)
+             )
+-          : isEffect && el._pendingValue === NOT_PENDING
++          : isEffect &&
++            el._pendingValue === NOT_PENDING &&
++            !(isEffect === EFFECT_RENDER && el._flags & REACTIVE_STAGED_READ)
+       ) {
+         // A first pass or an effect publishes directly. A memo stages even in a quiet
+         // world: mid-batch pulls must see the fresh value while plain reads stay
+@@ -879,8 +885,16 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+       (!create || (el._statusFlags & STATUS_PENDING) !== 0))
+   ) {
+     el._config |= CONFIG_STAGED;
+-    // Lane work is the lane's to reveal.
+-    if (lane === null) queuePendingNode(el);
++    // Lane work is the lane's to reveal. A render effect staged by its read
++    // alone goes on its own list (the seam applies or parks it).
++    if (lane === null)
++      isEffect === EFFECT_RENDER &&
++      (el as any)._modified === false &&
++      el._statusFlags === 0 &&
++      el._flags & REACTIVE_STAGED_READ &&
++      (el._x === null || el._x._pendingFirstChild === null)
++        ? stagedEffects.push(el)
++        : queuePendingNode(el);
+   }
+   if (laneStageHook) setPassLane(prevLane);
+   // Missed wake: values read before the nested commit are stale, so run again.
+diff --git a/packages/signals/src/core/scheduler.ts b/packages/signals/src/core/scheduler.ts
+index fbbcf697..73c68c57 100644
+--- a/packages/signals/src/core/scheduler.ts
++++ b/packages/signals/src/core/scheduler.ts
+@@ -1236,6 +1236,15 @@ export class GlobalQueue implements IQueue {
+         if (n._config & CONFIG_STAGED) holdFrame(n as unknown as Owner, t);
+       }
+       pendingNodes.length = 0;
++      // Render effects staged by their reads park with the frame (the seam
++      // learns it here, whatever order they ran in).
++      for (let i = 0; i < stagedEffects.length; i++) {
++        const n = stagedEffects[i];
++        if (n._config & (CONFIG_HELD | CONFIG_OVERRIDE)) continue;
++        holdNode(n, t);
++        holdFrame(n as unknown as Owner, t);
++      }
++      stagedEffects.length = 0;
+       storeParkHook?.(t);
+ 
+       // (This flush's runs are stashed with `t` below — after the landings,
+@@ -1269,6 +1278,17 @@ export class GlobalQueue implements IQueue {
+       // are held, and the committed frame still derives from them — no trim.
+     } else {
+       commitPendingNodes();
++      // A render effect staged by its reads: its value applies and its run
++      // queues (the run trims the dependency tail).
++      for (let i = 0; i < stagedEffects.length; i++) {
++        const n = stagedEffects[i];
++        if (n._config & (CONFIG_HELD | CONFIG_OVERRIDE)) continue;
++        n._config &= ~CONFIG_STAGED;
++        n._value = n._pendingValue;
++        n._pendingValue = NOT_PENDING;
++        queueEffectRun(n);
++      }
++      stagedEffects.length = 0;
+       // The flush committed: an unchanged pass's stale tail goes now. Not
+       // after a later pass this flush that threw (NotReady included — it
+       // keeps its full list, `_depsTail` marking where it stopped) or that
+@@ -1541,6 +1561,9 @@ function append<T>(a: T[], b: T[]): void {
+   for (let i = 0; i < b.length; i++) a.push(b[i]);
+ }
+ 
++/** Render effects staged this flush by reading a staging (`recompute`): the
++ * seam applies them, or parks them with its transaction. */
++export const stagedEffects: Computed<any>[] = [];
+ /** Nodes staged this flush (`_pendingValue` set), committed at its end. */
+ export const pendingNodes: Signal<any>[] = [];
+ /** Held slots rewritten since the last flush, with the verdict engine (D-8: `revertHook`). */

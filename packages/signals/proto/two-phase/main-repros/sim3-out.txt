@@ -1,0 +1,74 @@
+
+== consecutive proposals x10
+  P [x,m]            [x:DP m:P label:D]                 P {m,x} want {m,x}  D {label,x} want {label,x}  subs {label,m,x} need {label,m,x}  links 3
+  P [x,y]            [x:DP y:P label:D]                 P {x,y} want {x,y}  D {label,x} want {label,x}  subs {label,x,y} need {label,x,y}  links 3
+  checks failed: 0
+
+== consecutive proposals x100
+  P [x,m]            [x:DP m:P label:D]                 P {m,x} want {m,x}  D {label,x} want {label,x}  subs {label,m,x} need {label,m,x}  links 3
+  P [x,y]            [x:DP y:P label:D]                 P {x,y} want {x,y}  D {label,x} want {label,x}  subs {label,x,y} need {label,x,y}  links 3
+  checks failed: 0
+
+== consecutive proposals x1000
+  P [x,m]            [x:DP m:P label:D]                 P {m,x} want {m,x}  D {label,x} want {label,x}  subs {label,m,x} need {label,m,x}  links 3
+  P [x,y]            [x:DP y:P label:D]                 P {x,y} want {x,y}  D {label,x} want {label,x}  subs {label,x,y} need {label,x,y}  links 3
+  checks failed: 0
+
+== committed [x], proposal [x,label], re-proposal [x,m]
+  C [x]              [x:]                               P {} want {}  D {} want {x}  subs {x} need {x}  links 1
+  P [x,label]        [x: label:]                        P {} want {label,x}  D {} want {x}  subs {label,x} need {label,x}  links 2
+  park               [x:DP label:P]                     P {label,x} want {label,x}  D {x} want {x}  subs {label,x} need {label,x}  links 2
+  P [x,m]            [x:DP m:P]                         P {m,x} want {m,x}  D {x} want {x}  subs {m,x} need {m,x}  links 2
+  D [x]              [x:DP m:P]                         P {m,x} want {m,x}  D {x} want {x}  subs {m,x} need {m,x}  links 2
+  land               [x: m:]                            P {} want {}  D {} want {m,x}  subs {m,x} need {m,x}  links 2
+  checks failed: 0
+
+== committed [x,label], proposal [x,label], re-proposal [x,m]
+  C [x,label]        [x: label:]                        P {} want {}  D {} want {label,x}  subs {label,x} need {label,x}  links 2
+  P [x,label]        [x: label:]                        P {} want {label,x}  D {} want {label,x}  subs {label,x} need {label,x}  links 2
+  park               [x:DP label:DP]                    P {label,x} want {label,x}  D {label,x} want {label,x}  subs {label,x} need {label,x}  links 2
+  D [x,label]        [x:DP label:DP]                    P {label,x} want {label,x}  D {label,x} want {label,x}  subs {label,x} need {label,x}  links 2
+  P [x,m]            [x:DP m:P label:D]                 P {m,x} want {m,x}  D {label,x} want {label,x}  subs {label,m,x} need {label,m,x}  links 3
+  D [x,label]        [x:DP label:D m:P]                 P {m,x} want {m,x}  D {label,x} want {label,x}  subs {label,m,x} need {label,m,x}  links 3
+  land               [x: m:]                            P {} want {}  D {} want {m,x}  subs {m,x} need {m,x}  links 2
+  checks failed: 0
+
+== overlap
+  C [x,label]        [x: label:]                        P {} want {}  D {} want {label,x}  subs {label,x} need {label,x}  links 2
+  P [x,label]        [x: label:]                        P {} want {label,x}  D {} want {label,x}  subs {label,x} need {label,x}  links 2
+  park               [x:DP label:DP]                    P {label,x} want {label,x}  D {label,x} want {label,x}  subs {label,x} need {label,x}  links 2
+  D [x,label]        [x:DP label:DP]                    P {label,x} want {label,x}  D {label,x} want {label,x}  subs {label,x} need {label,x}  links 2
+  D [x,label]        [x:DP label:DP]                    P {label,x} want {label,x}  D {label,x} want {label,x}  subs {label,x} need {label,x}  links 2
+  land               [x: label:]                        P {} want {}  D {} want {label,x}  subs {label,x} need {label,x}  links 2
+  checks failed: 0
+
+== reordered
+  C [x,label]        [x: label:]                        P {} want {}  D {} want {label,x}  subs {label,x} need {label,x}  links 2
+  P [x,label]        [x: label:]                        P {} want {label,x}  D {} want {label,x}  subs {label,x} need {label,x}  links 2
+  park               [x:DP label:DP]                    P {label,x} want {label,x}  D {label,x} want {label,x}  subs {label,x} need {label,x}  links 2
+  D [label,x]        [label:D x:DP label:P]             P {label,x} want {label,x}  D {label,x} want {label,x}  subs {label,x} need {label,x}  links 3
+  D [x,label]        [x:D label:D x:P label:P]          P {label,x} want {label,x}  D {label,x} want {label,x}  subs {label,x} need {label,x}  links 4
+  D [label,x]        [label:D x:D x:P label:P]          P {label,x} want {label,x}  D {label,x} want {label,x}  subs {label,x} need {label,x}  links 4
+  land               [x: label:]                        P {} want {}  D {} want {label,x}  subs {label,x} need {label,x}  links 2
+  checks failed: 0
+
+== removed
+  C [x,label]        [x: label:]                        P {} want {}  D {} want {label,x}  subs {label,x} need {label,x}  links 2
+  P [x,m,label]      [x: m: label:]                     P {} want {label,m,x}  D {} want {label,x}  subs {label,m,x} need {label,m,x}  links 3
+  park               [x:DP m:P label:DP]                P {label,m,x} want {label,m,x}  D {label,x} want {label,x}  subs {label,m,x} need {label,m,x}  links 3
+  D [x,label]        [x:DP label:D m:P label:P]         P {label,m,x} want {label,m,x}  D {label,x} want {label,x}  subs {label,m,x} need {label,m,x}  links 4
+  D [label]          [label:D x:P m:P label:P]          P {label,m,x} want {label,m,x}  D {label} want {label}  subs {label,m,x} need {label,m,x}  links 4
+  D []               [x:P m:P label:P]                  P {label,m,x} want {label,m,x}  D {} want {}  subs {label,m,x} need {label,m,x}  links 3
+  D [y]              [y:D x:P m:P label:P]              P {label,m,x} want {label,m,x}  D {y} want {y}  subs {label,m,x,y} need {label,m,x,y}  links 4
+  land               [x: m: label:]                     P {} want {}  D {} want {label,m,x}  subs {label,m,x} need {label,m,x}  links 3
+  checks failed: 0
+
+== alternating display x1000
+  D [x,label,y]      [x:D label:D y:D x:P label:P]      P {label,x} want {label,x}  D {label,x,y} want {label,x,y}  subs {label,x,y} need {label,x,y}  links 5
+  land               [x: label:]                        P {} want {}  D {} want {label,x}  subs {label,x} need {label,x}  links 2
+  checks failed: 0
+
+== interleaved proposals and displays x1000
+  D [z]              [z:D x:P m:P label:P]              P {label,m,x} want {label,m,x}  D {z} want {z}  subs {label,m,x,z} need {label,m,x,z}  links 4
+  land               [x: m: label:]                     P {} want {}  D {} want {label,m,x}  subs {label,m,x} need {label,m,x}  links 3
+  checks failed: 0
