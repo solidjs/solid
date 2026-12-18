@@ -604,7 +604,10 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
         if ((n as Computed<any>)._statusFlags & STATUS_PENDING) {
           x._inFlight = null;
           enqueueSub(n as Computed<any>);
-        } else if (l._held && hadStaged) {
+        } else if (l._held && hadStaged && (n as Computed<any>)._fn) {
+          // Only a derivation re-derives: a plain signal of the lane (an
+          // optimistic store's own signal holding a failed re-ask's staged
+          // error) has no pass and no owner to queue under (#5467).
           enqueueSub(n as Computed<any>);
         }
       }
