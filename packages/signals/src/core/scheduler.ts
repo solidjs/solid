@@ -630,6 +630,9 @@ function blockedBy(
 ): boolean {
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i] as Computed<any>;
+    // A proposal a write made stale is not ready until it is asked again
+    // (`owedProposals`) or withdrawn.
+    if (n._x?._split === 2 && !(n._flags & REACTIVE_DISPOSED) && txOf(n) === owner) return true;
     if (
       !(n._statusFlags & STATUS_PENDING) ||
       n._flags & REACTIVE_DISPOSED ||
@@ -1688,6 +1691,7 @@ export function insertSubs(node: Signal<any> | Computed<any>): void {
       s._m < -1 &&
       !(cfg & CONFIG_OVERRIDE) &&
       sub._x!._transaction &&
+      !txOf(sub)._lane &&
       (flushTransaction === null || resolveTx(flushTransaction) !== txOf(sub))
     ) {
       if (sub._x!._split === 1) (sub._x!._split = 2), owedProposals.push(sub);
