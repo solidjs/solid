@@ -17,8 +17,9 @@ export interface Link {
    * subscriber, a render effect, holds a proposal: the negated set of its
    * readers — 1 the display, 2 the proposal (`parkMembership`). */
   _m: number;
-  /** The subscriber's `_depGen` when its pass was served a kept guess
-   * through this link (lanes.ts `keptEdge`, D-34). */
+  /** The subscriber's `_depGen` when its pass was served, through this link,
+   * something other than what the landing publishes: a kept guess (lanes.ts
+   * `keptEdge`, D-34) or a render effect's screen (core.ts `frameRead`). */
   _keptGen?: number;
 }
 

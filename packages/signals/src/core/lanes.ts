@@ -85,6 +85,7 @@ import {
   laneDirty,
   list,
   stagedReaders,
+  notifyServed,
   staleReader,
   merge,
   newTransaction,
@@ -874,8 +875,7 @@ function laneSeam(l: Transaction, leaked: boolean): void {
 /** The parent landed: its lanes end, nested first. (None is blocked: a
  * blocked lane blocks its parent.) */
 function endLanes(u: Transaction): void {
-  let kept: Signal<any>[] | undefined;
-  if (guessed) for (const n of u._nodes) if (marked.delete(n)) (kept ??= []).push(n);
+  if (guessed) for (const n of u._nodes) marked.delete(n);
   for (let k = lanes.length - 1; k >= 0; k--) {
     const l = lanes[k];
     if (resolveTx(l._parent!) !== u) continue;
@@ -885,28 +885,18 @@ function endLanes(u: Transaction): void {
   // D-34, #5240: the commit publishes a kept node's staging and notifies
   // nobody, so a reader whose current pass was served its guess (`keptEdge`)
   // re-runs with the stale readers, once, with no frame mark (F-6) and no
-  // comparator. Listed only once the lanes' end returned: it can throw.
-  // Into `u._reruns`, which `land(u)` drains; the nested calls list none: a
-  // slot is kept only by being re-homed into a lane's parent, and no lane's
-  // parent is a lane (an action's hold, a held node's, a verdict's holder;
-  // `merge` refuses lanes). Were one kept in a lane, `dissolveLane(l, null)`
-  // above commits it and notifies its readers.
-  let queued: Set<Computed<any>> | undefined;
-  if (guessed && kept)
-    for (const n of kept)
-      if (
+  // comparator, if the staging changes the node. Listed only once the lanes'
+  // end returned: it can throw, and a skipped landing retains no reader.
+  if (guessed && !u._lane)
+    notifyServed(
+      u,
+      (r, n) =>
+        !(r._flags & REACTIVE_FRAME_READ) &&
         n._x!._transaction &&
         txOf(n) === u &&
         n._pendingValue !== NOT_PENDING &&
         (!n._equals || !Object.is(n._pendingValue, n._value))
-      )
-        for (let s = n._subs; s; s = s._nextSub) {
-          const r = s._sub;
-          if (s._keptGen === r._depGen && !queued?.has(r)) {
-            (queued ??= new Set()).add(r);
-            u._reruns.push(r);
-          }
-        }
+    );
 }
 
 /** A blocked lane blocks its parent (maintainer, 2026-10-01): the lane's

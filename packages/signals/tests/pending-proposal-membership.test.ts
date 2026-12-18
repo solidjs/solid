@@ -67,3 +67,34 @@ describe("pending proposal keeps its dependency membership", () => {
     });
   }
 });
+
+// Readers with no proposal that start reading a held signal mid-hold are
+// served the screen and re-run when the hold publishes (D-3, F-1): found at
+// the landing through their link to what it publishes.
+describe("a screen reader re-runs when the hold publishes", () => {
+  for (const mode of ["mount", "switch"] as const) {
+    it(mode, async () => {
+      const [x, setX] = createSignal(0);
+      const [show, setShow] = createSignal(false);
+      let resolve!: (v: string) => void;
+      const m = createMemo(() => (x() ? new Promise<string>(r => (resolve = r)) : "a0"));
+      let held = "",
+        seen: unknown = "-";
+      createRoot(() => {
+        createRenderEffect(() => [x(), m()], v => void (held = v.join("/")));
+        if (mode === "switch")
+          createRenderEffect(() => (show() ? x() : "hidden"), v => void (seen = v));
+      });
+      await settle();
+      setX(1);
+      await settle();
+      if (mode === "mount") createRoot(() => createRenderEffect(() => x(), v => void (seen = v)));
+      else setShow(true);
+      await settle();
+      expect([held, seen]).toEqual(["0/a0", 0]);
+      resolve("a1");
+      await settle();
+      expect([held, seen]).toEqual(["1/a1", 1]);
+    });
+  }
+});

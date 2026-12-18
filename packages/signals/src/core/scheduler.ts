@@ -1342,6 +1342,7 @@ export class GlobalQueue implements IQueue {
       // transaction of its own, not merge into `u` (#5233).
       if (flushTransaction && resolveTx(flushTransaction) === u) flushTransaction = null;
       transactions.splice(k, 1);
+      if (!u._lane) notifyServed(u, r => r._flags & REACTIVE_FRAME_READ);
       endLanesHook?.(u);
       land(u);
       // A landing's commits can dispose a zombie a transaction judged above
@@ -1549,6 +1550,23 @@ export function reruns(u: Transaction): unknown {
   }
   u._reruns.length = 0;
   return frame;
+}
+
+/** Publication notifies through links: a reader whose current pass was
+ * served, through its link to a node `u` publishes, something other than
+ * what lands re-runs at the landing (`_reruns`). The link's stamp
+ * (`_keptGen`) records the pass; `p` judges the reader: here a render effect
+ * served the screen (`frameRead`; it re-derives on the landed world, D-3),
+ * in lanes.ts a reader served a kept guess (`keptEdge`, D-34). A render
+ * effect whose proposal read the frame has its answer. */
+export function notifyServed(
+  u: Transaction,
+  p: (r: Computed<any>, n: Signal<any>) => unknown
+): void {
+  for (let i = 0; i < u._nodes.length; i++)
+    for (let s = u._nodes[i]._subs; s !== null; s = s._nextSub)
+      if (s._keptGen === s._sub._depGen && p(s._sub as Computed<any>, u._nodes[i]))
+        u._reruns.push(s._sub as Computed<any>);
 }
 
 /** The landing: the held frame becomes the frame. */

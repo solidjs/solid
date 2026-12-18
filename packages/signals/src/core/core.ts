@@ -1203,7 +1203,13 @@ function frameRead(c: Computed<any>, el: Signal<any> | Computed<any>): boolean {
       // A render effect holding a proposal in `t` is served the screen: the
       // landing promotes its proposal, nothing to re-derive.
       if (c._config & CONFIG_HELD && (c as any)._type === EFFECT_RENDER && txOf(c) === t) return true;
-      staleReader(c, t);
+      // A render effect's link to `el` records the pass served the screen
+      // (as `keptEdge` does a kept guess): the landing finds it there (`land`).
+      if ((c as any)._type === EFFECT_RENDER && tracking && !lane && !verdict) {
+        const d = c._depsTail;
+        (d?._dep === el ? d : el._subsTail!)._keptGen = c._depGen;
+        c._flags |= REACTIVE_FRAME_READ;
+      } else staleReader(c, t);
       // They no longer wait on `el`'s flight.
       if (lane || verdict) laneServedHook!(c, el);
       return true;
