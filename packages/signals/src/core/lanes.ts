@@ -104,6 +104,7 @@ import {
   globalQueue,
   hiddenHook,
   installLaneHooks,
+  setInvalidateLaneKidsHook,
   r5Hook,
   reasks
 } from "./scheduler.js";
@@ -119,9 +120,36 @@ export const lanes: Transaction[] = [];
  * it, so a pass that does notify clears the mark). The seam wakes its
  * readers (#3892). */
 const LEFT_SHOWN = -2;
+
+// #5444 parent→kids for `nestedBlocked`. Cleared on invalidate (no stale parents).
+let kidsByParent: Map<Transaction, Transaction[]> | null = null;
+const NO_KIDS: Transaction[] = [];
+/** @internal */
+export let nestedBlockedScans = 0;
+export function resetNestedBlockedScans(): void {
+  nestedBlockedScans = 0;
+}
+function invalidateLaneKids(): void {
+  kidsByParent = null;
+}
+function kidsOf(t: Transaction): Transaction[] {
+  if (!kidsByParent) {
+    kidsByParent = new Map();
+    for (let i = 0; i < lanes.length; i++) {
+      const l = lanes[i],
+        p = resolveTx(l._parent!);
+      let a = kidsByParent.get(p);
+      if (!a) kidsByParent.set(p, (a = []));
+      a.push(l);
+    }
+  }
+  return kidsByParent.get(t) || NO_KIDS;
+}
+
 export function newLane(parent: Transaction): Transaction {
   const l = newTransaction(true, parent);
   lanes.push(l);
+  invalidateLaneKids();
   return l;
 }
 
@@ -499,7 +527,10 @@ export function laneStage(
  * parent's re-derivation makes the runs that show. */
 export function dissolveLane(l: Transaction, into: Transaction | null, except?: Signal<any>): void {
   const k = lanes.indexOf(l);
-  if (k !== -1) lanes.splice(k, 1);
+  if (k !== -1) {
+    lanes.splice(k, 1);
+    invalidateLaneKids();
+  }
   unlink(l);
   // Its verdicts end with it (a correction's dissolution reaches here before
   // `endLanes` would): the readers re-derive from the truth's notification.
@@ -1065,9 +1096,10 @@ const revealing: Transaction[] = [];
 /** The lanes under `t` (its own; a link group's are each other's). */
 function nestedBlocked(t: Transaction): boolean {
   if (revealing.indexOf(t) !== -1) return true;
-  for (let i = 0; i < lanes.length; i++) {
-    const l = lanes[i];
-    if (resolveTx(l._parent!) !== t) continue;
+  const kids = kidsOf(t);
+  for (let i = 0; i < kids.length; i++) {
+    if (__TEST__) nestedBlockedScans++;
+    const l = kids[i];
     if (blocked(l) || guessFlights(l)) return true;
   }
   return false;
@@ -1318,6 +1350,7 @@ export const ahead: Computed<any>[] = [];
 /** Render effects that read a verdict and entered a lane before its seam (#4284). */
 const entered: Computed<any>[] = [];
 installLaneHooks(laneRead, laneStage, laneWrite, laneSeams, landing, lanesBlocked, laneServed);
+setInvalidateLaneKidsHook(invalidateLaneKids);
 if (__OBSERVE__)
   GlobalQueue._laneGuesses = t => {
     const out: Signal<any>[] = [];
