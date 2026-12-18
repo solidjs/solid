@@ -1538,3 +1538,35 @@ the early 0/11 is pre-existing: y's value reaches mb before its verdict reaches 
 Matrix: "one world per pass" adds writes `cancel`, sync and async mb (64 cases; v45 passes as
 written but fails 4 grouped). All suites green (ownership 297 + 6 known), GROUPED green, base
 green, retention 12/0. Assessment 355 (0/0). Sync bench level. Engine 9,330 (+24), base 6,153.
+
+## v47: a frame question on the committed verdict is superseded when the verdict lands
+
+Reviewer (00:11Z): inline verdict, cancellation, controlled answers. After B nets y back, two
+questions are out: `0/11` and `0/10`. Answering `0/10` then `0/11` left `0/10 0/11 10` with
+nothing outstanding and `isPending(mb)` false (extracted verdict ignored the stale answer).
+
+Why the obsolete question could commit: they are two different questions by design. The frame
+(flush group) reads a verdict as the screen shows it (`cp`, still true until the verdict's lane
+lands) and asks `0/11`; the display reads the live verdict and asks `0/10`. When the verdict
+lane landed (with mb's display answer `0/10`), releaseFace re-derived the verdict's frame readers
+except those ahead (with a display), so mb's frame question `0/11` was not superseded (no new
+question id) and its answer committed over the screen. With the verdict extracted, v is the
+reader releaseFace re-derives and mb follows through v.
+Fix (existing supersession): releaseFace also re-derives an ahead reader whose display just
+landed in that lane, when its frame belongs to a hold with no open action. Its frame read the
+old verdict: the pass re-runs with the new one and the old question's answer is stale. (All
+ahead readers: broke 18 tests where the frame is an action's hold.)
+Tried and dropped: frame reads a hold-less verdict live (asks 0/10 in the frame, but the
+extracted case still asks 0/11 first: y's value reaches mb before its verdict reaches v; and the
+inline display asks 0/10 again); verdict reads no longer making a pass unclean (removed 0/11
+in the inline case, broke 6 tests).
+
+Test: ownership.test.js "cancellation, controlled answers" (inline/extracted x oldest/newest
+answer first): whenever nothing is outstanding the screen is `0/10 0/10 10`; v46 fails inline
+newest-first. Known: inline asks `0/10` twice (the frame re-asks the display's question after the
+lane lands; the display pass read diverged verdicts, so its commit is not `current` for the
+frame). Not equivalent yet: after the cancel, inline shows `0/11 0/11 11` until mb answers (mb
+reads the verdict directly and joins its lane), extracted shows `0/10 0/11 10` (v's display lands
+on its own); main shows `0/11 0/11 11` for both and asks `0/10` only.
+All suites green (ownership 311 + 8 known), GROUPED green, base green, retention 12/0.
+Assessment 355 (0/0). Engine 9,346 (+16), base 6,153. Sync path untouched.

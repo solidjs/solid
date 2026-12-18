@@ -1831,7 +1831,8 @@ function releaseFace(n, g) {
       const r = x.sub;
       if (x.role === 1 && x.obs === "p" && r.kind !== "e" && !(r.hold && n.hold && root(r.hold) === root(n.hold)))
         if (r.pvia) p1(r, r.pvia); // another hold's frame read it as the screen showed it
-        else if (!r.ahead) p1(r);
+        // its display just committed with the live verdict: its frame read this one
+        else if (!r.ahead || (r.lt === lid && r.hold && !root(r.hold).open)) p1(r);
     }
     for (let x = n.sh; x; x = x.ns) if (x.role === 1 && x.obs === "p" && x.sub.kind === "e") rerun(x.sub);
   }

@@ -255,6 +255,49 @@ for (const inl of [false, true])
           if (!amb) eq("no screen tears", log.filter(z => new Set(z.split(" ").map(p => p.split("/").at(-1))).size > 1), []);
         });
 
+// Cancellation with controlled answers (F-1, F-2): B nets y back with both actions open; the
+// answers to what is outstanding arrive in either order. An answer to a superseded question
+// never becomes the screen: whenever nothing is outstanding, the screen is the settled one.
+for (const inl of [false, true])
+  for (const rev of [false, true])
+    test(`cancellation, controlled answers: ${inl ? "inline" : "extracted"} verdict, ${rev ? "newest" : "oldest"} answer first`, async E => {
+      const q = server("q");
+      const [x, setX] = E.createSignal(0, "x"), [y, setY] = E.createSignal(0, "y");
+      const vf = () => `${+E.isPending(x)}${+E.isPending(y)}`;
+      const v = inl ? vf : E.createMemo(vf, "v");
+      const ma = E.createMemo(() => `${x()}/${v()}`, "ma");
+      const mb = E.createMemo(() => q(`${y()}/${v()}`), "mb");
+      const log = [];
+      view(E, [() => ma(), () => mb(), () => v()], vs => vs.join(" "), z => log.at(-1) !== z && log.push(z));
+      E.flush();
+      const drain = async () => { for (let i = 0; i < 6 && q.outstanding().length; i++) { for (const k of [...new Set(q.outstanding())]) await q.answer(k, k); await settle(E); } };
+      await drain();
+      const A = E.action(), B = E.action();
+      A.run(() => setX(1));
+      B.run(() => setY(1));
+      E.flush(); await settle(E);
+      await drain();
+      eq("both open", log.at(-1), "0/11 0/11 11");
+      q.take();
+      B.run(() => setY(0));
+      E.flush(); await settle(E);
+      const keys = [...new Set(q.outstanding())];
+      if (rev) keys.reverse();
+      const quiet = [];
+      for (const k of keys) {
+        await q.answerOne(k, k); await settle(E);
+        if (!q.outstanding().length) quiet.push(log.at(-1) + (E.isPending(mb) ? " pending" : ""));
+      }
+      await drain();
+      quiet.push(log.at(-1) + (E.isPending(mb) ? " pending" : ""));
+      eq("nothing outstanding: settled screen", [...new Set(quiet)], ["0/10 0/10 10"]);
+      // the frame asks with the committed verdict (0/11) beside the display's 0/10 (main asks 0/10 only)
+      known("one question per key", q.take().filter(k => k === "0/10").length, 1);
+      A.end(); E.flush(); await settle(E); await drain();
+      B.end(); E.flush(); await settle(E); await drain();
+      eq("both landed", log.at(-1), "1/00 0/00 00");
+    });
+
 // an unrelated update reading a verdict memo another hold is changing sees the screen
 test("unrelated update beside another hold's verdict memo (cx1)", async E => {
   const [id, set] = E.createSignal(0, "id");
