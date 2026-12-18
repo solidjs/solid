@@ -3,7 +3,7 @@
 // partition of its bindings (separate, grouped, partial, every order) and must
 // show the same frames in all of them. Expected frames are main's (59c0ad9c),
 // where main is grouping independent; see notes where it is not.
-import { fresh, tick, eq, summary } from "./harness.js";
+import { fresh, tick, eq, known, summary } from "./harness.js";
 
 function layouts(n) {
   const out = [];
@@ -97,6 +97,60 @@ const CASES = {
       c.answer("a1"), await answered(E), snap();
     },
     want: ["0 | a0 | gone", "0 | a0 | gone", "1 | hidden | a1"]
+  },
+  // reviewer 12-18: the displayed branch still reads label while the screen's
+  // pending proposal reads m; an ordinary write to label shows at once (D-3).
+  // Main 5c3dca8c: 14/24 layouts keep "L" (the display pass trims m, the hold
+  // lands with m out, the landing re-derive suspends on m).
+  "displayed branch keeps its reads": {
+    bindings: c => [() => c.s(), () => (c.show() ? c.m() : "hidden"), () => (c.show() ? c.label() : c.m())],
+    m: (c, s) => (s ? c.pend : "a0"),
+    async script(c, E, snap) {
+      c.setShow(false), c.setS(1), now(E), snap();
+      c.setLabel("L2"), now(E), snap();
+      c.answer("a1"), await answered(E), snap();
+    },
+    want: ["0 | a0 | L", "0 | a0 | L", "0 | a0 | L2", "1 | hidden | a1"]
+  },
+  // reviewer 12-18: both branches of allow need m; the foreign hold lands, then
+  // label is written. Main 5c3dca8c: 10 layouts right, 10 show "1 | hidden | L",
+  // 4 show "0 | hidden | L" (torn).
+  "foreign landing, both branches need m": {
+    bindings: c => [() => c.s(), () => (c.show() ? c.m() : "hidden"), () => (c.show() ? c.label() : c.allow() ? c.m() : "need:" + c.m())],
+    m: (c, s) => (s ? c.pend : "a0"),
+    async script(c, E, snap) {
+      await holdAllow(c, E), snap();
+      c.setShow(false), c.setS(1), now(E), snap();
+      c.end(), now(E), snap();
+      c.setLabel("L2"), now(E), snap();
+      c.answer("a1"), await answered(E), snap();
+    },
+    want: ["0 | a0 | L", "0 | a0 | L", "0 | a0 | L", "0 | a0 | L", "0 | a0 | L2", "1 | hidden | need:a1"]
+  },
+  // two holds reach one effect: each lands alone once its own answer is in.
+  // KNOWN: v49 lands B with mb out in [01][2]/[2][01] (y shown, b1 not: torn);
+  // main waits for both when bindings 0 and 1 share an effect and keeps "L" in 8.
+  "two holds, one effect": {
+    known: true,
+    bindings: c => [() => (c.x() ? c.ma() : "x0"), () => (c.y() ? c.mb() : "y0"), () => c.label() + (c.x() ? "x" : "") + (c.y() ? "y" : "")],
+    m: () => "-",
+    setup(c, E) {
+      [c.x, c.setX] = E.createSignal(0, "x");
+      [c.y, c.setY] = E.createSignal(0, "y");
+      c.pa = new Promise(r => (c.ansA = r));
+      c.pb = new Promise(r => (c.ansB = r));
+      c.ma = E.createMemo(() => (c.x() ? c.pa : "a0"), "ma");
+      c.mb = E.createMemo(() => (c.y() ? c.pb : "b0"), "mb");
+    },
+    async script(c, E, snap) {
+      const A = E.action(), B = E.action();
+      A.run(() => c.setX(1)), now(E), A.end(), now(E);
+      B.run(() => c.setY(1)), now(E), B.end(), now(E), snap();
+      c.setLabel("L2"), now(E), snap();
+      c.ansB("b1"), await answered(E), snap();
+      c.ansA("a1"), await answered(E), snap();
+    },
+    want: ["x0 | y0 | L", "x0 | y0 | L", "x0 | y0 | L2", "x0 | b1 | L2y", "a1 | b1 | L2xy"]
   }
 };
 const only = process.argv[2];
@@ -111,7 +165,9 @@ for (const [name, C] of Object.entries(CASES)) {
     c.pend = new Promise(r => (c.answer = r));
     const shown = [];
     const [s, setS] = E.createSignal(0, "s"), [show, setShow] = E.createSignal(true, "show"), [allow, setAllow] = E.createSignal(true, "allow");
-    Object.assign(c, { s, setS, show, setShow, allow, setAllow });
+    const [label, setLabel] = E.createSignal("L", "label");
+    Object.assign(c, { s, setS, show, setShow, allow, setAllow, label, setLabel });
+    if (C.setup) C.setup(c, E);
     c.m = E.createMemo(() => C.m(c, s()), "m");
     if (C.gate) c.gate = E.createMemo(() => (show() ? c.m() : "hidden"), "gate");
     const b = C.bindings(c);
@@ -124,6 +180,6 @@ for (const [name, C] of Object.entries(CASES)) {
     try { await C.script(c, E, snap); } catch (e) { log.push("threw " + e); }
     if (JSON.stringify(log) !== JSON.stringify(C.want)) bad.push(lay.map(g => `[${g.join("")}]`).join("") + " " + JSON.stringify(log));
   }
-  eq(`all ${layouts(n).length} groupings show the expected frames`, bad, []);
+  (C.known ? known : eq)(`all ${layouts(n).length} groupings show the expected frames`, bad, []);
 }
 summary();
