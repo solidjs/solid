@@ -1570,3 +1570,37 @@ reads the verdict directly and joins its lane), extracted shows `0/10 0/11 10` (
 on its own); main shows `0/11 0/11 11` for both and asks `0/10` only.
 All suites green (ownership 311 + 8 known), GROUPED green, base green, retention 12/0.
 Assessment 355 (0/0). Engine 9,346 (+16), base 6,153. Sync path untouched.
+
+## v48: a netted verdict travels through the frame
+
+Ruling (reviewer via Ryan, 01:19Z/01:29Z): keep `cp` as committed screen state; stop using it
+for the question a computing pass asks once the hold behind the verdict is gone (D-8); the
+reveal still needs coordination (F-6); use the flush group, not B; no new mechanism for an
+unrevealed verdict.
+
+Model: a verdict can outlive the proposal that caused it.
+- Frame read (P view, not the hold it runs for): `cp` while a hold or flight is behind the
+  verdict, the live verdict when nothing is (B netted y back).
+- stageVerdict: a verdict turning settled with no lane, hold or flight behind it is staged on
+  the flush group (`pface` = F) instead of a new lane. It reveals when F lands (land() already
+  calls releaseFace for its members), with everything computed from it.
+- Screen and display reads of a verdict staged on a frame return `cp` until it lands (unrelated
+  readers and mid-flight mounts see the committed verdict). `moved()` tells such a verdict's
+  readers in the frame (p1) and not the display; moving back to `cp` before the reveal unstages
+  it (a staging that held the verdict made a rewrite by B merge the flush group into B).
+- releaseFace re-derives frame readers only for a lane reveal (frame reveals were computed live).
+  v47's special re-derivation of ahead readers is gone.
+- D-8 for a derived frame value: a frame pass that read no hold's proposal and computes the
+  committed value proposes nothing (needed for B's rewrite: v recomputed 11 = committed but
+  stayed a flush-group proposal and entangled B's next landing with A's).
+Inline and extracted now agree: one `0/10`, the screen keeps `0/11 0/11 11` until it answers,
+then `0/10 0/10 10` in one step (main's sequence). No 0/11 is asked.
+Tests (ownership.test.js "netting, every screen": inline/extracted x none/mid-netting mount/
+unrelated update reading the verdict/B rewrites before 0/10 answers; every screen asserted):
+v47 fails 26 checks. Known: in the rewrite case extracted also asks B's frame question with the
+screen's verdict first (1/11) before 1/10; B's 1/10 goes now or at B's landing by layout (S-51).
+pending.test.js v12 pair: behavior unchanged (X never reveals, Y keeps true), but the two
+histories no longer reach the same state (Y's flip back unstages `pface`): `cp`'s necessity
+should be re-shown with another pair.
+All suites green (ownership 368 + 7 known), GROUPED green, base green, retention 12/0.
+Assessment 355 (0/0). Sync bench level. Engine 9,428 (+82), base 6,153.

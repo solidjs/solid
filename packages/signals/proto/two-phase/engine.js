@@ -662,12 +662,14 @@ function read(n, obs) {
     if (view === "P") {
       if (!(cur.via && n.hold && root(n.hold) === root(cur.via))) {
         if (n.hold) outside(n.hold);
-        return n.pface ? n.cp : isPend(n);
+        // the screen's verdict while a hold or flight is behind it; with nothing behind
+        // it the frame computes from the live one (its reveal is the frame's landing)
+        return n.pface && (n.hold || n.pPend) ? n.cp : isPend(n);
       }
       landingRead(); // read as this hold lands it: the result is this hold's (owned, F-1)
       return false;
     }
-    if (n.pface && view === "S") return n.cp; // every screen reader sees the committed verdict until its lane lands
+    if (n.pface && (view === "S" || !root(n.pface).lane)) return n.cp; // the screen (and the display, when a frame reveals it) sees the committed verdict until it lands
     if (n.pface && cur) cur.lanes = addG(cur.lanes, n.pface);
     return isPend(n);
   }
@@ -768,10 +770,12 @@ function stageVerdict(n) {
   if (!n.watched || n.pface) return;
   const p = isPend(n);
   if (p === n.cp) return;
-  const g = !p && n.lane ? root(n.lane) : new Group(true);
+  // turned settled with nothing behind it (its hold gone, D-8): no lane of its own; the
+  // frame computes from it now and the flush group reveals it with what derives from it
+  const g = !p && n.lane ? root(n.lane) : !p && !n.hold && !n.pPend ? getF() : new Group(true);
   n.pface = g;
-  g.members.add(n);
-  openLanes.add(g);
+  members(g), g.members.add(n);
+  if (g.lane) openLanes.add(g);
 }
 
 //@end
@@ -897,8 +901,15 @@ function told(n) {
 function moved(n) {
   if (!n.watched || isPend(n) === n.pl) return false;
   n.pl = !n.pl;
-  stageVerdict(n);
-  return true;
+  const f = n.pface && !root(n.pface).lane;
+  // moved back to the screen's verdict before the frame revealed it: nothing to reveal
+  if (f && n.pl === n.cp) root(n.pface).members.delete(n), (n.pface = null);
+  else stageVerdict(n);
+  if (!f && !(n.pface && !root(n.pface).lane)) return true;
+  // a verdict the frame reveals (nothing behind it): its readers compute in the frame
+  // now, the display has nothing new
+  for (let l = n.sh; l; l = l.ns) if (l.obs === "p" && l.role !== 3 && l.sub.kind !== "e") p1(l.sub);
+  return false;
 }
 //@end
 // The committed value changed. Readers committing in the same step are skipped.
@@ -1191,6 +1202,11 @@ function pass0(n, view) {
     return dChange(n, false);
     //@end
   }
+  //@opt
+  // D-8 for a derived value: a frame pass that read no hold's proposal and computes the
+  // committed value proposes nothing (its earlier proposal goes, and holds nothing)
+  if (P && !ctx.holds && !ctx.landing && n.kind !== "e" && n.init && same(n, n.v, value)) return drop(n, view);
+  //@end
   settle(n, P, value);
 }
 function settle(n, P, value) {
@@ -1827,12 +1843,12 @@ function releaseFace(n, g) {
     n.pface = null;
     n.cp = isPend(n);
     // frame passes that ran for no hold of this verdict read the screen's verdict: it changed
-    for (let x = n.sh; x; x = x.ns) {
+    // (not when a frame revealed it: they computed from the live verdict already)
+    if (g.lane) for (let x = n.sh; x; x = x.ns) {
       const r = x.sub;
       if (x.role === 1 && x.obs === "p" && r.kind !== "e" && !(r.hold && n.hold && root(r.hold) === root(n.hold)))
         if (r.pvia) p1(r, r.pvia); // another hold's frame read it as the screen showed it
-        // its display just committed with the live verdict: its frame read this one
-        else if (!r.ahead || (r.lt === lid && r.hold && !root(r.hold).open)) p1(r);
+        else if (!r.ahead) p1(r);
     }
     for (let x = n.sh; x; x = x.ns) if (x.role === 1 && x.obs === "p" && x.sub.kind === "e") rerun(x.sub);
   }

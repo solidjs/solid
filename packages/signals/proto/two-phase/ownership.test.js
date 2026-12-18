@@ -298,6 +298,61 @@ for (const inl of [false, true])
       eq("both landed", log.at(-1), "1/00 0/00 00");
     });
 
+// Netting with controlled answers, every screen: the frame computes from the live verdict
+// (nothing is behind it), asks 0/10 once, and the screen keeps its last complete state until
+// that answer reveals with the verdict (F-1, F-6, D-8). Inline and extracted agree.
+for (const inl of [false, true])
+  for (const extra of ["none", "mount", "unrelated", "rewrite"])
+    test(`netting, every screen: ${inl ? "inline" : "extracted"} verdict, ${extra}`, async E => {
+      const q = server("q");
+      const [x, setX] = E.createSignal(0, "x"), [y, setY] = E.createSignal(0, "y"), [u, setU] = E.createSignal(0, "u");
+      const vf = () => `${+E.isPending(x)}${+E.isPending(y)}`;
+      const v = inl ? vf : E.createMemo(vf, "v");
+      const ma = E.createMemo(() => `${x()}/${v()}`, "ma");
+      const mb = E.createMemo(() => q(`${y()}/${v()}`), "mb");
+      const log = [];
+      view(E, [() => ma(), () => mb(), () => v(), () => `${u()}${+E.isPending(y)}`], vs => vs.join(" "), z => log.at(-1) !== z && log.push(z));
+      E.flush();
+      const drain = async () => { for (let i = 0; i < 6 && q.outstanding().length; i++) { for (const k of [...new Set(q.outstanding())]) await q.answer(k, k); await settle(E); } };
+      await drain();
+      const A = E.action(), B = E.action();
+      A.run(() => setX(1));
+      B.run(() => setY(1));
+      E.flush(); await settle(E);
+      await drain();
+      eq("both open", log.at(-1), "0/11 0/11 11 01");
+      q.take(); log.length = 0;
+      B.run(() => setY(0)); // B's write nets back to committed
+      E.flush(); await settle(E);
+      eq("one question", q.outstanding(), ["0/10"]);
+      const mounted = [];
+      if (extra === "mount") E.createRenderEffect(() => `${+E.isPending(y)} ${v()}`, z => mounted.push(z), "mounted");
+      if (extra === "unrelated") (setU(1), E.flush(), await settle(E));
+      if (extra === "rewrite") {
+        B.run(() => setY(1));
+        E.flush(); await settle(E);
+      }
+      const held = extra === "unrelated" ? "0/11 0/11 11 11" : "0/11 0/11 11 01";
+      eq("screen kept while 0/10 is out", log, extra === "unrelated" ? ["0/11 0/11 11 11"] : []);
+      if (extra === "mount") eq("mid-netting mount shows the screen", mounted, ["1 11"]);
+      await q.answer("0/10", "0/10"); await settle(E);
+      if (extra === "rewrite") eq("superseded answer never shows", log, []);
+      else eq("reveals together", log, [held, extra === "unrelated" ? "0/10 0/10 10 10" : "0/10 0/10 10 00"].slice(extra === "unrelated" ? 0 : 1));
+      if (extra === "mount") eq("mount reveals with it", mounted, ["1 11", "0 10"]);
+      const asks = q.take();
+      if (extra !== "rewrite") eq("asks", asks, ["0/10"]);
+      else {
+        // B's rewrite: B's frame question as B lands (S-51); extracted first asks it with the
+        // screen's verdict (v computes the committed 11 and proposes nothing)
+        eq("0/10 once", asks.filter(k => k === "0/10").length, 1);
+        // B's frame question may go now or at B's landing, by layout (S-51)
+        eq("nothing else stale", asks.filter(k => !["0/10", "1/10", "1/11"].includes(k)), []);
+        known("asks (inline = extracted)", asks, ["0/10", "1/10"]);
+      }
+      A.end(); B.end(); E.flush(); await settle(E); await drain();
+      eq("both landed", log.at(-1), extra === "rewrite" ? "1/00 1/00 00 " + (extra === "unrelated" ? "10" : "00") : "1/00 0/00 00 " + (extra === "unrelated" ? "10" : "00"));
+    });
+
 // an unrelated update reading a verdict memo another hold is changing sees the screen
 test("unrelated update beside another hold's verdict memo (cx1)", async E => {
   const [id, set] = E.createSignal(0, "id");
