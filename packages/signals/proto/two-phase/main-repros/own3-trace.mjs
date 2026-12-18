@@ -1,0 +1,27 @@
+const E = await import("/tmp/claude-0/gm/main5ct-eng.mjs");
+const M = await import("/tmp/claude-0/m5c/main5ct.mjs");
+const tick = () => new Promise(r => setTimeout(r, 0));
+const now = async () => { E.flush(); for (let i = 0; i < 3; i++) await tick(), E.flush(); };
+const [x, setX] = E.createSignal(0), [label, setLabel] = E.createSignal("L");
+const asks = [], res = {}, inner = {};
+let hole;
+const fetch = k => (asks.push(k), new Promise(r => (res[k] = r)));
+const child = k => {
+  const m = E.createMemo(() => { E.onCleanup(() => console.log("    cleanup c" + k)); return fetch(k); }, "c" + k);
+  E.createRenderEffect(() => m(), v => { inner[k] = v; }, "in" + k);
+  E.onCleanup(() => { console.log("    cleanup hole-run"); delete inner[k]; });
+  return "<" + k + ">";
+};
+let shown;
+const nm = d => d._dep.__nm || (typeof d._dep._value === "number" ? "x" : "label");
+const links = () => { const a = []; for (let d = hole._deps; d; d = d._nextDep) a.push(nm(d) + "@" + d._gen + (d === hole._depsTail ? "^" : "")); return a.join(" "); };
+const kids = (f) => { const a = []; for (let c = f; c; c = c._nextSibling) a.push(c.__nm || "?"); return a.join(",") || "-"; };
+E.createRoot(() => E.createRenderEffect(() => { hole = M.getOwner(); return x() ? child("A") : label(); }, v => (shown = v), "hole"));
+await now();
+const snap = l => console.log(`${l.padEnd(10)} shown=${shown} inner=${JSON.stringify(inner)} asks=${asks.join("")} | hole gen ${hole._depGen} st ${hole._statusFlags} links [${links()}] kids [${kids(hole._firstChild)}] parked [${kids(hole._x?._pendingFirstChild)}] disp ${!!hole._disposal}/${!!hole._x?._pendingDisposal} | x committed ${E.untrack(x)}`);
+snap("start");
+globalThis.TRM = 1;
+const A = E.action();
+console.log("-- A: x=1"); A.run(() => setX(1)); await now(); A.end(); await now(); snap("A out");
+console.log("-- label=L2"); setLabel("L2"); await now(); snap("L2");
+console.log("-- answer A"); res.A("a1"); await now(); snap("answered");
