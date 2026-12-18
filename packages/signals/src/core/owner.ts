@@ -7,6 +7,7 @@ import {
   defaultContext,
   REACTIVE_DISPOSED,
   REACTIVE_FRAME_READ,
+  REACTIVE_RECOMPUTING_DEPS,
   REACTIVE_ZOMBIE,
   STATUS_PENDING,
   REACTIVE_NONE
@@ -16,6 +17,7 @@ import {
   context,
   enterDisposal,
   exitDisposal,
+  ext,
   PRIMITIVE_IN_FORBIDDEN_SCOPE_MESSAGE,
   runWithOwner,
   tracking
@@ -33,7 +35,13 @@ import {
 import { clearInFlight } from "./async.js";
 import { clearDeps, unobserved } from "./graph.js";
 import { deleteFromHeap } from "./heap.js";
-import { dirtyQueue, globalQueue, pendingNodes, schedule } from "./scheduler.js";
+import {
+  dirtyQueue,
+  flushTransaction,
+  globalQueue,
+  pendingNodes,
+  schedule
+} from "./scheduler.js";
 import type { Computed, Disposable, Owner, Root } from "./types.js";
 
 // L2 (step 2): the parked frame. A pass parks the previous frame's children
@@ -401,7 +409,163 @@ export function isDisposed(node: Owner): boolean {
   return !!((node as any)._flags & REACTIVE_DISPOSED);
 }
 
+/** `_depGen` of the parent computed at create time, when the owner was born
+ * into that held recompute. Same-gen dispose is an abort of a never-shown
+ * row (#2903); a later pass has a new gen and must park (#5459). */
+const bornHeldPass = new WeakMap<Root, number>();
+/** Owners parked by `parkOwnerOnHeld` / held `dispose(false)`. A repeat
+ * dispose must not re-park or tear them down early; `parkChildren` zombies
+ * are not in this set and still dispose immediately (#3561). */
+const heldParked = new WeakSet<Owner>();
+
+function bornIntoCurrentHeldPass(owner: Root): boolean {
+  const born = bornHeldPass.get(owner);
+  return (
+    born !== undefined &&
+    owner._parentComputed !== null &&
+    born === owner._parentComputed._depGen
+  );
+}
+
+function isHeldParkPass(el: Computed<any>): boolean {
+  // `CONFIG_HELD` is set at the park seam. During the pass, a recomputing
+  // node under `flushTransaction` is the same fate.
+  return (
+    (el._config & CONFIG_HELD) !== 0 ||
+    (flushTransaction !== null && (el._flags & REACTIVE_RECOMPUTING_DEPS) !== 0)
+  );
+}
+
+/** The held computed whose pending frame should absorb this dispose (#5459).
+ * Prefer the running held pass; otherwise the row's `_parentComputed`
+ * (`mapArray` / `repeat` set it so untracked row work still sees the list).
+ * Owners born into this same uncommitted pass were never shown: they die on
+ * the spot (#2903, #3404). */
+function heldParkTarget(owner: Root): Computed<any> | null {
+  if (bornIntoCurrentHeldPass(owner)) return null;
+  const running =
+    context !== null && (context as Computed<any>)._fn
+      ? (context as Computed<any>)
+      : null;
+  if (running !== null && isHeldParkPass(running)) return running;
+  const parent = owner._parentComputed;
+  return parent !== null && isHeldParkPass(parent) ? parent : null;
+}
+
+/** Append `owner` onto `holder`'s pending frame. Append (not prepend) so a
+ * sequence of parks drains in the same order as `disposeChildren` / #3572. */
+function appendPendingChild(holder: Computed<any>, owner: Owner): void {
+  const x = ext(holder);
+  owner._parent = holder;
+  owner._nextSibling = null;
+  if (x._pendingFirstChild === null) {
+    owner._prevSibling = null;
+    x._pendingFirstChild = owner;
+    return;
+  }
+  let tail = x._pendingFirstChild;
+  while (tail._nextSibling !== null) tail = tail._nextSibling;
+  tail._nextSibling = owner;
+  owner._prevSibling = tail;
+}
+
+/** Park an owner on a held node's pending frame so its cleanups run at commit,
+ * when the frame leaves the screen (#5459, #4222). */
+function parkOwnerOnHeld(holder: Computed<any>, owner: Owner): void {
+  (owner as Computed<unknown>)._flags |= REACTIVE_ZOMBIE;
+  markDisposal(owner);
+
+  // Splice out of the live chain. Do not decrement `_childCount`: it is the
+  // hydration id allocator, and `disposeChildren` leaves it alone on splice.
+  const parent = owner._parent;
+  if (parent !== null && !((parent as any)._flags & REACTIVE_DISPOSED)) {
+    const prev = owner._prevSibling;
+    const next = owner._nextSibling;
+    if (prev !== null) prev._nextSibling = next;
+    else parent._firstChild = next;
+    if (next !== null) next._prevSibling = prev;
+    owner._prevSibling = null;
+  }
+
+  appendPendingChild(holder, owner);
+  heldParked.add(owner);
+}
+
 function disposeRootSelf(this: Root, self: boolean = true): void {
+  const flags = (this as any)._flags as number;
+  if (flags & REACTIVE_DISPOSED) return;
+  // Already waiting on a held commit's drain: do not re-park (#5459).
+  if (self && heldParked.has(this)) return;
+  // A `parkChildren` zombie (not held-parked): tear down now (#3561).
+  if (self && flags & REACTIVE_ZOMBIE) {
+    disposeChildren(this, self);
+    if (cleanupError && !globalQueue._running) rethrowCleanupError();
+    return;
+  }
+
+  // A held pass still shows the previous frame. Explicit dispose must not run
+  // cleanups while that frame is on screen: park on the holder's pending frame
+  // and let the commit drain them (#5459).
+  const holder = heldParkTarget(this);
+  if (holder !== null) {
+    if (self) parkOwnerOnHeld(holder, this);
+    else {
+      // Park shown children; never-shown ones (born this held pass) die now.
+      // Keep parked order newest-first so the commit drain matches #3572.
+      let child = this._firstChild;
+      this._firstChild = null;
+      this._childCount = 0;
+      let parkHead: Owner | null = null;
+      let parkTail: Owner | null = null;
+      while (child) {
+        const next = child._nextSibling;
+        child._nextSibling = null;
+        child._prevSibling = null;
+        if ((child as Root)._root && bornIntoCurrentHeldPass(child as Root)) {
+          disposeChildren(child, true);
+        } else {
+          (child as Computed<unknown>)._flags |= REACTIVE_ZOMBIE;
+          markDisposal(child);
+          child._parent = holder;
+          heldParked.add(child);
+          if (parkHead === null) parkHead = parkTail = child;
+          else {
+            parkTail!._nextSibling = child;
+            child._prevSibling = parkTail;
+            parkTail = child;
+          }
+        }
+        child = next;
+      }
+      if (parkHead !== null) {
+        const x = ext(holder);
+        if (x._pendingFirstChild === null) {
+          parkHead._prevSibling = null;
+          x._pendingFirstChild = parkHead;
+        } else {
+          let tail = x._pendingFirstChild;
+          while (tail._nextSibling !== null) tail = tail._nextSibling;
+          tail._nextSibling = parkHead;
+          parkHead._prevSibling = tail;
+        }
+      }
+      if (this._disposal !== null) {
+        const x = ext(holder);
+        const mine = this._disposal;
+        this._disposal = null;
+        if (x._pendingDisposal == null) x._pendingDisposal = mine;
+        else {
+          const pending = x._pendingDisposal;
+          x._pendingDisposal = [
+            ...(Array.isArray(pending) ? pending : [pending]),
+            ...(Array.isArray(mine) ? mine : [mine])
+          ];
+        }
+      }
+    }
+    if (cleanupError && !globalQueue._running) rethrowCleanupError();
+    return;
+  }
   disposeChildren(this, self);
   // Outside a flush the dispose call rethrows; inside one, the flush does.
   // Kept out of `disposeChildren`, whose hot path it slows.
@@ -419,6 +583,9 @@ function disposeRootSelf(this: Root, self: boolean = true): void {
 export function createOwner(options?: { id?: string; transparent?: boolean }) {
   const parent = context;
   const transparent = options?.transparent ?? false;
+  const parentComputed = (
+    (parent as Root)?._root ? (parent as Root)._parentComputed : parent
+  ) as Computed<any> | null;
   // Prod and observe boilerplates (see core.ts computed()). The observe
   // literal carries the `_name` and `_loc` slots the rendering layer fills
   // with the component label and JSX site (`owner._name = "<App>"`,
@@ -434,7 +601,7 @@ export function createOwner(options?: { id?: string; transparent?: boolean }) {
         // was 12 KB and most of disposal's time.
         _flags: REACTIVE_NONE,
         _root: true,
-        _parentComputed: (parent as Root)?._root ? (parent as Root)._parentComputed : parent,
+        _parentComputed: parentComputed,
         _firstChild: null,
         _nextSibling: null,
         _prevSibling: null,
@@ -456,7 +623,7 @@ export function createOwner(options?: { id?: string; transparent?: boolean }) {
         // was 12 KB and most of disposal's time.
         _flags: REACTIVE_NONE,
         _root: true,
-        _parentComputed: (parent as Root)?._root ? (parent as Root)._parentComputed : parent,
+        _parentComputed: parentComputed,
         _firstChild: null,
         _nextSibling: null,
         _prevSibling: null,
@@ -467,6 +634,16 @@ export function createOwner(options?: { id?: string; transparent?: boolean }) {
         _parent: parent,
         dispose: disposeRootSelf
       } as Root);
+  // Born into a held recompute: never shown until that pass commits. A dispose
+  // in this same `_depGen` tears down on the spot (abort, #2903); a later pass
+  // parks instead (#5459).
+  if (
+    flushTransaction !== null &&
+    parentComputed !== null &&
+    (parentComputed._flags & REACTIVE_RECOMPUTING_DEPS) !== 0
+  ) {
+    bornHeldPass.set(owner, parentComputed._depGen);
+  }
 
   if (__DEV__ && parent && parent._config & CONFIG_CHILDREN_FORBIDDEN) {
     emitDiagnostic({
