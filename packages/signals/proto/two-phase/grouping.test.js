@@ -26,6 +26,14 @@ const holdAllow = async (c, E) => {
   c.end = () => t.end();
   now(E);
 };
+function twoHolds(c, E) {
+  [c.x, c.setX] = E.createSignal(0, "x");
+  [c.y, c.setY] = E.createSignal(0, "y");
+  c.pa = new Promise(r => (c.ansA = r));
+  c.pb = new Promise(r => (c.ansB = r));
+  c.ma = E.createMemo(() => (c.x() ? c.pa : "a0"), "ma");
+  c.mb = E.createMemo(() => (c.y() ? c.pb : "b0"), "mb");
+}
 const CASES = {
   // the incoming reader never read m before: keeping committed links is not enough
   "under-wait": {
@@ -134,14 +142,7 @@ const CASES = {
     known: true,
     bindings: c => [() => (c.x() ? c.ma() : "x0"), () => (c.y() ? c.mb() : "y0"), () => c.label() + (c.x() ? "x" : "") + (c.y() ? "y" : "")],
     m: () => "-",
-    setup(c, E) {
-      [c.x, c.setX] = E.createSignal(0, "x");
-      [c.y, c.setY] = E.createSignal(0, "y");
-      c.pa = new Promise(r => (c.ansA = r));
-      c.pb = new Promise(r => (c.ansB = r));
-      c.ma = E.createMemo(() => (c.x() ? c.pa : "a0"), "ma");
-      c.mb = E.createMemo(() => (c.y() ? c.pb : "b0"), "mb");
-    },
+    setup: twoHolds,
     async script(c, E, snap) {
       const A = E.action(), B = E.action();
       A.run(() => c.setX(1)), now(E), A.end(), now(E);
@@ -151,6 +152,36 @@ const CASES = {
       c.ansA("a1"), await answered(E), snap();
     },
     want: ["x0 | y0 | L", "x0 | y0 | L", "x0 | y0 | L2", "x0 | b1 | L2y", "a1 | b1 | L2xy"]
+  },
+  // reviewer 12-18, asymmetric conditional: B lands alone; A still waits.
+  "asymmetric conditional, b answers first": {
+    known: true,
+    bindings: c => [() => c.x(), () => c.y(), () => (c.x() ? c.ma() : c.y() ? c.mb() : "idle")],
+    m: () => "-",
+    setup: twoHolds,
+    async script(c, E, snap) {
+      const A = E.action(), B = E.action();
+      A.run(() => c.setX(1)), now(E), A.end(), now(E);
+      B.run(() => c.setY(1)), now(E), B.end(), now(E), snap();
+      c.ansB("b1"), await answered(E), snap();
+      c.ansA("a1"), await answered(E), snap();
+    },
+    want: ["0 | 0 | idle", "0 | 0 | idle", "0 | 1 | b1", "1 | 1 | a1"]
+  },
+  // reviewer 12-18, asymmetric conditional: A lands; B's proposed screen now reads ma (answered), so B needs mb no more and lands with it.
+  "asymmetric conditional, a answers first": {
+    known: true,
+    bindings: c => [() => c.x(), () => c.y(), () => (c.x() ? c.ma() : c.y() ? c.mb() : "idle")],
+    m: () => "-",
+    setup: twoHolds,
+    async script(c, E, snap) {
+      const A = E.action(), B = E.action();
+      A.run(() => c.setX(1)), now(E), A.end(), now(E);
+      B.run(() => c.setY(1)), now(E), B.end(), now(E), snap();
+      c.ansA("a1"), await answered(E), snap();
+      c.ansB("b1"), await answered(E), snap();
+    },
+    want: ["0 | 0 | idle", "0 | 0 | idle", "1 | 1 | a1", "1 | 1 | a1"]
   }
 };
 const only = process.argv[2];
