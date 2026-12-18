@@ -88,7 +88,7 @@ export let laneSeamsHook: ((t: Transaction | null) => void) | null = null;
 export let laneCorrectionsHook: (() => boolean) | null = null;
 export let endLanesHook: ((u: Transaction) => void) | null = null;
 export let lanesBlockedHook: ((t: Transaction) => boolean) | null = null;
-/** Lanes.ts parent→kids index: merges change `resolveTx(lane._parent)`. */
+/** #5444: parent→kids index; merges change `resolveTx(lane._parent)`. */
 export let invalidateLaneKidsHook: (() => void) | null = null;
 export function setInvalidateLaneKidsHook(fn: () => void): void {
   invalidateLaneKidsHook = fn;
@@ -514,7 +514,7 @@ export function dropFlushTx(): void {
   }
   adopted.length = 0;
   flushTransaction = null;
-  // Un-merge restores each `t` as a resolve root for its lanes (#5444).
+  // Adoption rollback restores each `t` as a resolve root (#5444).
   if (had) invalidateLaneKidsHook?.();
 }
 function unappend(into: unknown[] | null, own: unknown[] | null): void {
@@ -558,7 +558,6 @@ export function merge(t: Transaction, f: Transaction): void {
   append(f._reruns, t._reruns);
   if (t._marks !== null) append((f._marks ??= []), t._marks);
   transactions.splice(transactions.indexOf(t), 1);
-  // Lane kids keyed by `resolveTx(_parent)` move with the merge (#5444).
   invalidateLaneKidsHook?.();
 }
 /** A15: a hold is a property of the async node — observed pending by a

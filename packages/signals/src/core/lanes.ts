@@ -121,34 +121,29 @@ export const lanes: Transaction[] = [];
  * readers (#3892). */
 const LEFT_SHOWN = -2;
 
-// Parent→kids index for `nestedBlocked` (#5444): rebuilding from `lanes` on
-// invalidate is O(n); each lookup is then O(kids). Without it, every blocked
-// check walks every live lane.
-let kidsGen = 0;
-let kidsAt = -1;
+// #5444 parent→kids for `nestedBlocked`. Cleared on invalidate (no stale parents).
 let kidsByParent: Map<Transaction, Transaction[]> | null = null;
 const NO_KIDS: Transaction[] = [];
-/** @internal Test: how many lane slots `nestedBlocked` inspected. */
+/** @internal */
 export let nestedBlockedScans = 0;
 export function resetNestedBlockedScans(): void {
   nestedBlockedScans = 0;
 }
 function invalidateLaneKids(): void {
-  kidsGen++;
+  kidsByParent = null;
 }
 function kidsOf(t: Transaction): Transaction[] {
-  if (kidsAt !== kidsGen) {
+  if (!kidsByParent) {
     kidsByParent = new Map();
-    kidsAt = kidsGen;
     for (let i = 0; i < lanes.length; i++) {
-      const l = lanes[i];
-      const p = resolveTx(l._parent!);
+      const l = lanes[i],
+        p = resolveTx(l._parent!);
       let a = kidsByParent.get(p);
       if (!a) kidsByParent.set(p, (a = []));
       a.push(l);
     }
   }
-  return kidsByParent!.get(t) || NO_KIDS;
+  return kidsByParent.get(t) || NO_KIDS;
 }
 
 export function newLane(parent: Transaction): Transaction {
@@ -1101,8 +1096,6 @@ const revealing: Transaction[] = [];
 /** The lanes under `t` (its own; a link group's are each other's). */
 function nestedBlocked(t: Transaction): boolean {
   if (revealing.indexOf(t) !== -1) return true;
-  // Only this parent's lanes (#5444). A full `lanes` scan here is O(n) per
-  // blocked check and O(n^4) across overlapping optimistic actions.
   const kids = kidsOf(t);
   for (let i = 0; i < kids.length; i++) {
     if (__TEST__) nestedBlockedScans++;
