@@ -1,0 +1,52 @@
+
+== overlap: P [x,label], D [x,label] x3
+  C [x,label]   -> [x@1 label@1^]  proposal {} (truth {})  subscribed {x,label} (need {label,x})
+  P [x,label]   -> [x@2P label@2P^]  proposal {label,x} (truth {label,x})  subscribed {x,label} (need {label,x})
+  D [x,label]   -> [x@2P label@2P^]  proposal {label,x} (truth {label,x})  subscribed {x,label} (need {label,x})
+  D [x,label]   -> [x@2P label@2P^]  proposal {label,x} (truth {label,x})  subscribed {x,label} (need {label,x})
+  D [x,label]   -> [x@2P label@2P^]  proposal {label,x} (truth {label,x})  subscribed {x,label} (need {label,x})
+  land          -> [x@2 label@2^]  subscribed {x,label}  expect {label,x}
+
+== proposal reads only x: P [x], D [x,label] x2
+  C [x,label]   -> [x@1 label@1^]  proposal {} (truth {})  subscribed {x,label} (need {label,x})
+  P [x]         -> [x@2P^ label@1]  proposal {x} (truth {x})  subscribed {x,label} (need {label,x})
+  D [x,label]   -> [x@2P label@3^]  proposal {x} (truth {x})  subscribed {x,label} (need {label,x})
+  D [x,label]   -> [x@2P label@4^]  proposal {x} (truth {x})  subscribed {x,label} (need {label,x})
+  land          -> [x@2]  subscribed {x}  expect {x}
+
+== reordered: P [x,label], D [label,x], D [x,label], D [label,x]
+  C [x,label]   -> [x@1 label@1^]  proposal {} (truth {})  subscribed {x,label} (need {label,x})
+  P [x,label]   -> [x@2P label@2P^]  proposal {label,x} (truth {label,x})  subscribed {x,label} (need {label,x})
+  D [label,x]   -> [label@3 x@2P^ label@2P]  proposal {label,x} (truth {label,x})  subscribed {x,label} (need {label,x})
+  D [x,label]   -> [x@4 label@4^ x@2P label@2P]  proposal {label,x} (truth {label,x})  subscribed {x,label} (need {label,x})
+  D [label,x]   -> [label@5 x@5^ x@2P label@2P]  proposal {label,x} (truth {label,x})  subscribed {x,label} (need {label,x})
+  land          -> [x@2 label@2]  subscribed {x,label}  expect {label,x}
+
+== removed: P [x,m,label], D [x,label], D [label], D [], D [y]
+  C [x,label]   -> [x@1 label@1^]  proposal {} (truth {})  subscribed {x,label} (need {label,x})
+  P [x,m,label] -> [x@2P m@2P label@2P^]  proposal {label,m,x} (truth {label,m,x})  subscribed {x,label,m} (need {label,m,x})
+  D [x,label]   -> [x@2P label@3^ m@2P label@2P]  proposal {label,m,x} (truth {label,m,x})  subscribed {x,label,m} (need {label,m,x})
+  D [label]     -> [label@4^ x@2P m@2P label@2P]  proposal {label,m,x} (truth {label,m,x})  subscribed {x,label,m} (need {label,m,x})
+  D []          -> [x@2P m@2P label@2P]  proposal {label,m,x} (truth {label,m,x})  subscribed {x,label,m} (need {label,m,x})
+  D [y]         -> [y@6^ x@2P m@2P label@2P]  proposal {label,m,x} (truth {label,m,x})  subscribed {x,label,m,y} (need {label,m,x,y})
+  land          -> [x@2 m@2 label@2]  subscribed {x,label,m}  expect {label,m,x}
+
+== display only reads part of proposal, then re-proposal
+  C [x,label]   -> [x@1 label@1^]  proposal {} (truth {})  subscribed {x,label} (need {label,x})
+  P [x,m]       -> [x@2P m@2P^ label@1]  proposal {m,x} (truth {m,x})  subscribed {x,label,m} (need {label,m,x})
+  D [label]     -> [label@3^ x@2P m@2P]  proposal {m,x} (truth {m,x})  subscribed {x,label,m} (need {label,m,x})
+  P [x,label,m] -> [x@4P label@4P m@4P^ x@2 m@2]  proposal {label,m,x} (truth {label,m,x})  subscribed {x,label,m} (need {label,m,x})
+  D [label,y]   -> [label@5 y@5^ x@4P label@4P m@4P]  proposal {label,m,x} (truth {label,m,x})  subscribed {x,label,m,y} (need {label,m,x,y})
+  D [x]         -> [x@6^ x@4P label@4P m@4P]  proposal {label,m,x} (truth {label,m,x})  subscribed {x,label,m} (need {label,m,x})
+  land          -> [x@4 label@4 m@4]  subscribed {x,label,m}  expect {label,m,x}
+
+== repeated alternation growth check
+  C [x,label]   -> [x@1 label@1^]  proposal {} (truth {})  subscribed {x,label} (need {label,x})
+  P [x,label]   -> [x@2P label@2P^]  proposal {label,x} (truth {label,x})  subscribed {x,label} (need {label,x})
+  D [y,label]   -> [y@3 label@3^ x@2P label@2P]  proposal {label,x} (truth {label,x})  subscribed {x,label,y} (need {label,x,y})
+  D [x,label,y] -> [x@4 label@4 y@4^ x@2P label@2P]  proposal {label,x} (truth {label,x})  subscribed {x,label,y} (need {label,x,y})
+  D [y,label]   -> [y@5 label@5^ x@2P label@2P]  proposal {label,x} (truth {label,x})  subscribed {x,label,y} (need {label,x,y})
+  D [x,label,y] -> [x@6 label@6 y@6^ x@2P label@2P]  proposal {label,x} (truth {label,x})  subscribed {x,label,y} (need {label,x,y})
+  D [y,label]   -> [y@7 label@7^ x@2P label@2P]  proposal {label,x} (truth {label,x})  subscribed {x,label,y} (need {label,x,y})
+  D [x,label,y] -> [x@8 label@8 y@8^ x@2P label@2P]  proposal {label,x} (truth {label,x})  subscribed {x,label,y} (need {label,x,y})
+  land          -> [x@2 label@2]  subscribed {x,label}  expect {label,x}

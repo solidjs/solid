@@ -1,0 +1,21 @@
+globalThis.TRM = 1;
+const E = await import(process.argv[2]); const ORDER = process.argv[3], MODE = process.argv[4];
+const tick = () => new Promise(r => setTimeout(r, 0));
+const now = async () => { E.flush(); for (let i = 0; i < 3; i++) await tick(), E.flush(); };
+const [x, setX] = E.createSignal(0), [label, setLabel] = E.createSignal("L");
+const res = {}; let shown, sib;
+const fetch = k => new Promise(r => (res[k] = r));
+const child = k => { const m = E.createMemo(() => fetch(k)); E.createRenderEffect(() => m(), () => {}); return "<" + k + ">"; };
+const name = n => (E.getOwner().__nm = n);
+E.createRoot(() => {
+  const s = () => E.createRenderEffect(() => (name("sibling"), x() + label()), v => (sib = v));
+  if (ORDER === "first") s();
+  E.createRenderEffect(() => (name("hole"), x() ? child("A") : label()), v => (shown = v));
+  if (ORDER === "last") s();
+});
+await now();
+console.log(`-- ${ORDER} ${MODE}: x=1`);
+if (MODE === "action") { E.action(function* () { setX(1); })(); } else setX(1);
+await now(); console.log(`   shown ${shown} sibling ${sib}`);
+console.log("-- label=L2"); setLabel("L2"); await now(); console.log(`   shown ${shown} sibling ${sib}`);
+res.A?.("a1"); await now(); console.log(`-- answered: shown ${shown} sibling ${sib}`);

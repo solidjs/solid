@@ -1,0 +1,24 @@
+diff --git a/packages/signals/src/core/core.ts b/packages/signals/src/core/core.ts
+index ab0ea773..421b247d 100644
+--- a/packages/signals/src/core/core.ts
++++ b/packages/signals/src/core/core.ts
+@@ -745,7 +745,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+         Object.is((el as any)._prevValue, value)
+       ) &&
+       // A re-staging pass owes no run: the commit replays the effect (#3802).
+-      unstaged
++      unstaged &&
++      // EXPERIMENT: a pass that read this flush's staging stages; the seam commits or parks it.
++      !(create || lane !== null ? 0 : el._flags & REACTIVE_STAGED_READ)
+     ) {
+       (el as any)._modified = !el._x?._error;
+       // One bound runner per effect. Lane work's run is the lane's; a first pass's
+@@ -789,7 +791,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+               tx !== null &&
+               (joined || (creatorPass(oldcontext)?._flags as number) & REACTIVE_JOINED)
+             )
+-          : isEffect && el._pendingValue === NOT_PENDING
++          : isEffect && el._pendingValue === NOT_PENDING && !(el._flags & REACTIVE_STAGED_READ)
+       ) {
+         // A first pass or an effect publishes directly. A memo stages even in a quiet
+         // world: mid-batch pulls must see the fresh value while plain reads stay
