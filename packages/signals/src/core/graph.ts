@@ -26,14 +26,16 @@ export function unlinkSubs(link: Link): Link | null {
   const dep = link._dep;
   const nextDep = link._nextDep;
   const nextSub = link._nextSub;
-  const prevSub = link._prevSub;
-  if (nextSub !== null) nextSub._prevSub = prevSub;
+  const head = dep._subs!;
+  if (head._prevSub === link) head._prevSub = null;
+  const prevSub = head === link ? null : link._prevSub;
+  if (nextSub) nextSub._prevSub = link._prevSub;
   else dep._subsTail = prevSub;
 
-  if (prevSub !== null) prevSub._nextSub = nextSub;
+  if (prevSub) prevSub._nextSub = nextSub;
   else {
     dep._subs = nextSub;
-    if (nextSub === null) {
+    if (!nextSub) {
       // Store slot nodes dispatch to the ONE shared hook — no per-node
       // unobserved closure, no NodeExtension to hold it.
       // A user hook that throws is collected like a cleanup (owner.ts): the
@@ -63,12 +65,12 @@ export function unlinkSubs(link: Link): Link | null {
 
 export function trimStaleDeps(el: Computed<any>): void {
   const depsTail = el._depsTail;
-  let toRemove = depsTail !== null ? depsTail._nextDep : el._deps;
-  if (toRemove !== null) {
+  let toRemove = depsTail ? depsTail._nextDep : el._deps;
+  if (toRemove) {
     do {
       toRemove = unlinkSubs(toRemove);
-    } while (toRemove !== null);
-    if (depsTail !== null) depsTail._nextDep = null;
+    } while (toRemove);
+    if (depsTail) depsTail._nextDep = null;
     else el._deps = null;
   }
 }
@@ -145,31 +147,32 @@ export function sweepDormant(): void {
   dormantNodes.clear();
 }
 
+export const outerReaders: Link[] = [];
+
 // https://github.com/stackblitz/alien-signals/blob/v2.0.3/src/system.ts#L52
 /** Truthy when it reuses the link `sub`'s last pass made: a re-read. */
 export function link(dep: Signal<any> | Computed<any>, sub: Computed<any>): unknown {
-  const prevDep = sub._depsTail;
-  if (prevDep !== null && prevDep._dep === dep) return;
-
-  let nextDep: Link | null = null;
-  const isRecomputing = sub._flags & REACTIVE_RECOMPUTING_DEPS;
-  if (isRecomputing) {
-    nextDep = prevDep !== null ? prevDep._nextDep : sub._deps;
-    if (nextDep !== null && nextDep._dep === dep) {
-      nextDep._gen = sub._depGen;
-      return (sub._depsTail = nextDep);
-    }
-  }
-
   // A link stamped with the current pass generation was created or reused
   // in-order during this recompute, i.e. it already sits in the validated
   // [deps.._depsTail] prefix — the O(1) equivalent of scanning the dep list
   // (the old alien-signals `isValidLink` walk, O(n²) when a computation
   // re-reads earlier deps non-consecutively, e.g. store leaf reads).
-  const prevSub = dep._subsTail;
-  if (prevSub !== null && prevSub._sub === sub && (!isRecomputing || prevSub._gen === sub._depGen))
-    return;
+  const head = dep._subs;
+  const last = head?._prevSub;
+  const isRecomputing = sub._flags & REACTIVE_RECOMPUTING_DEPS;
+  const gen = sub._depGen;
+  if (last?._sub === sub) {
+    if (!isRecomputing || last._gen === gen) return;
+  } else if (last && last._sub._flags & REACTIVE_RECOMPUTING_DEPS) outerReaders.push(last);
 
+  const prevDep = sub._depsTail;
+  const nextDep = isRecomputing ? (prevDep ? prevDep._nextDep : sub._deps) : null;
+  if (nextDep?._dep === dep) {
+    nextDep._gen = gen;
+    return (head!._prevSub = sub._depsTail = nextDep);
+  }
+
+  const prevSub = dep._subsTail;
   const newLink =
     (sub._depsTail =
     dep._subsTail =
@@ -179,13 +182,14 @@ export function link(dep: Signal<any> | Computed<any>, sub: Computed<any>): unkn
         _nextDep: nextDep,
         _prevSub: prevSub,
         _nextSub: null,
-        _gen: sub._depGen
+        _gen: gen
       });
-  if (prevDep !== null) prevDep._nextDep = newLink;
+  if (prevDep) prevDep._nextDep = newLink;
   else sub._deps = newLink;
 
-  if (prevSub !== null) prevSub._nextSub = newLink;
+  if (prevSub) prevSub._nextSub = newLink;
   else dep._subs = newLink;
+  dep._subs!._prevSub = newLink;
 
   // New subscriber edge: staged-rewrite skips (§12d) must not miss it.
   bumpNotifyEpoch();

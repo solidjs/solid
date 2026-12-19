@@ -227,3 +227,26 @@ describe("checks across holds", () => {
     expect(events[0].nodeName).toBe("five");
   });
 });
+
+it("does not count repeated reads of shared sources toward fan-in warnings (#5452)", () => {
+  const events = capture(["WIDE_SCOPE_DEPS", "HUGE_FAN_IN"]);
+  attribution.enable({ log: false, hotTime: false, wideDeps: GRAPH_SIZE_WARN_AT });
+  const [tick, setTick] = createSignal(0);
+  const inputs = Array.from({ length: GRAPH_SIZE_WARN_AT / 2 }, () => createSignal(1)[0]);
+  const total = root(() => {
+    const read = createMemo(() => {
+      let sum = tick();
+      for (const source of inputs) sum += source();
+      for (const source of inputs) sum += source();
+      return sum;
+    });
+    read();
+    for (const source of inputs) createMemo(source)();
+    return read;
+  });
+  flush();
+  setTick(1);
+  flush();
+  expect(total()).toBe(GRAPH_SIZE_WARN_AT + 1);
+  expect(events).toHaveLength(0);
+});

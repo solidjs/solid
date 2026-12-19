@@ -90,6 +90,7 @@ import {
   deferReleases,
   deferredReleases,
   dormantNodes,
+  outerReaders,
   link,
   trimStaleDeps
 } from "./graph.js";
@@ -481,7 +482,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // `latest`'s answer while this pass's flight is up (D-22). `linked`: the pass
     // had sources.
     if (passHook) {
-      linked = el._deps !== null;
+      linked = !!el._deps;
       // Only a node with an error to keep pays the call.
       if (el._x !== null && (el._config & CONFIG_STAGED_ERROR || el._x._aheadError !== undefined))
         passHook(el);
@@ -528,6 +529,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       mount,
       !!((creatorPass(context)?._flags as number) & REACTIVE_JOINED)
     );
+  const readerStart = outerReaders.length;
   const oldcontext = context;
   context = el;
   el._depsTail = null;
@@ -671,6 +673,10 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
           REACTIVE_SCREEN_READ |
           REACTIVE_PROBE_UNANSWERED)) |
       (create ? el._flags & REACTIVE_SNAPSHOT_STALE : 0);
+    while (outerReaders.length > readerStart) {
+      const reader = outerReaders.pop()!;
+      if (reader._sub._deps) reader._dep._subs!._prevSub = reader;
+    }
     context = oldcontext;
     if (released) for (const node of released) releaseIfSettledUnobserved(node);
     // A pending pass on a `refresh()`, or one that read only committed values,
@@ -706,7 +712,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // per-link counting cost ~6% on create benches.
     if (__OBSERVE__) {
       let fanIn = 0;
-      for (let d = el._deps; d !== null; d = d._nextDep) {
+      for (let d = el._deps; d; d = d._nextDep) {
         fanIn++;
         if (d === el._depsTail) break;
       }
@@ -815,9 +821,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       }
 
       // Lane work notifies its members as lane work (`laneDirty`).
-      if (el._subs !== null) lane !== null ? laneDirty(el, lane) : insertSubs(el);
+      if (el._subs) lane !== null ? laneDirty(el, lane) : insertSubs(el);
     } else if (el._height != oldHeight) {
-      for (let s = el._subs; s !== null; s = s._nextSub) insertIntoHeapHeight(s._sub, dirtyQueue);
+      for (let s = el._subs; s; s = s._nextSub) insertIntoHeapHeight(s._sub, dirtyQueue);
     }
 
     // Silent recovery to an unchanged value: re-run dependents still holding the
@@ -1169,7 +1175,7 @@ function hasDep(
   f: (d: Signal<any> | Computed<any>) => unknown,
   tail?: Link | null
 ): unknown {
-  for (let d = c._deps; d !== null; d = d === tail ? null : d._nextDep) if (f(d._dep)) return 1;
+  for (let d = c._deps; d; d = d === tail ? null : d._nextDep) if (f(d._dep)) return 1;
 }
 /** A staging a verdict pass reads for the first time is content it opens,
  * not a value it keeps (D-25, S-46, #4806). */

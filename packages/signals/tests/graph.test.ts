@@ -1,6 +1,7 @@
 // https://github.com/preactjs/signals/blob/17c0155997f47f4bb81e5715b46a55d1fafa22a2/packages/core/test/signal.test.tsx#L1383
 
-import { createMemo, createRoot, createSignal, flush } from "../src/index.js";
+import type { Computed, Link } from "../src/core/types.js";
+import { createMemo, createRoot, createSignal, flush, getOwner } from "../src/index.js";
 
 it("should drop X->B->X updates", () => {
   //     X
@@ -603,4 +604,158 @@ it("correctly marks downstream computations as stale on change", () => {
   set(2);
   flush();
   expect(order).toBe("t1c1c2c3");
+});
+
+describe("shared dependency links (#5452)", () => {
+  const disposers: Array<() => void> = [];
+
+  afterEach(() => {
+    for (const dispose of disposers.splice(0)) dispose();
+    flush();
+  });
+
+  function observe(compute: () => number) {
+    let node!: Computed<number>;
+    const { read, dispose } = createRoot(dispose => {
+      const read = createMemo(() => {
+        node = getOwner() as typeof node;
+        return compute();
+      });
+      read();
+      return { read, dispose };
+    });
+    disposers.push(dispose);
+    return {
+      read,
+      dispose,
+      expectDeps(count: number) {
+        const deps: Link["_dep"][] = [];
+        for (let link = node._deps; link; link = link._nextDep) {
+          deps.push(link._dep);
+          if (link === node._depsTail) break;
+        }
+        expect(deps).toHaveLength(count);
+        expect(new Set(deps).size).toBe(count);
+      }
+    };
+  }
+
+  it("keeps one link when a later subscriber hides a nonconsecutive read", () => {
+    const [a] = createSignal(1);
+    const [b, setB] = createSignal(1);
+    const sum = observe(() => a() + b() + a());
+    observe(a);
+    setB(2);
+    flush();
+    expect(sum.read()).toBe(4);
+    sum.expectDeps(2);
+  });
+
+  it("deduplicates sources as their read order and membership change", () => {
+    const inputs = Array.from({ length: 30 }, (_, i) => createSignal(i + 1)[0]);
+    const [step, setStep] = createSignal(0);
+    const sum = observe(() => {
+      const offset = step();
+      const active = inputs.slice(offset).concat(inputs.slice(0, offset));
+      if (offset % 2) active.pop();
+      let total = 0;
+      for (const source of active) total += source();
+      for (const source of active) total += source();
+      return total;
+    });
+    for (const source of inputs) observe(source);
+    for (let i = 1; i <= 20; i++) {
+      setStep(i);
+      flush();
+      expect(sum.read()).toBe(2 * (465 - (i % 2 ? i : 0)));
+      sum.expectDeps(31 - (i % 2));
+    }
+  });
+
+  it("does not reuse a stale second link after a failed pass", () => {
+    const [a] = createSignal(1);
+    const [b] = createSignal(2);
+    const [step, setStep] = createSignal(0);
+    const sum = observe(() => {
+      const pass = step();
+      if (!pass) return a() + b();
+      const value = b() + a();
+      if (pass === 1) throw new Error("failed pass");
+      return value + b();
+    });
+    expect(sum.read()).toBe(3);
+    setStep(1);
+    flush();
+    expect(sum.read).toThrow("failed pass");
+    observe(b);
+    setStep(2);
+    flush();
+    expect(sum.read()).toBe(5);
+    sum.expectDeps(3);
+  });
+
+  it("restores outer reads across nested computations", () => {
+    const [a] = createSignal(1);
+    const [b] = createSignal(2);
+    const [step, setStep] = createSignal(0);
+    const outer = observe(() => {
+      const first = step() % 2 ? a : b;
+      const value = first();
+      const nested = createMemo(() => a() + b());
+      return value + nested() + a() + b() + first();
+    });
+    observe(() => a() + b());
+    for (let i = 1; i <= 4; i++) {
+      setStep(i);
+      flush();
+      expect(outer.read()).toBe(i % 2 ? 8 : 10);
+      outer.expectDeps(4);
+    }
+  });
+
+  it("restores the outer reader when a nested computation throws", () => {
+    const [a] = createSignal(1);
+    const [b, setB] = createSignal(2);
+    const outer = observe(() => {
+      const start = a() + b();
+      try {
+        return createMemo(() => {
+          a();
+          throw new Error("nested failure");
+        })();
+      } catch {
+        return start + a();
+      }
+    });
+    setB(3);
+    flush();
+    expect(outer.read()).toBe(5);
+    outer.expectDeps(3);
+  });
+
+  it("restores the reader when a nested computation removes the first subscriber", () => {
+    const [a] = createSignal(1);
+    const [b, setB] = createSignal(2);
+    const first = observe(a);
+    const outer = observe(() => {
+      const start = a() + b();
+      if (start === 4) {
+        createMemo(() => {
+          a();
+          first.dispose();
+          return b();
+        })();
+      }
+      return start + a();
+    });
+    observe(a);
+    setB(3);
+    flush();
+    expect(outer.read()).toBe(5);
+    outer.expectDeps(3);
+    setB(4);
+    flush();
+    expect(outer.read()).toBe(6);
+    outer.expectDeps(2);
+  });
 });
