@@ -1944,7 +1944,7 @@ function runQueue(queue: QueueItem[], type: number): void {
     }
     return;
   }
-  for (let i = 0; i < queue.length; i++) runItem(queue[i], type);
+  for (const item of queue) runItem(item, type);
 }
 function runItem(item: QueueItem, type: number): void {
   typeof item === "function" ? item(type) : GlobalQueue._runEffect(item, type);

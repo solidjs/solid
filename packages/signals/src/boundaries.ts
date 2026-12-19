@@ -131,6 +131,9 @@ interface Boundary {
    * child: instantiated once per show and kept across the output's
    * re-derives while it shows (#3991). */
   _fb: Computed<unknown> | null;
+  /** Held writes a first load waits on only while a render effect outside
+   * shows the frame before them (`shownOutside`): re-checked each seam. */
+  _outside?: Set<Computed<any>>;
 }
 
 /** Context key: the nearest boundary of a node, inherited at creation. */
@@ -494,6 +497,27 @@ export function ready(b: Boundary): boolean {
   );
 }
 
+/** A render effect outside `b` shows the frame before `t`'s writes: its run
+ * waits for `t` (`_queues`) or it re-runs at the landing (`_reruns`), so
+ * content `t` holds would show beside that frame (F-1). Display-ahead
+ * readers (F-6), readers behind a fallback and what `b`'s fallback owns are
+ * not that frame (F-3). */
+const shownOutside = (b: Boundary, t: Transaction): unknown =>
+  [...t._queues[0], ...t._reruns].some((r: any, o: any) => {
+    if (
+      r._type !== EFFECT_RENDER ||
+      r._flags & REACTIVE_DISPOSED ||
+      r._config & CONFIG_VERDICT ||
+      hiddenBy(r)
+    )
+      return;
+    for (o = boundaryOf(r); o && o !== b; ) o = o._parent;
+    if (o) return;
+    for (o = r._deps; o; o = o._nextDep) if (o._dep === b._output) return;
+    for (o = r._parent; o && o !== b._fb; ) o = o._parent;
+    return !o;
+  });
+
 /** `boundarySeamHook` (scheduler.ts), end of the seam: readers that settled, died,
  * or landed and committed are dropped; a fallback with none left reveals
  * next round. An arm resolves: nothing collected, nothing happened. */
@@ -517,14 +541,24 @@ function boundarySeam(): void {
     // hold keeps on screen (F-1, #4593); under an open action it still
     // reveals at its landing (#2937). Not a held reader: it reveals with its
     // own commit.
-    if (!b._initialized)
+    if (!b._initialized) {
+      // A wait an open action's write owes only to a reader outside ends
+      // when that reader no longer shows the frame (F-3); re-derived below.
+      if (b._outside)
+        for (const h of b._outside)
+          if (!(h._config & CONFIG_HELD) || !shownOutside(b, txOf(h)))
+            (b._outside.delete(h), b._readers.delete(h));
       for (const [r] of b._readers)
         for (const n of r._statusFlags & STATUS_PENDING ? r._x?._pendingSources || [] : [r])
           if (!(n._config & CONFIG_HELD))
             for (let d = n._deps; d; d = d._nextDep) {
               const h = d._dep as Computed<any>;
-              if (h._config & CONFIG_HELD && (n === r || !txOf(h)._open)) record(b, h);
+              if (h._config & CONFIG_HELD)
+                if (n === r || !txOf(h)._open) record(b, h);
+                else if (shownOutside(b, txOf(h)))
+                  (record(b, h), (b._outside ||= new Set()).add(h));
             }
+    }
     prune(b);
     const o = b._output!;
     // A fallback staged into the very hold its readers landed in folds back:
@@ -547,6 +581,7 @@ function boundarySeam(): void {
     b._armed = false;
     if (b._readers.size === 0) {
       collecting.delete(b);
+      b._outside = undefined;
       if (b._fallback) redraw(b);
       if (revealHooks && b._reveal !== null) revealHooks._changed(b._reveal);
     }
