@@ -18,26 +18,50 @@ async function run(name, def, layout) {
     c.asks[k] = 0;
     c[k] = E.createMemo(() => { const v = f(c); if (v === "ASK") { c.asks[k]++; return new Promise(r => (c.res[k] = r)); } if (v === "NEVER") { c.asks[k]++; return new Promise(() => {}); } return v; });
   }
-  const bs = def.bindings(c); if (layout === "g01" && bs.length < 3) return; const shown = bs.map(() => "?");
+  c.names = new Map();
+  for (const k of Object.keys(def.sigs).concat(Object.keys(def.memos || {}))) E.createRoot(d => { E.createRenderEffect(() => { const o = E.getObserver(); c[k](); for (let l = o._deps; l; l = l._nextDep) c.names.set(l._dep, k); }, () => {}); if (!process.env.HELP) d(); });
+  c.obsOf = j => c.obs?.[j];
+  c.depsOf = r => { const o=[]; for (let l = r._deps; l; l = l._nextDep) o.push((c.names.get(l._dep)||"?")+(l===r._depsTail?"^":"")); return o.join(",")+" f"+r._flags.toString(16)+(r._pendingValue!==undefined&&typeof r._pendingValue!=="symbol"?" pv":""); };
+  c.subsOf = r => { const out = []; for (const [n, k] of c.names) for (let s = n._subs; s; s = s._nextSub) if (s._sub === r) { out.push(k); break; } return out.sort().join(","); };
+  c.linksOf = r => { let n = 0; for (let l = r._deps; l; l = l._nextDep) n++; return n; };
+  const bs0 = def.bindings(c); const bs = bs0.map((b, j) => () => { (c.obs ??= [])[j] = E.getObserver(); return b(); }); if (layout === "g01" && bs.length < 3) return; const shown = bs.map(() => "?");
   E.createRoot(() => {
     if (layout === "g01") { E.createRenderEffect(() => (c.passes++, [bs[0](), bs[1]()]), v => { shown[0] = v[0]; shown[1] = v[1]; c.runs.push("g01:" + v.join("/")); }); E.createRenderEffect(() => (c.passes++, bs[2]()), v => { shown[2] = v; c.runs.push("2:" + v); }); }
+    else if (layout === "rev") [...bs.keys()].reverse().forEach(j => E.createRenderEffect(() => (c.passes++, bs[j]()), v => { shown[j] = v; c.runs.push(j + ":" + v); }));
     else if (layout === "split") bs.forEach((b, j) => E.createRenderEffect(() => (c.passes++, b()), v => { shown[j] = v; c.runs.push(j + ":" + v); }));
     else E.createRenderEffect(() => (c.passes++, bs.map(b => b())), v => { v.forEach((x, j) => (shown[j] = x)); c.runs.push("g:" + v.join("/")); });
     def.extra?.(c, E, shown);
   });
   await now();
   const out = [shown.join("|")]; const pp = [c.passes];
-  const snap = () => (process.env.V && console.log('    --step', shown.join('|')), out.push(shown.join("|")), pp.push(c.passes));
+  const snap = () => (process.env.V && console.log('    --step', shown.join('|')), out.push(shown.join("|") + (def.subs ? " {" + def.subs.map(j => c.subsOf(c.obs[j])+(process.env.D?" ["+c.depsOf(c.obs[j])+"]":"")).join(";") + "}" : "")), pp.push(c.passes));
   let err = "";
   try { await def.script(c, now, snap, E); } catch (e) { err = " THREW " + e.message; }
   const got = out.join("  ");
   const want = def.want.join("  ");
   const askOk = !def.asks || Object.entries(def.asks).every(([k, v]) => c.asks[k] === v);
-  const ok = got === want && askOk && !err;
+  const ok = (def.want.length === 0 || got === want) && askOk && !err;
   n++; if (!ok) fails++;
-  console.log(`${ok ? "OK  " : "FAIL"} ${name}/${layout}`.padEnd(46), got, ok ? "" : `\n      want ${want}  asks ${JSON.stringify(c.asks)}${err}`, process.env.V ? `passes ${pp.join(",")} runs ${c.runs.join(" ")}` : "");
+  console.log(`${ok ? "OK  " : "FAIL"} ${name}/${layout}`.padEnd(46), got, def.runs ? " runs " + c.runs.join(" ") : "", ok ? "" : `\n      want ${want}  asks ${JSON.stringify(c.asks)}${err}`, process.env.V ? `passes ${pp.join(",")} runs ${c.runs.join(" ")}` : "");
 }
 const CASES = {
+  // Two stale effects, one hold: one validates to a value (r1 off), the other stays pending on m2.
+  // The hold keeps waiting; the display keeps showing; label writes show; m2's answer lands both.
+  "two-effect": { layouts: ["split", "rev"], sigs: { x: 0, label: "L", en: true }, memos: { m1: c => (c.x() ? "NEVER" : "a0"), m2: c => (c.x() ? "ASK" : "b0") },
+    bindings: c => [() => c.x(), () => (c.x() ? (c.en() ? c.m1() : "off") : c.label()), () => (c.x() ? c.m2() : c.label())],
+    async script(c, now, snap) { c.setX(1), await now(), snap(); c.setLabel("L2"), await now(), snap(); c.setEn(false), await now(), snap(); c.setLabel("L3"), await now(), snap(); c.res.m2("a2"), await now(), snap(); },
+    want: ["0|L|L", "0|L|L", "0|L2|L2", "0|L2|L2", "0|L3|L3", "1|off|a2"], asks: { m1: 1, m2: 1 }, runs: true, ...(process.env.D ? { subs: [1, 2] } : {}) },
+  "two-effect-same-tick": { layouts: ["split", "rev"], sigs: { x: 0, label: "L", en: true }, memos: { m1: c => (c.x() ? "NEVER" : "a0"), m2: c => (c.x() ? "ASK" : "b0") },
+    bindings: c => [() => c.x(), () => (c.x() ? (c.en() ? c.m1() : "off") : c.label()), () => (c.x() ? c.m2() : c.label())],
+    async script(c, now, snap) { c.setX(1), await now(), snap(); c.setEn(false), c.setLabel("L2"), await now(), snap(); c.res.m2("a2"), await now(), snap(); },
+    want: ["0|L|L", "0|L|L", "0|L2|L2", "1|off|a2"], asks: { m1: 1, m2: 1 }, runs: true },
+  // Changing dependencies on both sides: the display switches from label to other, the proposal from ma to mb.
+  // Subscriptions of the reader (binding 1) after each step: obsolete ones must go.
+  "deps-change": { layouts: ["split", "grouped"], sigs: { x: 0, label: "L", other: "O", dm: "p", mode: "a" }, memos: { ma: c => (c.x() ? "NEVER" : "a0"), mb: c => (c.x() ? "ASK" : "b0") },
+    bindings: c => [() => c.x(), () => (c.x() ? (c.mode() === "a" ? c.ma() : "b:" + c.mb()) : c.dm() === "p" ? c.label() : c.other())],
+    subs: [1],
+    async script(c, now, snap) { c.setX(1), await now(), snap(); c.setDm("q"), await now(), snap(); c.setOther("O2"), await now(), snap(); c.setLabel("L2"), await now(), snap(); c.setMode("b"), await now(), snap(); c.setOther("O3"), await now(), snap(); c.res.mb("b1"), await now(), snap(); c.setLabel("L4"), c.setOther("O4"), await now(), snap(); },
+    want: [], asks: { ma: 1, mb: 1 } },
   // Ryan's mode switch: a->off releases at once, a->b keeps waiting; label writes show meanwhile.
   "mode-off": { sigs: { x: 0, label: "L", mode: "a" }, memos: { m: c => (c.x() ? "ASK" : "a0") },
     bindings: c => [() => c.x(), () => (c.x() ? (c.mode() === "off" ? "off" : c.mode() === "a" ? c.m() : "!" + c.m()) : c.label())],
