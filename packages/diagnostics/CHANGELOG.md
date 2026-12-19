@@ -1,5 +1,70 @@
 # @solidjs/diagnostics
 
+## 2.0.6
+
+### Patch Changes
+
+- Updated dependencies [a51a4fb]
+- Updated dependencies [b9091d3]
+- Updated dependencies [7b1137d]
+- Updated dependencies [fe5fdb7]
+- Updated dependencies [195d110]
+- Updated dependencies [011d6ee]
+- Updated dependencies [c7c7b2d]
+- Updated dependencies [0e792f7]
+- Updated dependencies [f614c7a]
+- Updated dependencies [ff37cc0]
+- Updated dependencies [0818bb5]
+- Updated dependencies [378d72d]
+- Updated dependencies [59c0ad9]
+- Updated dependencies [1fe82f3]
+- Updated dependencies [58d1888]
+- Updated dependencies [7b670a1]
+- Updated dependencies [779de99]
+- Updated dependencies [b280f4d]
+- Updated dependencies [19c38aa]
+- Updated dependencies [d01c7bb]
+- Updated dependencies [80303fe]
+- Updated dependencies [fa884d4]
+- Updated dependencies [9c6d07c]
+- Updated dependencies [29691e3]
+- Updated dependencies [2fc31b0]
+- Updated dependencies [7f54698]
+- Updated dependencies [408c353]
+- Updated dependencies [0326187]
+- Updated dependencies [57dfeda]
+- Updated dependencies [3428ef4]
+- Updated dependencies [7f5670b]
+- Updated dependencies [7f5670b]
+- Updated dependencies [1b25ba4]
+- Updated dependencies [ef969a3]
+- Updated dependencies [168f7e2]
+- Updated dependencies [779de99]
+- Updated dependencies [a51a4fb]
+- Updated dependencies [a51a4fb]
+- Updated dependencies [9e93444]
+- Updated dependencies [c973d8a]
+- Updated dependencies [c7c7b2d]
+- Updated dependencies [efa85a1]
+- Updated dependencies [29ef6d9]
+- Updated dependencies [eeb6c05]
+- Updated dependencies [21e6722]
+- Updated dependencies [be3ef37]
+- Updated dependencies [f0e4738]
+- Updated dependencies [2ce9c60]
+- Updated dependencies [089b2ee]
+- Updated dependencies [2633c18]
+- Updated dependencies [447c46b]
+- Updated dependencies [8f82fa2]
+- Updated dependencies [e170ebe]
+- Updated dependencies [b96b723]
+- Updated dependencies [88fc9eb]
+- Updated dependencies [3750297]
+- Updated dependencies [eeb6c05]
+  - @solidjs/signals@2.0.6
+  - @solidjs/web@2.0.6
+  - solid-js@2.0.6
+
 ## 2.0.5
 
 ### Patch Changes

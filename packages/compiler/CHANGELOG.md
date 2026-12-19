@@ -1,5 +1,13 @@
 # @solidjs/compiler
 
+## 2.0.5
+
+### Patch Changes
+
+- 4bc5454: Declare and document the existing `lowerShow` compiler option so TypeScript callers can use it without a cast.
+- a20f92a: Preserve zero, NaN, and false in hydratable SSR textContent bindings while keeping a text node for empty values.
+- e8cf280: Compile an element with many sibling children in time linear in the sibling count. The DOM transform derived three facts per child by rescanning its siblings: whether the child needs a walk id (`detectExpressions`), whether a dynamic slot is boxed by text, and whether the parent has more than one child. It now computes them once per element. Output is unchanged.
+
 ## 2.0.4
 
 ### Patch Changes
