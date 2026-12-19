@@ -1,0 +1,110 @@
+ok own3: display write beside a hold's subtree
+    mount: L1 asks[] ev[]
+    T: x=1: L1 asks[A] ev[create A]
+    label=L2: L2 asks[A] ev[]
+    A answers: A asks[] ev[]
+  stats {"execRuns":{"record":5},"landing":{"promoted":4},"frameEvalPure":3,"supersede":1,"notifyVisits":6,"heldNotifyVisits":3,"asks":1,"links":7,"maxRecordsPerEffect":2,"maxLiveRecords":3}
+ok stale3: three display writes while the subtree waits
+    label=L2: L2 asks[A] ev[create A]
+    label=L3: L3 asks[A] ev[]
+    label=L4: L4 asks[A] ev[]
+    A answers: A asks[] ev[]
+  stats {"execRuns":{"record":7},"landing":{"promoted":6},"frameEvalPure":5,"supersede":1,"notifyVisits":10,"heldNotifyVisits":5,"asks":1,"links":11,"maxRecordsPerEffect":2,"maxLiveRecords":3}
+ok conditional creation withdrawn by netting
+    T: x=1: idle asks[A] ev[create A]
+    x=0 nets: idle asks[] ev[cleanup A]
+  stats {"merges":1,"execRuns":{"record":4},"landing":{"promoted":2},"frameEvalPure":2,"supersede":1,"withdrawOther":1,"notifyVisits":3,"heldNotifyVisits":3,"asks":1,"links":4,"maxRecordsPerEffect":1,"maxLiveRecords":2}
+ok nested ownership: A owns B, both async
+    T: x=1: idle asks[B,A] ev[create A,create B]
+    # B asks first: its text effect is created inside A's body, before A's own text effect reads cA
+    A answers: idle asks[B] ev[]
+    B answers: A asks[] ev[]
+  stats {"execRuns":{"record":6},"landing":{"promoted":4},"frameEvalPure":3,"supersede":2,"notifyVisits":6,"heldNotifyVisits":3,"asks":2,"links":6,"maxRecordsPerEffect":1,"maxLiveRecords":3}
+ok cleanup order: superseded speculative child, then the shown branch
+    x=1: idle asks[A1] ev[create A1]
+    x=2 (same key, joins): idle asks[A2] ev[create A2,cleanup A1]
+    A2 answers: A2 asks[] ev[]
+    x=0 sync: idle asks[] ev[cleanup A2]
+  stats {"merges":1,"execRuns":{"record":7},"landing":{"promoted":4},"frameEvalPure":3,"supersede":2,"withdrawOther":1,"notifyVisits":8,"heldNotifyVisits":5,"asks":2,"links":7,"maxRecordsPerEffect":1,"maxLiveRecords":3}
+ok asym pin, A first
+    x=1, y=1: L1 asks[A,B] ev[create A,create B]
+    A answers: T2's record withdrawn, T2 lands y: A asks[] ev[cleanup B]
+  stats {"execRuns":{"record":6},"landing":{"promoted":3},"frameEvalPure":2,"supersede":1,"withdrawP1":1,"withdrawOther":1,"notifyVisits":6,"heldNotifyVisits":3,"asks":2,"links":9,"maxRecordsPerEffect":2,"maxLiveRecords":4}
+ok asym pin, B first
+    x=1, y=1: L1 asks[A,B] ev[create A,create B]
+    B answers: B asks[A] ev[]
+    A answers: A asks[] ev[cleanup B]
+  stats {"execRuns":{"record":7},"landing":{"promoted":5},"frameEvalPure":3,"supersede":2,"notifyVisits":8,"heldNotifyVisits":4,"asks":2,"links":10,"maxRecordsPerEffect":2,"maxLiveRecords":4}
+ok asym pin, 50 display writes, A first
+    x=1, y=1: L1 asks[A,B] ev[create A,create B]
+    50 label writes: L51 asks[A,B] ev[]
+    A answers: T2's record withdrawn, T2 lands y: A asks[] ev[cleanup B]
+  stats {"execRuns":{"record":56},"landing":{"promoted":53},"frameEvalPure":52,"supersede":1,"withdrawP1":1,"withdrawOther":1,"notifyVisits":106,"heldNotifyVisits":53,"asks":2,"links":159,"maxRecordsPerEffect":3,"maxLiveRecords":5}
+ok asym pin, 50 display writes, B first
+    x=1, y=1: L1 asks[A,B] ev[create A,create B]
+    50 label writes: L51 asks[A,B] ev[]
+    B answers: B asks[A] ev[]
+    A answers: A asks[] ev[cleanup B]
+  stats {"execRuns":{"record":57},"landing":{"promoted":55},"frameEvalPure":53,"supersede":2,"notifyVisits":108,"heldNotifyVisits":54,"asks":2,"links":160,"maxRecordsPerEffect":3,"maxLiveRecords":5}
+ok grouped hidden children, A first
+    x=1, y=1: a|b asks[A,B] ev[create A,create B]
+    A answers: B's record rebased: A|b asks[A,B] ev[create A,create B,cleanup B]
+    drain: A|B asks[] ev[cleanup A]
+  stats {"execRuns":{"record":11},"landing":{"promoted":6},"frameEvalPure":4,"supersede":4,"withdrawOther":1,"notifyVisits":12,"heldNotifyVisits":6,"heldNotifyWasted":1,"asks":4,"links":15,"maxRecordsPerEffect":2,"maxLiveRecords":4}
+ok grouped hidden children, B first
+    x=1, y=1: a|b asks[A,B] ev[create A,create B]
+    B answers: A's record rebased: a|B asks[A,B] ev[create A,create B,cleanup A]
+    drain: A|B asks[] ev[cleanup B]
+  stats {"execRuns":{"record":11},"landing":{"promoted":6},"frameEvalPure":4,"supersede":4,"withdrawOther":1,"notifyVisits":12,"heldNotifyVisits":6,"heldNotifyWasted":1,"asks":4,"links":15,"maxRecordsPerEffect":2,"maxLiveRecords":4}
+ok split hidden children, A first
+    x=1, y=1: a|b asks[A,B] ev[create A,create B]
+    A answers: A|b asks[B] ev[]
+    B answers: A|B asks[] ev[]
+  stats {"execRuns":{"record":8},"landing":{"promoted":6},"frameEvalPure":4,"supersede":2,"notifyVisits":8,"heldNotifyVisits":4,"asks":2,"links":8,"maxRecordsPerEffect":1,"maxLiveRecords":4}
+ok split hidden children, B first
+    x=1, y=1: a|b asks[A,B] ev[create A,create B]
+    B answers: a|B asks[A] ev[]
+    A answers: A|B asks[] ev[]
+  stats {"execRuns":{"record":8},"landing":{"promoted":6},"frameEvalPure":4,"supersede":2,"notifyVisits":8,"heldNotifyVisits":4,"asks":2,"links":8,"maxRecordsPerEffect":1,"maxLiveRecords":4}
+ok tag: the retained execution keeps its closure identity
+    x=1: L1 asks[A] ev[create A,tag2]
+    label=L2: L2 asks[A] ev[]
+    A answers: A asks[] ev[]
+    # runs of the effect body: 3 (sync would run 3: mount, x, label)
+  stats {"execRuns":{"record":5},"landing":{"promoted":4},"frameEvalPure":3,"supersede":1,"notifyVisits":6,"heldNotifyVisits":3,"asks":1,"links":7,"maxRecordsPerEffect":2,"maxLiveRecords":3}
+ok navigation: second click supersedes the first
+    click users: home asks[users] ev[create users]
+    click posts: home asks[posts] ev[create posts,cleanup users]
+    posts answers: posts asks[] ev[]
+  stats {"merges":1,"execRuns":{"record":6},"landing":{"promoted":3},"frameEvalPure":2,"supersede":2,"withdrawOther":1,"notifyVisits":6,"heldNotifyVisits":4,"asks":2,"links":6,"maxRecordsPerEffect":1,"maxLiveRecords":3}
+ok two holds: supersede one, withdraw other, dispose owner
+    mount: idle asks[] ev[]
+    x=1,y=1: idle asks[A1,B] ev[create A1,create B]
+    x=2 supersedes T1's child: idle asks[B,A2] ev[create A2,cleanup A1]
+    y=0 nets T2: idle asks[A2] ev[cleanup B]
+    owner disposed: off asks[] ev[cleanup A2]
+  stats {"merges":2,"execRuns":{"record":10},"landing":{"promoted":4},"frameEvalPure":3,"supersede":2,"withdrawOther":4,"notifyVisits":9,"heldNotifyVisits":8,"heldNotifyWasted":1,"asks":3,"links":13,"maxRecordsPerEffect":2,"maxLiveRecords":5}
+ok scaling: 40 independent holds, pure effect over async memos
+    40 independent holds: 0 asks[m0,m1,m2,m3,m4,m5,m6,m7,m8,m9,m10,m11,m12,m13,m14,m15,m16,m17,m18,m19,m20,m21,m22,m23,m24,m25,m26,m27,m28,m29,m30,m31,m32,m33,m34,m35,m36,m37,m38,m39] ev[]
+    all answer: 40 asks[] ev[]
+  stats {"execRuns":{"record":861},"landing":{"promoted":41},"frameEvalPure":41,"supersede":820,"notifyVisits":1840,"heldNotifyVisits":940,"heldNotifyWasted":780,"asks":40,"links":23820,"maxRecordsPerEffect":40,"maxLiveRecords":40,"zombies":40}
+ok scaling: 400 independent holds, pure effect over async memos
+    400 independent holds: 0 asks[m0,m1,m2,m3,m4,m5,m6,m7,m8,m9,m10,m11,m12,m13,m14,m15,m16,m17,m18,m19,m20,m21,m22,m23,m24,m25,m26,m27,m28,m29,m30,m31,m32,m33,m34,m35,m36,m37,m38,m39,m40,m41,m42,m43,m44,m45,m46,m47,m48,m49,m50,m51,m52,m53,m54,m55,m56,m57,m58,m59,m60,m61,m62,m63,m64,m65,m66,m67,m68,m69,m70,m71,m72,m73,m74,m75,m76,m77,m78,m79,m80,m81,m82,m83,m84,m85,m86,m87,m88,m89,m90,m91,m92,m93,...
+    all answer: 400 asks[] ev[]
+  stats {"execRuns":{"record":80601},"landing":{"promoted":401},"frameEvalPure":401,"supersede":80200,"notifyVisits":162400,"heldNotifyVisits":81400,"heldNotifyWasted":79800,"asks":400,"links":21574200,"maxRecordsPerEffect":400,"maxLiveRecords":400,"zombies":440}
+ok scaling: 400 same-key writes (supersession)
+    400 same-key writes: idle asks[A400] ev[]
+    answer: A400 asks[] ev[]
+  stats {"merges":399,"execRuns":{"record":802},"landing":{"promoted":3},"frameEvalPure":2,"supersede":400,"withdrawOther":399,"notifyVisits":802,"heldNotifyVisits":800,"asks":400,"links":802,"maxRecordsPerEffect":1,"maxLiveRecords":3,"zombies":440}
+ok scaling: 20 independent holds, one owning effect
+    20 independent holds:  asks[A0,A1,A2,A3,A4,A5,A6,A7,A8,A9,A10,A11,A12,A13,A14,A15,A16,A17,A18,A19] ev[]
+    drain: A0|A1|A2|A3|A4|A5|A6|A7|A8|A9|A10|A11|A12|A13|A14|A15|A16|A17|A18|A19 asks[] ev[]
+    # children created while outstanding 20, answers needed 210, children created while landing 1520
+  stats {"execRuns":{"record":1961},"landing":{"promoted":231},"frameEvalPure":211,"supersede":400,"withdrawOther":1330,"notifyVisits":840,"heldNotifyVisits":420,"heldNotifyWasted":190,"asks":1540,"links":5970,"maxRecordsPerEffect":20,"maxLiveRecords":130,"zombies":440}
+ok scaling: 40 independent holds, one owning effect
+    40 independent holds:  asks[A0,A1,A2,A3,A4,A5,A6,A7,A8,A9,A10,A11,A12,A13,A14,A15,A16,A17,A18,A19,A20,A21,A22,A23,A24,A25,A26,A27,A28,A29,A30,A31,A32,A33,A34,A35,A36,A37,A38,A39] ev[]
+    drain: A0|A1|A2|A3|A4|A5|A6|A7|A8|A9|A10|A11|A12|A13|A14|A15|A16|A17|A18|A19|A20|A21|A22|A23|A24|A25|A26|A27|A28|A29|A30|A31|A32|A33|A34|A35|A36|A37|A38|A39 asks[] ev[]
+    # children created while outstanding 40, answers needed 820, children created while landing 11440
+  stats {"execRuns":{"record":13121},"landing":{"promoted":861},"frameEvalPure":821,"supersede":1600,"withdrawOther":10660,"notifyVisits":3280,"heldNotifyVisits":1640,"heldNotifyWasted":780,"asks":11480,"links":45140,"maxRecordsPerEffect":40,"maxLiveRecords":460,"zombies":440}
+
+21/21 cases pass

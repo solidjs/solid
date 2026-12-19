@@ -1,0 +1,67 @@
+ok conditional probe, probes when on, starts probing
+    mount (probes: true): m 0:on/false | k 0 | pend false asks[] ev[]
+    A: x flips (held, open): m 0:on/true | k 0 | pend true asks[] ev[]
+    k=1: the pair agrees on the screen, k breaks free: m 1:on/true | k 1 | pend true asks[] ev[]
+    # restarts 0, merges 0, frame questions 0
+    A lands: m 1:off | k 1 | pend false asks[] ev[]
+  stats {"execRuns":{"screen":1,"record":8},"landing":{"promoted":8,"pureRederive":1,"memoRederive":1},"frameEvalPure":8,"notifyVisits":18,"heldNotifyVisits":8,"links":12,"maxRecordsPerEffect":1,"maxLiveRecords":3,"zombies":3}
+ok conditional probe, probes when on, starts not probing
+    mount (probes: false): m 0:off | k 0 | pend false asks[] ev[]
+    A: x flips (held, open): m 0:off | k 0 | pend true asks[] ev[]
+    k=1: the memo is A's pending value, k joins A (D-9, D-10): m 0:off | k 0 | pend true asks[] ev[]
+    # restarts 0, merges 1, frame questions 0
+    A lands: m 1:on/false | k 1 | pend false asks[] ev[]
+  stats {"merges":1,"execRuns":{"screen":3,"record":7},"landing":{"promoted":4,"pureRederive":3},"frameEvalPure":7,"notifyVisits":15,"heldNotifyVisits":6,"links":14,"maxRecordsPerEffect":1,"maxLiveRecords":3,"zombies":4}
+ok conditional probe, probes when off, starts probing
+    mount (probes: true): m 0:off/false | k 0 | pend false asks[] ev[]
+    A: x flips (held, open): m 0:off/true | k 0 | pend true asks[] ev[]
+    k=1: the pair agrees on the screen, k breaks free: m 1:off/true | k 1 | pend true asks[] ev[]
+    # restarts 0, merges 0, frame questions 0
+    A lands: m 1:on | k 1 | pend false asks[] ev[]
+  stats {"execRuns":{"screen":1,"record":8},"landing":{"promoted":8,"pureRederive":1,"memoRederive":1},"frameEvalPure":8,"notifyVisits":18,"heldNotifyVisits":8,"links":12,"maxRecordsPerEffect":1,"maxLiveRecords":3,"zombies":7}
+ok conditional probe, probes when off, starts not probing
+    mount (probes: false): m 0:on | k 0 | pend false asks[] ev[]
+    A: x flips (held, open): m 0:on | k 0 | pend true asks[] ev[]
+    k=1: the memo is A's pending value, k joins A (D-9, D-10): m 0:on | k 0 | pend true asks[] ev[]
+    # restarts 0, merges 1, frame questions 0
+    A lands: m 1:off/false | k 1 | pend false asks[] ev[]
+  stats {"merges":1,"execRuns":{"screen":3,"record":7},"landing":{"promoted":4,"pureRederive":3},"frameEvalPure":7,"notifyVisits":15,"heldNotifyVisits":6,"links":14,"maxRecordsPerEffect":1,"maxLiveRecords":3,"zombies":8}
+ok child created and cleaned before a restart, probe read first
+    flip: the aborted attempt's child is disposed before the retry: m c2 2 | k 0 asks[] ev[create c3,cleanup c3,create c4]
+    # c2 (the shown value's child) is kept as a zombie until A commits; c3 was the aborted attempt's
+    # restarts 1
+    A lands: no re-derive, the joined run commits: m c4 3 | k 1 asks[] ev[cleanup c2]
+  stats {"restarts":1,"restartsBy":{"m":1},"merges":1,"execRuns":{"screen":2,"record":5},"landing":{"promoted":3,"pureRederive":2,"memoRederive":1},"frameEvalPure":5,"notifyVisits":18,"heldNotifyVisits":7,"links":15,"maxRecordsPerEffect":1,"maxLiveRecords":2,"zombies":10}
+ok child created and cleaned before a restart, plain read first
+    flip: the aborted attempt's child is disposed before the retry: m c2 2 | k 0 asks[] ev[create c3,cleanup c3,create c4]
+    # c2 (the shown value's child) is kept as a zombie until A commits; c3 was the aborted attempt's
+    # restarts 1
+    A lands: no re-derive, the joined run commits: m c4 3 | k 1 asks[] ev[cleanup c2]
+  stats {"restarts":1,"restartsBy":{"m":1},"merges":1,"execRuns":{"screen":2,"record":5},"landing":{"promoted":3,"pureRederive":2,"memoRederive":1},"frameEvalPure":5,"notifyVisits":18,"heldNotifyVisits":7,"links":15,"maxRecordsPerEffect":1,"maxLiveRecords":2,"zombies":12}
+ok #4491 memo form, during
+    frames (main pins: r:off , --reask , --mounted , r:4): r:off , --reask , --mounted , r:4 asks[] ev[]
+    # asks 1, restarts 0, parks 0, landing {"promoted":2,"pureRederive":0,"memoRederive":0}
+  stats {"execRuns":{"record":3},"landing":{"promoted":2},"frameEvalPure":2,"supersede":1,"notifyVisits":5,"heldNotifyVisits":2,"asks":1,"links":8,"maxRecordsPerEffect":1,"maxLiveRecords":1,"zombies":12}
+ok #4491 memo form, duringWrite
+    frames (main pins: r:off s:1 , s:2 , --reask , --mounted , --plain write , r:6 s:3): r:off s:1 , s:2 , --reask , --mounted , --plain write , r:6 s:3 asks[] ev[]
+    # asks 4, restarts 0, parks 1, landing {"promoted":4,"pureRederive":1,"memoRederive":2}
+  stats {"merges":1,"parks":1,"execRuns":{"screen":1,"record":8},"landing":{"promoted":4,"pureRederive":1,"memoRederive":2},"frameEvalPure":6,"supersede":3,"notifyVisits":20,"heldNotifyVisits":12,"heldNotifyWasted":2,"asks":4,"links":21,"maxRecordsPerEffect":1,"maxLiveRecords":2,"zombies":13}
+ok #4491 memo form, before
+    frames (main pins: r:2 s:1 , --reask , --plain write , r:4 , r:6 s:3): r:2 s:1 , --reask , --plain write , r:4 , r:6 s:3 asks[] ev[]
+    # asks 5, restarts 0, parks 2, landing {"promoted":4,"pureRederive":1,"memoRederive":2}
+  stats {"merges":1,"parks":2,"execRuns":{"screen":1,"record":12},"landing":{"promoted":4,"pureRederive":1,"memoRederive":2},"frameEvalPure":8,"supersede":5,"notifyVisits":34,"heldNotifyVisits":25,"heldNotifyWasted":2,"asks":5,"links":25,"maxRecordsPerEffect":2,"maxLiveRecords":3,"zombies":17}
+ok #4491 memo form, afterLanding
+    frames (main pins: r:off s:1 , s:2 , --reask , s:3 , --plain write , r:6 , --mounted): r:off s:1 , s:2 , --reask , s:3 , --plain write , --mounted asks[m1:6] ev[]
+    # asks 1, restarts 0, parks 0, landing {"promoted":4,"pureRederive":0,"memoRederive":0}
+  stats {"execRuns":{"record":5},"landing":{"promoted":4},"frameEvalPure":4,"notifyVisits":5,"heldNotifyVisits":3,"asks":1,"links":9,"maxRecordsPerEffect":1,"maxLiveRecords":2,"liveRecords":1,"zombies":17}
+ok hanging request under continuous display writes
+    300 writes, B answered at 150, A hangs: p B | q L300 asks[A] ev[create A,create B]
+    # records on p: max 2, now 1; live records max 6; asks 2; supersede 1; P1 withdrawals 0
+    A finally answers: p A | q L300 asks[] ev[cleanup B]
+  stats {"execRuns":{"record":458},"landing":{"promoted":456},"frameEvalPure":454,"supersede":2,"notifyVisits":908,"heldNotifyVisits":454,"asks":2,"links":761,"maxRecordsPerEffect":3,"maxLiveRecords":6,"zombies":17}
+ok hanging request under continuous display writes it shows (own3)
+    300 writes shown, A hangs: L300 asks[A] ev[create A]
+    # live records max 3, record runs 303, screen runs 0, frame-eval pure 301
+  stats {"execRuns":{"record":303},"landing":{"promoted":301},"frameEvalPure":301,"notifyVisits":601,"heldNotifyVisits":301,"asks":1,"links":604,"maxRecordsPerEffect":2,"maxLiveRecords":3,"liveRecords":2,"zombies":17}
+
+12/12 cases pass

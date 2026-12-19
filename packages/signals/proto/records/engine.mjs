@@ -337,6 +337,7 @@ export function memo(fn, name = "m") {
 
 const memoQueue = new Map(); // memo -> Set(world)
 function queueMemo(m, w) {
+  if (landingNotify && find(w) === SCREEN) landingMemos.add(m);
   let s = memoQueue.get(m);
   if (!s) memoQueue.set(m, (s = new Set()));
   s.add(find(w));
@@ -869,7 +870,11 @@ function register(x) {
 // ---------------------------------------------------------------- notify
 const execQueue = new Map(); // effect -> Set(world)
 const p1Queue = new Set();
+let landingNotify = false;
+const landingExecs = new Set();
+const landingMemos = new Set();
 function queueExec(e, w) {
+  if (landingNotify && find(w) === SCREEN) landingExecs.add(e);
   let s = execQueue.get(e);
   if (!s) execQueue.set(e, (s = new Set()));
   s.add(find(w));
@@ -1016,7 +1021,11 @@ function runMemoQueue() {
     } else if (m.dirty.size) {
       if (!m.subs.size && m.value !== NONE) continue; // unread: laziness (#4474)
       const t = memoTarget(m);
-      if (t && memoDepsMoved(m, t)) recompute(m, t);
+      const fromLanding = landingMemos.delete(m);
+      if (t && memoDepsMoved(m, t)) {
+        if (fromLanding && t === SCREEN) stats.landing.memoScreenRederive = (stats.landing.memoScreenRederive || 0) + 1;
+        recompute(m, t);
+      }
       else if (t) m.dirty.delete(t);
     }
   }
@@ -1041,8 +1050,9 @@ function runExecQueue() {
       did = true;
       if (fw === SCREEN) {
         if (!e.screen) continue;
+        const fromLanding = landingExecs.delete(e);
         if (execStale(e.screen, SCREEN)) {
-          if (landingPhase) stats.landing.pureRederive++;
+          if (fromLanding) stats.landing.pureRederive++;
           runExec(e, SCREEN);
         }
       } else {
@@ -1244,7 +1254,9 @@ function landHold(h) {
   h.done = true;
   for (const L of lanesOf(h)) endLane(L, changed);
   if (h.verdict && !h.verdict.done) endLane(h.verdict, changed);
+  landingNotify = true;
   for (const n of changed) notify(n, SCREEN);
+  landingNotify = false;
   return true;
 }
 function revealLane(L) {
@@ -1258,7 +1270,9 @@ function revealLane(L) {
   if (L.isVerdict && L.parent) {
     // nothing else: the parent still holds
   }
+  landingNotify = true;
   for (const n of changed) notify(n, SCREEN);
+  landingNotify = false;
 }
 
 export function flush() {

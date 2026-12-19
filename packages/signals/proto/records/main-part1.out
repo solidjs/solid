@@ -1,0 +1,58 @@
+own3
+  mount: L1 asks[] ev[]
+  T: x=1: L1 asks[A] ev[create A]
+  label=L2: L1 asks[A,A] ev[cleanup A,create A]
+  A answers: A asks[A,A] ev[]
+stale3
+  mount: L1 asks[] ev[]
+  T: x=1: L1 asks[A] ev[create A]
+  label=L2: L1 asks[A,A] ev[cleanup A,create A]
+  label=L3: L1 asks[A,A,A] ev[create A]
+  label=L4: L1 asks[A,A,A,A] ev[cleanup A,create A]
+  A answers: A asks[A,A,A,A] ev[cleanup A]
+asym A first
+  x=1, y=1: L1 asks[A,B] ev[create A,create B]
+  A answers: <blank> asks[A,B,A] ev[cleanup B,create A]
+  B answers: <blank> asks[A,B,A] ev[]
+asym B first
+  x=1, y=1: L1 asks[A,B] ev[create A,create B]
+  B answers: L1 asks[A,B,A] ev[cleanup A,create A]
+  A answers: A asks[A,B,A] ev[cleanup B]
+asym 50 writes, A first
+  x=1, y=1: L1 asks[A,B] ev[create A,create B]
+  50 label writes: L1 asks[A,B,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A] ev[cleanup B,cleanup A,create A,create A,cleanup A,create A,cleanup 
+  A answers: A asks[A,B,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A] ev[cleanup A]
+  B answers: A asks[A,B,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A] ev[]
+asym 50 writes, B first
+  x=1, y=1: L1 asks[A,B] ev[create A,create B]
+  50 label writes: L1 asks[A,B,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A] ev[cleanup B,cleanup A,create A,create A,cleanup A,create A,cleanup 
+  B answers: L1 asks[A,B,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A] ev[]
+  A answers: A asks[A,B,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A] ev[cleanup A]
+grouped A first
+  x=1, y=1: a|b asks[A,B] ev[create A,create B]
+  A answers: <blank>|<blank> asks[A,B,A,A,B] ev[cleanup B,create A,cleanup A,create A,create B]
+  B answers: <blank>|<blank> asks[A,B,A,A,B] ev[]
+  drain: A|B asks[A,B,A,A,B] ev[cleanup A]
+grouped B first
+  x=1, y=1: a|b asks[A,B] ev[create A,create B]
+  B answers: a|b asks[A,B,A,B] ev[cleanup A,create A,create B]
+  A answers: a|b asks[A,B,A,B] ev[]
+  drain: A|B asks[A,B,A,B] ev[cleanup B]
+split A first
+  x=1, y=1: a|b asks[A,B] ev[create A,create B]
+  A answers: A|b asks[A,B] ev[]
+  B answers: A|B asks[A,B] ev[]
+  drain: A|B asks[A,B] ev[]
+split B first
+  x=1, y=1: a|b asks[A,B] ev[create A,create B]
+  B answers: a|B asks[A,B] ev[]
+  A answers: A|B asks[A,B] ev[]
+  drain: A|B asks[A,B] ev[]
+tag
+  x=1: L1 (body runs 2) asks[A] ev[create A]
+  label=L2: L1 (body runs 4) asks[A,A] ev[cleanup A,create A]
+  A answers: A (body runs 4) asks[A,A] ev[]
+navigation
+  click users: home asks[users] ev[create users]
+  click posts: home asks[users,posts] ev[create posts]
+  posts answers: posts asks[users,posts] ev[cleanup users]

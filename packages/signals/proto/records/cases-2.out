@@ -1,0 +1,113 @@
+ok S-50, probe read first
+    0 render: m 1 | k 0 asks[] ev[]
+    1 setX(1) in an action: m 2 | k 0 asks[] ev[]
+    2 setProbe(0); setK(1): m 2 | k 0 asks[] ev[]
+    3 the action lands: m 3 | k 1 asks[] ev[]
+    # restarts 1 {"m":1}
+  stats {"restarts":1,"restartsBy":{"m":1},"merges":1,"execRuns":{"screen":2,"record":5},"landing":{"promoted":3,"pureRederive":2,"memoRederive":1},"frameEvalPure":5,"notifyVisits":15,"heldNotifyVisits":7,"links":11,"maxRecordsPerEffect":1,"maxLiveRecords":2,"zombies":2}
+ok S-50, plain read first
+    0 render: m 1 | k 0 asks[] ev[]
+    1 setX(1) in an action: m 2 | k 0 asks[] ev[]
+    2 setProbe(0); setK(1): m 2 | k 0 asks[] ev[]
+    3 the action lands: m 3 | k 1 asks[] ev[]
+    # restarts 1 {"m":1}
+  stats {"restarts":1,"restartsBy":{"m":1},"merges":1,"execRuns":{"screen":2,"record":5},"landing":{"promoted":3,"pureRederive":2,"memoRederive":1},"frameEvalPure":5,"notifyVisits":15,"heldNotifyVisits":7,"links":11,"maxRecordsPerEffect":1,"maxLiveRecords":2,"zombies":4}
+ok S-51, details declared first (rows 2-4)
+    0 primed: id 0 | details 1 | pending false | badge 1 asks[] ev[]
+    1 setId(2): id 0 | details 1 | pending false | badge 1 asks[details:3,badge:2] ev[]
+    details:3 lands: id 0 | details 1 | pending false | badge 1 asks[badge:2] ev[]
+    badge:2 lands: id 0 | details 1 | pending true | badge 2 asks[badge:3] ev[]
+    badge:3 lands: id 2 | details 3 | pending false | badge 3 asks[] ev[]
+    # asks 3, parks 0, landing {"promoted":6,"pureRederive":4,"memoRederive":1}
+  stats {"execRuns":{"screen":4,"record":14},"landing":{"promoted":6,"pureRederive":4,"memoRederive":1},"frameEvalPure":9,"supersede":5,"notifyVisits":28,"heldNotifyVisits":16,"asks":5,"links":21,"maxRecordsPerEffect":1,"maxLiveRecords":4,"zombies":7}
+ok S-51, details declared first, badge(2) before details(3)
+    0 primed: id 0 | details 1 | pending false | badge 1 asks[] ev[]
+    1 setId(2): id 0 | details 1 | pending false | badge 1 asks[details:3,badge:2] ev[]
+    badge:2 lands: id 0 | details 1 | pending true | badge 2 asks[details:3] ev[]
+    details:3 lands: id 0 | details 1 | pending true | badge 2 asks[badge:3] ev[]
+    badge:3 lands: id 2 | details 3 | pending false | badge 3 asks[] ev[]
+    # asks 3, parks 0, landing {"promoted":6,"pureRederive":4,"memoRederive":1}
+  stats {"execRuns":{"screen":4,"record":14},"landing":{"promoted":6,"pureRederive":4,"memoRederive":1},"frameEvalPure":9,"supersede":5,"notifyVisits":28,"heldNotifyVisits":16,"asks":5,"links":21,"maxRecordsPerEffect":1,"maxLiveRecords":4,"zombies":10}
+ok S-51, badge declared first: the frame's question asked at the write, adopted
+    0 primed: id 0 | details 1 | pending false | badge 1 asks[] ev[]
+    1 setId(2): id 0 | details 1 | pending false | badge 1 asks[badge:3,badge:2,details:3] ev[]
+    details:3 lands: id 0 | details 1 | pending false | badge 1 asks[badge:3,badge:2] ev[]
+    badge:2 lands: id 0 | details 1 | pending true | badge 2 asks[badge:3] ev[]
+    badge:3 lands: id 2 | details 3 | pending false | badge 3 asks[] ev[]
+    # asks 3, parks 1, landing {"promoted":6,"pureRederive":4,"memoRederive":0}
+  stats {"parks":1,"execRuns":{"screen":4,"record":14},"landing":{"promoted":6,"pureRederive":4},"frameEvalPure":9,"supersede":5,"notifyVisits":30,"heldNotifyVisits":17,"heldNotifyWasted":1,"asks":5,"links":21,"maxRecordsPerEffect":2,"maxLiveRecords":5,"zombies":12,"adoptions":1}
+ok S-51, badge declared first, frame answers first
+    0 primed: id 0 | details 1 | pending false | badge 1 asks[] ev[]
+    1 setId(2): id 0 | details 1 | pending false | badge 1 asks[badge:3,badge:2,details:3] ev[]
+    badge:3 lands: id 0 | details 1 | pending false | badge 1 asks[badge:2,details:3] ev[]
+    details:3 lands: id 0 | details 1 | pending false | badge 1 asks[badge:2] ev[]
+    badge:2 lands: id 2 | details 3 | pending false | badge 3 asks[] ev[]
+    # asks 3, parks 1, landing {"promoted":6,"pureRederive":4,"memoRederive":0}
+  stats {"parks":1,"execRuns":{"screen":4,"record":15},"landing":{"promoted":6,"pureRederive":4},"frameEvalPure":10,"supersede":5,"notifyVisits":29,"heldNotifyVisits":17,"heldNotifyWasted":1,"asks":5,"links":22,"maxRecordsPerEffect":2,"maxLiveRecords":5,"zombies":14,"adoptions":2}
+ok S-54
+    0 primed: left 1 | total 3 | pending false asks[] ev[]
+    1 action: setA(1), setB(1): left 1 | total 3 | pending true asks[left:2,right:2] ev[]
+    2 left(2) lands: left 1 | total 3 | pending true asks[right:2] ev[]
+    3 right(2) lands: left 2 | total 5 | pending false asks[] ev[]
+    4 the action lands: left 2 | total 5 | pending true asks[left:1,right:1] ev[]
+    refetches answer: left 1 | total 3 | pending false asks[] ev[]
+  stats {"execRuns":{"screen":4,"record":15},"landing":{"promoted":7,"pureRederive":4},"frameEvalPure":9,"supersede":6,"notifyVisits":57,"heldNotifyVisits":35,"asks":6,"links":26,"maxRecordsPerEffect":1,"maxLiveRecords":3,"zombies":20,"adoptions":2}
+ok S-57 case 1
+    0 primed: view 1 | ordinary 0 | label 2 asks[] ev[]
+    1 action: setView(5): view 1 | ordinary 0 | label 2 asks[label:6] ev[]
+    2 setOrdinary(10): view 1 | ordinary 0 | label 2 asks[label:16] ev[]
+    3 label(16) lands: view 5 | ordinary 10 | label 16 asks[] ev[]
+    5 the action lands: the guess reverts as A's write: view 5 | ordinary 10 | label 16 asks[label:12] ev[]
+    revert's question answers: view 1 | ordinary 10 | label 12 asks[] ev[]
+  stats {"merges":1,"execRuns":{"screen":3,"record":11},"landing":{"promoted":5,"pureRederive":3},"frameEvalPure":8,"supersede":3,"notifyVisits":24,"heldNotifyVisits":15,"asks":4,"links":16,"maxRecordsPerEffect":1,"maxLiveRecords":3,"zombies":22,"adoptions":2}
+ok S-57 case ′
+    0 render: view 1 | ordinary 0 | label 2 asks[] ev[]
+    1 action: setView(11): view 11 | ordinary 0 | label 12 asks[] ev[]
+    2 action: setOrdinary(2): view 11 | ordinary 0 | label 12 asks[] ev[]
+    3 B lands: view 11 | ordinary 2 | label 14 asks[] ev[]
+    4 A lands: view 1 | ordinary 2 | label 4 asks[] ev[]
+  stats {"execRuns":{"screen":2,"record":9},"landing":{"promoted":7,"pureRederive":2},"frameEvalPure":9,"notifyVisits":19,"heldNotifyVisits":9,"links":13,"maxRecordsPerEffect":1,"maxLiveRecords":3,"zombies":25,"adoptions":2}
+ok S-57 with ownership, Show memo
+    0 render: o0 asks[] ev[]
+    1 action: setView(5): o0 asks[V5] ev[create V5]
+    2 setOrdinary(10): held with the lane: o0 asks[V5] ev[]
+    3 V5 answers: the lane reveals: V5 asks[] ev[]
+    4 A lands: the guess reverts: o10 asks[] ev[cleanup V5]
+    # records max/effect 1, merges 1
+  stats {"merges":1,"execRuns":{"screen":1,"record":5},"landing":{"promoted":3,"pureRederive":1},"frameEvalPure":4,"supersede":1,"notifyVisits":12,"heldNotifyVisits":6,"asks":1,"links":9,"maxRecordsPerEffect":1,"maxLiveRecords":2,"zombies":27,"adoptions":2}
+ok S-57 with ownership, render effect
+    0 render: o0 asks[] ev[]
+    1 action: setView(5): o0 asks[V5] ev[create V5]
+    2 setOrdinary(10): shows: o10 asks[V5] ev[]
+    3 V5 answers: the lane reveals: V5 asks[] ev[]
+    4 A lands: the guess reverts: o10 asks[] ev[cleanup V5]
+    # records max/effect 2, merges 0
+  stats {"execRuns":{"record":6},"landing":{"promoted":5},"frameEvalPure":4,"supersede":1,"notifyVisits":8,"heldNotifyVisits":4,"asks":1,"links":9,"maxRecordsPerEffect":2,"maxLiveRecords":3,"zombies":27,"adoptions":2}
+ok optimistic write over a hold (D-33)
+    plain write held on d(1): n 0 | d 0 asks[d:1] ev[]
+    guess over the held slot: n 0 | d 0 asks[d:2] ev[]
+    answer: n 2 | d 2 asks[] ev[]
+    A ends: n 2 | d 2 asks[d:1] ev[]
+    answer: n 1 | d 1 asks[] ev[]
+    end: n 1 | d 1 asks[] ev[]
+  stats {"merges":1,"execRuns":{"screen":2,"record":12},"landing":{"promoted":4,"pureRederive":2,"memoRederive":1},"frameEvalPure":8,"supersede":4,"notifyVisits":20,"heldNotifyVisits":13,"heldNotifyWasted":1,"asks":4,"links":15,"maxRecordsPerEffect":2,"maxLiveRecords":3,"zombies":29,"adoptions":2}
+ok shared verdict readers reveal together; sync write beside them
+    T: x=1: d 0 | p1 true | p2 true/0 | pm mtrue asks[d:1] ev[]
+    y=1 beside the verdict: d 0 | p1 true | p2 true/1 | pm mtrue asks[d:1] ev[]
+    T lands: d 1 | p1 false | p2 false/1 | pm mfalse asks[] ev[]
+  stats {"execRuns":{"screen":3,"record":11},"landing":{"promoted":9,"pureRederive":2,"memoScreenRederive":1},"frameEvalPure":9,"supersede":2,"notifyVisits":23,"heldNotifyVisits":10,"asks":2,"links":21,"maxRecordsPerEffect":1,"maxLiveRecords":4,"zombies":31,"adoptions":2}
+ok two holds and a lane on one effect, A first
+    x=1, y=1, guess view: v2 asks[A,B] ev[create A,create B]
+    # records on the effect: 0, max 3
+    A answers: A asks[] ev[cleanup B]
+    G ends: A asks[] ev[]
+  stats {"execRuns":{"record":7},"landing":{"promoted":4},"frameEvalPure":3,"supersede":1,"withdrawP1":1,"withdrawOther":1,"notifyVisits":8,"heldNotifyVisits":4,"asks":2,"links":12,"maxRecordsPerEffect":3,"maxLiveRecords":5,"zombies":31,"adoptions":2}
+ok two holds and a lane on one effect, B first
+    x=1, y=1, guess view: v2 asks[A,B] ev[create A,create B]
+    # records on the effect: 0, max 3
+    B answers: B asks[A] ev[]
+    A answers: A asks[] ev[cleanup B]
+    G ends: A asks[] ev[]
+  stats {"execRuns":{"record":8},"landing":{"promoted":6},"frameEvalPure":4,"supersede":2,"notifyVisits":10,"heldNotifyVisits":5,"asks":2,"links":13,"maxRecordsPerEffect":3,"maxLiveRecords":5,"zombies":31,"adoptions":2}
+
+15/15 cases pass
