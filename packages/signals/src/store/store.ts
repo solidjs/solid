@@ -1568,7 +1568,7 @@ function unchain(
   if (t.n !== null) for (const key of Reflect.ownKeys(t.n)) fix(t.n[key as any], key);
   // A list's rows are its arrangement's, not nodes.
   const row = (key: PropertyKey) => t.l && L!.ix(key) !== -2;
-  for (const key of keysOf(it)) if (t.n?.[key] === undefined && !row(key)) nodeOf(t, key, own(key));
+  for (const key of keysOf(it)) if (t.n?.[key] === undefined && !row(key)) fix(nodeOf(t, key), key);
   // A seed key the chain lacks reads absent too.
   for (const key of ownOf(t.v))
     if (t.n?.[key as any] === undefined && !row(key)) nodeOf(t, key, ABSENT);
