@@ -296,7 +296,7 @@ function createHtml() {
           break;
         case SPREAD_PROP:
           const spreadValue = values[prop.value];
-          if (!spreadValue || typeof spreadValue !== "object")
+          if (spreadValue && typeof spreadValue !== "object")
             throw new Error("Can only spread objects");
           sources.push(own, spreadValue);
           own = {};

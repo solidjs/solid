@@ -679,10 +679,10 @@ export function createRenderEffect<const T>(
  * no-op) — defer with `queueMicrotask(() => flush())` if needed.
  *
  * ```typescript
- * createTrackedEffect(compute, options?: { name?: string });
+ * createTrackedEffect(compute, options?: { name?: string; transparent?: boolean });
  * ```
  * @param compute a function that contains reactive reads to track and returns an optional cleanup function to run on disposal or before next execution
- * @param options -- name
+ * @param options -- name, transparent
  *
  * @example
  * ```ts
@@ -701,7 +701,7 @@ export function createRenderEffect<const T>(
  */
 export function createTrackedEffect(
   compute: () => void | (() => void),
-  options?: BaseEffectOptions
+  options?: BaseEffectOptions & Pick<EffectOptions, "transparent">
 ): void {
   trackedEffect(compute, options);
 }
@@ -1249,6 +1249,11 @@ export function onSettled(callback: () => void | (() => void)): void {
         // attach to. Reject it in dev; in production the return is simply
         // dropped — never bound to an unrelated owner or run eagerly.
         const cleanup = callback();
+        if (__DEV__ && cleanup !== undefined && typeof cleanup !== "function") {
+          throw new Error(
+            "onSettled callback returned an invalid cleanup value. Return a cleanup function or undefined."
+          );
+        }
         if (__DEV__ && cleanup !== undefined) {
           const message =
             "[SETTLED_CLEANUP_UNOWNED] onSettled returned a cleanup in an unowned scope; a cleanup can only be honored under an owner. Call your setup helper from an owned scope (e.g. the component body) instead of from inside an event handler, tracked effect, or another onSettled.";

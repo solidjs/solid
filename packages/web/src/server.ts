@@ -498,7 +498,7 @@ function resolveAssets(moduleUrl, manifest) {
   return assets;
 }
 
-function registerEntryAssets(manifest, noScripts) {
+function registerEntryAssets(manifest) {
   // Resolver manifests can't be enumerated for entries; consumers that want
   // SSR'd entry assets resolve their entry key themselves.
   if (!manifest || typeof manifest === "function" || typeof manifest.resolve === "function") return;
@@ -517,43 +517,10 @@ function registerEntryAssets(manifest, noScripts) {
         // js[0] is the entry itself, which the document loads with its own <script>;
         // preload only its static import closure.
         for (let i = 1; i < assets.js.length; i++) ctx.registerAsset("module", assets.js[i], true);
-        appendEntryLinkHeader(assets, noScripts);
       }
       return;
     }
   }
-}
-
-// Header values must be ASCII, and `<`/`>` would end the link target early.
-function linkTarget(url) {
-  return `<${url.replace(/[^!-~]|[<>]/gu, encodeLinkChar)}>`;
-}
-
-function encodeLinkChar(c) {
-  try {
-    return encodeURIComponent(c);
-  } catch {
-    // A lone surrogate has no UTF-8 form.
-    return "%EF%BF%BD";
-  }
-}
-
-// CDNs such as Cloudflare build 103 Early Hints from `Link` headers, honoring only preload/preconnect.
-function appendEntryLinkHeader(assets, noScripts) {
-  const response = peekRequestEvent()?.response;
-  if (!response || response.committed || !response.headers) return;
-  const headers = response.headers;
-  const existing = headers.get("link") || "";
-  const links = [];
-  const add = (url, params) => {
-    const target = linkTarget(url);
-    if (!existing.includes(target)) links.push(`${target}; ${params}`);
-  };
-  for (let i = 0; i < assets.css.length; i++) add(assets.css[i], "rel=preload; as=style");
-  if (!noScripts)
-    for (let i = 0; i < assets.js.length; i++)
-      add(assets.js[i], "rel=preload; as=script; crossorigin");
-  if (links.length) headers.append("link", links.join(", "));
 }
 
 // ---- Asset Tracking ----
@@ -1914,7 +1881,7 @@ export function renderToString(code, options = {}) {
     }
   };
   applyAssetTracking(sharedConfig.context, tracking, manifest, noScripts);
-  registerEntryAssets(manifest, noScripts);
+  registerEntryAssets(manifest);
   // The trace this render belongs to (see `getTraceContext`): the request's
   // under a request scope, the render's own otherwise — cleared with the
   // render's dispose so a later read outside any render does not find a
@@ -2184,6 +2151,7 @@ export function renderToStream(code, options = {}) {
   // is alive, so the streaming forms write nothing more but end it cleanly
   // — a close, not an error: the bytes already sent stay sent.
   let disconnected = false;
+  let heldTail = "";
   let onFailed;
   // What the render still hands the serializer once it is torn down: a
   // rejection with nobody to hear it is owned here; an iterable is never
@@ -2537,6 +2505,7 @@ export function renderToStream(code, options = {}) {
           !completed && buffer.write(v);
         }
       });
+    if (heldTail) buffer.write(heldTail);
     writable && writable.end();
     completed = true;
     // The stream is whole: the render record settles (its shell was stamped
@@ -2637,6 +2606,8 @@ export function renderToStream(code, options = {}) {
     // inside assembly, before the shell chunk is written — the host receives
     // its head content before any body output it could flush.
     shell(shellHtml, meta) {
+      heldTail = documentTail(shellHtml);
+      if (heldTail) shellHtml = shellHtml.slice(0, -heldTail.length);
       buffer.write(
         withShellEnd(
           assembleDocument(
@@ -2653,7 +2624,8 @@ export function renderToStream(code, options = {}) {
           context,
           renderId,
           nonce,
-          noScripts
+          noScripts,
+          heldTail
         )
       );
     },
@@ -3405,7 +3377,7 @@ export function renderToStream(code, options = {}) {
   // (below) so a read outside any render never finds a stale one.
   context.trace = requestEvent ? traceForEvent(requestEvent) : traceFor(context, undefined);
   render = timeDocument(context, context.trace, "stream", requestEvent);
-  registerEntryAssets(manifest, noScripts);
+  registerEntryAssets(manifest);
   context.writer = createHydrationWriter(context, () => !completed);
 
   // The request's abort is a disconnect the transport could not report (see
@@ -3814,7 +3786,8 @@ export function renderToStream(code, options = {}) {
         function complete() {
           freezeHead();
           dispose();
-          resolve(tmp);
+          // `onDone` writes the tail later, and to the pipe if there is one.
+          resolve(tmp + heldTail);
         }
         if (onCompleteAll) {
           let ogComplete = onCompleteAll;
@@ -6122,6 +6095,13 @@ function allSettled(promises) {
   });
 }
 
+// Content after `</html>` is a parse error, so a stream writes these last. A
+// slot's markers can follow `</body>`; hydration needs them beside <body>.
+function documentTail(html) {
+  if (html.endsWith("</body></html>")) return "</body></html>";
+  return html.endsWith("</html>") ? "</html>" : "";
+}
+
 // The shell-end marker (#3971): the last bytes of a render's shell, after
 // its records script. Scripts run in parse order, so once it has run every
 // node of the shell is in the DOM, and a `hydrate()` that started mid-parse
@@ -6136,11 +6116,11 @@ function allSettled(promises) {
 // searched (a negative start reads as 0): at shell time nothing but `</html>`
 // and whitespace follows `</body>`, and a render without one (the embedded
 // case) must not pay a scan of the whole shell for a needle that isn't there.
-function withShellEnd(html, context, renderId, nonce, noScripts) {
+function withShellEnd(html, context, renderId, nonce, noScripts, tail) {
   if (noScripts || !context || !context.bootstrap) return html;
   const id = JSON.stringify(renderId).replace(/</g, "\\u003C");
   const marker = `<script${nonceAttr(nonce, "script")}>_$HY.s[${id}]=1,_$HY.sw&&_$HY.sw(${id})</script>`;
-  const at = html.indexOf("</body>", html.length - 512);
+  const at = tail ? -1 : html.indexOf("</body>", html.length - 512);
   return at < 0 ? html + marker : html.slice(0, at) + marker + html.slice(at);
 }
 

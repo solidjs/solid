@@ -2675,7 +2675,7 @@ export function createRenderEffect<const T>(
  */
 export function createTrackedEffect(
   compute: () => void | (() => void),
-  options?: { name?: string }
+  options?: { name?: string; transparent?: boolean }
 ): void {
   // No-op on server, but allocate computation ID. Its reads are the
   // client's only, so a slot fill running one has edges the server misses.
@@ -3468,6 +3468,7 @@ export function reconcile<T extends U, U extends object>(value: T): (state: U) =
     for (let i = 0, len = previousKeys.length; i < len; i++) {
       if (value[previousKeys[i]] === undefined) setProperty(state, previousKeys[i], undefined);
     }
+    if (Array.isArray(state) && Array.isArray(value)) setProperty(state, "length", value.length);
   };
 }
 
@@ -4307,6 +4308,13 @@ export function createErrorBoundary<T, U>(
       // A slot retry can drop this aggregate; the boundary still handles the rejection.
       all.catch(() => {});
       if (pending.p.some(p => (p as any).$clientHole)) all.$clientHole = true;
+      if (IS_DEV) {
+        // #5428: preserve the latest input start through the aggregate.
+        const origins = pending.p.map(p => flightOrigin(p));
+        if (origins.every((origin): origin is number => origin !== undefined)) {
+          markFlight(all, Math.max(...origins));
+        }
+      }
       throw new NotReadyError(all);
     }
     return resolved;

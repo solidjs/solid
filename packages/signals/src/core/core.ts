@@ -237,7 +237,6 @@ GlobalQueue._update = el => {
   // adopts it at its turn (verdict.ts `adoptParked`, D-25, F-9).
   else if (!(laneAdoptHook && el._x?._parked && laneAdoptHook(el, 1))) recompute(el);
 };
-GlobalQueue._dispose = disposeChildren;
 
 export const PRIMITIVE_IN_FORBIDDEN_SCOPE_MESSAGE =
   "[PRIMITIVE_IN_FORBIDDEN_SCOPE] Cannot create reactive primitives inside createTrackedEffect or owner-backed onSettled";
@@ -536,6 +535,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   // REACTIVE_ZOMBIE is position (on its owner's parked frame), so every per-pass
   // wipe keeps it (#3543). A release found while queued is this pass's tail's (#4474).
   const releaseAfter = el._flags & REACTIVE_RELEASE_AFTER;
+  // Read before the end-of-pass wipe clears it: the guess layer's outcome needs it.
+  const refreshed = el._flags & REACTIVE_REASK;
   el._flags = REACTIVE_RECOMPUTING_DEPS | (el._flags & (REACTIVE_ZOMBIE | REACTIVE_REASK));
   el._time = clock;
   // The previous value: the staging, else the committed value.
@@ -766,7 +767,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       !create &&
       lane === null &&
       el._config & CONFIG_GUESS &&
-      laneOutcomeHook(el, value, errored)
+      laneOutcomeHook(el, value, errored, refreshed)
     ) {
     } else if (errored) {
       // Comparator threw: the error's propagation owns notification.
@@ -1328,9 +1329,7 @@ const lazyOptions = { lazy: true } as const;
 
 function setupComputedNode<T>(self: Computed<T>, options: NodeOptions<T> | undefined): void {
   self._prevHeap = self;
-  const parent = (context as Root)?._root
-    ? (context as Root)._parentComputed
-    : (context as Computed<any> | null);
+  const parent = creatorPass(context);
   if (__DEV__ && context && context._config & CONFIG_CHILDREN_FORBIDDEN) {
     emitDiagnostic({
       code: "PRIMITIVE_IN_FORBIDDEN_SCOPE",
@@ -1816,8 +1815,7 @@ export function read<T>(el: any): T {
   if (__TEST__ && !shadowConsumeBypass()) return shadowRead(el);
   if (__DEV__) devRead(el);
 
-  let c = context;
-  if ((c as Root)?._root) c = (c as Root)._parentComputed;
+  let c: Owner | null = creatorPass(context);
 
   // The verdict windows' read (verdict.ts), off this path. It wakes a lazy or
   // dormant memo outside the window (#4366).

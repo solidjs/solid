@@ -43,7 +43,8 @@ import {
   isSame,
   markUnflushedStaged,
   recompute,
-  resyncUnflushedCompanions
+  resyncUnflushedCompanions,
+  runWithOwner
 } from "./core.js";
 import {
   DEV,
@@ -57,7 +58,7 @@ import {
 import { sweepDormant, trimStaleDeps } from "./graph.js";
 import { deleteFromHeap, enqueueSub, markNode, runHeap, type Heap } from "./heap.js";
 import { devCheckQuiescent } from "./invariants.js";
-import { rethrowCleanupError } from "./owner.js";
+import { disposeChildren, rethrowCleanupError } from "./owner.js";
 import type { Computed, Owner, Signal } from "./types.js";
 
 // Optional-module hooks: module bindings, not `GlobalQueue` statics, so a
@@ -79,7 +80,7 @@ export let laneStageHook:
     ) => boolean)
   | null = null;
 export let laneOutcomeHook:
-  | ((el: Computed<any>, value: unknown, errored: boolean) => boolean)
+  | ((el: Computed<any>, value: unknown, errored: boolean, refreshed: number) => boolean)
   | null = null;
 export let laneWriteHook: (<T>(el: Signal<T> | Computed<T>, v: T) => T) | null = null;
 export let applyGuessesHook: ((parent: Transaction | null) => void) | null = null;
@@ -1049,7 +1050,6 @@ export class GlobalQueue implements IQueue {
   _queues: [QueueCallback[], QueueCallback[]] = [[], []];
   _running: boolean = false;
   declare static _update: (el: Computed<unknown>) => void;
-  declare static _dispose: (el: Computed<unknown>, self: boolean, zombie?: boolean) => void;
   declare static _runEffect: (el: Computed<unknown>) => void;
   /** A slot node's truth is in flight (its family's derive — store/store.ts). */
   declare static _slotFlight: ((n: Signal<any>) => boolean) | undefined;
@@ -1795,7 +1795,11 @@ export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>): 
     n._x != null &&
     (n._x._pendingFirstChild !== null || n._x._pendingDisposal !== null)
   )
-    GlobalQueue._dispose(n as Computed<unknown>, false, true);
+    // Under its node, as the cleanups would have run inside the pass that
+    // replaced them (#4165, #5459).
+    runWithOwner(n as Computed<unknown>, () =>
+      disposeChildren(n as Computed<unknown>, false, true)
+    );
 }
 
 function commitPendingNodes() {
