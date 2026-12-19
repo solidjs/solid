@@ -124,3 +124,27 @@ Versus v49 (756be2c3, 2,067 lines; this engine 1,364): per-read world selection 
 Ryan 12-19 17:01Z: validation v3 showed a discarded execution's obligations escaping through subscriptions, scheduling, ownership and hold membership; these are requirements here. `engine.audit()` runs at every harness step in all four case files and fails the case on any of: a discarded execution (record, replaced screen execution, disposed memo) still subscribed to a source; queued for P1 or run under a discarded owner; a child alive or cleanup pending; still a member of a world or the effect's record; a landed world keeping records; an open request owned by a disposed memo; a callback run under a discarded or unpromoted execution.
 
 The audit found two leaks, both fixed in the general mechanism: merged-away worlds kept their node and owed sets, and a memo's zombie children (kept for the shown value) still re-ran in the world that displaced them and asked a duplicate request (now they do no work in that world). v3's nested-child probe ported: only the landing's child runs, with r:6, as on main.
+
+## Discarded executions: what stops, what cannot be undone (cases-5.mjs)
+
+71e5184e ported exactly (#4491 memo form, duringWrite, the reader making a child effect after it reads m1). Four r executions: 1 (F3, waited) discarded; 2 (F4, read m1 = 4, built child 2) discarded; 3 (F4, waited) discarded; 4 (F4, read 6, built child 4) promoted. Only child 4 runs, with r:6, as on main. Child 2 was built from an answer the parent never published; it was disposed with its parent's record and never committed.
+
+What a dropped record stops contributing (each case audited at every step):
+- demand: a hold waits only on its waiting records; dropping one releases the hold (the netting case lands y at once);
+- queued callbacks: callbacks run only at promotion; a record queued for re-run or P1 and then dropped runs nothing, its children's cleanups run once;
+- lane scheduling: a superseded record in a guess lane does not hold the reveal;
+- entanglement: an effect's records never merge holds.
+
+What dropping a record cannot undo:
+1. Requests it caused were sent (aborted, still issued).
+2. Bodies it ran (component bodies, child constructions) ran; only cleanup answers them.
+3. Memo work it pulled in its world stays: a child memo born in the record's world that plainly reads another hold's value joins that hold (D-1, D-10). The merge outlives the record: in the "not undone" case T2's unrelated write z stays held until T1's answer although the record that caused the merge is gone. This also changes the record's own world mid-run (through its owned memo, not its own read).
+4. Landings and reveals its withdrawal allowed have happened (correctly, but irreversibly).
+
+## Eliminated vs relocated
+
+Eliminated (no counterpart in the prototype): per-read frame checks for effects (FRAME_READ clause, frameRead join-vs-stale), the #3404 abandon and recency parkChildren for effects, the stagedReaders lane wake (v3's escape path), and from v49 per-read world selection and ownership marks, restarts on consuming another hold, display/proposal adoption for effects.
+
+Relocated into execution management (same job, new owner): effect staging into _pendingValue/CONFIG_HELD (record value + promotion); blockedBy link demand and v49's demanded walks (waiting records per world); landing re-derive of effects (promotion, P1 withdraw, and rebase, which is a re-derive in the record's world); zombie and cleanup deferral for effects' children (record ownership); stale-reader registration (register on screen executions).
+
+Unchanged for derivations: verdict park/adopt/reask, owed frame questions, zombies, kept tails, D-25 restart, D-9/D-10 merges.

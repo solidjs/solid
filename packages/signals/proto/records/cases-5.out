@@ -1,0 +1,34 @@
+ok 71e5184e: a discarded parent's child never commits
+    log: s:1 , r:off , s:2 , --reask , --mounted , --plain write , r:6 , child 4 run (r:6) , s:3 asks[] ev[]
+    # r execution 1: world F3, read m1 (waited), discarded
+    # r execution 2: world F4, read m1 4, discarded, built child 2
+    # r execution 3: world F4, read m1 (waited), discarded
+    # r execution 4: world F4, read m1 6, promoted to the screen, built child 4
+  stats {"merges":1,"parks":1,"execRuns":{"screen":1,"record":10},"landing":{"promoted":5,"pureRederive":1,"memoRederive":2},"frameEvalPure":6,"supersede":3,"withdrawOther":1,"notifyVisits":20,"heldNotifyVisits":12,"heldNotifyWasted":2,"asks":4,"links":21,"maxRecordsPerEffect":1,"maxLiveRecords":2,"zombies":1}
+ok demand: a discarded waiting record stops holding its hold
+    T waits on A's record (x=1, y=1 held): p idle | q 0 asks[A] ev[create A]
+    x nets: nothing waits, T lands y: p idle | q 1 asks[] ev[cleanup A]
+  stats {"merges":1,"execRuns":{"screen":1,"record":6},"landing":{"promoted":3,"pureRederive":1},"frameEvalPure":4,"supersede":1,"withdrawOther":1,"notifyVisits":5,"heldNotifyVisits":4,"asks":1,"links":7,"maxRecordsPerEffect":1,"maxLiveRecords":3,"zombies":1}
+ok queued work of a discarded record runs nothing
+    T1 lands; T2's record withdrawn by P1: idle,A asks[] ev[create A,create B,cleanup B]
+    # B's record never ran its callback; T2 landed with no record: no live worlds
+  stats {"execRuns":{"record":6},"landing":{"promoted":3},"frameEvalPure":2,"supersede":1,"withdrawP1":1,"withdrawOther":1,"notifyVisits":6,"heldNotifyVisits":3,"asks":2,"links":8,"maxRecordsPerEffect":2,"maxLiveRecords":4,"zombies":1}
+ok lane: a superseded record in a guess lane does not hold the reveal
+    guess 5: the lane waits on V5: v1 asks[V5] ev[create V5]
+    guess 7 supersedes: V5's record dropped: v1 asks[V7] ev[create V7,cleanup V5]
+    V7 answers: the lane reveals: V7 asks[] ev[]
+    A ends: the guess reverts: v1 asks[] ev[cleanup V7]
+  stats {"execRuns":{"record":7},"landing":{"promoted":4},"frameEvalPure":3,"supersede":2,"withdrawOther":1,"notifyVisits":8,"heldNotifyVisits":5,"asks":2,"links":7,"maxRecordsPerEffect":1,"maxLiveRecords":3,"zombies":1}
+ok entanglement: records of two holds stay independent
+    two records, two holds: a|b asks[A,B] ev[create A,create B]
+    # T1 and T2 merged: false
+    B answers: T2 lands alone; T1's record rebased: a|B asks[A,B] ev[create A,create B,cleanup A]
+  stats {"execRuns":{"record":9},"landing":{"promoted":3},"frameEvalPure":2,"supersede":2,"withdrawOther":1,"notifyVisits":7,"heldNotifyVisits":4,"heldNotifyWasted":1,"asks":4,"links":13,"maxRecordsPerEffect":2,"maxLiveRecords":4,"liveRecords":3,"zombies":1}
+ok not undone: a record's child memo joins another hold, and the merge stays
+    # after T2: T1 and T2 merged: true (c's first pass, born in T2, read x plainly: D-1/D-10)
+    # after y nets: merged still: true
+    y nets; z (T2's other write) stays held with T1: d d0 | z z0 | p idle asks[d1] ev[]
+    d1: z lands only with T1: d d1 | z z1 | p idle asks[] ev[]
+  stats {"merges":2,"execRuns":{"screen":1,"record":8},"landing":{"promoted":4,"pureRederive":1},"frameEvalPure":6,"supersede":2,"notifyVisits":12,"heldNotifyVisits":8,"asks":1,"links":12,"maxRecordsPerEffect":1,"maxLiveRecords":3,"zombies":2}
+
+6/6 cases pass

@@ -1428,3 +1428,6 @@ export function resetAll() {
   flushNo = 0;
   rootWorld = null;
 }
+// diagnostics for cases: the execution running now, and its world's name
+export const currentExec = () => (ctx && ctx.kind === "exec" ? ctx.exec : null);
+export const worldName = w => (find(w) === SCREEN ? "screen" : find(w).name);
