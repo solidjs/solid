@@ -1,0 +1,4 @@
+x=1        b 0 shown idle inner {} asks AL runs idle<-undefined
+label=L2   b 0 shown idle inner {} asks AL,AL2 runs idle<-undefined
+old ans    b 0 shown idle inner {} asks AL,AL2 runs idle<-undefined
+new ans    b 1 shown <AL2> inner {"AL2":"new"} asks AL,AL2 gone AL runs idle<-undefined <AL2><-idle

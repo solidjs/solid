@@ -1,0 +1,5 @@
+after 200 proposals: links bounded shown L198
+landed: links bounded shown 200:y:200
+label after landing: runs +0 (expect 0)
+m after landing (x=200 reads y): runs +0, shown 200:y:200
+y after landing: runs +0, shown 200:y:200

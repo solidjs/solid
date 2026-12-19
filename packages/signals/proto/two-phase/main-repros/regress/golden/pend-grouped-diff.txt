@@ -1,0 +1,1 @@
+grouped       init:0|L x=1:0|L L2:0|L2 L3:0|L3 ans:1|a1 asks 1 OK

@@ -1,0 +1,7 @@
+x=1        b 0 shown L inner {} asks AL runs L<-undefined
+label=L2   b 0 shown L2 inner {} asks AL,AL2 runs L<-undefined L2<-L
+label=L3   b 0 shown L3 inner {} asks AL,AL2,AL3 runs L<-undefined L2<-L L3<-L2
+L4 + x 0->1 b 0 shown L3 inner {} asks AL,AL2,AL3,AL4 runs L<-undefined L2<-L L3<-L2
+AL3 ans    b 0 shown L3 inner {} asks AL,AL2,AL3,AL4 runs L<-undefined L2<-L L3<-L2
+AL2 ans    b 0 shown L3 inner {} asks AL,AL2,AL3,AL4 runs L<-undefined L2<-L L3<-L2
+AL4 ans    b 1 shown <AL4> inner {"AL4":"new"} asks AL,AL2,AL3,AL4 gone AL,AL2,AL3 runs L<-undefined L2<-L L3<-L2 <AL4><-L3

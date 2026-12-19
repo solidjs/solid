@@ -1,0 +1,3 @@
+x=1        b 0 shown idle inner {} label L asks AL
+both       b 0 shown idle inner {} label L asks AL,AL2
+new ans    b 1 shown <AL2> inner {"AL2":"new"} label L2 asks AL,AL2 gone AL

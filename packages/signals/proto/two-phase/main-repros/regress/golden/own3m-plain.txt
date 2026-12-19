@@ -1,0 +1,4 @@
+x=1          shown L inner {} asks A runs L<-undefined
+label=L2     shown L2 inner {} asks A runs L<-undefined L2<-L
+label=L3     shown L3 inner {} asks A runs L<-undefined L2<-L L3<-L2
+answered     shown <A> inner {"A":"a1"} asks A gone - runs L<-undefined L2<-L L3<-L2 <A><-L3
