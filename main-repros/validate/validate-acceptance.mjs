@@ -77,6 +77,25 @@ const CASES = {
     bindings: c => [() => c.x(), () => (c.x() ? c.m() : c.label())],
     async script(c, now, snap) { c.setX(1), await now(), snap(); c.setLabel("L2"), await now(), snap(); c.setLabel("L3"), await now(), snap(); c.res.m("a1"), await now(), snap(); },
     want: ["0|L", "0|L", "0|L2", "0|L3", "1|a1"], asks: { m: 1 } },
+  // An unrelated verdict memo (isPending(x), read by an effect nobody shows) in the same hold. It re-derives at
+  // the landing; the shown effect's validation never reads it, so the pend screens must not change.
+  "unrelated-verdict": { sigs: { x: 0, label: "L" }, memos: { m: c => (c.x() ? "ASK" : "a0") },
+    bindings: c => [() => c.x(), () => (c.x() ? c.m() : c.label())],
+    extra: (c, E) => { const vm = E.createMemo(() => "v" + E.isPending(c.x)); E.createRenderEffect(vm, () => {}); },
+    async script(c, now, snap) { c.setX(1), await now(), snap(); c.setLabel("L2"), await now(), snap(); c.setLabel("L3"), await now(), snap(); c.res.m("a1"), await now(), snap(); },
+    want: ["0|L", "0|L", "0|L2", "0|L3", "1|a1"], asks: { m: 1 } },
+  // Same, the verdict memo's reader disposed while the hold is open (before the label writes).
+  "unrelated-verdict-disposed": { sigs: { x: 0, label: "L" }, memos: { m: c => (c.x() ? "ASK" : "a0") },
+    bindings: c => [() => c.x(), () => (c.x() ? c.m() : c.label())],
+    extra: (c, E) => E.createRoot(d => { c.dropVm = d; const vm = E.createMemo(() => "v" + E.isPending(c.x)); E.createRenderEffect(vm, () => {}); }),
+    async script(c, now, snap) { c.setX(1), await now(), snap(); c.dropVm(), c.setLabel("L2"), await now(), snap(); c.setLabel("L3"), await now(), snap(); c.res.m("a1"), await now(), snap(); },
+    want: ["0|L", "0|L", "0|L2", "0|L3", "1|a1"], asks: { m: 1 } },
+  // Inverse withdrawal beside it: the display reads m (never answers in the new world), the proposal withdraws.
+  "unrelated-verdict-inverse": { sigs: { x: 0, label: "L", en: true }, memos: { m: c => (c.x() ? "NEVER" : "a0") },
+    bindings: c => [() => c.x(), () => (c.x() ? (c.en() ? c.m() : "off") : c.label() + ":" + c.m())],
+    extra: (c, E) => { const vm = E.createMemo(() => "v" + E.isPending(c.x)); E.createRenderEffect(vm, () => {}); },
+    async script(c, now, snap) { c.setX(1), await now(), snap(); c.setEn(false), await now(), snap(); },
+    want: ["0|L:a0", "0|L:a0", "1|off"], asks: { m: 1 } },
   // withdrawal, request never answers, with and without a label write first (F-3).
   "withdraw": { sigs: { x: 0, label: "L", en: true }, memos: { m: c => (c.x() ? "NEVER" : "a0") },
     bindings: c => [() => c.x(), () => (c.x() ? (c.en() ? c.m() : "off") : c.label())],
