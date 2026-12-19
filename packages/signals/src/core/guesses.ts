@@ -80,7 +80,9 @@ export function optimisticWrite<T>(n: Signal<T> | Computed<T>, v: T | ((prev: T)
   const prev = guessedValueOf(n);
   if (typeof v === "function") v = (v as (prev: T) => T)(prev);
   // Equal is no guess, unless the node carries one: re-asking renews its question (#3347).
-  if (n._equals && n._equals(prev, v) && !(n._config & CONFIG_GUESS)) return v;
+  // A shown guess a correction kept (D-34) is one too: an equal guess joins its
+  // hold, so the slot reverts only when the last of them settles (D-33, #5472).
+  if (n._equals && n._equals(prev, v) && !(n._config & CONFIG_GUESS || marked.has(n))) return v;
   pendingGuesses.push(n, v, question || nextQuestion());
   if (__OBSERVE__ && attrHooks !== null) attrHooks.staged(n);
   for (let i = 0; i < readGuesses.length; i += 2)
