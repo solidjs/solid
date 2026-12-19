@@ -1,5 +1,12 @@
 # @solidjs/babel-plugin
 
+## 2.0.5
+
+### Patch Changes
+
+- a20f92a: Preserve zero, NaN, and false in hydratable SSR textContent bindings while keeping a text node for empty values.
+- 8abf58a: Preserve literal `defaultValue`, `defaultChecked`, and `defaultSelected` beside JSX spreads so form edits survive unrelated updates and form reset restores the authored defaults.
+
 ## 2.0.4
 
 ### Patch Changes
