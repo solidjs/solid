@@ -72,6 +72,91 @@ const settle = (link: Element, event: "load" | "error" = "load") =>
 /** Whether segment `key` is still pending: its placeholder template is in the range. */
 const pending = (root: Element, key: string) => root.querySelector(`template#pl-${key}`) !== null;
 
+describe("root stylesheet assets (#5282)", () => {
+  it.each(["load", "error"] as const)(
+    "holds root content until its stylesheet settles with %s",
+    event => {
+      const { boundary, frame } = mount();
+      frame.apply({
+        version: 1,
+        r: {
+          "seg::assets": {
+            styles: [`/root-${event}.css`],
+            modules: [`/root-${event}.js`]
+          },
+          "": { kind: "html", value: "<p>root</p>" }
+        }
+      });
+      expect(links().map(link => link.getAttribute("href"))).toEqual([`/root-${event}.css`]);
+      expect(document.head.querySelector('link[rel="modulepreload"]')?.getAttribute("href")).toBe(
+        `/root-${event}.js`
+      );
+      expect(boundary.querySelector("p")).toBeNull();
+      frame.apply({ version: 1, r: {} });
+      expect(links()).toHaveLength(1);
+      expect(boundary.querySelector("p")).toBeNull();
+      settle(links()[0], event);
+      expect(boundary.querySelector("p")?.textContent).toBe("root");
+      frame.dispose();
+    }
+  );
+
+  it("shares one pending stylesheet between root mounts", () => {
+    const first = mount();
+    const second = mount();
+    for (const { frame } of [first, second]) {
+      frame.apply({
+        version: 1,
+        r: {
+          "seg::assets": { styles: ["/root-shared.css"] },
+          "": { kind: "html", value: "<p>shared</p>" }
+        }
+      });
+    }
+    expect(links()).toHaveLength(1);
+    expect(first.boundary.querySelector("p")).toBeNull();
+    expect(second.boundary.querySelector("p")).toBeNull();
+    settle(links()[0]);
+    expect(first.boundary.querySelector("p")?.textContent).toBe("shared");
+    expect(second.boundary.querySelector("p")?.textContent).toBe("shared");
+    first.frame.dispose();
+    second.frame.dispose();
+  });
+
+  it("does not hold root content for an empty stylesheet list", () => {
+    const { boundary, frame } = mount();
+    frame.apply({
+      version: 1,
+      r: {
+        "seg::assets": { styles: [] },
+        "": { kind: "html", value: "<p>ready</p>" }
+      }
+    });
+    expect(boundary.querySelector("p")?.textContent).toBe("ready");
+    expect(links()).toHaveLength(0);
+    frame.dispose();
+  });
+
+  it("surfaces a frame error without waiting for a pending root stylesheet", () => {
+    const boundary = document.createElement("div");
+    document.body.appendChild(boundary);
+    const applied: string[] = [];
+    const frame = createFrame(boundary, { onApply: ({ reason }) => applied.push(reason) });
+    frame.apply({
+      version: 1,
+      r: {
+        "seg::assets": { styles: ["/root-failed.css"] },
+        "": { kind: "html", value: "<p>root</p>" }
+      }
+    });
+    expect(applied).toEqual([]);
+    frame.apply({ version: 1, r: { ":error": "failed" } });
+    expect(applied).toEqual(["error"]);
+    expect(boundary.querySelector("p")).toBeNull();
+    frame.dispose();
+  });
+});
+
 describe("the stylesheet gate (ensureStylesheet)", () => {
   it("inserts the segment's stylesheet at once and reveals only when the link loads", () => {
     const { boundary, frame } = mount();
