@@ -40,9 +40,10 @@ async function run(name, def, layout) {
   const got = out.join("  ");
   const want = def.want.join("  ");
   const askOk = !def.asks || Object.entries(def.asks).every(([k, v]) => c.asks[k] === v);
-  const ok = (def.want.length === 0 || got === want) && askOk && !err;
-  n++; if (!ok) fails++;
-  console.log(`${ok ? "OK  " : "FAIL"} ${name}/${layout}`.padEnd(46), got, def.runs ? " runs " + c.runs.join(" ") : "", ok ? "" : `\n      want ${want}  asks ${JSON.stringify(c.asks)}${err}`, process.env.V ? `passes ${pp.join(",")} runs ${c.runs.join(" ")}` : "");
+  const diag = def.want.length === 0;
+  const ok = !diag && got === want && askOk && !err;
+  if (!diag) { n++; if (!ok) fails++; }
+  console.log(`${diag ? "DIAG" : ok ? "OK  " : "FAIL"} ${name}/${layout}`.padEnd(46), got, def.runs ? " runs " + c.runs.join(" ") : "", ok ? "" : `\n      want ${want}  asks ${JSON.stringify(c.asks)}${err}`, process.env.V ? `passes ${pp.join(",")} runs ${c.runs.join(" ")}` : "");
 }
 const CASES = {
   // Two stale effects, one hold: one validates to a value (r1 off), the other stays pending on m2.
@@ -50,7 +51,7 @@ const CASES = {
   "two-effect": { layouts: ["split", "rev"], sigs: { x: 0, label: "L", en: true }, memos: { m1: c => (c.x() ? "NEVER" : "a0"), m2: c => (c.x() ? "ASK" : "b0") },
     bindings: c => [() => c.x(), () => (c.x() ? (c.en() ? c.m1() : "off") : c.label()), () => (c.x() ? c.m2() : c.label())],
     async script(c, now, snap) { c.setX(1), await now(), snap(); c.setLabel("L2"), await now(), snap(); c.setEn(false), await now(), snap(); c.setLabel("L3"), await now(), snap(); c.res.m2("a2"), await now(), snap(); },
-    want: ["0|L|L", "0|L|L", "0|L2|L2", "0|L2|L2", "0|L3|L3", "1|off|a2"], asks: { m1: 1, m2: 1 }, runs: true, ...(process.env.D ? { subs: [1, 2] } : {}) },
+    want: ["0|L|L", "0|L|L", "0|L2|L2", "0|L2|L2", "0|L3|L3", "1|off|a2"], asks: { m1: 1, m2: 1 }, runs: true },
   "two-effect-same-tick": { layouts: ["split", "rev"], sigs: { x: 0, label: "L", en: true }, memos: { m1: c => (c.x() ? "NEVER" : "a0"), m2: c => (c.x() ? "ASK" : "b0") },
     bindings: c => [() => c.x(), () => (c.x() ? (c.en() ? c.m1() : "off") : c.label()), () => (c.x() ? c.m2() : c.label())],
     async script(c, now, snap) { c.setX(1), await now(), snap(); c.setEn(false), c.setLabel("L2"), await now(), snap(); c.res.m2("a2"), await now(), snap(); },
@@ -61,7 +62,7 @@ const CASES = {
     bindings: c => [() => c.x(), () => (c.x() ? (c.mode() === "a" ? c.ma() : "b:" + c.mb()) : c.dm() === "p" ? c.label() : c.other())],
     subs: [1],
     async script(c, now, snap) { c.setX(1), await now(), snap(); c.setDm("q"), await now(), snap(); c.setOther("O2"), await now(), snap(); c.setLabel("L2"), await now(), snap(); c.setMode("b"), await now(), snap(); c.setOther("O3"), await now(), snap(); c.res.mb("b1"), await now(), snap(); c.setLabel("L4"), c.setOther("O4"), await now(), snap(); },
-    want: [], asks: { ma: 1, mb: 1 } },
+    want: ["0|L", "0|L {dm,label,ma,mode,x}", "0|O {dm,ma,mode,other,x}", "0|O2 {dm,ma,mode,other,x}", "0|O2 {dm,ma,mode,other,x}", "0|O2 {dm,mb,mode,other,x}", "0|O3 {dm,mb,mode,other,x}", "1|b:b1 {mb,mode,x}", "1|b:b1 {mb,mode,x}"], asks: { ma: 1, mb: 1 } },
   // Ryan's mode switch: a->off releases at once, a->b keeps waiting; label writes show meanwhile.
   "mode-off": { sigs: { x: 0, label: "L", mode: "a" }, memos: { m: c => (c.x() ? "ASK" : "a0") },
     bindings: c => [() => c.x(), () => (c.x() ? (c.mode() === "off" ? "off" : c.mode() === "a" ? c.m() : "!" + c.m()) : c.label())],
