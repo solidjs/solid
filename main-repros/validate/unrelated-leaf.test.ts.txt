@@ -1,0 +1,56 @@
+// Scratch vitest pin (copy into packages/signals/tests to run): unrelated leaf of the same projection.
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { createMemo, createRenderEffect, createRoot, createSignal, createStore, flush, latest, resetErrorHalt } from "../src/index.js";
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => { vi.useRealTimers(); resetErrorHalt(); (globalThis as any).__void = (globalThis as any).__walk = undefined; });
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+const tick = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); flush(); };
+
+// Same shape as #4491 duringWrite, plus an effect `e` that reads the held
+// signal s plainly beside an unrelated value w: a leaf of the SAME projection
+// (store) or its own memo (memo), written from k, never from m1.
+async function run(form: "memo" | "store", walk?: { visits: number; walks: number; voids: string[] }) {
+  const log: string[] = [];
+  if (walk) {
+    (globalThis as any).__walk = (first: boolean) => (walk.visits++, first && walk.walks++);
+    (globalThis as any).__void = (n: any) => walk.voids.push(String(n._value));
+  }
+  const [s, setS] = createSignal(1);
+  const [k] = createSignal(7);
+  const [on, setOn] = createSignal(false);
+  createRoot(() => {
+    const m0 = createMemo(() => latest(s) + s());
+    const m1 = createMemo(async () => { const v = m0(); await sleep(100); return v; });
+    let read: () => unknown = () => m1();
+    let w: () => unknown;
+    if (form === "store") {
+      const [st] = createStore<{ v?: number; w?: number }>(d => { d.w = k(); d.v = m1(); }, {});
+      read = () => st.v;
+      w = () => st.w;
+    } else {
+      const mw = createMemo(() => k());
+      w = () => mw();
+    }
+    createRenderEffect(() => `e:${w()}|${s()}`, v => void log.push(v));
+    createRenderEffect(() => (on() ? `r:${read()}` : "r:off"), v => void log.push(v));
+  });
+  flush();
+  await tick(150);
+  setS(2); flush(); log.push("--reask");
+  await tick(20);
+  setOn(true); flush(); log.push("--mounted");
+  await tick(10);
+  setS(3); flush(); log.push("--plain write");
+  await tick(300);
+  await tick(300);
+  return log;
+}
+test("unrelated leaf", async () => {
+  const wm = { visits: 0, walks: 0, voids: [] as string[] };
+  const ws = { visits: 0, walks: 0, voids: [] as string[] };
+  const m = await run("memo", wm);
+  const st = await run("store", ws);
+  console.log("MEMO", JSON.stringify(m), JSON.stringify(wm));
+  console.log("STORE", JSON.stringify(st), JSON.stringify(ws));
+  expect(st).toEqual(m);
+});
