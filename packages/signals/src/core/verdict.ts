@@ -84,7 +84,8 @@ import {
   isVerdict,
   screenOf,
   verdictLane,
-  waiting
+  waiting,
+  armLanes
 } from "./lanes.js";
 import { landed, latestOf } from "./truth.js";
 import { deleteFromHeap, enqueueSub } from "./heap.js";
@@ -266,6 +267,7 @@ function pendingVerdict(c: Computed<any> | null, el: Computed<any>): void {
 /** Mark the pass entering a window as a verdict reader. An untracked window
  * is a snapshot like any untracked read (D-23, #3946). */
 function markVerdictReader(window: number): unknown {
+  armLanes();
   const c = creatorPass(context);
   if (c && tracking) {
     // A pass `reask` returned to the frame answers for the hold's world (D-25).
