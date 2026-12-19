@@ -143,9 +143,9 @@ function heldOwner(n) {
 let ctx = null;
 let flushHold = null;
 let inFlush = false;
-function track(n, val) {
+function track(n, val, asLanded = null) {
   if (!ctx || !ctx.deps) return;
-  ctx.deps.push({ node: n, val });
+  ctx.deps.push({ node: n, val, asLanded });
   if (!n.subs.has(ctx.sub)) {
     n.subs.add(ctx.sub);
     stats.links++;
@@ -160,6 +160,16 @@ function signalIn(n, w) {
   return n.value;
 }
 // value of any node in world w (memos are brought up to date for w)
+// what a recorded read reads now in w (an observation in its hold's own world reads as landed)
+function depValue(d, w) {
+  w = find(w);
+  if (d.asLanded && w !== SCREEN && w.kind === "hold") {
+    const x = d.asLanded;
+    const o = x instanceof Memo ? (x.owner ? find(x.owner) : null) : heldOwner(x);
+    if (o === w || (x.parked && find(x.parked.world) === w)) return false;
+  }
+  return valueIn(d.node, w);
+}
 function valueIn(n, w) {
   if (n instanceof Memo) return memoValue(n, w);
   return signalIn(n, w);
@@ -413,6 +423,7 @@ function disposeMemo(m) {
   m.disposed = true;
   disposeChildren(m.children);
   runCleanups(m.cleanups);
+  if (m.zombies) disposeChildren(m.zombies.children), runCleanups(m.zombies.cleanups);
   abortFlight(m.flight);
   abortFlight(m.parked?.flight);
   abortFlight(m.committedFlight);
@@ -423,14 +434,24 @@ function disposeMemo(m) {
 
 function recompute(m, w) {
   w = find(w);
+  if (process.env.TRACE) log.push(`compute ${m.name}@${w.name}`);
   m.dirty.delete(w);
   if (w === SCREEN) m.dirty.delete(SCREEN);
   m.stale = false;
   const ownerBefore = m.owner ? find(m.owner) : null;
   for (let attempt = 0; attempt < 4; attempt++) {
     // a recompute replaces the previous run's children (never shown if held)
-    disposeChildren(m.children);
-    runCleanups(m.cleanups);
+    // the shown value's children outlive a held re-run until it commits (main's zombies)
+    if (m.childrenShown && w !== SCREEN && !m.zombies) {
+      m.zombies = { children: m.children, cleanups: m.cleanups };
+      m.children = [];
+      m.cleanups = [];
+      stats.zombies = (stats.zombies || 0) + 1;
+    } else {
+      disposeChildren(m.children);
+      runCleanups(m.cleanups);
+    }
+    m.childrenShown = false;
     if (w !== SCREEN && !ownerBefore && !m.keptDeps && m.value !== NONE && !m.parked) m.keptDeps = m.deps;
     else {
       const kept = m.keptDeps ? new Set(m.keptDeps.map(d => d.node)) : null;
@@ -529,6 +550,7 @@ function settleMemo(m, w, v, ownerBefore) {
   }
   if (w === SCREEN) {
     dropKept(m);
+    buryZombies(m);
     abortFlight(m.flight);
     m.flight = null;
     if (m.owner) {
@@ -547,6 +569,7 @@ function settleMemo(m, w, v, ownerBefore) {
   if (Object.is(v, m.value) && !m.parked) {
     // a pass that changed nothing replaced nothing (D-10, D-8)
     const had = m.pending !== NONE || m.owner;
+    buryZombies(m);
     if (m.owner) find(m.owner).nodes.delete(m);
     m.owner = null;
     m.pending = NONE;
@@ -559,6 +582,13 @@ function settleMemo(m, w, v, ownerBefore) {
     notify(m, w);
     updateLatest(m, w);
   }
+}
+function buryZombies(m) {
+  m.childrenShown = true;
+  if (!m.zombies) return;
+  disposeChildren(m.zombies.children);
+  runCleanups(m.zombies.cleanups);
+  m.zombies = null;
 }
 function dropKept(m) {
   if (!m.keptDeps) return;
@@ -678,10 +708,9 @@ function observe(x, kind) {
     // in a hold's own world: as landed
     const c = companion(x, kind);
     if (kind === "p") {
-      track(c, false);
+      track(c, false, x);
       return false;
     }
-    track(c, NONE);
     const v = valueIn(x, w);
     track(x, v);
     if (v === NR) throw NR;
@@ -856,15 +885,21 @@ function notify(n, w) {
 }
 function memoNotify(m, n, w) {
   if (m.disposed) return;
+  if (process.env.TRACE) log.push(`mn ${m.name}<-${n.name}@${w.name} own=${m.owner?.name} park=${m.parked?.world.name}`);
   const o = m.owner ? find(m.owner) : null;
   if (w === SCREEN) {
     if (o && !o.done) m.stale = true, queueMemo(m, o);
     else m.dirty.add(SCREEN), queueMemo(m, SCREEN);
     return;
   }
-  if (m.parked && find(m.parked.world) === w) {
-    // the parked frame flight answered or its inputs moved in its world
-    if (!m.parked.flight) notifyThrough(m, w);
+  if (m.parked && (find(m.parked.world) === w || w.kind === "hold")) {
+    // the parked frame run is its hold's pending run: a change in that world
+    // (or a hold joining it, D-9) supersedes it, and the hold asks its own
+    // question at the landing (S-51)
+    const t = merge(w, m.parked.world);
+    abortFlight(m.parked.flight);
+    m.parked = null;
+    t.owed.add(m);
     return;
   }
   if (o === w) {
@@ -876,10 +911,16 @@ function memoNotify(m, n, w) {
     if (w.isVerdict && find(w.parent) === o) {
       // S-51, verdict reader whose frame pass opened the hold: park the frame
       // flight (main's `_parked`) and seat the memo in the verdict lane
-      stats.parks++;
-      log.push(`park ${m.name}`);
-      // the frame run's reads go with its flight (DEVIATION: a second execution on a memo)
-      m.parked = { world: o, flight: m.flight, value: m.pending, deps: m.deps };
+      if (m.stale) {
+        // the frame run is already superseded: nothing to park, the hold asks at the landing
+        abortFlight(m.flight);
+        o.owed.add(m);
+      } else {
+        stats.parks++;
+        log.push(`park ${m.name}`);
+        // the frame run's reads go with its flight (DEVIATION: a second execution on a memo)
+        m.parked = { world: o, flight: m.flight, value: m.pending, deps: m.deps };
+      }
       m.flight = null;
       m.owner = null;
       m.pending = NONE;
@@ -905,8 +946,8 @@ function memoNotify(m, n, w) {
       w.owed.add(m); // S-51: the frame's question is asked at the landing
       return;
     }
+    m.stale = true; // before the merge: a park the merge triggers sees the run superseded
     merge(w, o); // D-9/D-10, S-57
-    m.stale = true;
     queueMemo(m, find(w));
     return;
   }
@@ -955,7 +996,7 @@ export function render(fn, name = "root") {
 function execStale(x, w) {
   // is any dependency's value in w different from what x read?
   for (const d of x.deps) {
-    const v = valueIn(d.node, w);
+    const v = depValue(d, w);
     if (!Object.is(v, d.val)) return true;
   }
   return false;
@@ -984,7 +1025,7 @@ function runMemoQueue() {
 // a memo is recomputed only if something it read reads differently in w (P1)
 function memoDepsMoved(m, w) {
   if (m.value === NONE || m.flight || m.waiting) return true;
-  for (const d of m.deps) if (!Object.is(valueIn(d.node, w), d.val)) return true;
+  for (const d of m.deps) if (!Object.is(depValue(d, w), d.val)) return true;
   return false;
 }
 function runExecQueue() {
@@ -1108,6 +1149,7 @@ function commitNodes(w, changed) {
       n.owner = null;
       if (n instanceof Memo) {
         dropKept(n);
+        buryZombies(n);
         n.waiting = false;
         updateCompanionTruth(n);
       }
@@ -1165,12 +1207,23 @@ function stageReverts(h) {
   return did;
 }
 function landHold(h) {
+  if (process.env.TRACE) log.push(`try-land ${h.name} owed=${[...h.owed].map(m => m.name)} nodes=${[...h.nodes].map(n => n.name + "=" + String(n.pending) + (n.parked ? "/parked" : ""))}`);
   if (stageReverts(h)) return false;
   // S-51: display-postured memos owe the frame's question at the landing
   if (h.owed.size) {
     for (const m of h.owed) {
       if (m.disposed) continue;
-      if (m.owner && find(m.owner) !== h && !find(m.owner).done) continue;
+      const ow = m.owner ? find(m.owner) : null;
+      if (ow && ow !== h && !ow.done) {
+        if (!(ow.isVerdict && find(ow.parent) === h)) continue;
+        // the landing's question supersedes its own verdict seat's (one version, D-9)
+        abortFlight(m.flight);
+        m.flight = null;
+        ow.nodes.delete(m);
+        m.owner = null;
+        m.pending = NONE;
+        m.waiting = false;
+      }
       m.dirty.add(h);
       m.dirty.delete(SCREEN);
       queueMemo(m, h);
@@ -1244,6 +1297,7 @@ export function flush() {
   } finally {
     inFlush = false;
     landingPhase = false;
+    flushHold = null; // a later flush's writes are a new hold unless they touch a held node
   }
 }
 function verdictRevealable(L) {
