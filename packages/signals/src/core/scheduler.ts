@@ -43,7 +43,8 @@ import {
   isSame,
   markUnflushedStaged,
   recompute,
-  resyncUnflushedCompanions
+  resyncUnflushedCompanions,
+  runWithOwner
 } from "./core.js";
 import {
   DEV,
@@ -57,7 +58,7 @@ import {
 import { sweepDormant, trimStaleDeps } from "./graph.js";
 import { deleteFromHeap, enqueueSub, markNode, runHeap, type Heap } from "./heap.js";
 import { devCheckQuiescent } from "./invariants.js";
-import { rethrowCleanupError } from "./owner.js";
+import { disposeChildren, rethrowCleanupError } from "./owner.js";
 import type { Computed, Owner, Signal } from "./types.js";
 
 // Optional-module hooks: module bindings, not `GlobalQueue` statics, so a
@@ -79,7 +80,7 @@ export let laneStageHook:
     ) => boolean)
   | null = null;
 export let laneOutcomeHook:
-  | ((el: Computed<any>, value: unknown, errored: boolean) => boolean)
+  | ((el: Computed<any>, value: unknown, errored: boolean, refreshed: number) => boolean)
   | null = null;
 export let laneWriteHook: (<T>(el: Signal<T> | Computed<T>, v: T) => T) | null = null;
 export let applyGuessesHook: ((parent: Transaction | null) => void) | null = null;
@@ -314,7 +315,7 @@ export interface Transaction {
    * the seam. */
   _nodes: Signal<any>[];
   /** Stashed effect queues (render, user): run ahead of the landing flush's. */
-  _queues: [QueueCallback[], QueueCallback[]];
+  _queues: [QueueItem[], QueueItem[]];
   /** Render effects that read a held node as committed (A15's stale
    * readers): re-derived after the landing. One entry per pass. */
   _reruns: Computed<any>[];
@@ -930,6 +931,8 @@ export function setEffectCallback(
 }
 
 export type QueueCallback = (type: number) => void;
+/** A queued run: a callback, or an effect node `runQueue` hands to `_runEffect`. */
+type QueueItem = QueueCallback | Computed<any>;
 
 export function schedule() {
   if (halted) {
@@ -1046,11 +1049,10 @@ export interface IQueue {
 }
 
 export class GlobalQueue implements IQueue {
-  _queues: [QueueCallback[], QueueCallback[]] = [[], []];
+  _queues: [QueueItem[], QueueItem[]] = [[], []];
   _running: boolean = false;
   declare static _update: (el: Computed<unknown>) => void;
-  declare static _dispose: (el: Computed<unknown>, self: boolean, zombie?: boolean) => void;
-  declare static _runEffect: (el: Computed<unknown>) => void;
+  declare static _runEffect: (el: Computed<any>, type: number) => void;
   /** A slot node's truth is in flight (its family's derive — store/store.ts). */
   declare static _slotFlight: ((n: Signal<any>) => boolean) | undefined;
   /** A store guess written by a derive re-asking in another hold's lane:
@@ -1221,7 +1223,7 @@ export class GlobalQueue implements IQueue {
             // A NotReady read there is a change (`isSame`).
             isSame(n, n._value, n._pendingValue)
           ) {
-            if (n._x != null) n._x._reask = false;
+            if (n._x) n._x._reask = false;
             n._pendingValue = NOT_PENDING;
             n._config &= ~CONFIG_STAGED;
             continue;
@@ -1291,7 +1293,7 @@ export class GlobalQueue implements IQueue {
     // This flush's own runs, the lanes' reveals, and the landings' held runs
     // are collected apart and ordered below.
     const own = this._queues;
-    let lanes: [QueueCallback[], QueueCallback[]] | null = null;
+    let lanes: [QueueItem[], QueueItem[]] | null = null;
     // The passes that read this frame's stagings as the screen read held
     // writes if it parked: the lane seam re-derives them on the committed
     // world (a lane's runs wait this round).
@@ -1373,7 +1375,7 @@ export class GlobalQueue implements IQueue {
       runQueue(effects, type);
     }
   }
-  enqueue(type: number, fn: QueueCallback, lane: Transaction | null = passLane): void {
+  enqueue(type: number, fn: QueueItem, lane: Transaction | null = passLane): void {
     // Lane work's runs are the lane's: they run at its reveal, not with
     // the frame (which may park). A lane pass that read the frame's own
     // staging is the frame's (`recompute` passes null): its run waits with
@@ -1689,13 +1691,10 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
   }
 }
 
-/** An effect owes a run: marked, and its bound runner queued in its phase. */
+/** An effect owes a run: marked, and queued in its phase. */
 export function queueEffectRun(node: any): void {
   node._modified = true;
-  globalQueue.enqueue(
-    node._type,
-    (node._boundRunEffect ??= GlobalQueue._runEffect.bind(null, node))
-  );
+  globalQueue.enqueue(node._type, node);
 }
 
 /** One lane, or two of one link group (#3335): one reveal unit. */
@@ -1766,11 +1765,8 @@ export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>): 
   } else if (applyStaged(n)) {
     // A node born staged (recompute) initializes at this commit.
     n._statusFlags! &= ~STATUS_UNINITIALIZED;
-    // A quiet re-ask's classification survives its landing and dies with
-    // the landed value's commit (A19 exc. 2, #3178): verdict-quiet through
-    // the reveal. (The sweep of a node still in flight is not a landing.)
-    // The A28 stash goes with it.
-    if (n._x != null) ((n._x._reask = false), (n._x._flushed = NOT_PENDING));
+    // The A28 stash goes with the landed value's commit.
+    if (n._x != null) n._x._flushed = NOT_PENDING;
     // An effect with a staged value was born held (L2): its first run is
     // this commit's, not its creation's (A29) — queue it now.
     if ((n as any)._type && (n as any)._type !== EFFECT_TRACKED) queueEffectRun(n);
@@ -1779,6 +1775,12 @@ export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>): 
   // node — the window closes here, not at compute time (#2990). Unconditional
   // store to an always-present computed slot.
   n._loading = false;
+  // A quiet re-ask's classification survives its landing and dies with its
+  // commit (#3178): verdict-quiet through the reveal. (The sweep of a node
+  // still in flight is not a landing.) Staged value or not: a store derive's
+  // landing stages nothing on the node (the leaves took it), and a flag left
+  // set read the next new question as a re-ask (F-9, D-34, #5253).
+  if (!inFlight && n._x) n._x._reask = false;
   n._flags! &= ~REACTIVE_MANUAL_WRITE;
   // The dependencies of the pass that produced the value are the frame's now:
   // the previous frame's tail goes (A30, #3410; `recompute` left it for a
@@ -1790,12 +1792,12 @@ export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>): 
   if (!(n._statusFlags! & STATUS_PENDING)) n._statusFlags! &= ~STATUS_UNINITIALIZED;
   // L2: the children this commit publishes are the frame's now — the frame
   // they replace, parked by the pass (`recompute`), goes.
-  if (
-    !inFlight &&
-    n._x != null &&
-    (n._x._pendingFirstChild !== null || n._x._pendingDisposal !== null)
-  )
-    GlobalQueue._dispose(n as Computed<unknown>, false, true);
+  if (!inFlight && n._x && (n._x._pendingFirstChild !== null || n._x._pendingDisposal !== null))
+    // Under its node, as the cleanups would have run inside the pass that
+    // replaced them (#4165, #5459).
+    runWithOwner(n as Computed<unknown>, () =>
+      disposeChildren(n as Computed<unknown>, false, true)
+    );
 }
 
 function commitPendingNodes() {
@@ -1931,16 +1933,19 @@ export function flush<T>(fn?: () => T): T | void {
  * two effects of one synchronous queue (#4235). */
 export let queueEvent: unknown = ANY_EVENT;
 
-function runQueue(queue: QueueCallback[], type: number): void {
+function runQueue(queue: QueueItem[], type: number): void {
   if (__DEV__) {
     const prev = queueEvent;
     queueEvent = dispatchingEvent();
     try {
-      for (let i = 0; i < queue.length; i++) queue[i](type);
+      for (let i = 0; i < queue.length; i++) runItem(queue[i], type);
     } finally {
       queueEvent = prev;
     }
     return;
   }
-  for (let i = 0; i < queue.length; i++) queue[i](type);
+  for (const item of queue) runItem(item, type);
+}
+function runItem(item: QueueItem, type: number): void {
+  typeof item === "function" ? item(type) : GlobalQueue._runEffect(item, type);
 }

@@ -64,6 +64,11 @@ export interface TransformOptions {
   inlineStyles?: boolean;
   effectWrapper?: "effect" | false;
   wrapConditionals?: boolean;
+  /**
+   * Lower eligible `<Show>` components to conditional expressions.
+   * Defaults to `!dev`. Ignored when `wrapConditionals` or `memoWrapper` is `false`.
+   */
+  lowerShow?: boolean;
   memoWrapper?: "memo" | false;
   staticMarker?: string;
   validate?: boolean;

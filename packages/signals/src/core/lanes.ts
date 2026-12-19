@@ -30,6 +30,7 @@
 // core keeps only bit tests and `passLane`: a program with no optimism
 // carries none of this.
 
+import { disposeChildren } from "./owner.js";
 import {
   CONFIG_AUTHORITATIVE,
   CONFIG_CHILDREN_FORBIDDEN,
@@ -72,6 +73,7 @@ import { covers, latestOf, underOf } from "./truth.js";
 import { enqueueSub } from "./heap.js";
 import {
   actionDepth,
+  laneReadHook,
   blocked,
   question,
   clock,
@@ -118,7 +120,13 @@ export const lanes: Transaction[] = [];
  * it, so a pass that does notify clears the mark). The seam wakes its
  * readers (#3892). */
 const LEFT_SHOWN = -2;
+// The lane hooks install with the first lane: until a lane exists they have
+// nothing to judge, and plain updates keep the hook-free paths (perf, #5292).
+export const armLanes = (): unknown =>
+  laneReadHook ||
+  installLaneHooks(laneRead, laneStage, laneWrite, laneSeams, landing, lanesBlocked, laneServed);
 export function newLane(parent: Transaction): Transaction {
+  armLanes();
   const l = newTransaction(true, parent);
   lanes.push(l);
   return l;
@@ -210,7 +218,8 @@ export function rerun(n: Signal<any>, t: Transaction): void {
  * installs the resolver). A17: the guess stands in for the flight. */
 export function inFlight(n: Signal<any>): unknown {
   return (
-    (n as Computed<any>)._statusFlags & STATUS_PENDING ||
+    ((n as Computed<any>)._statusFlags & STATUS_PENDING &&
+      !((n as Computed<any>)._flags & REACTIVE_DISPOSED)) ||
     (n._config & CONFIG_SLOT_NODE && GlobalQueue._slotFlight?.(n))
   );
 }
@@ -603,7 +612,10 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
         if ((n as Computed<any>)._statusFlags & STATUS_PENDING) {
           x._inFlight = null;
           enqueueSub(n as Computed<any>);
-        } else if (l._held && hadStaged) {
+        } else if (l._held && hadStaged && (n as Computed<any>)._fn) {
+          // Only a derivation re-derives: a plain signal of the lane (an
+          // optimistic store's own signal holding a failed re-ask's staged
+          // error) has no pass and no owner to queue under (#5467).
           enqueueSub(n as Computed<any>);
         }
       }
@@ -625,7 +637,7 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
         else if (l._held && (n as any)._prevValue === undefined) enqueueSub(n as Computed<any>);
       } else {
         if (x._pendingFirstChild !== null || x._pendingDisposal !== null)
-          GlobalQueue._dispose(n as Computed<any>, false, true);
+          disposeChildren(n as Computed<any>, false, true);
         n._config &= ~(CONFIG_STAGED | CONFIG_HELD | CONFIG_HELD_FRAME);
       }
     }
@@ -864,7 +876,7 @@ function laneSeam(l: Transaction, leaked: boolean): void {
     // The frame this pass built is the screen's now; the one it replaced
     // goes (as `commitPendingNode` retires a committed pass's).
     if (x._pendingFirstChild !== null || x._pendingDisposal !== null)
-      GlobalQueue._dispose(n, false, true);
+      disposeChildren(n, false, true);
     n._config &= ~CONFIG_STAGED;
   }
   releaseQueues(l);
@@ -1316,7 +1328,6 @@ const laneServed = (
 export const ahead: Computed<any>[] = [];
 /** Render effects that read a verdict and entered a lane before its seam (#4284). */
 const entered: Computed<any>[] = [];
-installLaneHooks(laneRead, laneStage, laneWrite, laneSeams, landing, lanesBlocked, laneServed);
 if (__OBSERVE__)
   GlobalQueue._laneGuesses = t => {
     const out: Signal<any>[] = [];

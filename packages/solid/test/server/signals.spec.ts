@@ -594,6 +594,23 @@ describe("Server repeat", () => {
     );
     expect(result()).toEqual(["none"]);
   });
+
+  test("returns fallback for negative count", () => {
+    const result = repeat(
+      () => -1,
+      i => i,
+      { fallback: () => "none" }
+    );
+    expect(result()).toEqual(["none"]);
+  });
+
+  test("returns an empty array for negative count without a fallback", () => {
+    const result = repeat(
+      () => -1,
+      i => i
+    );
+    expect(result()).toEqual([]);
+  });
 });
 
 // === createErrorBoundary ===

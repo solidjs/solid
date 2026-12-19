@@ -1,23 +1,23 @@
 {
   "signals: core floor (createSignal/Memo/Effect/Root/flush)": {
-    "cap": "7.56 KB",
-    "minified": 20090
+    "cap": "7.58 KB",
+    "minified": 20129
   },
   "app: render + one signal (the simple-app floor)": {
     "cap": "9.85 KB",
     "minified": 26754
   },
   "app: hydrating (no stores) with Show/For/Loading/Errored/lazy": {
-    "cap": "19.32 KB",
-    "minified": 54313
+    "cap": "19.53 KB",
+    "minified": 54811
   },
   "page: base server components (hydrating + dynamic + frames + sf reference)": {
-    "cap": "34.49 KB",
-    "minified": 102956
+    "cap": "34.62 KB",
+    "minified": 103451
   },
   "page: live server components (base + live/GET + action + isPending/latest)": {
-    "cap": "42.01 KB",
-    "minified": 126075
+    "cap": "42.37 KB",
+    "minified": 126986
   },
   "server: floor (getRequestEvent + isServer)": {
     "cap": "1.33 KB",

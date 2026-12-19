@@ -84,7 +84,8 @@ import {
   isVerdict,
   screenOf,
   verdictLane,
-  waiting
+  waiting,
+  armLanes
 } from "./lanes.js";
 import { landed, latestOf } from "./truth.js";
 import { deleteFromHeap, enqueueSub } from "./heap.js";
@@ -266,6 +267,7 @@ function pendingVerdict(c: Computed<any> | null, el: Computed<any>): void {
 /** Mark the pass entering a window as a verdict reader. An untracked window
  * is a snapshot like any untracked read (D-23, #3946). */
 function markVerdictReader(window: number): unknown {
+  armLanes();
   const c = creatorPass(context);
   if (c && tracking) {
     // A pass `reask` returned to the frame answers for the hold's world (D-25).
@@ -399,6 +401,9 @@ function verdictValue(el: Signal<any> | Computed<any>, c: Computed<any> | null):
   prepareComputed(owner, false);
   if (c && tracking) {
     link(el, c);
+    // A probe's link: a guess's new question re-runs this pass (#5255).
+    if (prevProbing)
+      (c._depsTail!._dep === el ? c._depsTail! : el._subsTail!)._probeGen = c._depGen;
     // Record where this staging was asked, for `holdStaging` (#4544).
     if (el._pendingValue !== NOT_PENDING)
       ext(el)._askedIn = el._config & CONFIG_HELD ? txOf(el) : flushTransaction || clock;
@@ -664,14 +669,7 @@ function keepReaders(el: Computed<any>): void {
 
 /** A run the landing holds (lanes.ts `waiting`) runs next round with its held runs. */
 function attachWaits(node: Computed<any>): boolean {
-  if (waiting?.has(node))
-    return (
-      globalQueue.enqueue(
-        (node as any)._type,
-        ((node as any)._boundRunEffect ??= GlobalQueue._runEffect.bind(null, node))
-      ),
-      true
-    );
+  if (waiting?.has(node)) return (globalQueue.enqueue((node as any)._type, node), true);
   return false;
 }
 

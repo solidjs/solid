@@ -16,6 +16,7 @@ import {
   REACTIVE_DIRTY,
   REACTIVE_LANE_DIRTY,
   CONFIG_NO_SNAPSHOT,
+  REACTIVE_DISPOSED,
   REACTIVE_RECOMPUTING_DEPS,
   REACTIVE_ZOMBIE,
   CONFIG_SLOT_NODE,
@@ -166,8 +167,12 @@ export function releaseSettled(live: (n: any) => boolean): void {
   const s = laneCarried;
   if (s !== null) {
     laneCarried = null;
-    for (const n of s)
-      live(n) || n._host._fam?.node ? (laneCarried ??= new Set()).add(n) : release(n, true);
+    for (const n of s) {
+      const derive = n._host._fam?.node;
+      live(n) || (derive && !(derive._flags & REACTIVE_DISPOSED))
+        ? (laneCarried ??= new Set()).add(n)
+        : release(n, true);
+    }
   }
 }
 const ABSENT: any = Symbol(__DEV__ ? "ABSENT" : 0);
@@ -1950,7 +1955,14 @@ function reconcileTarget(
       // nothing written since: no pairing or diff (`merge`'s identity skip,
       // and the slot keeps its row, so the write is a no-op).
       let pt = map.get(pv);
-      if (t._fam === null && pt?.sv === nv && !map.has(nv) && !resent(t, next, pv)) continue;
+      if (
+        (nv != null || cur === ABSENT) &&
+        t._fam === null &&
+        pt?.sv === nv &&
+        !map.has(nv) &&
+        !resent(t, next, pv)
+      )
+        continue;
       const nk = keyFn !== null && isWrappable(nv) ? keyFn(nv) : undefined;
       if (
         nk !== undefined &&

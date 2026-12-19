@@ -774,7 +774,14 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
   // new question, held with that hold (D-34, #4336); a `refresh()` opens no
   // hold of its own, and joins a running hold at the seam (D-31, D-33).
   if (guessing && status === STATUS_PENDING && el._config & CONFIG_GUESS) {
-    if (passLane === null && !(el._flags & REACTIVE_REASK)) joinFuture(txOf(el)._parent);
+    if (passLane === null && !(el._flags & REACTIVE_REASK)) {
+      joinFuture(txOf(el)._parent);
+      // A new question: its own probes (`isPending` readers) learn of it now
+      // (F-9, D-23, S-44); its other readers stay with the guess (#5255).
+      forEachDependent(el, (sub, l) => {
+        if (l._probeGen === sub._depGen) (enqueueSub(sub), schedule());
+      });
+    }
     return;
   }
 

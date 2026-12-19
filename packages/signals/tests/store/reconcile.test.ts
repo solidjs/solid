@@ -253,6 +253,44 @@ describe("setState with reconcile", () => {
     expect(snapshot(state)).toEqual([5]);
   });
 
+  test("Keyed reconcile clears an observed row with null", ({ onTestFinished }) => {
+    const [state, setState] = createStore<Array<{ id: number } | null>>([{ id: 1 }]);
+    const seen: Array<number | null> = [];
+    const dispose = createRoot(dispose => {
+      createEffect(
+        () => state[0]?.id ?? null,
+        id => {
+          seen.push(id);
+        }
+      );
+      return dispose;
+    });
+    onTestFinished(dispose);
+    flush();
+
+    setState(reconcile([null], "id"));
+    flush();
+
+    expect(seen).toEqual([1, null]);
+    expect(state[0]).toBeNull();
+  });
+
+  test("Keyed reconcile clears an unread row with undefined", () => {
+    const [state, setState] = createStore<Array<{ id: number } | undefined>>([{ id: 1 }]);
+    setState(reconcile([undefined], "id"));
+    flush();
+
+    expect(state[0]).toBeUndefined();
+  });
+
+  test("Keyed reconcile preserves an empty array slot", () => {
+    const [state, setState] = createStore(new Array<{ id: number }>(1));
+    setState(reconcile(new Array<{ id: number }>(1), "id"));
+    flush();
+
+    expect(0 in state).toBe(false);
+  });
+
   test("Reconcile keyed array shrink notifies tracked index reads and clears stale values", () => {
     const [state, setState] = createStore<{ id: number }[]>([{ id: 1 }, { id: 2 }, { id: 3 }]);
     let last: { id: number } | undefined;
