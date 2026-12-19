@@ -1052,6 +1052,40 @@ describe("view descriptors", () => {
     expect(keys).toEqual(["b"]);
     expect(owners[0]).toBe(wrapper);
   });
+  test("merge tracks store keys and respects descriptor changes after enumeration", () => {
+    const sym = Symbol();
+    const [store, set] = createStore<Record<PropertyKey, number>>({ a: 1, b: 2, [sym]: 3 });
+    const view = merge({ b: 0, z: 0 }, store);
+    const seen: PropertyKey[][] = [];
+    const dispose = createRoot(d => {
+      createEffect(
+        () => Reflect.ownKeys(view),
+        keys => {
+          seen.push(keys);
+        }
+      );
+      return d;
+    });
+    try {
+      flush();
+      expect(seen).toEqual([["z", "a", "b", sym]]);
+      set(s => {
+        delete s.b;
+        s.c = 4;
+      });
+      flush();
+      expect(seen[1]).toEqual(["b", "z", "a", sym, "c"]);
+      set(s => {
+        Object.defineProperty(s, "a", { value: 1, enumerable: false, configurable: true });
+      });
+      flush();
+      expect(Reflect.ownKeys(view)).toEqual(["b", "z", sym, "c"]);
+      const wrapped = new Proxy(store, { ownKeys: () => ["c"] });
+      expect(Reflect.ownKeys(merge({}, wrapped))).toEqual(["c"]);
+    } finally {
+      dispose();
+    }
+  });
   test("enumerating an omit view tracks store key changes and keeps symbols", () => {
     const sym = Symbol("key");
     const [store, setStore] = createStore<Record<PropertyKey, number>>({ a: 1, b: 2, [sym]: 3 });
