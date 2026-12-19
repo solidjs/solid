@@ -2855,6 +2855,26 @@ export function getNextMarker(start) {
     count = 0,
     current = [];
   if (isHydrating(start)) {
+    const prev = start && start.previousSibling;
+    if (prev && (prev.nodeType !== 8 || prev.nodeValue !== "$")) {
+      // #5480: foreign nodes prepended before a hydration slot (such as browser
+      // extensions injecting <style> into <head>) shift the positional walk so
+      // `start` lands ahead of the opening `<!--$-->` marker instead of right
+      // after it. Seek forward to that opening marker without collecting the
+      // foreign nodes (or moving them, which would alter CSS cascade order),
+      // stopping if a closing `<!--/-->` comes first.
+      let probe = start;
+      while (probe) {
+        if (probe.nodeType === 8) {
+          if (probe.nodeValue === "$") {
+            end = probe.nextSibling;
+            break;
+          }
+          if (probe.nodeValue === "/") break;
+        }
+        probe = probe.nextSibling;
+      }
+    }
     while (end) {
       if (end.nodeType === 8) {
         const v = end.nodeValue;
