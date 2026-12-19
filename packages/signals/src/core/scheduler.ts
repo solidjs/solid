@@ -1221,7 +1221,7 @@ export class GlobalQueue implements IQueue {
             // A NotReady read there is a change (`isSame`).
             isSame(n, n._value, n._pendingValue)
           ) {
-            if (n._x != null) n._x._reask = false;
+            if (n._x) n._x._reask = false;
             n._pendingValue = NOT_PENDING;
             n._config &= ~CONFIG_STAGED;
             continue;
@@ -1766,11 +1766,8 @@ export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>): 
   } else if (applyStaged(n)) {
     // A node born staged (recompute) initializes at this commit.
     n._statusFlags! &= ~STATUS_UNINITIALIZED;
-    // A quiet re-ask's classification survives its landing and dies with
-    // the landed value's commit (A19 exc. 2, #3178): verdict-quiet through
-    // the reveal. (The sweep of a node still in flight is not a landing.)
-    // The A28 stash goes with it.
-    if (n._x != null) ((n._x._reask = false), (n._x._flushed = NOT_PENDING));
+    // The A28 stash goes with the landed value's commit.
+    if (n._x != null) n._x._flushed = NOT_PENDING;
     // An effect with a staged value was born held (L2): its first run is
     // this commit's, not its creation's (A29) — queue it now.
     if ((n as any)._type && (n as any)._type !== EFFECT_TRACKED) queueEffectRun(n);
@@ -1779,6 +1776,12 @@ export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>): 
   // node — the window closes here, not at compute time (#2990). Unconditional
   // store to an always-present computed slot.
   n._loading = false;
+  // A quiet re-ask's classification survives its landing and dies with its
+  // commit (#3178): verdict-quiet through the reveal. (The sweep of a node
+  // still in flight is not a landing.) Staged value or not: a store derive's
+  // landing stages nothing on the node (the leaves took it), and a flag left
+  // set read the next new question as a re-ask (F-9, D-34, #5253).
+  if (!inFlight && n._x) n._x._reask = false;
   n._flags! &= ~REACTIVE_MANUAL_WRITE;
   // The dependencies of the pass that produced the value are the frame's now:
   // the previous frame's tail goes (A30, #3410; `recompute` left it for a
@@ -1790,11 +1793,7 @@ export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>): 
   if (!(n._statusFlags! & STATUS_PENDING)) n._statusFlags! &= ~STATUS_UNINITIALIZED;
   // L2: the children this commit publishes are the frame's now — the frame
   // they replace, parked by the pass (`recompute`), goes.
-  if (
-    !inFlight &&
-    n._x != null &&
-    (n._x._pendingFirstChild !== null || n._x._pendingDisposal !== null)
-  )
+  if (!inFlight && n._x && (n._x._pendingFirstChild !== null || n._x._pendingDisposal !== null))
     // Under its node, as the cleanups would have run inside the pass that
     // replaced them (#4165, #5459).
     runWithOwner(n as Computed<unknown>, () =>
