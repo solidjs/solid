@@ -73,6 +73,7 @@ import { covers, latestOf, underOf } from "./truth.js";
 import { enqueueSub } from "./heap.js";
 import {
   actionDepth,
+  laneReadHook,
   blocked,
   question,
   clock,
@@ -119,7 +120,13 @@ export const lanes: Transaction[] = [];
  * it, so a pass that does notify clears the mark). The seam wakes its
  * readers (#3892). */
 const LEFT_SHOWN = -2;
+// The lane hooks install with the first lane: until a lane exists they have
+// nothing to judge, and plain updates keep the hook-free paths (perf, #5292).
+export const armLanes = (): unknown =>
+  laneReadHook ||
+  installLaneHooks(laneRead, laneStage, laneWrite, laneSeams, landing, lanesBlocked, laneServed);
 export function newLane(parent: Transaction): Transaction {
+  armLanes();
   const l = newTransaction(true, parent);
   lanes.push(l);
   return l;
@@ -1321,7 +1328,6 @@ const laneServed = (
 export const ahead: Computed<any>[] = [];
 /** Render effects that read a verdict and entered a lane before its seam (#4284). */
 const entered: Computed<any>[] = [];
-installLaneHooks(laneRead, laneStage, laneWrite, laneSeams, landing, lanesBlocked, laneServed);
 if (__OBSERVE__)
   GlobalQueue._laneGuesses = t => {
     const out: Signal<any>[] = [];
