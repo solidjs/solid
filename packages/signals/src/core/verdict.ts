@@ -399,6 +399,9 @@ function verdictValue(el: Signal<any> | Computed<any>, c: Computed<any> | null):
   prepareComputed(owner, false);
   if (c && tracking) {
     link(el, c);
+    // A probe's link: a guess's new question re-runs this pass (#5255).
+    if (prevProbing)
+      (c._depsTail!._dep === el ? c._depsTail! : el._subsTail!)._probeGen = c._depGen;
     // Record where this staging was asked, for `holdStaging` (#4544).
     if (el._pendingValue !== NOT_PENDING)
       ext(el)._askedIn = el._config & CONFIG_HELD ? txOf(el) : flushTransaction || clock;

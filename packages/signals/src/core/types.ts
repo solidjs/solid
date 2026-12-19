@@ -16,6 +16,9 @@ export interface Link {
   /** The subscriber's `_depGen` when its pass was served a kept guess
    * through this link (lanes.ts `keptEdge`, D-34). */
   _keptGen?: number;
+  /** The subscriber's `_depGen` when its pass read this link inside an
+   * `isPending` window (verdict.ts `verdictValue`, #5255). */
+  _probeGen?: number;
 }
 
 export interface NodeOptions<T> {
