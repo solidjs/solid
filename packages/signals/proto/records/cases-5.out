@@ -30,5 +30,21 @@ ok not undone: a record's child memo joins another hold, and the merge stays
     y nets; z (T2's other write) stays held with T1: d d0 | z z0 | p idle asks[d1] ev[]
     d1: z lands only with T1: d d1 | z z1 | p idle asks[] ev[]
   stats {"merges":2,"execRuns":{"screen":1,"record":8},"landing":{"promoted":4,"pureRederive":1},"frameEvalPure":6,"supersede":2,"notifyVisits":12,"heldNotifyVisits":8,"asks":1,"links":12,"maxRecordsPerEffect":1,"maxLiveRecords":3,"zombies":2}
+ok overlapping open actions, A ends first
+    one body ended, the other open: 0 asks[] ev[]
+    both ended: 2 asks[] ev[]
+  stats {"merges":1,"execRuns":{"screen":1,"record":3},"landing":{"promoted":1,"pureRederive":1},"frameEvalPure":3,"notifyVisits":3,"heldNotifyVisits":2,"links":4,"maxRecordsPerEffect":1,"maxLiveRecords":1,"zombies":2}
+ok overlapping open actions, B ends first
+    one body ended, the other open: 0 asks[] ev[]
+    both ended: 2 asks[] ev[]
+  stats {"merges":1,"execRuns":{"screen":1,"record":3},"landing":{"promoted":1,"pureRederive":1},"frameEvalPure":3,"notifyVisits":3,"heldNotifyVisits":2,"links":4,"maxRecordsPerEffect":1,"maxLiveRecords":1,"zombies":2}
+ok owning branch beside continuous display writes, grouped
+    300 writes, each answer 5 writes late: none|L300 asks[A] ev[create A,create A,cleanup A,create A,cleanup A,create A,cleanup A,create A,cleanup A,create A,cleanup A,create A,cleanup A,create A,cleanup A,create A,cleanup A,create A,cleanup A,create A,cleanup A,create A,cleanup A,create A,cleanup A,create A,cleanup A,create A,cleanup A,create A,cleanup A,create A,cleanup A,create A,cleanup A,crea...
+    # asks 301, rebases (supersede) 300, live worlds T
+  stats {"execRuns":{"record":903},"landing":{"promoted":301},"frameEvalPure":301,"supersede":300,"withdrawOther":300,"notifyVisits":1201,"heldNotifyVisits":601,"heldNotifyWasted":300,"asks":301,"links":1505,"maxRecordsPerEffect":2,"maxLiveRecords":3,"liveRecords":2,"zombies":2}
+ok owning branch beside continuous display writes, split
+    300 writes, each answer 5 writes late: a A | l L300 asks[] ev[create A]
+    # asks 1, rebases (supersede) 1, live worlds 
+  stats {"execRuns":{"record":305},"landing":{"promoted":304},"frameEvalPure":303,"supersede":1,"notifyVisits":604,"heldNotifyVisits":302,"asks":1,"links":305,"maxRecordsPerEffect":1,"maxLiveRecords":3,"zombies":2}
 
-6/6 cases pass
+10/10 cases pass

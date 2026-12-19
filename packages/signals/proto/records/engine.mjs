@@ -253,8 +253,7 @@ export function begin(name = `A${worldSeq + 1}`) {
       flush();
     },
     end() {
-      find(A).open = false;
-      A.open = false;
+      A.open = false; // only this body: a merged world stays open while any body runs
       flush();
     }
   };
@@ -285,7 +284,6 @@ function merge(a, b) {
   if (b.kind === "lane" && a.kind !== "lane") (rep = b), (other = a);
   other.rep = rep;
   rep.members.push(other, ...other.members);
-  rep.open = rep.open || other.open;
   rep.held = rep.held || other.held;
   for (const n of other.nodes) rep.nodes.add(n);
   for (const m of other.owed) rep.owed.add(m);
@@ -1122,7 +1120,7 @@ function laneHasWork(L) {
   return L.records.size > 0;
 }
 function holdReady(h) {
-  if (h.open) return false;
+  if (h.open || h.members.some(m => m.open)) return false;
   if (waitingIn(h)) return false;
   for (const L of lanesOf(h)) if (laneHasWork(L) && !laneReady(L)) return false;
   return true;

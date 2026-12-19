@@ -134,4 +134,39 @@ test("not undone: a record's child memo joins another hold, and the merge stays"
   E.answer("d1");
   step("d1: z lands only with T1", s, "d d1 | z z1 | p idle", { asks: "" });
 });
+// reviewer 20:26Z: two open actions writing one key merge; the merged hold
+// stays open until both bodies end
+for (const order of ["A ends first", "B ends first"])
+  test(`overlapping open actions, ${order}`, () => {
+    const [x, setX] = signal(0, "x");
+    const s = mount(() => x());
+    const A = begin("A");
+    const B = begin("B");
+    A.run(() => setX(1));
+    B.run(() => setX(2));
+    const [first, second] = order === "A ends first" ? [A, B] : [B, A];
+    first.end();
+    step("one body ended, the other open", s, "0");
+    second.end();
+    step("both ended", s, "2");
+  });
+
+// reviewer 20:26Z: an owning branch grouped with a display read
+for (const form of ["grouped", "split"])
+  test(`owning branch beside continuous display writes, ${form}`, () => {
+    const [x, setX] = signal(0, "x");
+    const [label, setLabel] = signal("L0", "label");
+    const s = form === "grouped" ? mount(() => [x() ? comp("A") : "none", label()]) : mountMany({ a: () => (x() ? comp("A") : "none"), l: () => label() });
+    held(() => setX(1), "T");
+    // each request answers 5 writes after it was asked (latency longer than the write interval)
+    const born = new Map();
+    for (let i = 1; i <= 300; i++) {
+      setLabel("L" + i);
+      flush();
+      for (const f of E.openAsks) if (!born.has(f)) born.set(f, i);
+      for (const f of [...E.openAsks]) if (i - born.get(f) >= 5 && E.openAsks.includes(f)) E.answer(f.key);
+    }
+    step("300 writes, each answer 5 writes late", s, form === "grouped" ? "none|L300" : "a A | l L300");
+    note(`asks ${E.stats.asks}, rebases (supersede) ${E.stats.supersede}, live worlds ${E.liveWorlds().join(",")}`);
+  });
 summary();

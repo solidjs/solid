@@ -1,0 +1,11 @@
+--- engine.mjs	2026-12-19 20:29:09.974138398 +0000
++++ engine.mjs	2026-12-19 20:29:49.973216680 +0000
+@@ -1098,6 +1098,8 @@
+     const readsG = sx && sx.deps.some(d => ownedBy(d.node, G) || (d.node.base && ownedBy(d.node.base, G)));
+     const bornHere = e.born && find(e.born) === G && !sx;
+     if (!readsG && !bornHere) disposeRecord(r, "p1");
++    // lazy: a waiting chain record re-runs when its own world wakes it (its answer)
++    else if (r.kind === "waiting") stats.lazySkips = (stats.lazySkips || 0) + 1;
+     else if (execStale(r, G)) queueExec(e, G);
+   }
+   return did;
