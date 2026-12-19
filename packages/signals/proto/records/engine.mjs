@@ -190,6 +190,8 @@ function write(n, v) {
   const w0 = currentWriteWorld();
   if (n.optimistic && ctx?.action) {
     // a guess: staged in the action's guess lane (F-11, F-6)
+    const o = heldOwner(n);
+    if (o && o.kind === "hold" && o !== find(ctx.action)) merge(ctx.action, o); // D-33
     const L = guessLaneOf(find(ctx.action));
     n.guessLane = L;
     n.guessV = v;
@@ -365,7 +367,7 @@ function memoValue(m, w) {
   const o = m.owner ? find(m.owner) : null;
   if (o && o === w) {
     if (m.stale) recompute(m, w);
-    if (m.flight) return NR;
+    if (m.flight || m.waiting) return NR;
     return m.pending !== NONE ? m.pending : m.value === NONE ? NR : m.value;
   }
   if (!o) {
@@ -429,7 +431,11 @@ function recompute(m, w) {
     // a recompute replaces the previous run's children (never shown if held)
     disposeChildren(m.children);
     runCleanups(m.cleanups);
-    for (const d of m.deps) d.node.subs.delete(m);
+    if (w !== SCREEN && !ownerBefore && !m.keptDeps && m.value !== NONE && !m.parked) m.keptDeps = m.deps;
+    else {
+      const kept = m.keptDeps ? new Set(m.keptDeps.map(d => d.node)) : null;
+      for (const d of m.deps) if (!kept || !kept.has(d.node)) d.node.subs.delete(m);
+    }
     const pass = {
       kind: "memo",
       memo: m,
@@ -522,6 +528,7 @@ function settleMemo(m, w, v, ownerBefore) {
     return;
   }
   if (w === SCREEN) {
+    dropKept(m);
     abortFlight(m.flight);
     m.flight = null;
     if (m.owner) {
@@ -553,6 +560,12 @@ function settleMemo(m, w, v, ownerBefore) {
     updateLatest(m, w);
   }
 }
+function dropKept(m) {
+  if (!m.keptDeps) return;
+  const now = new Set(m.deps.map(d => d.node));
+  for (const d of m.keptDeps) if (!now.has(d.node)) d.node.subs.delete(m);
+  m.keptDeps = null;
+}
 function setOwned(m, w, v, ownerBefore) {
   if (ownerBefore && ownerBefore !== w) ownerBefore.nodes.delete(m);
   m.owner = w;
@@ -568,7 +581,7 @@ function ensureHoldFor(m) {
 }
 function markHeld(w) {
   w = find(w);
-  if (w === SCREEN || w.held || w.kind === "lane") return;
+  if (w === SCREEN || w.held || w.isVerdict) return;
   w.held = true;
   for (const n of w.nodes) stageVerdict(n, w);
 }
@@ -584,11 +597,11 @@ function readNode(n) {
   let w = find(ctx.world);
   if (ctx.kind === "memo") {
     const o = n instanceof Memo ? (n.owner ? find(n.owner) : null) : heldOwner(n);
-    if (o && o !== w && o.kind === "hold" && !o.done) {
-      if (w !== SCREEN && w.kind === "hold") {
-        // D-10: a held memo pass reading another hold's value joins it
-        ctx.world = merge(w, o);
-      } else if (ctx.probes.has(n) || (ctx.memo.lastProbed.has(n) && !ctx.memo.predictJoin.has(n))) {
+    // a lane's world is the screen plus its own staging: its own guesses and
+    // its parent hold's values are not another world's work to join (F-6)
+    const ahead = w !== SCREEN && w.kind === "lane" && ((n.guessLane && !n.guessShown && find(n.guessLane) === w) || (w.parent && o === find(w.parent)));
+    if (o && o !== w && o.kind === "hold" && !o.done && !ahead) {
+      if (ctx.probes.has(n) || (ctx.memo.lastProbed.has(n) && !ctx.memo.predictJoin.has(n))) {
         ctx.served.set(n, "screen"); // D-25: the pair agrees on the screen
       } else {
         // D-1: a plain read of a held value makes the pass the hold's work
@@ -663,7 +676,12 @@ function observe(x, kind) {
   const o = x instanceof Memo ? (x.owner ? find(x.owner) : null) : heldOwner(x);
   if (w !== SCREEN && w.kind === "hold" && ((o && o === w) || (x.parked && find(x.parked.world) === w))) {
     // in a hold's own world: as landed
-    if (kind === "p") return false;
+    const c = companion(x, kind);
+    if (kind === "p") {
+      track(c, false);
+      return false;
+    }
+    track(c, NONE);
     const v = valueIn(x, w);
     track(x, v);
     if (v === NR) throw NR;
@@ -855,15 +873,30 @@ function memoNotify(m, n, w) {
     return;
   }
   if (o && !o.done) {
-    if (w.isVerdict && find(w.parent) === o && n.base) {
+    if (w.isVerdict && find(w.parent) === o) {
       // S-51, verdict reader whose frame pass opened the hold: park the frame
       // flight (main's `_parked`) and seat the memo in the verdict lane
       stats.parks++;
       log.push(`park ${m.name}`);
-      m.parked = { world: o, flight: m.flight, value: m.pending };
+      // the frame run's reads go with its flight (DEVIATION: a second execution on a memo)
+      m.parked = { world: o, flight: m.flight, value: m.pending, deps: m.deps };
       m.flight = null;
       m.owner = null;
       m.pending = NONE;
+      m.dirty.add(w);
+      queueMemo(m, w);
+      return;
+    }
+    if (w.kind === "lane" && !w.isVerdict && w.parent && find(w.parent) === o) {
+      // a guess lane over the memo's own hold takes the seat; the hold asks its
+      // own question at the landing (lanes are sub-frames, F-6, F-11)
+      o.owed.add(m);
+      abortFlight(m.flight);
+      m.flight = null;
+      o.nodes.delete(m);
+      m.owner = null;
+      m.pending = NONE;
+      m.waiting = false;
       m.dirty.add(w);
       queueMemo(m, w);
       return;
@@ -937,7 +970,8 @@ function runMemoQueue() {
     did = true;
     const o = m.owner ? find(m.owner) : null;
     if (o && !o.done) {
-      if (m.stale) recompute(m, o);
+      if (m.stale && memoDepsMoved(m, o)) recompute(m, o);
+      else m.stale = false;
     } else if (m.dirty.size) {
       if (!m.subs.size && m.value !== NONE) continue; // unread: laziness (#4474)
       const t = memoTarget(m);
@@ -1053,7 +1087,12 @@ function commitNodes(w, changed) {
     if (n.parked && find(n.parked.world) === w) {
       // S-51: the landing adopts the parked frame flight's answer
       const v = n.parked.value;
+      const pd = n.parked.deps;
       n.parked = null;
+      for (const d of n.deps) d.node.subs.delete(n);
+      n.deps = pd;
+      for (const d of pd) d.node.subs.add(n);
+      stats.adoptions = (stats.adoptions || 0) + 1;
       if (!Object.is(n.value, v)) (n.value = v), changed.add(n);
       continue;
     }
@@ -1068,6 +1107,7 @@ function commitNodes(w, changed) {
       n.pending = NONE;
       n.owner = null;
       if (n instanceof Memo) {
+        dropKept(n);
         n.waiting = false;
         updateCompanionTruth(n);
       }
@@ -1079,7 +1119,8 @@ function commitNodes(w, changed) {
     }
   }
   for (const n of changed) if (!n.base) updateCompanionTruth(n);
-  w.nodes.clear();
+  // a lane keeps its shown guesses: they revert when it ends (F-11)
+  for (const n of [...w.nodes]) if (!(w.kind === "lane" && n.guessLane && find(n.guessLane) === w)) w.nodes.delete(n);
 }
 function updateCompanionTruth(n) {
   if (n.lc) {
@@ -1106,7 +1147,25 @@ function allNodesGuessedBy(L) {
   return [...L.nodes].filter(n => n.guessLane === L || (n.guessLane && find(n.guessLane) === L));
 }
 
+// a shown guess reverts as its hold's write of the truth (F-11): staged
+// before the landing so what derives from it is the hold's work
+function stageReverts(h) {
+  const L = h.guessLane && find(h.guessLane);
+  if (!L || L.kind !== "lane") return false;
+  let did = false;
+  for (const n of allNodesGuessedBy(L)) {
+    if (!n.guessShown || Object.is(n.guessV, n.truth)) continue;
+    if (n.owner && find(n.owner) === h) continue;
+    n.pending = n.truth;
+    n.owner = h;
+    h.nodes.add(n);
+    notify(n, h);
+    did = true;
+  }
+  return did;
+}
 function landHold(h) {
+  if (stageReverts(h)) return false;
   // S-51: display-postured memos owe the frame's question at the landing
   if (h.owed.size) {
     for (const m of h.owed) {

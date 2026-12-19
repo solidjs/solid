@@ -25,6 +25,7 @@ export function mount(fn, name = "root") {
   return () => (e.screen ? show(e.screen.value) : "<none>");
 }
 export function test(name, fn) {
+  if (process.env.ONLY && !name.includes(process.env.ONLY)) return;
   E.resetAll();
   events.length = 0;
   cur = { name, steps: [], fails: 0 };
@@ -92,3 +93,26 @@ export function summary() {
   return results;
 }
 export { E };
+// several render effects under one root; the screen lists each one's shown value
+export function mountMany(spec) {
+  const es = {};
+  E.render(() => {
+    for (const [k, fn] of Object.entries(spec)) es[k] = E.effect(fn, null, k);
+  });
+  const s = () =>
+    Object.entries(es)
+      .map(([k, e]) => `${k} ${e.screen ? show(e.screen.value) : "<none>"}`)
+      .join(" | ");
+  s.effects = es;
+  return s;
+}
+// an async memo answering with the number it asked for (`key:n` -> n)
+export function fetchMemo(name, fn) {
+  return E.memo(() => {
+    const n = fn();
+    return E.ask(`${name}:${n}`);
+  }, name);
+}
+export function reply(key) {
+  E.answer(key, Number(key.split(":")[1]));
+}
