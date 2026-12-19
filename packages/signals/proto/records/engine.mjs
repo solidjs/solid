@@ -289,6 +289,8 @@ function merge(a, b) {
   rep.held = rep.held || other.held;
   for (const n of other.nodes) rep.nodes.add(n);
   for (const m of other.owed) rep.owed.add(m);
+  other.nodes.clear();
+  other.owed.clear();
   // one record per (effect, world): a second one for the same effect is
   // superseded by a run in the merged world
   const byEffect = new Map();
@@ -310,9 +312,11 @@ function merge(a, b) {
 }
 
 // ---------------------------------------------------------------- memos
+const allMemos = [];
 export class Memo extends Node {
   constructor(fn, name, owner) {
     super(name, NONE);
+    allMemos.push(this);
     this.fn = fn;
     this.deps = [];
     this.dirty = new Set(); // worlds this unowned memo must recompute for
@@ -445,6 +449,8 @@ function recompute(m, w) {
     // the shown value's children outlive a held re-run until it commits (main's zombies)
     if (m.childrenShown && w !== SCREEN && !m.zombies) {
       m.zombies = { children: m.children, cleanups: m.cleanups };
+      // displaced by w's run: they do no work in w (they go when w commits)
+      for (const c of m.children) c.zombieIn = w;
       m.children = [];
       m.cleanups = [];
       stats.zombies = (stats.zombies || 0) + 1;
@@ -522,6 +528,7 @@ function settleMemo(m, w, v, ownerBefore) {
   m.waiting = false;
   if (v instanceof Flight) {
     const f = v;
+    f.owner = m;
     if (w === SCREEN) w = ensureHoldFor(m);
     abortFlight(m.flight);
     m.flight = f;
@@ -728,8 +735,10 @@ export const latest = fn => observe(fn.node, "l");
 
 // ---------------------------------------------------------------- effects
 let execSeq = 0;
+const allExecs = [];
 class Exec {
   constructor(effect, world) {
+    allExecs.push(this);
     this.id = ++execSeq;
     this.effect = effect;
     this.world = world;
@@ -779,6 +788,8 @@ export function onCleanup(f) {
 function runExec(e, w) {
   w = find(w);
   if (e.disposed) return null;
+  for (let p = e.parent; p; p = p instanceof Exec ? p.effect.parent : p.parentOwner)
+    if (p.disposed) escape("schedule", `${e.name} ran under discarded owner`);
   const x = new Exec(e, w);
   x.flushNo = flushNo;
   const prev = ctx;
@@ -805,7 +816,7 @@ function runExec(e, w) {
     e.screen = x;
     if (old) unlinkExec(old);
     applyCallback(e, x, old);
-    if (old) disposeExecOwned(old);
+    if (old) disposeExecOwned(old), (old.disposed = true);
     register(x);
     return x;
   }
@@ -824,8 +835,14 @@ function runExec(e, w) {
 }
 function applyCallback(e, x, old) {
   if (!e.cb) return;
+  // an effect owned by a discarded or unpromoted execution never reaches the screen
+  for (let p = e.parent; p; p = p instanceof Exec ? p.effect.parent : p.parentOwner) {
+    if (p instanceof Exec && (p.disposed || p.world !== SCREEN)) escape("ownership", `callback of ${e.name} under ${p.disposed ? "discarded" : "unpromoted"} ${p.effect.name}`);
+    if (p instanceof Memo && p.disposed) escape("ownership", `callback of ${e.name} under disposed ${p.name}`);
+  }
+  if (old && old.cbCleanup) old.cbCleanup(), (old.cbCleanup = null);
   const v = e.cb(x.value, old ? old.value : undefined);
-  void v;
+  if (typeof v === "function") x.cbCleanup = v;
 }
 function unlinkExec(x) {
   for (const d of x.deps) d.node.subs.delete(x);
@@ -837,6 +854,7 @@ function disposeExecOwned(x) {
 function disposeExec(x) {
   if (x.disposed) return;
   x.disposed = true;
+  if (x.cbCleanup) x.cbCleanup(), (x.cbCleanup = null);
   unlinkExec(x);
   disposeExecOwned(x);
 }
@@ -890,6 +908,7 @@ function notify(n, w) {
 }
 function memoNotify(m, n, w) {
   if (m.disposed) return;
+  if (m.zombieIn && w !== SCREEN && find(m.zombieIn) === w) return;
   if (process.env.TRACE) log.push(`mn ${m.name}<-${n.name}@${w.name} own=${m.owner?.name} park=${m.parked?.world.name}`);
   const o = m.owner ? find(m.owner) : null;
   if (w === SCREEN) {
@@ -967,6 +986,7 @@ function execNotify(x, w) {
   if (x.disposed) return;
   const e = x.effect;
   if (e.disposed) return;
+  if (e.zombieIn && w !== SCREEN && find(e.zombieIn) === w) return;
   if (x === e.screen) {
     if (w === SCREEN) queueExec(e, SCREEN);
     else if (!e.recordFor(w)) queueExec(e, w);
@@ -1013,6 +1033,7 @@ function runMemoQueue() {
     const m = [...memoQueue.keys()].sort((a, b) => a.id - b.id)[0];
     memoQueue.delete(m);
     if (m.disposed) continue;
+    if (m.zombieIn && !find(m.zombieIn).done) m.dirty.delete(find(m.zombieIn));
     did = true;
     const o = m.owner ? find(m.owner) : null;
     if (o && !o.done) {
@@ -1047,6 +1068,7 @@ function runExecQueue() {
     for (const w of ws) {
       const fw = find(w);
       if (fw !== SCREEN && fw.done) continue;
+      if (e.zombieIn && fw !== SCREEN && find(e.zombieIn) === fw) continue;
       did = true;
       if (fw === SCREEN) {
         if (!e.screen) continue;
@@ -1122,7 +1144,7 @@ function promoteRecords(w) {
     e.screen = r;
     if (old) unlinkExec(old);
     applyCallback(e, r, old);
-    if (old) disposeExecOwned(old);
+    if (old) disposeExecOwned(old), (old.disposed = true);
   }
   for (const r of recs) if (r.effect.screen === r) register(r);
 }
@@ -1365,7 +1387,38 @@ export function untrack(fn) {
     ctx = prev;
   }
 }
+// ---------------------------------------------------------------- audit
+// A discarded execution's obligations must not escape through subscriptions,
+// scheduling, ownership or hold membership (validation experiment, 12-19).
+export const escapes = [];
+function escape(kind, what) {
+  stats.escapes = (stats.escapes || 0) + 1;
+  escapes.push(`${kind}: ${what}`);
+}
+export function audit() {
+  const dead = allExecs.filter(x => x.disposed);
+  for (const x of dead) {
+    for (const d of x.deps) if (d.node.subs.has(x)) escape("subscriptions", `${x.effect.name}#${x.id} still subscribed to ${d.node.name}`);
+    for (const c of x.children) if (!c.disposed) escape("ownership", `${x.effect.name}#${x.id} child ${c.name} alive`);
+    if (x.cleanups.length) escape("ownership", `${x.effect.name}#${x.id} cleanups not run`);
+    for (const w of allWorlds) if (w.records.has(x)) escape("membership", `${x.effect.name}#${x.id} still in ${w.name}`);
+    if ([...x.effect.records.values()].includes(x)) escape("membership", `${x.effect.name}#${x.id} still the effect's record`);
+    if (p1Queue.has(x)) escape("schedule", `${x.effect.name}#${x.id} queued for P1`);
+  }
+  for (const m of allMemos.filter(m => m.disposed)) {
+    for (const d of m.deps) if (d.node.subs.has(m)) escape("subscriptions", `disposed ${m.name} still subscribed to ${d.node.name}`);
+    for (const w of allWorlds) if (!w.done && (w.nodes.has(m) || w.owed.has(m))) escape("membership", `disposed ${m.name} still in ${w.name}`);
+  }
+  for (const e of effectsAll) if (e.disposed && (execQueue.has(e) || e.records.size)) escape("schedule", `disposed ${e.name} queued or holding records`);
+  for (const f of openAsks) if (f.owner && f.owner.disposed) escape("flights", `${f.key} asked by disposed ${f.owner.name}`);
+  for (const w of allWorlds) if (w.done) for (const r of w.records) escape("membership", `landed ${w.name} keeps ${r.effect.name}#${r.id}`);
+  const out = escapes.splice(0);
+  return out;
+}
 export function resetAll() {
+  allExecs.length = 0;
+  allMemos.length = 0;
+  escapes.length = 0;
   reset();
   effectsAll = [];
   memoQueue.clear();

@@ -57,6 +57,11 @@ function compact(s) {
 // check(label, actual, expected)
 export function step(label, screen, expected, extra = {}) {
   const got = screen();
+  const esc = E.audit();
+  if (esc.length) {
+    cur.fails++;
+    cur.steps.push(`  X ESCAPE at ${label}: ${esc.slice(0, 4).join("; ")}${esc.length > 4 ? ` (+${esc.length - 4})` : ""}`);
+  }
   const asks = E.pendingAsks().join(",");
   const ev = events.splice(0).join(",");
   let ok = expected === undefined || got === expected;

@@ -1,0 +1,28 @@
+ok nested child of a discarded execution (#4491 duringWrite)
+    log (main: only the landing's child runs, with r:6): s:1 , r:off , s:2 , --reask , --mounted , --plain write , r:6 , child 4 run (r:6) , s:3 asks[] ev[]
+    # children created 4, asks 4
+  stats {"merges":1,"parks":1,"execRuns":{"screen":1,"record":10},"landing":{"promoted":5,"pureRederive":1,"memoRederive":2},"frameEvalPure":6,"supersede":3,"withdrawOther":1,"notifyVisits":20,"heldNotifyVisits":12,"heldNotifyWasted":2,"asks":4,"links":21,"maxRecordsPerEffect":1,"maxLiveRecords":2,"zombies":1}
+ok withdrawn record's links do not wake it
+    A lands, B's record withdrawn: A asks[] ev[create A,create B,cleanup B]
+    write to a source only B's record read: A asks[] ev[]
+    # record runs after the write: 0
+  stats {"execRuns":{"record":6},"landing":{"promoted":3},"frameEvalPure":2,"supersede":1,"withdrawP1":1,"withdrawOther":1,"notifyVisits":6,"heldNotifyVisits":3,"asks":2,"links":9,"maxRecordsPerEffect":2,"maxLiveRecords":4,"zombies":1}
+ok record superseded in the same flush never runs
+    three writes before the flush: idle asks[A3] ev[create A3]
+    A3: A3 asks[] ev[]
+  stats {"execRuns":{"record":4},"landing":{"promoted":3},"frameEvalPure":2,"supersede":1,"notifyVisits":6,"heldNotifyVisits":4,"asks":1,"links":4,"maxRecordsPerEffect":1,"maxLiveRecords":2,"zombies":1}
+ok nested children of a superseded record
+    x=1: idle asks[C1,B1,A1] ev[create A1,create B1,create C1]
+    x=2 supersedes: idle asks[C2,B2,A2] ev[create A2,create B2,create C2,cleanup C1,cleanup B1,cleanup A1]
+    answers: A2 asks[] ev[]
+  stats {"merges":1,"execRuns":{"record":12},"landing":{"promoted":5},"frameEvalPure":4,"supersede":4,"withdrawOther":3,"notifyVisits":10,"heldNotifyVisits":6,"asks":6,"links":12,"maxRecordsPerEffect":1,"maxLiveRecords":7,"zombies":1}
+ok discarded waiting record releases its hold
+    T: x=1 (A out), y=1: p idle | q 0 asks[A] ev[create A]
+    x=0 nets: T has nothing left to wait for: p idle | q 1 asks[] ev[cleanup A]
+  stats {"merges":1,"execRuns":{"screen":1,"record":6},"landing":{"promoted":2,"pureRederive":1},"frameEvalPure":4,"supersede":1,"withdrawOther":1,"notifyVisits":5,"heldNotifyVisits":4,"asks":1,"links":7,"maxRecordsPerEffect":1,"maxLiveRecords":3,"zombies":1}
+ok memo child flights of a superseded held run are gone
+    two same-key writes: c0 asks[c2] ev[cleanup c0]
+    c2: c2 asks[] ev[cleanup c2]
+  stats {"merges":1,"execRuns":{"record":5},"landing":{"promoted":2},"frameEvalPure":2,"supersede":3,"notifyVisits":16,"heldNotifyVisits":10,"asks":3,"links":14,"maxRecordsPerEffect":1,"maxLiveRecords":1,"zombies":2}
+
+6/6 cases pass
