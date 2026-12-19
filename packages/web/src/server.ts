@@ -530,8 +530,8 @@ function createAssetTracking(lowPriorityPreloads) {
   const boundaryStyles = new Map();
   const emittedAssets = new Set();
   const inlineStyles = new Map();
-  let currentBoundaryId = null;
-  return {
+  const tracking = {
+    currentBoundaryId: null,
     boundaryModules,
     boundaryStyles,
     emittedAssets,
@@ -547,6 +547,7 @@ function createAssetTracking(lowPriorityPreloads) {
         entry = { id: desc.id, content: desc.content || "", attrs: desc.attrs, emitted: false };
         inlineStyles.set(desc.id, entry);
       }
+      const currentBoundaryId = tracking.currentBoundaryId;
       if (currentBoundaryId) {
         let styles = boundaryStyles.get(currentBoundaryId);
         if (!styles) {
@@ -557,17 +558,11 @@ function createAssetTracking(lowPriorityPreloads) {
       }
       return entry;
     },
-    get currentBoundaryId() {
-      return currentBoundaryId;
-    },
-    set currentBoundaryId(v) {
-      currentBoundaryId = v;
-    },
     // `key` is opaque to the runtime — the reactive library's server-side
     // lazy() picks it (e.g. a hydration id) and its client-side counterpart
     // looks preloaded modules up under the same key after loadModuleAssets.
     registerModule(key, entryUrl) {
-      const id = currentBoundaryId || "";
+      const id = tracking.currentBoundaryId || "";
       let map = boundaryModules.get(id);
       if (!map) {
         map = {};
@@ -582,6 +577,7 @@ function createAssetTracking(lowPriorityPreloads) {
       return boundaryStyles.get(id) || null;
     }
   };
+  return tracking;
 }
 
 // Manifest contract guard. When `context.resolveAssets` answers null/undefined
@@ -631,22 +627,23 @@ function guardResolvedAssets(moduleUrl, result, warned) {
   return result;
 }
 
+// Stable accessors keep the root context's shape shared across renders. Derived
+// contexts inherit the same tracking object, so boundary writes stay shared.
+const ASSET_TRACKING = Symbol();
+const boundaryDescriptor = {
+  get() {
+    return this[ASSET_TRACKING].currentBoundaryId;
+  },
+  set(v) {
+    this[ASSET_TRACKING].currentBoundaryId = v;
+  },
+  configurable: true,
+  enumerable: true
+};
+
 function applyAssetTracking(context, tracking, manifest, noScripts) {
-  // Deduped per render: one warning per module, however many times it renders.
-  const warned = new Set();
-  const guard = noScripts
-    ? resolve => resolve
-    : resolve => moduleUrl => guardResolvedAssets(moduleUrl, resolve(moduleUrl), warned);
-  Object.defineProperty(context, "_currentBoundaryId", {
-    get() {
-      return tracking.currentBoundaryId;
-    },
-    set(v) {
-      tracking.currentBoundaryId = v;
-    },
-    configurable: true,
-    enumerable: true
-  });
+  context[ASSET_TRACKING] = tracking;
+  Object.defineProperty(context, "_currentBoundaryId", boundaryDescriptor);
   context.registerModule = tracking.registerModule;
   context.getBoundaryModules = tracking.getBoundaryModules;
   // The per-request resolution cache lazy() reads (`resolveLazyAssets`),
@@ -657,6 +654,12 @@ function applyAssetTracking(context, tracking, manifest, noScripts) {
   // the next lazy() outside it would start a second Map and re-ask the
   // resolver for every module the first already resolved.
   context._lazyAssets = new Map();
+  if (!manifest) return;
+  // Deduped per render: one warning per module, however many times it renders.
+  const warned = new Set();
+  const guard = noScripts
+    ? resolve => resolve
+    : resolve => moduleUrl => guardResolvedAssets(moduleUrl, resolve(moduleUrl), warned);
   // A manifest can be the static object produced by a build (sync lookups,
   // entry enumeration) or a resolver — the primitive a dev server implements
   // against its live module graph: `{ resolve, resolveSync? }`, where
@@ -669,12 +672,12 @@ function applyAssetTracking(context, tracking, manifest, noScripts) {
   // paths point at the same lookup.
   if (typeof manifest === "function") {
     context.resolveAssets = guard(manifest);
-  } else if (manifest && typeof manifest.resolve === "function") {
+  } else if (typeof manifest.resolve === "function") {
     context.resolveAssets = guard(key => manifest.resolve(key));
     if (typeof manifest.resolveSync === "function") {
       context.resolveAssetsSync = key => manifest.resolveSync(key);
     }
-  } else if (manifest) {
+  } else {
     const resolve = moduleUrl => resolveAssets(moduleUrl, manifest);
     context.resolveAssets = guard(resolve);
     context.resolveAssetsSync = resolve;
@@ -1680,12 +1683,15 @@ function tagInfo(tag: string): TagInfo {
 // keys are author-written names from a small vocabulary, repeated on every
 // element, so the names that passed are remembered and a hit skips the
 // regex. Names that fail are never remembered. Bounded like `tagInfos`.
-const safeAttrNames = /*#__PURE__*/ new Set<string>();
-function isAttrName(prop: string): boolean {
-  if (safeAttrNames.has(prop)) return true;
-  if (prop === "" || NOT_NAME.test(prop)) return false;
-  if (safeAttrNames.size < 512) safeAttrNames.add(prop);
-  return true;
+const attrPrefixes = /*#__PURE__*/ new Map<string, string>([
+  ["class", ' class="'],
+  ["style", ' style="']
+]);
+function attrPrefix(prop: string): string {
+  if (prop === "" || NOT_NAME.test(prop)) return "";
+  const prefix = ` ${prop}="`;
+  if (attrPrefixes.size < 512) attrPrefixes.set(prop, prefix);
+  return prefix;
 }
 // Fragment replacement helpers emitted into stream task scripts.
 //
@@ -5453,6 +5459,7 @@ export function ssrElement(tag, props, children, needsId, skip, attrs) {
   // already does), so skipped props leave no stray whitespace behind:
   // `<li _hk=0>` rather than `<li _hk=0 >` (#3382).
   let result = info.open + hk;
+  const ordinary = !info.sel && !info.textarea && !info.formAttributes && !link;
   // The source owning a `children` prop, read after every attribute: the
   // client's `spread` inserts children after its attribute effect, and both
   // may mint hydration ids on the enclosing counter (#3741).
@@ -5497,6 +5504,13 @@ export function ssrElement(tag, props, children, needsId, skip, attrs) {
       // unread.
       for (let j = s + 1; j <= last; j++) {
         if (keysOf[j].includes(prop)) continue nextKey;
+      }
+      // A cached ordinary attribute needs neither key classification nor
+      // prefix concatenation. Form and link handling still depends on the tag.
+      const prefix = attrPrefixes.get(prop);
+      if (ordinary && prefix !== undefined) {
+        result += spreadAttribute(prefix, prop, props[prop]);
+        continue;
       }
       // Every branch reads the prop itself, and only when it will use it.
       // On a spread these are compiled getters: `children` builds the child
@@ -5548,10 +5562,9 @@ export function ssrElement(tag, props, children, needsId, skip, attrs) {
         result += ` style="${ssrStyle(value)}"`;
       } else if (prop === "class") {
         result += ` class="${ssrClassName(value)}"`;
-      } else if (typeof value === "boolean") {
-        if (value && isAttrName(prop)) result += ` ${prop}`;
-      } else if (isAttrName(prop)) {
-        result += value === "" ? ` ${prop}` : ` ${prop}="${escape(value, true)}"`;
+      } else if (value !== false) {
+        const start = prop === key && prefix !== undefined ? prefix : attrPrefix(prop);
+        if (start) result += spreadAttribute(start, prop, value);
       }
     }
   }
@@ -5633,6 +5646,15 @@ export function ssrElement(tag, props, children, needsId, skip, attrs) {
     pushSSRAsyncHole(res, err, thunk);
   }
   return ssr([result + ">", info.close], res);
+}
+
+function spreadAttribute(prefix, prop, value) {
+  if (typeof value === "string" && value !== "") return prefix + escape(value, true) + '"';
+  if (value == null) return "";
+  if (prop === "class") return prefix + ssrClassName(value) + '"';
+  if (prop === "style") return prefix + ssrStyle(value) + '"';
+  if (value === false) return "";
+  return value === true || value === "" ? ` ${prop}` : prefix + escape(value, true) + '"';
 }
 
 // A spread element's children, read after every attribute (see the walk).
@@ -5849,41 +5871,40 @@ export function ssrOption(value, state, own) {
 export function escape(s: any, attr?: boolean): any;
 
 export function escape(s, attr) {
-  const t = typeof s;
-  if (t !== "string") {
-    if (!attr && Array.isArray(s)) {
-      const joined = tryJoinPlainSSRArray(s);
-      if (joined !== undefined) return joined;
-      const src = s;
-      s = s.slice(); // avoids double escaping - https://github.com/ryansolid/dom-expressions/issues/393
-      for (let i = 0; i < s.length; i++) s[i] = escape(s[i]);
-      // A frames slot range (`$slot`, frame-sink.ts) is an array; the tag
-      // must survive the copy or the resolver mints markers inside
-      // client-owned DOM.
-      if (src.$slot) s.$slot = true;
-      return s;
-    }
-    if (!attr && t === "function") return escapeLate(s);
-    if (attr) {
-      // Nullish and boolean values pass through so callers can omit the
-      // attribute or emit it as a boolean attribute. Numbers can never
-      // contain `&` or `"`. Everything else (arrays, objects, symbols)
-      // would be stringified by the surrounding template literal anyway,
-      // so coerce to the final string here first — matching what the
-      // client DOM receives — and run it through the normal string path.
-      if (s == null || t === "boolean" || t === "number") return s;
-      return escape(String(s), attr);
+  if (typeof s === "number") return s;
+  if (typeof s !== "string") return escapeValue(s, attr);
+  // Short labels and attribute values can skip regexp dispatch. Longer
+  // strings benefit from the engine's native scan.
+  if (s.length <= 12) {
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c <= 60 && (c === 38 || c === 60 || (attr && c === 34))) {
+        return escapeSlow(s, attr, i);
+      }
     }
     return s;
   }
-  // Fast path: one native regex scan. Most values (color names, ids, prop
-  // strings, plain text) contain none of `&`, `<` / `"`, so we bail without
-  // allocating; V8's regex scan is ~30x faster than a JS char loop on long
-  // text runs (the dominant SSR payload). Slow path resumes from the first
-  // hit so the clean prefix is never re-scanned.
-  const i = s.search(attr ? ESCAPE_ATTR : ESCAPE_CONTENT);
-  if (i < 0) return s;
-  return escapeSlow(s, attr, i);
+  return (attr ? ESCAPE_ATTR : ESCAPE_CONTENT).test(s) ? escapeSlow(s, attr, 0) : s;
+}
+
+function escapeValue(s, attr) {
+  const t = typeof s;
+  if (attr) {
+    // Preserve omission and boolean attributes; escape other values after coercion.
+    if (s == null || t === "boolean") return s;
+    return escape(String(s), true);
+  }
+  if (Array.isArray(s)) {
+    const joined = tryJoinPlainSSRArray(s);
+    if (joined !== undefined) return joined;
+    const src = s;
+    s = s.slice(); // avoids double escaping - https://github.com/ryansolid/dom-expressions/issues/393
+    for (let i = 0; i < s.length; i++) s[i] = escape(s[i]);
+    // The tag must survive the copy or the resolver mints markers inside client-owned DOM.
+    if (src.$slot) s.$slot = true;
+    return s;
+  }
+  return t === "function" ? escapeLate(s) : s;
 }
 
 /**
@@ -5924,64 +5945,13 @@ function escapeLate(fn) {
 }
 
 const ESCAPE_CONTENT = /[&<]/;
-// `<` escapes in attribute values too (stage-4 SSR): it costs nothing on
-// the fast path (same single regex scan) and guarantees that a raw
-// "<select" byte sequence in the document is ALWAYS a genuine tag start —
-// the invariant the old select-value scan's region-jumping depended on. Also
-// matches React/octane escaping norms.
 const ESCAPE_ATTR = /[&"<]/;
 
-// Slow path: at least one escapable char was found at position `start`.
-// Kept separate so `escape()` stays small and inlinable in the hot path.
+// Only advance the consumed pointer so runs of one delimiter stay linear.
 function escapeSlow(s, attr, start) {
-  if (attr) return escapeAttrSlow(s, start);
-  const c0 = s.charCodeAt(start);
-  let iDelim = c0 === 60 ? start : s.indexOf("<", start);
-  let iAmp = c0 === 38 ? start : s.indexOf("&", start);
-
-  let left = 0,
-    out = "";
-
-  while (iDelim >= 0 && iAmp >= 0) {
-    if (iDelim < iAmp) {
-      if (left < iDelim) out += s.substring(left, iDelim);
-      out += "&lt;";
-      left = iDelim + 1;
-      iDelim = s.indexOf("<", left);
-    } else {
-      if (left < iAmp) out += s.substring(left, iAmp);
-      out += "&amp;";
-      left = iAmp + 1;
-      iAmp = s.indexOf("&", left);
-    }
-  }
-
-  if (iDelim >= 0) {
-    do {
-      if (left < iDelim) out += s.substring(left, iDelim);
-      out += "&lt;";
-      left = iDelim + 1;
-      iDelim = s.indexOf("<", left);
-    } while (iDelim >= 0);
-  } else
-    while (iAmp >= 0) {
-      if (left < iAmp) out += s.substring(left, iAmp);
-      out += "&amp;";
-      left = iAmp + 1;
-      iAmp = s.indexOf("&", left);
-    }
-
-  return left < s.length ? out + s.substring(left) : out;
-}
-
-// Attr slow path: three cached pointers (`"` `&` `<`), same
-// advance-only-the-consumed-pointer structure as the content path.
-function escapeAttrSlow(s, start) {
-  const c0 = s.charCodeAt(start);
-  let iQuot = c0 === 34 ? start : s.indexOf('"', start);
-  let iAmp = c0 === 38 ? start : s.indexOf("&", start);
-  let iLt = c0 === 60 ? start : s.indexOf("<", start);
-
+  let iQuot = attr ? s.indexOf('"', start) : -1;
+  let iAmp = s.indexOf("&", start);
+  let iLt = s.indexOf("<", start);
   let left = 0,
     out = "";
 
