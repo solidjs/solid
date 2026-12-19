@@ -41,7 +41,8 @@ import {
   caughtReadFlightSettled,
   emitDiagnostic,
   reportDiagnostic,
-  watchAsyncTail
+  watchAsyncTail,
+  checkAsyncDisabled
 } from "./dev.js";
 import { NotReadyError, StatusError } from "./error.js";
 import { trimStaleDeps, unobserved } from "./graph.js";
@@ -397,7 +398,10 @@ export function handleAsync<T>(
 ): T {
   let iterator: any = false;
   let thenable = false;
-  if (typeof result === "object" && result !== null) {
+  // Without the async tier every result is sync, and the rest of this
+  // function folds away. Development fails on an async result instead.
+  if (__DEV__ && !__ASYNC__) checkAsyncDisabled(result);
+  if (__ASYNC__ && typeof result === "object" && result !== null) {
     untrack(() => {
       iterator = (result as any)[Symbol.asyncIterator];
       thenable = !iterator && isThenable(result as T | PromiseLike<T>);

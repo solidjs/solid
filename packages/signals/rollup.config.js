@@ -47,6 +47,9 @@ const flags = (dev, observe) =>
     __DEV__: String(dev),
     __OBSERVE__: String(observe),
     __TEST__: String(dev && testDefine),
+    // Kept as an expression in dist: the app's bundler decides it (see
+    // src/globals.d.ts). Undefined means on.
+    __ASYNC__: '(typeof __SOLID_ASYNC__ === "undefined" || __SOLID_ASYNC__)',
     preventAssignment: true
   });
 
