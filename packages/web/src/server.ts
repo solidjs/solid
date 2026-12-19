@@ -2964,19 +2964,25 @@ export function renderToStream(code, options = {}) {
   }
   let rootHoles = null;
   let nextHoleId = 0;
-  // Markup of fragments that settled pre-flush while their placeholder was
-  // still inside a pending root hole — an <Errored> holding its children
-  // over a shell suspension keeps the boundary's placeholder in its own
-  // retry state, out of `html`. Spliced in when a root-hole re-pull lands it.
-  let parkedInlines = null;
+  // Filled together when `html` is next read: one scan, not one per fragment.
+  // A fill whose placeholder is in a pending root hole waits for its re-pull.
+  const inlines = new Map();
   // `splices`: how the fragment's settled children went into `value`.
   function inlineFragment(key, value, splices) {
-    if (rootHoles && !html.includes(`<template id="pl-${key}">`)) {
-      (parkedInlines ||= new Map()).set(key, { value, splices });
-    } else {
-      if (splices) shellEdits.push(...splices);
-      shellEdit(s => replacePlaceholder(s, key, value));
-    }
+    if (inlines.has(key)) applyInlines();
+    inlines.set(key, { value, splices });
+  }
+  function applyInlines() {
+    if (!inlines.size) return;
+    html = fillPlaceholders(html, key => {
+      const fill = inlines.get(key);
+      if (!fill) return;
+      inlines.delete(key);
+      if (fill.splices) shellEdits.push(...fill.splices);
+      shellEdits.push(s => replacePlaceholder(s, key, fill.value));
+      return fill.value;
+    });
+    if (!rootHoles) inlines.clear();
   }
   // The edits the held shell took after the markup in it rendered — a
   // fragment inlined (with the children spliced into it), an <Errored>
@@ -2984,6 +2990,7 @@ export function renderToStream(code, options = {}) {
   // a boundary's markup, as rendered, to find it in `html` as it reads now.
   const shellEdits = [];
   function shellEdit(edit) {
+    applyInlines();
     shellEdits.push(edit);
     html = edit(html);
   }
@@ -2997,6 +3004,7 @@ export function renderToStream(code, options = {}) {
   // markup, or markup that was never inserted, has none (#4287).
   function shellFind(markup) {
     if (typeof html !== "string") return;
+    applyInlines();
     const now = shellText(markup);
     if (!now.includes(" _hk=") && !now.includes('<template id="pl-')) return;
     const at = html.indexOf(now);
@@ -3113,6 +3121,7 @@ export function renderToStream(code, options = {}) {
     },
     replace(id, payloadFn) {
       if (firstFlushed) return;
+      applyInlines();
       const placeholder = `<!--!$${id}-->`;
       const first = html.indexOf(placeholder);
       if (first === -1) return;
@@ -3488,14 +3497,7 @@ export function renderToStream(code, options = {}) {
         for (const p of res.p) blockingPromises.add(p);
       }
     }
-    if (parkedInlines) {
-      for (const [key, { value, splices }] of parkedInlines) {
-        if (!html.includes(`<template id="pl-${key}">`)) continue;
-        if (splices) shellEdits.push(...splices);
-        shellEdit(s => replacePlaceholder(s, key, value));
-        parkedInlines.delete(key);
-      }
-    }
+    applyInlines();
     if (pending.length) {
       rootHoles = pending;
       return false;
@@ -3547,6 +3549,7 @@ export function renderToStream(code, options = {}) {
       k => registry.has(k),
       traceMetaMarkup(context.trace)
     );
+    applyInlines();
     // The shell is complete — html and head resolved, about to be handed to
     // the sink: the render record's `shellMs` is final here, BEFORE the
     // handoff, because the response head commits from inside the sink's
@@ -6370,6 +6373,26 @@ function waitForFragments(registry, key) {
     if (key.startsWith(k)) return k;
   }
   return false;
+}
+
+// Fills each placeholder `take` has markup for, and those inside that markup.
+function fillPlaceholders(html, take) {
+  const open = '<template id="pl-';
+  let out = "";
+  let from = 0;
+  let at = html.indexOf(open);
+  while (at !== -1) {
+    const id = at + open.length;
+    const key = html.slice(id, html.indexOf('"', id));
+    const value = take(key);
+    if (value !== undefined) {
+      const close = `<!--pl-${key}-->`;
+      out += html.slice(from, at) + fillPlaceholders(value, take);
+      from = html.indexOf(close, id) + close.length;
+    }
+    at = html.indexOf(open, Math.max(from, id));
+  }
+  return from ? out + html.slice(from) : html;
 }
 
 function replacePlaceholder(html, key, value) {
