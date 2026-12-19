@@ -269,4 +269,44 @@ describe("universal spread: single reactive and nullish sources", () => {
     dispose();
     dispose2();
   });
+
+  it("treats a falsy conditional spread as empty, like @solidjs/web", () => {
+    const bare = document.createElement("button");
+    const dispose = mount(() => r.spread(bare, false));
+    expect(bare.attributes.length).toBe(0);
+
+    const node = document.createElement("button");
+    const [archived, setArchived] = createSignal(false);
+    const dispose2 = mount(() =>
+      r.spread(node, () => archived() && { title: "Archived", children: "Restore" })
+    );
+    expect(node.outerHTML).toBe("<button></button>");
+    setArchived(true);
+    flush();
+    expect(node.outerHTML).toBe('<button title="Archived">Restore</button>');
+    setArchived(false);
+    flush();
+    expect(node.outerHTML).toBe("<button></button>");
+    dispose();
+    dispose2();
+  });
+
+  it("restores earlier sources when a later layered source turns falsy", () => {
+    const node = document.createElement("button");
+    const [archived, setArchived] = createSignal(false);
+    const dispose = mount(() =>
+      r.spread(node, [
+        { title: "Open", children: "Visit" },
+        () => archived() && { title: "Archived", children: "Restore" }
+      ])
+    );
+    expect(node.outerHTML).toBe('<button title="Open">Visit</button>');
+    setArchived(true);
+    flush();
+    expect(node.outerHTML).toBe('<button title="Archived">Restore</button>');
+    setArchived(false);
+    flush();
+    expect(node.outerHTML).toBe('<button title="Open">Visit</button>');
+    dispose();
+  });
 });
