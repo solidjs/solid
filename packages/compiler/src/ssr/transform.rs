@@ -32,6 +32,7 @@ use crate::shared::constants::{
     DomPropertyState, child_properties, dom_with_state, is_event_name, is_link_attribute,
     reserved_namespace,
 };
+use crate::shared::location::LineIndex;
 use crate::shared::utils::{
     child_slot_allocates_ids, decode_html_entities, decode_jsx_attribute_entities, element_name,
     escape_html_attribute, escape_html_text_expression, expression_can_return_hydratable_child,
@@ -44,6 +45,7 @@ use super::template::SsrTemplate;
 pub(crate) struct AstSsrTransform<'a, 'source> {
     pub(crate) allocator: &'a Allocator,
     source: &'source str,
+    line_index: LineIndex<'source>,
     module_name: &'source str,
     pub(crate) built_ins: std::vec::Vec<String>,
     built_in_imports: std::vec::Vec<String>,
@@ -261,6 +263,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         Self {
             allocator,
             source,
+            line_index: LineIndex::new(source),
             module_name,
             built_ins,
             built_in_imports: std::vec::Vec::new(),
@@ -934,7 +937,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 .then(|| crate::shared::validate::is_invalid_markup(&html))
                 .flatten()
             {
-                let (line, column) = crate::dom::template::line_and_column(self.source, span.start);
+                let (line, column) = self.line_index.line_column_one_based(span.start);
                 return Err(Error::transform(format!(
                     "The HTML provided is malformed and will yield unexpected output when evaluated by a browser. ({line}:{column})\n\
                      User HTML:\n {}\n\
@@ -1349,11 +1352,8 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             // `sourceNames.locations`: the position of the opening element
             // (`<Comp`) as the fourth argument, like the DOM generate.
             if let Some(location) = self.location_base.as_deref().map(|base| {
-                crate::shared::location::source_location(
-                    base,
-                    self.source,
-                    element.opening_element.span.start,
-                )
+                self.line_index
+                    .source_location(base, element.opening_element.span.start)
             }) {
                 args.push(self.ast().expression_string_literal(
                     element.span,

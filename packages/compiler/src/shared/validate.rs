@@ -4,6 +4,8 @@
 //! a spec HTML parser (html5ever, the Rust counterpart of parse5) and
 //! comparing the serialized result against the input.
 
+use std::borrow::Cow;
+
 use html5ever::tendril::TendrilSink;
 use html5ever::{
     ParseOpts, QualName, local_name, ns, parse_document, parse_fragment, serialize,
@@ -23,22 +25,19 @@ pub(crate) struct InvalidMarkup {
 pub(crate) fn is_invalid_markup(html: &str) -> Option<InvalidMarkup> {
     // Normalize hydration/insert comment placeholders so their positions are
     // validated too.
-    let mut html = html
-        .replace("<!>", "<!---->")
-        .replace("<!$>", "<!--$-->")
-        .replace("<!/>", "<!--/-->");
+    let placeholders = normalize_placeholders(html);
 
     // Text nodes are problematic ("doesn't" vs "doesn&#39;t"), so they all
     // become `#text` — the browser moving a text node still moves the
     // placeholder. A whitespace-only run between tags becomes one space,
     // which the parser keeps in place wherever it keeps the original.
-    html = replace_leading_text(&html);
-    html = replace_trailing_text(&html);
-    html = replace_inner_text(&html);
+    let mut html = normalize_text(&placeholders);
 
     // Fix escaping so it doesn't mess up the validation:
     // `&lt;script>a();&lt;/script>` -> `&lt;script&gt;a();&lt;/script&gt;`
-    html = fix_lt_escapes(&html);
+    if html.contains("&lt;") {
+        html = fix_lt_escapes(&html);
+    }
 
     // Edge cases: table partials are assumed to be used in the right place.
     if html.starts_with("<td>") || html.starts_with("<th>") {
@@ -76,19 +75,229 @@ pub(crate) fn is_invalid_markup(html: &str) -> Option<InvalidMarkup> {
     // an implied `<head>`, flow content hoisted out of `<head>`, a `<p>`
     // split in `<body>` — so the #3099 guarantee holds for markup a browser
     // would actually rebuild.
-    let shell_tag = ["html", "head", "body"]
-        .into_iter()
-        .find(|tag| html.starts_with(&format!("<{tag}>")));
+    let shell_tag = if html.starts_with("<html>") {
+        Some("html")
+    } else if html.starts_with("<head>") {
+        Some("head")
+    } else if html.starts_with("<body>") {
+        Some("body")
+    } else {
+        None
+    };
+
+    if shell_tag.is_none() && is_provably_valid_fragment(&html) {
+        return None;
+    }
 
     let browser = match shell_tag {
         Some(tag) => document_shell(&html, tag),
         None => inner_html(&html),
     };
 
-    if html.to_lowercase() != browser.to_lowercase() {
+    if !html.eq_ignore_ascii_case(&browser) {
         return Some(InvalidMarkup { html, browser });
     }
     None
+}
+
+/// Fast-path bypass before `html5ever::parse_fragment`: returns `true` only
+/// when `html` consists purely of well-formed, explicitly closed safe HTML
+/// elements, normalized hydration comments, and normalized text placeholders
+/// that the HTML5 body-fragment parser is guaranteed not to restructure.
+fn is_provably_valid_fragment(html: &str) -> bool {
+    const MAX_DEPTH: usize = 32;
+    let bytes = html.as_bytes();
+    let mut stack = [""; MAX_DEPTH];
+    let mut depth = 0usize;
+    let mut in_button = false;
+    let mut in_heading = false;
+    let mut in_p = false;
+    let mut i = 0;
+
+    while i < bytes.len() {
+        if bytes[i] == b'<' {
+            let rest = &html[i..];
+            if rest.starts_with("<!---->") {
+                i += 7;
+                continue;
+            }
+            if rest.starts_with("<!--$-->") || rest.starts_with("<!--/-->") {
+                i += 8;
+                continue;
+            }
+
+            let Some(rel_end) = rest.find('>') else {
+                return false;
+            };
+            let end = i + rel_end;
+            if i + 1 < end && bytes[i + 1] == b'/' {
+                let tag = &html[i + 2..end];
+                if depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+                if stack[depth] != tag {
+                    return false;
+                }
+                if tag == "button" {
+                    in_button = false;
+                } else if is_heading_tag(tag) {
+                    in_heading = false;
+                } else if tag == "p" {
+                    in_p = false;
+                }
+            } else {
+                // Only leaf-only `<p>` (text/comments only, no child elements)
+                // is guaranteed not to be auto-closed or split by HTML5.
+                if in_p {
+                    return false;
+                }
+                let tag = &html[i + 1..end];
+                if tag.is_empty()
+                    || !tag
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                {
+                    return false;
+                }
+                if is_safe_void_tag(tag) {
+                    i = end + 1;
+                    continue;
+                }
+                if tag == "p" {
+                    in_p = true;
+                } else if tag == "button" {
+                    if in_button {
+                        return false;
+                    }
+                    in_button = true;
+                } else if is_heading_tag(tag) {
+                    if in_heading {
+                        return false;
+                    }
+                    in_heading = true;
+                } else if tag == "li" {
+                    if depth == 0 || !matches!(stack[depth - 1], "ul" | "ol") {
+                        return false;
+                    }
+                } else if !is_safe_container_tag(tag) {
+                    return false;
+                }
+                if depth == MAX_DEPTH {
+                    return false;
+                }
+                stack[depth] = tag;
+                depth += 1;
+            }
+            i = end + 1;
+        } else if html[i..].starts_with("#text") {
+            i += 5;
+        } else if bytes[i] == b' ' {
+            i += 1;
+        } else {
+            return false;
+        }
+    }
+
+    depth == 0
+}
+
+fn is_safe_void_tag(tag: &str) -> bool {
+    matches!(tag, "br" | "hr" | "img" | "input" | "wbr")
+}
+
+fn is_heading_tag(tag: &str) -> bool {
+    matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
+}
+
+fn is_safe_container_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "div"
+            | "span"
+            | "section"
+            | "header"
+            | "footer"
+            | "main"
+            | "nav"
+            | "article"
+            | "aside"
+            | "ul"
+            | "ol"
+            | "strong"
+            | "em"
+            | "small"
+            | "code"
+            | "pre"
+            | "label"
+            | "blockquote"
+            | "figure"
+            | "figcaption"
+            | "hgroup"
+            | "address"
+            | "details"
+            | "summary"
+            | "fieldset"
+            | "legend"
+            | "dialog"
+            | "mark"
+            | "time"
+            | "abbr"
+            | "cite"
+            | "dfn"
+            | "i"
+            | "b"
+            | "u"
+            | "s"
+            | "sub"
+            | "sup"
+            | "var"
+            | "samp"
+            | "kbd"
+            | "q"
+            | "bdi"
+            | "bdo"
+            | "ins"
+            | "del"
+            | "output"
+            | "progress"
+            | "meter"
+            | "canvas"
+            | "video"
+            | "audio"
+            | "picture"
+            | "search"
+            | "menu"
+            | "data"
+    )
+}
+
+fn normalize_placeholders(html: &str) -> Cow<'_, str> {
+    if !html.contains("<!") {
+        return Cow::Borrowed(html);
+    }
+    let mut output = String::with_capacity(html.len() + 16);
+    let mut cursor = 0;
+    while let Some(offset) = html[cursor..].find("<!") {
+        let pos = cursor + offset;
+        output.push_str(&html[cursor..pos]);
+        let rest = &html[pos..];
+        if rest.starts_with("<!>") {
+            output.push_str("<!---->");
+            cursor = pos + 3;
+        } else if rest.starts_with("<!$>") {
+            output.push_str("<!--$-->");
+            cursor = pos + 4;
+        } else if rest.starts_with("<!/>") {
+            output.push_str("<!--/-->");
+            cursor = pos + 4;
+        } else {
+            output.push_str("<!");
+            cursor = pos + 2;
+        }
+    }
+    output.push_str(&html[cursor..]);
+    Cow::Owned(output)
 }
 
 /// Parses `html` as a full document and serializes the shell element (`tag`)
@@ -177,35 +386,34 @@ fn serialize_tree(root: Handle, traversal_scope: TraversalScope) -> String {
     String::from_utf8_lossy(&output).into_owned()
 }
 
-/// `^[^<]+` -> `#text`
-fn replace_leading_text(html: &str) -> String {
-    match html.find('<') {
-        Some(0) => html.to_string(),
-        Some(position) => format!("#text{}", &html[position..]),
-        None if html.is_empty() => String::new(),
-        None => "#text".to_string(),
+/// Fuses leading text (`^[^<]+` -> `#text`), trailing text (`[^>]+$` -> `#text`),
+/// and inner text (`>[^<]+<` -> `>#text<` or `> <` for whitespace-only) into a
+/// single pass.
+fn normalize_text(html: &str) -> String {
+    if html.is_empty() {
+        return String::new();
     }
-}
+    let Some(last_gt) = html.rfind('>') else {
+        return "#text".to_string();
+    };
+    let prefix = &html[..=last_gt];
+    let Some(first_lt) = prefix.find('<') else {
+        return "#text".to_string();
+    };
 
-/// `[^>]+$` -> `#text`
-fn replace_trailing_text(html: &str) -> String {
-    match html.rfind('>') {
-        Some(position) if position + 1 < html.len() => format!("{}#text", &html[..=position]),
-        Some(_) => html.to_string(),
-        None if html.is_empty() => String::new(),
-        None => "#text".to_string(),
-    }
-}
-
-/// `>[^<]+<` -> `>#text<`, or `> <` for a whitespace-only run (global)
-fn replace_inner_text(html: &str) -> String {
-    let bytes = html.as_bytes();
+    let bytes = prefix.as_bytes();
     let mut output = String::with_capacity(html.len());
-    let mut cursor = 0;
-    while let Some(offset) = html[cursor..].find('>') {
+    if first_lt > 0 {
+        output.push_str("#text");
+    }
+    let mut cursor = first_lt;
+    while let Some(offset) = prefix[cursor..].find('>') {
         let start = cursor + offset + 1;
-        output.push_str(&html[cursor..start]);
-        match html[start..].find('<') {
+        output.push_str(&prefix[cursor..start]);
+        if start == prefix.len() {
+            break;
+        }
+        match prefix[start..].find('<') {
             Some(0) => cursor = start,
             Some(gap) => {
                 let whitespace = bytes[start..start + gap]
@@ -214,14 +422,12 @@ fn replace_inner_text(html: &str) -> String {
                 output.push_str(if whitespace { " " } else { "#text" });
                 cursor = start + gap;
             }
-            None => {
-                // No closing `<`: the trailing-text pass already handled it.
-                cursor = start;
-            }
+            None => cursor = start,
         }
-        debug_assert!(cursor <= bytes.len());
     }
-    output.push_str(&html[cursor..]);
+    if last_gt + 1 < html.len() {
+        output.push_str("#text");
+    }
     output
 }
 
@@ -298,5 +504,61 @@ mod tests {
     fn ordinary_markup_still_validates_in_body_context() {
         assert!(is_invalid_markup("<div><span>#text</span></div>").is_none());
         assert!(is_invalid_markup("<p>a<div>b</div></p>").is_some());
+    }
+
+    #[test]
+    fn fast_path_accepts_well_formed_safe_markup() {
+        for html in [
+            "<div><span>hello</span></div>",
+            "<section><header><h1>Title</h1></header><main><ul><li>Item 1</li><li>Item 2</li></ul></main></section>",
+            "<div><label>Name</label><input><br><button><span>Save</span></button></div>",
+            "<div><!$><span>hello</span><!/></div>",
+            "<div><!><span> </span></div>",
+        ] {
+            assert!(is_invalid_markup(html).is_none(), "expected valid: {html}");
+        }
+    }
+
+    #[test]
+    fn fast_path_rejects_and_catches_invalid_markup() {
+        for html in [
+            "<p><div></div></p>",
+            "<table><div></div></table>",
+            "<button><button></button></button>",
+            "<button><div><button></button></div></button>",
+            "<a><a></a></a>",
+            "<h1><h2></h2></h1>",
+            "<ul><li><li></li></li></ul>",
+            "<br></br>",
+            "<input><div></div></input>",
+            "<div><span></div></span>",
+            "<div><span></div>",
+        ] {
+            assert!(
+                is_invalid_markup(html).is_some(),
+                "expected invalid: {html}"
+            );
+        }
+        // `<li>` outside `<ul>`/`<ol>` is bypassed by the fast path and
+        // delegated to html5ever (which accepts a bare `<li></li>` in body).
+        assert!(!super::is_provably_valid_fragment("<li></li>"));
+        assert!(!super::is_provably_valid_fragment("<br/>"));
+    }
+
+    #[test]
+    fn fast_path_handles_leaf_only_p_and_rejects_nested_elements_in_p() {
+        assert!(super::is_provably_valid_fragment("<p>#text</p>"));
+        assert!(super::is_provably_valid_fragment(
+            "<div><p>#text</p><p><!--$-->#text<!--/--></p></div>"
+        ));
+        assert!(is_invalid_markup("<p>hello</p>").is_none());
+
+        assert!(!super::is_provably_valid_fragment("<p><div></div></p>"));
+        assert!(!super::is_provably_valid_fragment("<p><p></p></p>"));
+        assert!(!super::is_provably_valid_fragment(
+            "<p><span>#text</span></p>"
+        ));
+        assert!(is_invalid_markup("<p><div></div></p>").is_some());
+        assert!(is_invalid_markup("<p><p></p></p>").is_some());
     }
 }

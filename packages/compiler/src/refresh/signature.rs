@@ -28,10 +28,61 @@ pub(crate) struct CommentInfo {
     pub is_leading: bool,
 }
 
+/// Pre-indexed comment table for `O(1)` leading-comment lookup and
+/// `O(log comments)` trailing / range lookup.
+pub(crate) struct CommentIndex {
+    comments: Vec<CommentInfo>,
+    leading_by_attached: std::collections::HashMap<u32, Vec<usize>>,
+}
+
+impl CommentIndex {
+    pub(crate) fn empty() -> Self {
+        Self {
+            comments: Vec::new(),
+            leading_by_attached: std::collections::HashMap::new(),
+        }
+    }
+
+    pub(crate) fn new(mut comments: Vec<CommentInfo>) -> Self {
+        if !comments.is_sorted_by_key(|comment| comment.span.start) {
+            comments.sort_by_key(|comment| comment.span.start);
+        }
+        let mut leading_by_attached: std::collections::HashMap<u32, Vec<usize>> =
+            std::collections::HashMap::new();
+        for (index, comment) in comments.iter().enumerate() {
+            if comment.is_leading {
+                leading_by_attached
+                    .entry(comment.attached_to)
+                    .or_default()
+                    .push(index);
+            }
+        }
+        Self {
+            comments,
+            leading_by_attached,
+        }
+    }
+
+    pub(crate) fn leading_for(&self, attached_to: u32) -> impl Iterator<Item = &CommentInfo> {
+        self.leading_by_attached
+            .get(&attached_to)
+            .into_iter()
+            .flat_map(|indices| indices.iter().map(|&index| &self.comments[index]))
+    }
+
+    pub(crate) fn in_range(&self, start: u32, end: u32) -> impl Iterator<Item = &CommentInfo> {
+        let start_idx = self.comments.partition_point(|c| c.span.start < start);
+        self.comments[start_idx..]
+            .iter()
+            .take_while(move |c| c.span.start < end)
+            .filter(move |c| c.span.end <= end)
+    }
+}
+
 pub(crate) struct Printer<'s> {
     source: &'s str,
-    comments: &'s [CommentInfo],
-    printed_comments: std::cell::RefCell<std::collections::HashSet<u32>>,
+    comments: &'s CommentIndex,
+    printed_comments: std::collections::HashSet<u32>,
     out: String,
     indent: usize,
 }
@@ -45,11 +96,11 @@ const P_COND_TEST: u8 = 4;
 const P_LHS: u8 = 18; // callee / member object
 
 impl<'s> Printer<'s> {
-    pub(crate) fn new(source: &'s str, comments: &'s [CommentInfo]) -> Self {
+    pub(crate) fn new(source: &'s str, comments: &'s CommentIndex) -> Self {
         Self {
             source,
             comments,
-            printed_comments: std::cell::RefCell::new(std::collections::HashSet::new()),
+            printed_comments: std::collections::HashSet::new(),
             out: String::new(),
             indent: 0,
         }
@@ -67,6 +118,11 @@ impl<'s> Printer<'s> {
         self.out.push_str(text);
     }
 
+    fn push_span(&mut self, span: Span) {
+        self.out
+            .push_str(&self.source[span.start as usize..span.end as usize]);
+    }
+
     fn newline(&mut self) {
         self.out.push('\n');
         for _ in 0..self.indent {
@@ -76,50 +132,33 @@ impl<'s> Printer<'s> {
 
     // --- Comments -------------------------------------------------------------
 
-    fn comment_text(&self, comment: &CommentInfo) -> &'s str {
-        self.src(comment.span)
-    }
-
-    fn mark_printed(&self, comment: &CommentInfo) {
-        self.printed_comments
-            .borrow_mut()
-            .insert(comment.span.start);
-    }
-
-    fn is_printed(&self, comment: &CommentInfo) -> bool {
-        self.printed_comments.borrow().contains(&comment.span.start)
-    }
-
-    /// Leading comments attached to a node start, in source order.
-    fn leading_comments(&self, start: u32) -> Vec<CommentInfo> {
-        self.comments
-            .iter()
-            .filter(|comment| {
-                comment.is_leading && comment.attached_to == start && !self.is_printed(comment)
-            })
-            .cloned()
-            .collect()
-    }
-
     /// Babel prints statement-leading comments each on their own line.
     fn print_statement_leading_comments(&mut self, start: u32) {
-        for comment in self.leading_comments(start) {
-            self.mark_printed(&comment);
-            let text = self.comment_text(&comment).to_string();
-            self.push(&text);
-            self.newline();
+        let Some(indices) = self.comments.leading_by_attached.get(&start) else {
+            return;
+        };
+        for &index in indices {
+            let comment = &self.comments.comments[index];
+            if self.printed_comments.insert(comment.span.start) {
+                self.push_span(comment.span);
+                self.newline();
+            }
         }
     }
 
     /// Expression-leading comments print inline with no separator
     /// (`/* inline */props => props.x`).
     fn print_expression_leading_comments(&mut self, start: u32) {
-        for comment in self.leading_comments(start) {
-            self.mark_printed(&comment);
-            let text = self.comment_text(&comment).to_string();
-            self.push(&text);
-            if comment.is_line {
-                self.newline();
+        let Some(indices) = self.comments.leading_by_attached.get(&start) else {
+            return;
+        };
+        for &index in indices {
+            let comment = &self.comments.comments[index];
+            if self.printed_comments.insert(comment.span.start) {
+                self.push_span(comment.span);
+                if comment.is_line {
+                    self.newline();
+                }
             }
         }
     }
@@ -127,6 +166,9 @@ impl<'s> Printer<'s> {
     /// Same-line trailing comment after a statement (` // hi`,
     /// ` /* trailing */`). Detected by scanning the source after the node.
     fn print_trailing_comments(&mut self, end: u32) {
+        if self.comments.comments.is_empty() {
+            return;
+        }
         let bytes = self.source.as_bytes();
         let mut pos = end as usize;
         loop {
@@ -135,18 +177,19 @@ impl<'s> Printer<'s> {
             {
                 pos += 1;
             }
-            let Some(comment) = self
+            let Ok(index) = self
                 .comments
-                .iter()
-                .find(|comment| comment.span.start as usize == pos && !self.is_printed(comment))
-                .cloned()
+                .comments
+                .binary_search_by_key(&(pos as u32), |comment| comment.span.start)
             else {
                 return;
             };
-            self.mark_printed(&comment);
-            let text = self.comment_text(&comment).to_string();
+            let comment = &self.comments.comments[index];
+            if !self.printed_comments.insert(comment.span.start) {
+                return;
+            }
             self.push(" ");
-            self.push(&text);
+            self.push_span(comment.span);
             pos = comment.span.end as usize;
             if comment.is_line {
                 return;
@@ -212,8 +255,7 @@ impl<'s> Printer<'s> {
         self.indent += 1;
         for directive in &body.directives {
             self.newline();
-            let raw = self.src(directive.expression.span).to_string();
-            self.push(&raw);
+            self.push_span(directive.expression.span);
             self.push(";");
         }
         if !body.directives.is_empty() && !body.statements.is_empty() {
@@ -403,8 +445,7 @@ impl<'s> Printer<'s> {
             // Imports/exports can't appear inside component functions; TS
             // declaration statements print as raw slices (see module docs).
             other => {
-                let raw = self.src(other.span()).to_string();
-                self.push(&raw);
+                self.push_span(other.span());
             }
         }
     }
@@ -695,8 +736,7 @@ impl<'s> Printer<'s> {
                 self.push("}");
             }
             other => {
-                let raw = self.src(other.span()).to_string();
-                self.push(&raw);
+                self.push_span(other.span());
             }
         }
     }
@@ -820,8 +860,7 @@ impl<'s> Printer<'s> {
                 self.print_computed_member(member, false)
             }
             other => {
-                let raw = self.src(other.span()).to_string();
-                self.push(&raw);
+                self.push_span(other.span());
             }
         }
     }
@@ -893,27 +932,22 @@ impl<'s> Printer<'s> {
             // Raw-preserving literals: Babel prints `extra.raw` for nodes
             // that came from the parser.
             Expression::NumericLiteral(literal) => {
-                let raw = self.src(literal.span).to_string();
-                self.push(&raw);
+                self.push_span(literal.span);
             }
             Expression::StringLiteral(literal) => {
-                let raw = self.src(literal.span).to_string();
-                self.push(&raw);
+                self.push_span(literal.span);
             }
             Expression::BigIntLiteral(literal) => {
-                let raw = self.src(literal.span).to_string();
-                self.push(&raw);
+                self.push_span(literal.span);
             }
             Expression::RegExpLiteral(literal) => {
-                let raw = self.src(literal.span).to_string();
-                self.push(&raw);
+                self.push_span(literal.span);
             }
             Expression::TemplateLiteral(template) => self.print_template(template),
             Expression::TaggedTemplateExpression(tagged) => {
                 self.print_expr(&tagged.tag, P_LHS, stmt_start);
                 if let Some(type_arguments) = &tagged.type_arguments {
-                    let raw = self.src(type_arguments.span).to_string();
-                    self.push(&raw);
+                    self.push_span(type_arguments.span);
                 }
                 self.print_template(&tagged.quasi);
             }
@@ -1069,8 +1103,7 @@ impl<'s> Printer<'s> {
             }
             Expression::TSInstantiationExpression(instantiation) => {
                 self.print_expr(&instantiation.expression, P_LHS, stmt_start);
-                let raw = self.src(instantiation.type_arguments.span).to_string();
-                self.push(&raw);
+                self.push_span(instantiation.type_arguments.span);
             }
             Expression::TSTypeAssertion(assertion) => {
                 self.push("<");
@@ -1083,8 +1116,7 @@ impl<'s> Printer<'s> {
                 self.print_expr(&paren.expression, min, stmt_start);
             }
             Expression::V8IntrinsicExpression(other) => {
-                let raw = self.src(other.span).to_string();
-                self.push(&raw);
+                self.push_span(other.span);
             }
         }
     }
@@ -1099,8 +1131,7 @@ impl<'s> Printer<'s> {
                 self.print_computed_member(member, false)
             }
             other => {
-                let raw = self.src(other.span()).to_string();
-                self.push(&raw);
+                self.push_span(other.span());
             }
         }
     }
@@ -1166,8 +1197,7 @@ impl<'s> Printer<'s> {
             self.push("?.");
         }
         if let Some(type_arguments) = &call.type_arguments {
-            let raw = self.src(type_arguments.span).to_string();
-            self.push(&raw);
+            self.push_span(type_arguments.span);
         }
         self.push("(");
         self.print_arguments(&call.arguments);
@@ -1213,25 +1243,27 @@ impl<'s> Printer<'s> {
     /// `fn(a, b /* y */)` — trailing block comment directly after an
     /// argument, same line.
     fn print_argument_trailing_comment(&mut self, end: u32) {
+        if self.comments.comments.is_empty() {
+            return;
+        }
         let bytes = self.source.as_bytes();
         let mut pos = end as usize;
         while pos < bytes.len() && (bytes[pos] == b' ' || bytes[pos] == b'\t') {
             pos += 1;
         }
-        let Some(comment) = self
+        let Ok(index) = self
             .comments
-            .iter()
-            .find(|comment| {
-                comment.span.start as usize == pos && !comment.is_line && !self.is_printed(comment)
-            })
-            .cloned()
+            .comments
+            .binary_search_by_key(&(pos as u32), |comment| comment.span.start)
         else {
             return;
         };
-        self.mark_printed(&comment);
-        let text = self.comment_text(&comment).to_string();
+        let comment = &self.comments.comments[index];
+        if comment.is_line || !self.printed_comments.insert(comment.span.start) {
+            return;
+        }
         self.push(" ");
-        self.push(&text);
+        self.push_span(comment.span);
     }
 
     fn print_member_object(&mut self, object: &Expression<'_>, stmt_start: bool) {
@@ -1242,11 +1274,11 @@ impl<'s> Printer<'s> {
                 self.push(")");
             }
             Expression::NumericLiteral(literal) => {
-                let raw = self.src(literal.span).to_string();
+                let raw = self.src(literal.span);
                 let needs_space = raw
                     .bytes()
                     .all(|byte| byte.is_ascii_digit() || byte == b'_');
-                self.push(&raw);
+                self.out.push_str(raw);
                 if needs_space {
                     // `5 .toFixed(1)` — Babel separates instead of wrapping.
                     self.push(" ");
@@ -1279,8 +1311,7 @@ impl<'s> Printer<'s> {
     fn print_template(&mut self, template: &TemplateLiteral<'_>) {
         self.push("`");
         for (index, quasi) in template.quasis.iter().enumerate() {
-            let raw = quasi.value.raw.as_str().to_string();
-            self.push(&raw);
+            self.push(quasi.value.raw.as_str());
             if let Some(expression) = template.expressions.get(index) {
                 self.push("${");
                 self.print_expr(expression, P_TOP, false);
@@ -1410,8 +1441,7 @@ impl<'s> Printer<'s> {
             }
             other => {
                 // String/numeric keys keep their raw text.
-                let raw = self.src(other.span()).to_string();
-                self.push(&raw);
+                self.push_span(other.span());
             }
         }
     }
@@ -1422,8 +1452,7 @@ impl<'s> Printer<'s> {
         self.push("<");
         self.print_jsx_element_name(&element.opening_element.name);
         if let Some(type_arguments) = &element.opening_element.type_arguments {
-            let raw = self.src(type_arguments.span).to_string();
-            self.push(&raw);
+            self.push_span(type_arguments.span);
         }
         for attribute in &element.opening_element.attributes {
             self.push(" ");
@@ -1434,8 +1463,7 @@ impl<'s> Printer<'s> {
                         self.push("=");
                         match value {
                             JSXAttributeValue::StringLiteral(literal) => {
-                                let raw = self.src(literal.span).to_string();
-                                self.push(&raw);
+                                self.push_span(literal.span);
                             }
                             JSXAttributeValue::ExpressionContainer(container) => {
                                 self.print_jsx_expression_container(container);
@@ -1484,8 +1512,7 @@ impl<'s> Printer<'s> {
             JSXChild::Text(text) => {
                 // Verbatim, including source whitespace — Babel does not
                 // re-indent JSX text.
-                let raw = self.src(text.span).to_string();
-                self.push(&raw);
+                self.push_span(text.span);
             }
             JSXChild::Element(element) => self.print_jsx_element(element),
             JSXChild::Fragment(fragment) => self.print_jsx_fragment(fragment),
@@ -1504,15 +1531,17 @@ impl<'s> Printer<'s> {
         if matches!(&container.expression, JSXExpression::EmptyExpression(_)) {
             // `{/* comment */}` — raw slice keeps the comment text exactly;
             // mark enclosed comments printed.
-            for comment in self.comments {
-                if comment.span.start >= container.span.start
-                    && comment.span.end <= container.span.end
-                {
-                    self.mark_printed(comment);
+            let comments = &self.comments.comments;
+            let start_idx = comments.partition_point(|c| c.span.start < container.span.start);
+            for comment in &comments[start_idx..] {
+                if comment.span.start >= container.span.end {
+                    break;
+                }
+                if comment.span.end <= container.span.end {
+                    self.printed_comments.insert(comment.span.start);
                 }
             }
-            let raw = self.src(container.span).to_string();
-            self.push(&raw);
+            self.push_span(container.span);
             return;
         }
         self.push("{");
@@ -1523,13 +1552,11 @@ impl<'s> Printer<'s> {
     }
 
     fn print_jsx_element_name(&mut self, name: &JSXElementName<'_>) {
-        let raw = self.src(name.span()).to_string();
-        self.push(&raw);
+        self.push_span(name.span());
     }
 
     fn print_jsx_attribute_name(&mut self, name: &JSXAttributeName<'_>) {
-        let raw = self.src(name.span()).to_string();
-        self.push(&raw);
+        self.push_span(name.span());
     }
 
     // --- TypeScript types ---------------------------------------------------------
@@ -1622,8 +1649,7 @@ impl<'s> Printer<'s> {
                     match element.as_ts_type() {
                         Some(entry) => self.print_ts_type(entry),
                         None => {
-                            let raw = self.src(element.span()).to_string();
-                            self.push(&raw);
+                            self.push_span(element.span());
                         }
                     }
                 }
@@ -1650,8 +1676,7 @@ impl<'s> Printer<'s> {
                 }
             }
             TSType::TSLiteralType(literal) => {
-                let raw = self.src(literal.span).to_string();
-                self.push(&raw);
+                self.push_span(literal.span);
             }
             TSType::TSTypeLiteral(literal) => {
                 // Babel prints type literals multiline with `;` members.
@@ -1663,11 +1688,8 @@ impl<'s> Printer<'s> {
                 self.indent += 1;
                 for member in &literal.members {
                     self.newline();
-                    let raw = self
-                        .src(member.span())
-                        .trim_end_matches([';', ','])
-                        .to_string();
-                    self.push(&raw);
+                    let raw = self.src(member.span()).trim_end_matches([';', ',']);
+                    self.out.push_str(raw);
                     self.push(";");
                 }
                 self.indent -= 1;
@@ -1675,12 +1697,10 @@ impl<'s> Printer<'s> {
                 self.push("}");
             }
             TSType::TSTypeQuery(query) => {
-                let raw = self.src(query.span).to_string();
-                self.push(&raw);
+                self.push_span(query.span);
             }
             TSType::TSTypeOperatorType(operator) => {
-                let raw = self.src(operator.span).to_string();
-                self.push(&raw);
+                self.push_span(operator.span);
             }
             TSType::TSIndexedAccessType(indexed) => {
                 self.print_ts_type(&indexed.object_type);
@@ -1697,15 +1717,13 @@ impl<'s> Printer<'s> {
             // function/constructor types...) fall back to the raw source
             // slice — a documented signature-format divergence.
             other => {
-                let raw = self.src(other.span()).to_string();
-                self.push(&raw);
+                self.push_span(other.span());
             }
         }
     }
 
     fn print_ts_type_name(&mut self, name: &TSTypeName<'_>) {
-        let raw = self.src(name.span()).to_string();
-        self.push(&raw);
+        self.push_span(name.span());
     }
 }
 

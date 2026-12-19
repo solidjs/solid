@@ -107,29 +107,9 @@ pub(crate) struct InsertMarker<'a> {
 }
 
 /// 1-based line and UTF-16 column for a byte offset, for diagnostics.
-pub(crate) fn line_and_column(source: &str, offset: u32) -> (usize, usize) {
-    let offset = (offset as usize).min(source.len());
-    let mut line = 1;
-    let mut line_start = 0;
-    let mut chars = source[..offset].char_indices().peekable();
-    while let Some((position, ch)) = chars.next() {
-        let next = match ch {
-            '\r' => {
-                if chars.peek().is_some_and(|(_, next)| *next == '\n') {
-                    let (next_position, next) = chars.next().expect("peeked line feed");
-                    next_position + next.len_utf8()
-                } else {
-                    position + ch.len_utf8()
-                }
-            }
-            '\n' | '\u{2028}' | '\u{2029}' => position + ch.len_utf8(),
-            _ => continue,
-        };
-        line += 1;
-        line_start = next;
-    }
-    let column = source[line_start..offset].encode_utf16().count();
-    (line, column + 1)
+#[cfg(test)]
+fn line_and_column(source: &str, offset: u32) -> (usize, usize) {
+    crate::shared::location::LineIndex::new(source).line_column_one_based(offset)
 }
 
 impl DomTemplateState {
@@ -298,7 +278,7 @@ impl<'a> AstDomTransform<'a, '_> {
                 if let Some(result) =
                     crate::shared::validate::is_invalid_markup(&template.closed_html)
                 {
-                    let (line, column) = line_and_column(self.source, template.span.start);
+                    let (line, column) = self.line_index.line_column_one_based(template.span.start);
                     return Err(crate::error::CompileError::transform(format!(
                         "The HTML provided is malformed and will yield unexpected output when evaluated by a browser. ({line}:{column})\n\
                          User HTML:\n {}\n\
