@@ -1,0 +1,455 @@
+diff --git a/packages/signals/src/core/core.ts b/packages/signals/src/core/core.ts
+index 230e7d37..9f27f250 100644
+--- a/packages/signals/src/core/core.ts
++++ b/packages/signals/src/core/core.ts
+@@ -169,6 +169,7 @@ import {
+   setPassLane,
+   txOf,
+   resolveTx,
++  validatePass,
+   inEffectCallback,
+   effectCallbackEvent,
+   effectCallbackOwner,
+@@ -281,6 +282,7 @@ export function setContextInternal(v: Owner | null): void {
+ }
+ export let stale = false;
+ export let context: Owner | null = null;
++(globalThis as any).__ctx = () => context;
+ 
+ export let snapshotCaptureActive = false;
+ /** The lane at the root of the running chain of first passes, inherited by
+@@ -399,6 +401,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+             hasDep(cp, d => d._config & CONFIG_VERDICT, cp._depsTail))))
+     )
+       el._config |= CONFIG_MOUNT_AHEAD;
++    if ((globalThis as any).__dbg && !(el as any)._type && el._height === 2) (globalThis as any).__o("DERIVE-START", "laneDirty", !!(el._flags & REACTIVE_LANE_DIRTY), "override", !!(el._config & CONFIG_OVERRIDE), "txLane", !!el._x?._transaction?._lane, "prevLane", !!prevLane, "recomputingDeps", !!(cf & REACTIVE_RECOMPUTING_DEPS));
+     setPassLane(
+       (el._flags & REACTIVE_LANE_DIRTY ||
+         (el._config & (CONFIG_OVERRIDE | CONFIG_GUESS)) === CONFIG_OVERRIDE) &&
+@@ -692,8 +695,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+     return;
+   }
+   // The lane this pass is work of. A pass that read none of the lane's world
+-  // has left it; a guess never leaves this way.
+-  let lane = !laneStageHook ? null : passLane;
++  // has left it; a guess never leaves this way. A validation pass is the
++  // hold's own: it stages, never lane work.
++  let lane = !laneStageHook || validatePass ? null : passLane;
+   // False: the pass left the lane.
+   const errored = !!el._x?._error || stagedErr;
+   if (laneStageHook && lane !== null) {
+@@ -733,6 +737,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+ 
+     // Observe: a committed derived change becomes a cause for this node's subscribers.
+     if (__OBSERVE__ && attrHooks !== null) devChanged = !!valueChanged && !el._x?._error;
++    if ((globalThis as any).__dbg) (globalThis as any).__o("PASS", (el as any)._type ?? "d", el._name, el._height, String(value).slice(0, 12), "vp", validatePass, "tx", !!flushTransaction, "lane", !!lane);
+ 
+     // Effects use `_equals: false`; flag and enqueue here. `!create`: `effect()`
+     // runs the first pass itself.
+@@ -745,8 +750,10 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+         !(el as any)._modified &&
+         Object.is((el as any)._prevValue, value)
+       ) &&
+-      // A re-staging pass owes no run: the commit replays the effect (#3802).
+-      unstaged
++      // A re-staging pass owes no run: the commit replays the effect (#3802),
++      // as it does a validation's result.
++      unstaged &&
++      !validatePass
+     ) {
+       (el as any)._modified = !el._x?._error;
+       // One bound runner per effect. Lane work's run is the lane's; a first pass's
+@@ -790,7 +797,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+               tx !== null &&
+               (joined || (creatorPass(oldcontext)?._flags as number) & REACTIVE_JOINED)
+             )
+-          : isEffect && el._pendingValue === NOT_PENDING
++          : isEffect && el._pendingValue === NOT_PENDING && !validatePass
+       ) {
+         // A first pass or an effect publishes directly. A memo stages even in a quiet
+         // world: mid-batch pulls must see the fresh value while plain reads stay
+@@ -2240,7 +2247,10 @@ export function stagedRead(c: Computed<any>, el?: Signal<any> | Computed<any>):
+     // A verdict effect's staging read is the frame's, re-derived once if the
+     // flush parks (D-22, D-25). A memo is not a leaf (`frameRead`).
+     if (laneSeamsHook && (passLane !== null || ((c as any)._type && c._config & CONFIG_VERDICT)))
+-      stagedReaders.push(c);
++      {
++      if ((globalThis as any).__dbg) (globalThis as any).__o("STAGEDREAD", (c as any)._type ?? "d", c._name, "lane", !!passLane, passLane?._lane ? "L" : "", "vp", validatePass, "el", (el as any)?._name, String((el as any)?._pendingValue), "host", !!(el as any)?._host);
++      if (!(((globalThis as any).__noPush || (globalThis as any).process?.env?.NP) && validatePass)) stagedReaders.push(c);
++      }
+   }
+ }
+ 
+diff --git a/packages/signals/src/core/effect.ts b/packages/signals/src/core/effect.ts
+index be0c4c33..9f243d93 100644
+--- a/packages/signals/src/core/effect.ts
++++ b/packages/signals/src/core/effect.ts
+@@ -279,7 +279,8 @@ function runEffect(node: Effect<any>, type: number): void {
+     // effect's trim while a run is owed; the twin of `commitPendingNode`'s
+     // trim for a staged pass). An errored compute kept its full list with
+     // `_depsTail` marking where it stopped; leave it, as the commit does.
+-    if (cleanPass) trimStaleDeps(node);
++    // Not while a validated result is staged: the tail is the display's.
++    if (cleanPass && node._pendingValue === NOT_PENDING) trimStaleDeps(node);
+   }
+   // Outside the try (see the rule in attribution-hooks.ts). Reached whether or
+   // not the callback threw — a throw that escapes the catch above halts.
+diff --git a/packages/signals/src/core/lanes.ts b/packages/signals/src/core/lanes.ts
+index b9ad509f..5d810b90 100644
+--- a/packages/signals/src/core/lanes.ts
++++ b/packages/signals/src/core/lanes.ts
+@@ -1164,6 +1164,7 @@ const laneSeams = (t: Transaction | null): void => {
+     c._flags & REACTIVE_FRAME_READ &&
+       ((c._flags ^= REACTIVE_FRAME_READ), t?._reruns.splice(t._reruns.indexOf(c) >>> 0, 1));
+   const leaked: Transaction[] = [];
++  if ((globalThis as any).__dbg && stagedReaders.length) (globalThis as any).__o("SEAM", stagedReaders.map((r: any) => (r._type ?? "d") + ":" + r._name), "t", !!t);
+   if (t !== null)
+     for (let i = 0; i < stagedReaders.length; i++) {
+       const r = stagedReaders[i],
+@@ -1242,6 +1243,7 @@ const laneSeams = (t: Transaction | null): void => {
+         if (r5Hook!(r, t)) continue;
+         if (t?._verdict && leaked.indexOf(t._verdict) === -1) leaked.push(t._verdict);
+       }
++      if ((globalThis as any).__dbg) { const held = []; for (let d: any = r._deps; d; d = d._nextDep) held.push((d._dep._type ?? "d") + ":" + d._dep._name + ":host" + !!d._dep._host + ":held" + !!(d._dep._config & CONFIG_HELD) + ":cur" + (d._gen === r._depGen)); (globalThis as any).__o("SEAM-ENQ", (r as any)._type ?? "d", r._name, "l", !!l, l === t ? "l=t" : "", l?._lane ? "lane" : "", "own-tx", !!r._x?._transaction, "staged", !!(r._flags & REACTIVE_STAGED_READ), "probe", !!(r._flags & REACTIVE_PROBE_UNANSWERED), "readsHeld", readsHeld(r), "blocked", l ? blocked(l) : "-", held); }
+       enqueueSub(r);
+       if (l?._lane && leaked.indexOf(l) === -1) leaked.push(l);
+     }
+diff --git a/packages/signals/src/core/scheduler.ts b/packages/signals/src/core/scheduler.ts
+index fbbcf697..c2bc9c52 100644
+--- a/packages/signals/src/core/scheduler.ts
++++ b/packages/signals/src/core/scheduler.ts
+@@ -1,3 +1,4 @@
++import { unlinkSubs } from "./graph.js";
+ import {
+   CONFIG_SLOT_NODE,
+   CONFIG_AHEAD,
+@@ -24,6 +25,7 @@ import {
+   REACTIVE_DISPOSED,
+   REACTIVE_FRAME_READ,
+   REACTIVE_LANE_DIRTY,
++  REACTIVE_LANE_READ,
+   REACTIVE_MANUAL_WRITE,
+   REACTIVE_MISSED_WAKE,
+   REACTIVE_RECOMPUTING_DEPS,
+@@ -432,6 +434,7 @@ export function newTransaction(lane: boolean, parent: Transaction | null = null)
+  * pass. */
+ export let passLane: Transaction | null = null;
+ export function setPassLane(l: Transaction | null): void {
++  if ((globalThis as any).__dbg && l && !passLane && (globalThis as any).__ctx?.()?._height === 2 && !(globalThis as any).__ctx?.()._type) (globalThis as any).__o("SEAT-DERIVE", new Error().stack!.split("\n").slice(2, 7).map(x => x.trim().replace(/\(.*\/src\//, "(")).join(" | "));
+   passLane = l;
+ }
+ /** Classify a zombie by its nearest non-zombie owner: 1 = lane, 2 = unheld mainline, 0 = held mainline. */
+@@ -674,7 +677,7 @@ function blockedBy(
+         (((r as any)._type === EFFECT_RENDER &&
+           r._statusFlags & STATUS_PENDING &&
+           !(observeFlightHook && r._config & CONFIG_AHEAD && !owner._lane)) ||
+-          r._flags & REACTIVE_FRAME_READ ||
++          (r._flags & REACTIVE_FRAME_READ && !validated(r)) ||
+           (r._config & CONFIG_REDERIVE && r._statusFlags === STATUS_PENDING)) &&
+         (s._gen === r._depGen || r._x?._error != null) &&
+         !(r._flags & REACTIVE_DISPOSED) &&
+@@ -1132,7 +1135,8 @@ export class GlobalQueue implements IQueue {
+       }
+       // A write the commit sweep staged with no subscriber to dirty is work
+       // too — the next round commits it.
+-      scheduled = dirtyQueue._max >= dirtyQueue._min || pendingNodes.length !== 0;
++      scheduled =
++        dirtyQueue._max >= dirtyQueue._min || pendingNodes.length !== 0 || validating !== null;
+       this.run(EFFECT_RENDER);
+       this.run(EFFECT_USER);
+       if (__OBSERVE__ && holding) {
+@@ -1165,6 +1169,7 @@ export class GlobalQueue implements IQueue {
+     if (laneCorrectionsHook?.()) runHeap(dirtyQueue, GlobalQueue._update);
+     const joined = flushTransaction;
+     flushTransaction = null;
++    validating = null;
+     // The frame's verdict is in: the guesses written since the last seam
+     // open their lane under the frame's transaction, or are dropped — the
+     // frame commits, and there is nothing to be optimistic over. (A lane is
+@@ -1176,66 +1181,7 @@ export class GlobalQueue implements IQueue {
+     // (Resolved: a guess over another transaction's guess merged them.)
+     const t = joined !== null && !joined._lane ? resolveTx(joined) : null;
+     if (t !== null) {
+-      // `t._nodes` grows under the walk (holdFrame pushes); the bound is
+-      // this flush's list, which does not.
+-      const count = pendingNodes.length;
+-      for (let i = 0; i < count; i++) {
+-        const n = pendingNodes[i];
+-        // Already held: the pass that re-staged it joined its transaction,
+-        // which is `t` (or merged into it). Lane work is the lane's (a
+-        // pending mark propagated onto it queued it here too).
+-        if (
+-          !(n._config & (CONFIG_HELD | CONFIG_OVERRIDE)) &&
+-          (n._x === null || n._x._transaction === null || !n._x._transaction._lane)
+-        ) {
+-          // A loading source — pending with nothing staged and no committed
+-          // value (A16, A19 exc. 1: uninitialized is loading, not pending)
+-          // that is not an observer — is nobody's frame: not held. Its
+-          // first landing is commit #0, not a resumption of this frame, and
+-          // a write that reaches it later overlaps nothing (#2937: the
+-          // stale stamp was the bridge that entangled unrelated updates
+-          // with a never-resolving flight). Its observers are held and
+-          // wait on its flight (`blocked`).
+-          if (
+-            n._pendingValue === NOT_PENDING &&
+-            (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED &&
+-            (n as any)._type !== EFFECT_RENDER
+-          )
+-            continue;
+-          // A34 (2): a tick whose writes net to the committed value made no
+-          // proposal (`setShow(false); setShow(true)` on a committed true) —
+-          // not staged, not held, pends nothing; a later write to it is
+-          // plain mainline. (A node already held stays held when written
+-          // back: A34 (1).)
+-          if (
+-            n._pendingValue !== NOT_PENDING &&
+-            !((n as Computed<any>)._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) &&
+-            n._x?._pendingFirstChild == null &&
+-            n._x?._pendingDisposal == null &&
+-            // A recovery to the last good value is a change of answer
+-            // (D-41): the error it replaces stays the display until it
+-            // commits, so it is held, not netted.
+-            !n._x?._shownError &&
+-            // The comparator last: a pass that created children (an object
+-            // owning a fresh async memo, #4111) must not have it read them.
+-            // A NotReady read there is a change (`isSame`).
+-            isSame(n, n._value, n._pendingValue)
+-          ) {
+-            if (n._x != null) n._x._reask = false;
+-            n._pendingValue = NOT_PENDING;
+-            n._config &= ~CONFIG_STAGED;
+-            continue;
+-          }
+-          holdNode(n, t);
+-        } else if (guessing && n._config & CONFIG_GUESS)
+-          // A re-ask in a hold over a guess merges the holds (D-31, D-33).
+-          merge(txOf(n)._parent!, t);
+-        // A held pass's frame is held with it (ruling A, O2): the children it
+-        // created are the transaction's — they compute, and a pass over them
+-        // or a write that reaches them joins; they effect at the landing.
+-        if (n._config & CONFIG_STAGED) holdFrame(n as unknown as Owner, t);
+-      }
+-      pendingNodes.length = 0;
++      parkPending(t);
+       storeParkHook?.(t);
+ 
+       // (This flush's runs are stashed with `t` below — after the landings,
+@@ -1303,13 +1249,72 @@ export class GlobalQueue implements IQueue {
+     this._queues = [[], []];
+     for (let k = transactions.length - 1; k >= 0; k--) {
+       const u = transactions[k];
++      // Before a hold is judged, the render effects that read it as committed
++      // since (display passes, A15's stale readers) are re-derived in its
++      // world: a write that reached them only invalidated the hold's previous
++      // answer; the re-derivation is the new one (D-3, F-3). One hold per
++      // round; the others wait their turn, never judged on stale links.
+       if (blocked(u)) continue;
++      if (!u._lane && staleEffects(u, false)) {
++        // Something else is queued (a landing's re-derivations): the next
++        // round's seam validates.
++        if (dirtyQueue._max >= dirtyQueue._min) {
++          validating = u;
++          continue;
++        }
++        flushTransaction = u;
++        validatePass = true;
++        staleEffects(u, true);
++        runHeap(dirtyQueue, GlobalQueue._update);
++        validatePass = false;
++        flushTransaction = null;
++        // A validation that read `u` as stale (a verdict, a lane read) put its
++        // effect back on `u`'s re-derivations: that re-derivation decides at
++        // the landing, so its staged result is void (one or the other).
++        for (const r of u._reruns)
++          if ((r as any)._type === EFFECT_RENDER && !(r._statusFlags & STATUS_UNINITIALIZED))
++            r._pendingValue = NOT_PENDING;
++        parkPending(u);
++        if (blocked(u)) continue;
++        // Its validation read another hold that read it back: next round.
++        if (staleEffects(u, false)) {
++          validating = u;
++          continue;
++        }
++      }
+       // A landed transaction holds nothing (#5161): the flush stops calling
+       // `u` its own before its lanes end and its commits run. A cleanup an
+       // earlier landing ran can have opened it; a callback either step runs
+       // (a cleanup, a guess's `equals`) that starts an action must start a
+       // transaction of its own, not merge into `u` (#5233).
+       if (flushTransaction && resolveTx(flushTransaction) === u) flushTransaction = null;
++      // A staged result computed from a derivation this landing re-derives
++      // is void: the re-derivation decides (one or the other).
++      if (u._reruns.length)
++        for (const n of u._nodes)
++          if (
++            (n as any)._type === EFFECT_RENDER &&
++            n._pendingValue !== NOT_PENDING &&
++            !((n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED) &&
++            consumes(n as Computed<any>, u)
++          ) {
++            n._pendingValue = NOT_PENDING;
++            if ((globalThis as any).__rollback) {
++              // DIAG: drop the validation's leaf links (store slots) from the list.
++              const c: any = n; let prev: any = null;
++              for (let l: any = c._deps; l; ) {
++                const nx = l._nextDep;
++                if (l._dep._host && l._gen === c._depGen) {
++                  if (c._depsTail === l) c._depsTail = prev;
++                  if (prev) prev._nextDep = nx; else c._deps = nx;
++                  l._nextDep = null; unlinkSubs(l);
++                } else prev = l;
++                l = nx;
++              }
++            }
++            (n as Computed<any>)._flags |= REACTIVE_FRAME_READ;
++            u._reruns.push(n as Computed<any>);
++          }
+       transactions.splice(k, 1);
+       endLanesHook?.(u);
+       land(u);
+@@ -1428,6 +1433,133 @@ export class GlobalQueue implements IQueue {
+   }
+ }
+ 
++/** The seam's first half: this flush's stagings are held with `t`, or net
++ * away (A34). Also run on a validation pass's stagings (`settle`). */
++function parkPending(t: Transaction): void {
++  // `t._nodes` grows under the walk (holdFrame pushes); the bound is
++  // this flush's list, which does not.
++  const count = pendingNodes.length;
++  for (let i = 0; i < count; i++) {
++    const n = pendingNodes[i];
++    // Already held: the pass that re-staged it joined its transaction,
++    // which is `t` (or merged into it). Lane work is the lane's (a
++    // pending mark propagated onto it queued it here too).
++    if (
++      !(n._config & (CONFIG_HELD | CONFIG_OVERRIDE)) &&
++      (n._x === null || n._x._transaction === null || !n._x._transaction._lane)
++    ) {
++      // A loading source — pending with nothing staged and no committed
++      // value (A16, A19 exc. 1: uninitialized is loading, not pending)
++      // that is not an observer — is nobody's frame: not held. Its
++      // first landing is commit #0, not a resumption of this frame, and
++      // a write that reaches it later overlaps nothing (#2937: the
++      // stale stamp was the bridge that entangled unrelated updates
++      // with a never-resolving flight). Its observers are held and
++      // wait on its flight (`blocked`).
++      if (
++        n._pendingValue === NOT_PENDING &&
++        (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED &&
++        (n as any)._type !== EFFECT_RENDER
++      )
++        continue;
++      // A34 (2): a tick whose writes net to the committed value made no
++      // proposal (`setShow(false); setShow(true)` on a committed true) —
++      // not staged, not held, pends nothing; a later write to it is
++      // plain mainline. (A node already held stays held when written
++      // back: A34 (1).)
++      if (
++        n._pendingValue !== NOT_PENDING &&
++        !((n as Computed<any>)._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) &&
++        n._x?._pendingFirstChild == null &&
++        n._x?._pendingDisposal == null &&
++        // A recovery to the last good value is a change of answer
++        // (D-41): the error it replaces stays the display until it
++        // commits, so it is held, not netted.
++        !n._x?._shownError &&
++        // The comparator last: a pass that created children (an object
++        // owning a fresh async memo, #4111) must not have it read them.
++        // A NotReady read there is a change (`isSame`).
++        isSame(n, n._value, n._pendingValue)
++      ) {
++        if (n._x != null) n._x._reask = false;
++        n._pendingValue = NOT_PENDING;
++        n._config &= ~CONFIG_STAGED;
++        continue;
++      }
++      holdNode(n, t);
++    } else if (guessing && n._config & CONFIG_GUESS)
++      // A re-ask in a hold over a guess merges the holds (D-31, D-33).
++      merge(txOf(n)._parent!, t);
++    // A held pass's frame is held with it (ruling A, O2): the children it
++    // created are the transaction's — they compute, and a pass over them
++    // or a write that reaches them joins; they effect at the landing.
++    if (n._config & CONFIG_STAGED) holdFrame(n as unknown as Owner, t);
++  }
++  pendingNodes.length = 0;
++}
++
++/** A stale reader the validation round re-derives: a render effect whose
++ * last pass read a hold as committed. Not lane work or a verdict reader:
++ * they read the screen by rule (D-25, F-6) and re-derive at the landing. */
++function validated(r: Computed<any>): boolean {
++  return (
++    (r as any)._type === EFFECT_RENDER &&
++    (r._flags & (REACTIVE_FRAME_READ | REACTIVE_LANE_READ | REACTIVE_DISPOSED)) ===
++      REACTIVE_FRAME_READ &&
++    !(r._config & CONFIG_VERDICT) &&
++    !(r._statusFlags & STATUS_ERROR)
++  );
++}
++/** A hold left for the next seam to validate (`settle`): keeps the flush
++ * running one more round. */
++let validating: Transaction | null = null;
++/** A validation pass is running (`settle`): an effect's result stages
++ * (`_pendingValue`) and replays at the landing; the display keeps `_value`
++ * and its owed run (core.ts `recompute`). */
++export let validatePass = false;
++/** Did `n`'s last pass read, through current links (a store slot through
++ * its projection's firewall, which a read pulls without a link), a
++ * derivation `u` re-derives at its landing? */
++function consumes(n: Computed<any>, u: Transaction): boolean {
++  const seen = new Set<unknown>([n]);
++  const stack: any[] = [n];
++  for (let c: any; (c = stack.pop()); ) {
++    if (
++      c !== n &&
++      !c._type &&
++      c._flags & REACTIVE_FRAME_READ &&
++      !(c._flags & REACTIVE_DISPOSED) &&
++      u._reruns.includes(c)
++    )
++      return true;
++    // A store slot's projection is upstream of its value without a link.
++    const fw = c._host?._fam?.node;
++    if (fw && !seen.has(fw)) seen.add(fw), stack.push(fw);
++    for (let l = c._deps; l; l = l._nextDep)
++      if (l._gen === c._depGen && !seen.has(l._dep)) seen.add(l._dep), stack.push(l._dep);
++  }
++  return false;
++}
++
++/** `u` lists render effects that read it as committed: with `take`, they
++ * leave the list and are queued for the validation round. */
++function staleEffects(u: Transaction, take: boolean): boolean {
++  let any = false;
++  for (let i = u._reruns.length; i--; ) {
++    const r = u._reruns[i];
++    if (validated(r)) {
++      any = true;
++      if (!take) break;
++      u._reruns.splice(i, 1);
++      // A display pass this flush owes its run: its stale tail goes now,
++      // before the validation pass re-links its own prefix ahead of it.
++      if ((r as any)._modified && r._x?._error == null) trimStaleDeps(r);
++      enqueueSub(r);
++    }
++  }
++  return any;
++}
++
+ /** A15's stale readers: a frame whose LAST pass read a held node as
+  * committed re-derives on the landed world — next round, after the commits.
+  * One re-derived since (any later pass cleared the bit: in the transaction,
+diff --git a/packages/signals/src/store/store.ts b/packages/signals/src/store/store.ts
+index 1951f338..2195dead 100644
+--- a/packages/signals/src/store/store.ts
++++ b/packages/signals/src/store/store.ts
+@@ -835,6 +835,7 @@ function pullFamily(t: Target): void {
+   // reads the leaves as the derive last wrote them, like any signal. Pulling
+   // or linking the derive from it would be a cycle.
+   const c: any = context;
++  if ((globalThis as any).__dbg && c?._type) (globalThis as any).__o("PULL", "fwPending", !!(fw._statusFlags & STATUS_PENDING), "fwHeld", !!(fw._config & CONFIG_HELD), "flushTx", !!flushTransaction, "linked", linkedTo(c, fw), "verdict", verdict === null ? null : "v", "stands", fw._statusFlags & STATUS_PENDING ? stands(t) : "-");
+   if (c?._subs && feeds(fw, c)) return;
+   if (fw._statusFlags & (STATUS_PENDING | STATUS_ERROR) || fw._config & CONFIG_STAGED_ERROR) {
+     // Guesses that stand in for the flight (A17) are the display: a reader
