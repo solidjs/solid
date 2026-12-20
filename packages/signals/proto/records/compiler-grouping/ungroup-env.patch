@@ -1,0 +1,28 @@
+diff --git a/packages/compiler/src/dom/element.rs b/packages/compiler/src/dom/element.rs
+index c13fdb3..a5969ff 100644
+--- a/packages/compiler/src/dom/element.rs
++++ b/packages/compiler/src/dom/element.rs
+@@ -399,7 +399,22 @@ impl<'a, 'source> AstDomTransform<'a, 'source> {
+             declarations.push(self.owner_capture_statement(&owner_id));
+             owner_id
+         });
+-        if let Some(statement) = self.wrap_dynamics_statement(dynamics, owner_id.as_deref()) {
++        // EXPERIMENT (not for production): SOLID_UNGROUP=1 gives every
++        // dynamic attribute binding its own effect; claims trail the last.
++        if std::env::var_os("SOLID_UNGROUP").is_some() && dynamics.slots.len() > 1 {
++            let crate::dom::dynamics::DynamicsBatch { slots, claims } = dynamics;
++            let n = slots.len();
++            let mut claims = Some(claims);
++            for (i, slot) in slots.into_iter().enumerate() {
++                let batch = crate::dom::dynamics::DynamicsBatch {
++                    slots: vec![slot],
++                    claims: if i + 1 == n { claims.take().unwrap() } else { std::vec::Vec::new() },
++                };
++                if let Some(statement) = self.wrap_dynamics_statement(batch, owner_id.as_deref()) {
++                    operations.push(statement);
++                }
++            }
++        } else if let Some(statement) = self.wrap_dynamics_statement(dynamics, owner_id.as_deref()) {
+             operations.push(statement);
+         }
+         if self.should_close_tag(&tag_name, CloseTagContext::root()) {
