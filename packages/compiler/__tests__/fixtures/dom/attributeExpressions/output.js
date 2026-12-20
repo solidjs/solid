@@ -148,14 +148,14 @@ _$setAttribute(
 );
 _$setStyleProperty(_el$9, "background-color", state.color);
 _el$9.textContent = state.content;
-_$effect(() => state.name, (_v$) => {
-	_$setAttribute(_el$9, "name", _v$);
+_$effect(() => state.name, (_v$, _$p) => {
+	_v$ !== _$p && _$setAttribute(_el$9, "name", _v$);
 });
 const template3 = _el$9;
 var _el$10 = _tmpl$4();
 _$className(_el$10, { "ccc:ddd": true });
-_$effect(() => state.class, (_v$) => {
-	_$setAttribute(_el$10, "className", _v$);
+_$effect(() => state.class, (_v$, _$p) => {
+	_v$ !== _$p && _$setAttribute(_el$10, "className", _v$);
 });
 const template4 = _el$10;
 const template5 = _tmpl$5();
@@ -253,8 +253,8 @@ var _el$30 = _tmpl$4();
 _$insert(_el$30, () => {
 	return "t" in test && "true";
 });
-_$effect(() => "t" in test, (_v$) => {
-	_$setAttribute(_el$30, "disabled", _v$);
+_$effect(() => "t" in test, (_v$, _$p) => {
+	_v$ !== _$p && _$setAttribute(_el$30, "disabled", _v$);
 });
 const template23 = _el$30;
 var _el$31 = _tmpl$16();
@@ -470,8 +470,8 @@ const template77 = _el$94;
 var _el$95 = _tmpl$4();
 _$setStyleProperty(_el$95, "width", props.width);
 _$setStyleProperty(_el$95, "height", props.height);
-_$effect(() => color(), (_v$) => {
-	_$setAttribute(_el$95, "something", _v$);
+_$effect(() => color(), (_v$, _$p) => {
+	_v$ !== _$p && _$setAttribute(_el$95, "something", _v$);
 });
 const template78 = _el$95;
 var _el$96 = _tmpl$4();
@@ -583,8 +583,8 @@ _$className(
 	style
 );
 _$insert(_el$105, count);
-_$effect(() => count(), (_v$) => {
-	_$setAttribute(_el$105, "aria-label", _v$);
+_$effect(() => count(), (_v$, _$p) => {
+	_v$ !== _$p && _$setAttribute(_el$105, "aria-label", _v$);
 });
 const template88 = _el$105;
 // Style edge cases from main
@@ -646,8 +646,8 @@ function MyVideo() {
 	return _tmpl$52();
 }
 var _el$120 = _tmpl$53();
-_$effect(() => !!isActive(), (_v$) => {
-	_el$120.classList.toggle("active", _v$);
+_$effect(() => !!isActive(), (_v$, _$p) => {
+	_v$ !== _$p && _el$120.classList.toggle("active", _v$);
 });
 const template94 = _el$120;
 var _el$121 = _tmpl$4();
@@ -656,8 +656,8 @@ _$effect(() => _$readShallow(["todo", props.active]), (_v$, _$p) => {
 });
 const template95 = _el$121;
 var _el$122 = _tmpl$54();
-_$effect(() => !!isActive(), (_v$) => {
-	_el$122.classList.toggle("active", _v$);
+_$effect(() => !!isActive(), (_v$, _$p) => {
+	_v$ !== _$p && _el$122.classList.toggle("active", _v$);
 });
 const template96 = _el$122;
 var _el$123 = _tmpl$4();

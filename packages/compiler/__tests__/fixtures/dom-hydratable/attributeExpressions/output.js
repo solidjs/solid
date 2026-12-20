@@ -148,14 +148,14 @@ _$setProperty(
 	/*@static*/
 	state.content
 );
-_$effect(() => state.name, (_v$) => {
-	_$setAttribute(_el$9, "name", _v$);
+_$effect(() => state.name, (_v$, _$p) => {
+	_v$ !== _$p && _$setAttribute(_el$9, "name", _v$);
 });
 const template3 = _el$9;
 var _el$10 = _$getNextElement(_tmpl$4);
 _$className(_el$10, { "ccc:ddd": true });
-_$effect(() => state.class, (_v$) => {
-	_$setAttribute(_el$10, "className", _v$);
+_$effect(() => state.class, (_v$, _$p) => {
+	_v$ !== _$p && _$setAttribute(_el$10, "className", _v$);
 });
 const template4 = _el$10;
 const template5 = _$getNextElement(_tmpl$5);
@@ -256,8 +256,8 @@ var _el$30 = _$getNextElement(_tmpl$4);
 _$insert(_el$30, () => {
 	return "t" in test && "true";
 });
-_$effect(() => "t" in test, (_v$) => {
-	_$setAttribute(_el$30, "disabled", _v$);
+_$effect(() => "t" in test, (_v$, _$p) => {
+	_v$ !== _$p && _$setAttribute(_el$30, "disabled", _v$);
 });
 const template23 = _el$30;
 var _el$31 = _$getNextElement(_tmpl$16);
@@ -483,8 +483,8 @@ const template77 = _el$100;
 var _el$101 = _$getNextElement(_tmpl$4);
 _$setStyleProperty(_el$101, "width", props.width);
 _$setStyleProperty(_el$101, "height", props.height);
-_$effect(() => color(), (_v$) => {
-	_$setAttribute(_el$101, "something", _v$);
+_$effect(() => color(), (_v$, _$p) => {
+	_v$ !== _$p && _$setAttribute(_el$101, "something", _v$);
 });
 const template78 = _el$101;
 var _el$102 = _$getNextElement(_tmpl$4);
@@ -605,14 +605,14 @@ _$className(
 _$insert(_el$111, _$scope(() => {
 	return count();
 }));
-_$effect(() => count(), (_v$) => {
-	_$setAttribute(_el$111, "aria-label", _v$);
+_$effect(() => count(), (_v$, _$p) => {
+	_v$ !== _$p && _$setAttribute(_el$111, "aria-label", _v$);
 });
 const template88 = _el$111;
 const template89 = _$getNextElement(_tmpl$48);
 var _el$113 = _$getNextElement(_tmpl$49);
-_$effect(() => !!isActive(), (_v$) => {
-	_el$113.classList.toggle("active", _v$);
+_$effect(() => !!isActive(), (_v$, _$p) => {
+	_v$ !== _$p && _el$113.classList.toggle("active", _v$);
 });
 const template90 = _el$113;
 var _el$114 = _$getNextElement(_tmpl$4);
@@ -621,8 +621,8 @@ _$effect(() => _$readShallow(["todo", props.active]), (_v$, _$p) => {
 });
 const template91 = _el$114;
 var _el$115 = _$getNextElement(_tmpl$50);
-_$effect(() => !!isActive(), (_v$) => {
-	_el$115.classList.toggle("active", _v$);
+_$effect(() => !!isActive(), (_v$, _$p) => {
+	_v$ !== _$p && _el$115.classList.toggle("active", _v$);
 });
 const template92 = _el$115;
 var _el$116 = _$getNextElement(_tmpl$4);

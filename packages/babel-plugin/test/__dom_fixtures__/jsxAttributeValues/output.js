@@ -26,16 +26,16 @@ _$effect(
       _$insert(_el$0, () => state.value);
       return _el$0;
     })(),
-  _v$ => {
-    _$setAttribute(_el$2, "data", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _$setAttribute(_el$2, "data", _v$);
   }
 );
 const dynamicValue = _el$2;
 var _el$3 = _tmpl$2();
 _$effect(
   () => state.compute(),
-  _v$ => {
-    _$setAttribute(_el$3, "data", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _$setAttribute(_el$3, "data", _v$);
   }
 );
 const iifeValue = _el$3;
