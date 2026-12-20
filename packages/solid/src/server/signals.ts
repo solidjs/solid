@@ -2689,13 +2689,12 @@ export function createRenderEffect<const T>(
  */
 export function createTrackedEffect(
   compute: () => void | (() => void),
-  options?: { name?: string; transparent?: boolean }
+  options?: { name?: string }
 ): void {
-  // No-op on server, but allocate computation ID. Its reads are the
+  // No-op on the server, and no id: the client's tracked effect is
+  // transparent (a leaf that serializes nothing). Its reads are the
   // client's only, so a slot fill running one has edges the server misses.
   if (edgeHooks !== null) edgeHooks.untracked();
-  const o = getOwner();
-  if (o?.id != null) getNextChildId(o);
 }
 
 export function createReaction(
@@ -4999,11 +4998,9 @@ export function action<T extends (...args: any[]) => any>(fn: T): T {
   return fn;
 }
 
-export function onSettled(callback: () => void | (() => void)): void {
-  // No-op on server, but allocate computation ID for hydration tree alignment
-  // (on the client, onSettled calls createTrackedEffect which allocates an ID)
-  const o = getOwner();
-  if (o?.id != null) getNextChildId(o);
+export function onSettled(_callback: () => void | (() => void)): void {
+  // No-op on the server, and no id: on the client it is a transparent
+  // tracked effect, which takes none.
 }
 
 /** No-op on the server: there is no client flush to run after. */
