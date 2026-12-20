@@ -48,8 +48,22 @@ export class NotReadyError extends Error {
   }
 }
 
+/**
+ * The staged slot holds an error: the node's next outcome is a failure (D-41).
+ * A private-field brand check: unlike `instanceof`, it runs no user code (a
+ * proxy's `getPrototypeOf` trap) on the arbitrary value staged there.
+ */
+export let stagedError: (el: { _pendingValue: unknown }) => boolean;
+
 export class StatusError extends Error {
   declare source: any;
+  #brand: undefined;
+  static {
+    stagedError = el => {
+      const v = el._pendingValue;
+      return (typeof v === "object" && v && #brand in v) as boolean;
+    };
+  }
   constructor(source: any, original: any) {
     // Best-effort message: formatting must never replace the original (#4112).
     try {
@@ -118,9 +132,4 @@ function contextNotFoundMessage(
   if (context._undefinedDefault)
     return `${name} has no provider above this read, and \`createContext(undefined)\` does not give it a default: \`undefined\` means "no value" for context. Mount a provider above this read, or use \`null\` as an explicit empty default: \`createContext<T | null>(null)\`.`;
   return `${name} has no provider above this read and no default value. Mount a provider above this read, or create the context with a default; for an optional context, use \`null\` as the empty default (\`createContext<T | null>(null)\`), not \`undefined\`.`;
-}
-
-/** The staged slot holds an error: the node's next outcome is a failure (D-41). */
-export function stagedError(el: { _pendingValue: unknown }): boolean {
-  return el._pendingValue instanceof StatusError;
 }
