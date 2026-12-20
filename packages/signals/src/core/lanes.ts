@@ -66,7 +66,7 @@ import {
   STATUS_PENDING,
   STATUS_UNINITIALIZED
 } from "./constants.js";
-import { bornInto, creatorReads, ext, stagedRead, tracking } from "./core.js";
+import { bornInto, creatorPass, creatorReads, ext, stagedRead, tracking } from "./core.js";
 import { NotReadyError, type StatusError } from "./error.js";
 import { removePendingSource, settlePendingSource } from "./async.js";
 import { covers, latestOf, underOf } from "./truth.js";
@@ -224,6 +224,14 @@ export function inFlight(n: Signal<any>): unknown {
   );
 }
 
+/** A pass of a hold other than `h` is creating `c`. */
+function heldCreator(c: Computed<any>, h: Transaction): unknown {
+  for (
+    let p: Computed<any> | null = c;
+    (p = creatorPass(p._parent)) && p._flags & REACTIVE_RECOMPUTING_DEPS;
+  )
+    if (p._config & CONFIG_HELD && txOf(p) !== h) return 1;
+}
 /** The running pass read lane `l`'s work as a derivation: it is `l`'s — or,
  * already another lane's, the frame it computes derives from both guesses
  * and cannot show one without the other (#3335, A15 for lanes): the two
@@ -259,16 +267,17 @@ export function enterLane(l: Transaction, c: Computed<any>): void {
     // own hold's verdict lane is its display-ahead read: it enters that one
     // (D-25, #4050).
     let hold: Transaction;
+    // A mount another hold's pass is creating is that hold's: a guess it
+    // reads does not carry it out to the screen (F-7, F-1).
     if (
-      !(
-        verdict &&
-        (creatorReads(c, (c as any)._type || f) ||
+      !(verdict
+        ? creatorReads(c, (c as any)._type || f) ||
           ((hold = resolveTx(l._parent!)),
           (c._config &
             (CONFIG_HELD | CONFIG_VERDICT | CONFIG_FRAME | CONFIG_LAGS | CONFIG_OVERRIDE)) ===
             CONFIG_HELD && txOf(c) !== hold) ||
-          (c._config & CONFIG_HELD_FRAME && bornInto(c, hold!)))
-      )
+          (c._config & CONFIG_HELD_FRAME && bornInto(c, hold!))
+        : heldCreator(c, resolveTx(l._parent!)))
     ) {
       setPassLane(l);
       // The pass read a held write before its first lane read (it joined the
@@ -361,7 +370,9 @@ export function laneStage(
   // F-2's producer clause (S-57): a pass this flush dirtied — it read the
   // flush's staging — that ran as a lane's and asked: the flush holds on
   // that flight and reveals with the lane, whatever the async's source (the
-  // lane took the only question).
+  // lane took the only question). A new pass supersedes the wait; it waits
+  // again below only if it still asks as the frame's work (S-57).
+  l.waits?.splice(l.waits.indexOf(el) >>> 0, 1);
   if (!create && el._statusFlags & STATUS_PENDING && el._flags & REACTIVE_STAGED_READ) {
     // Pending on a flight it waits on as the frame's work (core.ts `read`:
     // it read the flush's staging, then the flight that staging re-asked)
