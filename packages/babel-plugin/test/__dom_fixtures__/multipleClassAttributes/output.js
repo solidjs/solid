@@ -1,6 +1,6 @@
 import { template as _$template } from "r-dom";
-import { className as _$className } from "r-dom";
 import { readShallow as _$readShallow } from "r-dom";
+import { className as _$className } from "r-dom";
 import { effect as _$effect } from "r-dom";
 var _tmpl$ = /*#__PURE__*/ _$template(`<div class=b>static static`),
   _tmpl$2 = /*#__PURE__*/ _$template(`<div>static + dynamic`),

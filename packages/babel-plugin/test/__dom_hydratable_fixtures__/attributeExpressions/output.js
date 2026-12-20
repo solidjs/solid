@@ -6,8 +6,8 @@ import { insert as _$insert } from "r-dom";
 import { memo as _$memo } from "r-dom";
 import { heldRead as _$heldRead } from "r-dom";
 import { addEvent as _$addEvent } from "r-dom";
-import { style as _$style } from "r-dom";
 import { readShallow as _$readShallow } from "r-dom";
+import { style as _$style } from "r-dom";
 import { setStyleProperty as _$setStyleProperty } from "r-dom";
 import { setAttribute as _$setAttribute } from "r-dom";
 import { effect as _$effect } from "r-dom";
@@ -163,8 +163,8 @@ _$setStyleProperty(_el$9, "background-color", /*@static*/ state.color);
 _$setProperty(_el$9, "textContent", /*@static*/ state.content);
 _$effect(
   () => state.name,
-  _v$ => {
-    _$setAttribute(_el$9, "name", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _$setAttribute(_el$9, "name", _v$);
   }
 );
 const template3 = _el$9;
@@ -174,8 +174,8 @@ _$className(_el$0, {
 });
 _$effect(
   () => state.class,
-  _v$ => {
-    _$setAttribute(_el$0, "className", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _$setAttribute(_el$0, "className", _v$);
   }
 );
 const template4 = _el$0;
@@ -297,8 +297,8 @@ var _el$28 = _$getNextElement(_tmpl$4);
 _$insert(_el$28, () => "t" in test && "true");
 _$effect(
   () => "t" in test,
-  _v$ => {
-    _$setAttribute(_el$28, "disabled", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _$setAttribute(_el$28, "disabled", _v$);
   }
 );
 const template23 = _el$28;
@@ -577,8 +577,8 @@ _$setStyleProperty(_el$97, "width", /*@static*/ props.width);
 _$setStyleProperty(_el$97, "height", props.height);
 _$effect(
   () => color(),
-  _v$ => {
-    _$setAttribute(_el$97, "something", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _$setAttribute(_el$97, "something", _v$);
   }
 );
 const template78 = _el$97;
@@ -725,8 +725,8 @@ _$insert(
 );
 _$effect(
   () => count(),
-  _v$ => {
-    _$setAttribute(_el$107, "aria-label", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _$setAttribute(_el$107, "aria-label", _v$);
   }
 );
 const template88 = _el$107;
@@ -734,8 +734,8 @@ const template89 = _$getNextElement(_tmpl$46);
 var _el$109 = _$getNextElement(_tmpl$47);
 _$effect(
   () => !!isActive(),
-  _v$ => {
-    _el$109.classList.toggle("active", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _el$109.classList.toggle("active", _v$);
   }
 );
 const template90 = _el$109;
@@ -750,8 +750,8 @@ const template91 = _el$110;
 var _el$111 = _$getNextElement(_tmpl$48);
 _$effect(
   () => !!isActive(),
-  _v$ => {
-    _el$111.classList.toggle("active", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _el$111.classList.toggle("active", _v$);
   }
 );
 const template92 = _el$111;

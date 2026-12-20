@@ -72,8 +72,8 @@ const Callback = () =>
           );
           _$effect(
             () => user().id,
-            _v$ => {
-              _$setAttribute(_el$8, "title", _v$);
+            (_v$, _$p) => {
+              _v$ !== _$p && _$setAttribute(_el$8, "title", _v$);
             }
           );
           return _el$8;

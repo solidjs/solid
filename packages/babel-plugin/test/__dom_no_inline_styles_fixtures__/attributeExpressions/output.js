@@ -1,6 +1,6 @@
 import { template as _$template } from "r-dom";
-import { style as _$style } from "r-dom";
 import { readShallow as _$readShallow } from "r-dom";
+import { style as _$style } from "r-dom";
 import { effect as _$effect } from "r-dom";
 var _tmpl$ = /*#__PURE__*/ _$template(`<div>`);
 var _el$ = _tmpl$();

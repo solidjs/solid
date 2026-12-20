@@ -6,8 +6,8 @@ import { createComponent as _$createComponent } from "r-dom";
 import { insert as _$insert } from "r-dom";
 import { setAttribute as _$setAttribute } from "r-dom";
 import { setStyleProperty as _$setStyleProperty } from "r-dom";
-import { className as _$className } from "r-dom";
 import { readShallow as _$readShallow } from "r-dom";
+import { className as _$className } from "r-dom";
 import { effect as _$effect } from "r-dom";
 var _tmpl$ = /*#__PURE__*/ _$template(`<span> `),
   _tmpl$2 = /*#__PURE__*/ _$template(`<input>`),
@@ -75,8 +75,8 @@ const style = _el$5;
 var _el$6 = _tmpl$3();
 _$effect(
   () => !!active(),
-  _v$ => {
-    _el$6.classList.toggle("active", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _el$6.classList.toggle("active", _v$);
   },
   {
     name: "div.class:active",

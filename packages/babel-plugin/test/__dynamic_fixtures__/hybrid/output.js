@@ -33,14 +33,14 @@ const Child = props => {
             var _el$0 = _tmpl$4();
             _$effect(
               () => (s() ? "red" : "green"),
-              _v$ => {
-                _$setAttribute(_el$0, "backgroundColor", _v$);
+              (_v$, _$p) => {
+                _v$ !== _$p && _$setAttribute(_el$0, "backgroundColor", _v$);
               }
             );
             return _el$0;
           })(),
-        _v$ => {
-          _$setAttribute(_el$, "element", _v$);
+        (_v$, _$p) => {
+          _v$ !== _$p && _$setAttribute(_el$, "element", _v$);
         }
       );
       return _el$;
@@ -100,14 +100,14 @@ const Child = props => {
                             var _el$11 = _tmpl$4();
                             _$effect(
                               () => (s() ? "red" : "green"),
-                              _v$ => {
-                                _$setAttribute(_el$11, "backgroundColor", _v$);
+                              (_v$, _$p) => {
+                                _v$ !== _$p && _$setAttribute(_el$11, "backgroundColor", _v$);
                               }
                             );
                             return _el$11;
                           })(),
-                        _v$ => {
-                          _$setAttribute(_el$7, "element", _v$);
+                        (_v$, _$p) => {
+                          _v$ !== _$p && _$setAttribute(_el$7, "element", _v$);
                         }
                       );
                       return _el$7;
