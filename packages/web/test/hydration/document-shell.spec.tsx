@@ -139,8 +139,8 @@ describe("document-shell pattern — client hydrate (#3000)", () => {
     await sleep(20);
     flush();
 
-    // The registry-inserted charset prelude sits ahead of the head marker,
-    // where the shell's walk starts — the walk saw exactly what the shell
+    // The registry-inserted charset prelude no longer sits ahead of the
+    // shell's authored children — the walk saw exactly what the shell
     // compiled. Everything claimed, nothing recreated.
     expect(document.head.querySelector('meta[name="shell-owned"]')).toBe(shellMeta);
     expect(document.head.querySelector('meta[name="shell-owned-dynamic"]')).toBe(dynamicMeta);
@@ -148,7 +148,7 @@ describe("document-shell pattern — client hydrate (#3000)", () => {
     // position and was claimed as the shell's own node.
     expect(document.head.querySelector("title")).toBe(titleEl);
     expect(titleEl!.textContent).toBe("managed title");
-    // The charset tag survives, registry-findable, out of the walk.
+    // The charset tag survives, registry-findable, just out of the walk.
     expect(document.head.querySelector("meta[charset]")).not.toBeNull();
 
     // Hydration is alive: a post-hydration write reaches its binding
@@ -212,7 +212,7 @@ describe("document-shell pattern — client hydrate (#3000)", () => {
     setHeadShellStarted(false);
   });
 
-  test("head of only registry-inserted tags hydrates in place", async () => {
+  test("head of only registry-inserted tags: the prelude move stops after one pass", async () => {
     (globalThis as any)._$HY = { events: [], completed: new WeakSet(), r: {}, fe() {} };
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { html } = JSON.parse(
@@ -226,7 +226,8 @@ describe("document-shell pattern — client hydrate (#3000)", () => {
     const before = [...document.head.children];
     expect(before.map(n => n.tagName)).toEqual(["TITLE", "META"]);
 
-    // Every head child is a registry tag ahead of the head marker.
+    // Every head child is a leading registry tag: moving the run to the end
+    // used to rotate the head forever and hang hydrate().
     const dispose = hydrate(() => <RegistryOnlyHeadApp />, document);
     flush();
     await sleep(20);

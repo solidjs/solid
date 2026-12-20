@@ -2603,6 +2603,19 @@ export function hydrate(code, element, options = {}) {
   }
   const mount = () => render(code, element, [...element.childNodes], options);
   if (hy.done) return mount();
+  // #3081, for compilers older than the head marker (#5480), whose head walk
+  // starts at head.firstChild: the server splices useHead's charset/base
+  // prelude right after the <head> open tag, so move that leading run of
+  // registry tags (data-dh without the data-dhf in-place stash) to the end
+  // of head before any claiming. It walks a snapshot: when the run is the
+  // whole head, a live walk would rotate the head forever. Remove in 2.1.
+  const head = (element.nodeType === 9 ? element : element.ownerDocument).head;
+  if (head && element.contains(head)) {
+    for (const n of [...head.childNodes] as Element[]) {
+      if (n.nodeType !== 1 || !n.hasAttribute("data-dh") || n.hasAttribute("data-dhf")) break;
+      head.appendChild(n);
+    }
+  }
   options.renderId ||= "";
   hy.modules ||= {};
   hy.loading ||= {};
