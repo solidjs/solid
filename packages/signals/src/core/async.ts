@@ -7,6 +7,7 @@ import {
   CONFIG_HELD,
   CONFIG_INPUTS_PUBLISHED,
   CONFIG_STAGED,
+  CONFIG_STAGED_ERROR,
   CONFIG_SYNC,
   CONFIG_VERDICT,
   EFFECT_USER,
@@ -42,7 +43,7 @@ import {
   reportDiagnostic,
   watchAsyncTail
 } from "./dev.js";
-import { NotReadyError, StatusError, stagedError } from "./error.js";
+import { NotReadyError, StatusError } from "./error.js";
 import { trimStaleDeps, unobserved } from "./graph.js";
 import { enqueueSub } from "./heap.js";
 import { cleanup, disposeChildren } from "./owner.js";
@@ -201,7 +202,7 @@ export function stageError(el: Computed<any>, error: any, inPass?: boolean): boo
   if (!((el._statusFlags &= STATUS_ERROR | STATUS_UNINITIALIZED) & STATUS_ERROR))
     setPendingError(el);
   el._pendingValue = error instanceof StatusError ? error : new StatusError(el, error);
-  el._config |= CONFIG_STAGED;
+  el._config |= CONFIG_STAGED | CONFIG_STAGED_ERROR;
   // Readers derive from the staging; verdict readers the walk wakes need a flush (#4106).
   settlePendingSource(el);
   schedule();
@@ -809,7 +810,7 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
     if (
       sub._config & CONFIG_REDERIVE ||
       (holdWorkHook &&
-        (sub._config & CONFIG_VERDICT || (pendingSource && stagedError(sub))) &&
+        (sub._config & CONFIG_VERDICT || (pendingSource && sub._config & CONFIG_STAGED_ERROR)) &&
         !(pendingSource && holdWorkHook(sub, el))) ||
       (status === STATUS_PENDING && link._gen !== sub._depGen)
     ) {

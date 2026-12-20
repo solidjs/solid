@@ -50,6 +50,7 @@ import {
   CONFIG_INPUTS_PUBLISHED,
   CONFIG_OVERRIDE,
   CONFIG_PROMOTED,
+  CONFIG_STAGED_ERROR,
   CONFIG_VERDICT,
   EFFECT_RENDER,
   NOT_PENDING,
@@ -62,7 +63,6 @@ import {
   STATUS_UNINITIALIZED,
   REACTIVE_ZOMBIE
 } from "./constants.js";
-import { stagedError } from "./error.js";
 import { keptGuess } from "./lanes.js";
 import {
   clock,
@@ -515,7 +515,7 @@ export function slot(
   const errored = isFn && (st & STATUS_ERROR) !== 0;
   const laneNode = (cfg & CONFIG_OVERRIDE) !== 0;
   const guess = (cfg & CONFIG_GUESS) !== 0;
-  const errStaged = stagedError(el);
+  const stagedError = (cfg & CONFIG_STAGED_ERROR) !== 0;
   /** D-8: a plain signal's staging equal to its committed value — writes
    * that netted, no proposal (`read`'s plain arm; #4452, #4485). A window's
    * read of it is the seam's verdict's rows below (`provisionalVerdict`
@@ -527,7 +527,7 @@ export function slot(
     el._pendingValue === el._value &&
     Object.is(el._pendingValue, el._value);
   /** The staging as a slot: its value, or the error it stages (D-41). */
-  const stagedSlot = errStaged ? SLOT_E : SLOT_P;
+  const stagedSlot = stagedError ? SLOT_E : SLOT_P;
   /** The screen as a slot: the committed value, or the error still shown
    * there — a write or retry has not yet replaced it (D-41 `throwShown`,
    * #4110). */
@@ -874,7 +874,7 @@ export function slot(
     p.slot = retry ? SLOT_SNAPSHOT : SLOT_E;
     if (
       !retry &&
-      errStaged &&
+      stagedError &&
       !uninit &&
       !(p.raise & MARK_ST) &&
       !(verdictReader && c!._config & CONFIG_VERDICT && stagedScreen)
@@ -996,7 +996,7 @@ export function slot(
       uninit &&
       staged &&
       !held &&
-      !errStaged &&
+      !stagedError &&
       !isEffect &&
       !inSeat &&
       (c!._flags & REACTIVE_MISSED_WAKE ||

@@ -15,6 +15,7 @@ import {
   CONFIG_OVERRIDE,
   CONFIG_REDERIVE,
   CONFIG_STAGED,
+  CONFIG_STAGED_ERROR,
   CONFIG_VERDICT,
   EFFECT_RENDER,
   EFFECT_TRACKED,
@@ -72,7 +73,7 @@ import {
   settlePendingSource
 } from "./async.js";
 import { forgetThrownRead, warnStrictReadUntracked } from "./dev.js";
-import { NotReadyError, stagedError } from "./error.js";
+import { NotReadyError } from "./error.js";
 import { link } from "./graph.js";
 import {
   ahead,
@@ -373,7 +374,7 @@ export function isPending(fn: () => any): boolean {
 
 /** A staged error throws (D-41). */
 function staged(el: Signal<any> | Computed<any>): unknown {
-  if (stagedError(el)) throw el._pendingValue;
+  if (el._config & CONFIG_STAGED_ERROR) throw el._pendingValue;
   return el._pendingValue;
 }
 /** `latest` of a held node: the flushed staging; an unflushed rewrite re-runs
@@ -551,7 +552,10 @@ function verdictValue(el: Signal<any> | Computed<any>, c: Computed<any> | null):
   } else if (el._pendingValue !== NOT_PENDING) {
     // A first answer re-asked in its own tick has a verdict (F-9, D-22);
     // an error is no value (D-41).
-    if (owner._statusFlags & STATUS_PENDING && (!uninitialized || (probing && !stagedError(el))))
+    if (
+      owner._statusFlags & STATUS_PENDING &&
+      (!uninitialized || (probing && !(el._config & CONFIG_STAGED_ERROR)))
+    )
       pendingVerdict(tracked ? c : null, owner);
     // Writes that net to the committed value are no proposal: final (D-8, #4485).
     else if (tracked && globalQueue._running)
@@ -616,22 +620,22 @@ function holdWork(n: Computed<any>, source: Computed<any>): unknown {
  * `EFFECT_TRACKED << 23` spans CONFIG_FRAME and every effect type. */
 function stageMark(node: Computed<any>, el: Computed<any>): void {
   if (
-    stagedError(el) &&
-    !(node._config & (CONFIG_REDERIVE | (EFFECT_TRACKED << 23))) &&
-    !stagedError(node)
+    el._config & CONFIG_STAGED_ERROR &&
+    !(node._config & (CONFIG_REDERIVE | CONFIG_STAGED_ERROR | (EFFECT_TRACKED << 23)))
   ) {
     // Only a direct reader of the staged error carries it (#4640). A lane
     // reader does not: the staged truth is the hold's, shown at its reveal
     // (F-1, F-11, D-34; #4751, #4841).
     for (let d = node._deps; d; d = d._nextDep)
       if (
-        stagedError(d._dep) &&
+        d._dep._config & CONFIG_STAGED_ERROR &&
         !(
           node._x?._transaction?._lane &&
           (!(d._dep._config & CONFIG_GUESS) || d._dep._x!._transaction === node._x._transaction)
         )
       ) {
         node._pendingValue = el._pendingValue;
+        node._config |= CONFIG_STAGED_ERROR;
         queuePendingNode(node);
         // A derived store's readers re-derive from the staging (#4189).
         (node as any)._fam?.st(STATUS_ERROR);
@@ -913,7 +917,10 @@ function unwake(n: Signal<any>): void {
 function pass(el: Computed<any>, tail?: 1): boolean {
   if (!tail) {
     // Not on the extension's literal: writing it on every `_x` would change its shape.
-    el._x!._aheadError = el._config & CONFIG_HELD && stagedError(el) ? el._pendingValue : undefined;
+    el._x!._aheadError =
+      (el._config & (CONFIG_STAGED_ERROR | CONFIG_HELD)) === (CONFIG_STAGED_ERROR | CONFIG_HELD)
+        ? el._pendingValue
+        : undefined;
     return false;
   }
   if (
