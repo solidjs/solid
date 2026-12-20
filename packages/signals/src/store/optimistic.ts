@@ -56,24 +56,32 @@ import { isWrappable } from "./types.js";
 import { createProjectionInternal, installAsk } from "./projection.js";
 import type { ProjectionOptions, Store } from "./types.js";
 
-/** store/optimistic.ts `echoes`: reconcile would write nothing into `a`
- * from `b` (the server's echo of a guessed row, #3898). */
-function echoes(a: any, b: any): boolean {
+/**
+ * store/optimistic.ts `echoes`: structural equality for raw store values.
+ *
+ * - Without `map` (landing echo: `fold`, `supersede`): reconcile would write
+ *   nothing into `a` from server echo `b` (#3898).
+ * - With `map` (write canonicalization in `store.ts` / `list.ts`): a tracked
+ *   `b` is already a live row on screen with its own target, so keep `b`'s
+ *   identity instead of collapsing it onto `a` and dropping its guesses (D-33, D-34).
+ */
+function echoes(a: any, b: any, map?: WeakMap<object, any>): boolean {
   if (a === b) return true;
   if (!isWrappable(a) || !isWrappable(b)) return false;
   a = unwrapStore(a);
   b = unwrapStore(b);
   if (a === b) return true;
   if (chainedRaw(a) || chainedRaw(b)) return false;
+  if (map !== undefined && map.has(b)) return false;
   const ak = Object.keys(a);
   if (Array.isArray(a) !== Array.isArray(b) || ak.length !== Object.keys(b).length) return false;
   for (const k of ak)
-    if (!Object.prototype.hasOwnProperty.call(b, k) || !echoes(a[k], b[k])) return false;
+    if (!Object.prototype.hasOwnProperty.call(b, k) || !echoes(a[k], b[k], map)) return false;
   return true;
 }
-const echo = (a: unknown, b: unknown): boolean => {
+const echo = (a: unknown, b: unknown, map?: WeakMap<object, any>): boolean => {
   try {
-    return echoes(a, b);
+    return echoes(a, b, map);
   } catch {
     return false; // a cycle is not plain data
   }

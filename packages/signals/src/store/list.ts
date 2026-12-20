@@ -177,7 +177,7 @@ function write(t: Target, i: number, v: any): void {
     // its fields' guesses below (#5326).
     if (echo !== null && userWrite && isWrappable(v)) {
       const u = rowAt(t, k === null ? cur : k._config & CONFIG_GUESS ? under!(k) : k._value, i);
-      if (u !== v && u !== p && isWrappable(u) && echo(u, v)) v = u;
+      if (u !== v && u !== p && isWrappable(u) && echo(u, v, t._fam!.map)) v = u;
     }
     if (userWrite && guess !== null && i < rowAt(t, cur, -1)) {
       // A row rewritten under its own key is its fields' guesses, and a
