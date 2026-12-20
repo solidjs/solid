@@ -174,10 +174,11 @@ function write(t: Target, i: number, v: any): void {
     const p = rowAt(t, cur, i);
     // A row the truth echoes is the truth's row (#3672), unless that row is
     // the one shown: then the value is a rewrite of it under its own key,
-    // its fields' guesses below (#5326).
+    // its fields' guesses below (#5326). A row the store already has is its
+    // own, with its fields' guesses (D-33): the setter carried it over.
     if (echo !== null && userWrite && isWrappable(v)) {
       const u = rowAt(t, k === null ? cur : k._config & CONFIG_GUESS ? under!(k) : k._value, i);
-      if (u !== v && u !== p && isWrappable(u) && echo(u, v)) v = u;
+      if (u !== v && u !== p && isWrappable(u) && echo(u, v) && !t._fam!.map.has(v)) v = u;
     }
     if (userWrite && guess !== null && i < rowAt(t, cur, -1)) {
       // A row rewritten under its own key is its fields' guesses, and a
