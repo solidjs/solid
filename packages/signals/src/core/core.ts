@@ -37,7 +37,6 @@ import {
   CONFIG_HELD_FRAME,
   CONFIG_LAGS,
   CAUGHT_REARMED,
-  CONFIG_STAGED_ERROR,
   CONFIG_SYNC,
   CONFIG_TRANSPARENT,
   defaultContext,
@@ -84,7 +83,7 @@ import {
   type Refreshable,
   NewSet
 } from "./constants.js";
-import { NotReadyError } from "./error.js";
+import { NotReadyError, stagedError } from "./error.js";
 import {
   clearDeps,
   deferReleases,
@@ -417,7 +416,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     if (attrHooks !== null) attrHooks.recomputeStart(el, create);
   }
   // An error a pass staged, which this pass replaces.
-  const replaced = el._config & CONFIG_STAGED_ERROR;
+  const replaced = stagedError(el);
   let linked: unknown;
   if (!create) {
     deleteFromHeap(el, dirtyQueue);
@@ -483,13 +482,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     if (passHook) {
       linked = el._deps !== null;
       // Only a node with an error to keep pays the call.
-      if (el._x !== null && (el._config & CONFIG_STAGED_ERROR || el._x._aheadError !== undefined))
-        passHook(el);
+      if (el._x !== null && (replaced || el._x._aheadError !== undefined)) passHook(el);
     }
-    if (el._config & CONFIG_STAGED_ERROR) {
-      el._pendingValue = NOT_PENDING;
-      el._config ^= CONFIG_STAGED_ERROR;
-    }
+    if (replaced) el._pendingValue = NOT_PENDING;
     if (__DEV__) clearSignals(el);
   }
 
@@ -1784,7 +1779,7 @@ function servesStaged(c: Computed<any>, el: Signal<any> | Computed<any>, owner: 
     passLane === null &&
     c._statusFlags & owner._statusFlags & STATUS_UNINITIALIZED &&
     el._pendingValue !== NOT_PENDING &&
-    !(el._config & (CONFIG_HELD | CONFIG_STAGED_ERROR)) &&
+    !(el._config & CONFIG_HELD || stagedError(el)) &&
     !(c as any)._type &&
     (c._flags & REACTIVE_MISSED_WAKE ||
       (c._pendingValue === NOT_PENDING &&
@@ -2100,7 +2095,7 @@ export function read<T>(el: any): T {
     // A staged error is this flush's answer (D-41): a reader served the staging
     // throws it and stages its own; one served the screen throws the shown one
     // (#4404).
-    if (!committed && el._config & CONFIG_STAGED_ERROR) serve(el, c as Computed<any> | null);
+    if (!committed && stagedError(el)) serve(el, c as Computed<any> | null);
     if (__DEV__) noteThrownRead(el, (el as Computed<any>)._x?._error);
     throw (el as Computed<any>)._x?._error;
   }
@@ -2196,7 +2191,7 @@ export function serve(el: Signal<any> | Computed<any>, c: Computed<any> | null):
     !Object.is(el._pendingValue, el._value)
   )
     stagedRead(c!, el);
-  if (el._config & CONFIG_STAGED_ERROR) {
+  if (stagedError(el)) {
     if (__DEV__) noteThrownRead(el, el._pendingValue);
     throw el._pendingValue;
   }
@@ -2442,9 +2437,8 @@ export function setMemo<T>(el: Computed<T>, v: T | ((prev: T) => T)): T {
     el._x!._shownError = el._x!._error;
     notifyStatus(el, STATUS_NONE);
   }
+  // A write replaces a staged error (D-41): the slot now holds the write.
   v = setSignal(el, v);
-  // A write replaces a staged error (D-41).
-  el._config &= ~CONFIG_STAGED_ERROR;
   if (held) {
     // The staging it replaced came from inputs the writer never saw: the hold
     // re-derives over the write (D-8).

@@ -6,6 +6,7 @@
  * key's whole state: committed value, staging, holds and lanes are core's.
  */
 import { checkForeignRead } from "../core/copies.js";
+import { stagedError } from "../core/error.js";
 import { forEachDependent } from "../core/async.js";
 import {
   $REFRESH,
@@ -21,7 +22,6 @@ import {
   REACTIVE_ZOMBIE,
   CONFIG_SLOT_NODE,
   CONFIG_OVERRIDE,
-  CONFIG_STAGED_ERROR,
   CONFIG_VERDICT,
   EFFECT_RENDER,
   NOT_PENDING,
@@ -841,7 +841,7 @@ function pullFamily(t: Target): void {
   // or linking the derive from it would be a cycle.
   const c: any = context;
   if (c?._subs && feeds(fw, c)) return;
-  if (fw._statusFlags & (STATUS_PENDING | STATUS_ERROR) || fw._config & CONFIG_STAGED_ERROR) {
+  if (fw._statusFlags & (STATUS_PENDING | STATUS_ERROR) || stagedError(fw)) {
     // Guesses that stand in for the flight (A17) are the display: a reader
     // is served the leaves and does not suspend on the derive.
     if (verdict === null && fw._statusFlags & STATUS_PENDING) {
@@ -857,7 +857,7 @@ function pullFamily(t: Target): void {
       !linkedTo(c, fw)
     )
       return;
-    if (c?._deps !== undefined && fw._config & CONFIG_STAGED_ERROR) link(fw, c);
+    if (c?._deps !== undefined && stagedError(fw)) link(fw, c);
     if (
       observeFlightHook &&
       fw._config & CONFIG_VERDICT &&

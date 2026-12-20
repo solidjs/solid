@@ -10,7 +10,6 @@ import {
   CONFIG_OVERRIDE,
   CONFIG_REDERIVE,
   CONFIG_STAGED,
-  CONFIG_STAGED_ERROR,
   CONFIG_VERDICT,
   EFFECT_RENDER,
   EFFECT_TRACKED,
@@ -35,6 +34,7 @@ import {
   NewSet
 } from "./constants.js";
 import { attrHooks } from "./attribution-hooks.js";
+import { stagedError } from "./error.js";
 import { notifyStatus } from "./async.js";
 import {
   adopter,
@@ -1740,19 +1740,12 @@ export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>): 
   const inFlight =
     (n._statusFlags! & STATUS_PENDING) !== 0 &&
     (n._pendingValue === NOT_PENDING || superseded(n as Computed<unknown>));
-  const err = n._config & CONFIG_STAGED_ERROR;
+  const err = stagedError(n);
   // An answer commits: the error it replaces leaves the display (D-41).
   if (!inFlight && n._x) n._x._shownError = null;
   n._config = inFlight
     ? (n._config & ~(CONFIG_HELD | CONFIG_HELD_FRAME)) | CONFIG_INPUTS_PUBLISHED
-    : n._config &
-      ~(
-        CONFIG_HELD |
-        CONFIG_HELD_FRAME |
-        CONFIG_STAGED |
-        CONFIG_INPUTS_PUBLISHED |
-        CONFIG_STAGED_ERROR
-      );
+    : n._config & ~(CONFIG_HELD | CONFIG_HELD_FRAME | CONFIG_STAGED | CONFIG_INPUTS_PUBLISHED);
   // D-41: the staged answer is an error — published now, when a value would
   // show, through the ordinary error path (`stageError`). Its readers first
   // see it in the cycle after this seam: a tracked re-read there is not a

@@ -27,7 +27,6 @@
 import {
   CAUGHT_REARMED,
   CONFIG_REDERIVE,
-  CONFIG_STAGED_ERROR,
   CONFIG_FRAME,
   CONFIG_HELD,
   CONFIG_OVERRIDE,
@@ -55,7 +54,7 @@ import {
 } from "./core/core.js";
 import { emitDiagnostic, forgetThrownRead, reportDiagnostic } from "./core/dev.js";
 import { shadowSeatRestore, shadowSeatSave, shadowSwapSeat } from "./core/seat.js";
-import { NotReadyError, unwrapStatusError } from "./core/error.js";
+import { NotReadyError, StatusError, stagedError, unwrapStatusError } from "./core/error.js";
 import { isThenable } from "./core/async.js";
 import { reportClientError } from "./core/error-hooks.js";
 import { link } from "./core/graph.js";
@@ -300,7 +299,7 @@ function catchStatus(
     // on screen changes, the fallback stays as it is. `node` here is an
     // effect reporting its own status. An error boundary records an effect
     // only while it is errored, and a staged error keeps STATUS_ERROR on a
-    // node that had it (`stageError`), so `prune`'s CONFIG_STAGED_ERROR case
+    // node that had it (`stageError`), so `prune`'s staged-error case
     // cannot reach this path (#4364). "Last" is judged as the seam would
     // (`prune`): readers the same held pass disposed — a list re-mapped
     // under its parked pass drops the rows that read the error — are gone,
@@ -452,7 +451,7 @@ export function prune(b: Boundary, pass?: boolean | 0): number {
       if (
         ((r._statusFlags & k || (s._statusFlags & k && reads(r, s))) &&
           !(mask & STATUS_ERROR && caughtBelow(b, r, s))) ||
-        (mask & STATUS_ERROR && s._config & CONFIG_STAGED_ERROR) ||
+        (mask & STATUS_ERROR && stagedError(s)) ||
         (r._config & CONFIG_VERDICT && r._flags & REACTIVE_IN_HEAP)
       ) {
         if (pass === 0) break;

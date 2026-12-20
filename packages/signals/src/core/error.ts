@@ -119,3 +119,8 @@ function contextNotFoundMessage(
     return `${name} has no provider above this read, and \`createContext(undefined)\` does not give it a default: \`undefined\` means "no value" for context. Mount a provider above this read, or use \`null\` as an explicit empty default: \`createContext<T | null>(null)\`.`;
   return `${name} has no provider above this read and no default value. Mount a provider above this read, or create the context with a default; for an optional context, use \`null\` as the empty default (\`createContext<T | null>(null)\`), not \`undefined\`.`;
 }
+
+/** The staged slot holds an error: the node's next outcome is a failure (D-41). */
+export function stagedError(el: { _pendingValue: unknown }): boolean {
+  return el._pendingValue instanceof StatusError;
+}
