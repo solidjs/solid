@@ -2,10 +2,11 @@ import { getNextElement as _$getNextElement } from "r-dom";
 import { getNextMatch as _$getNextMatch } from "r-dom";
 import { getNextMarker as _$getNextMarker } from "r-dom";
 import { insert as _$insert } from "r-dom";
+import { getHeadStart as _$getHeadStart } from "r-dom";
 import { createComponent as _$createComponent } from "r-dom";
 var _el$ = _$getNextElement(),
   _el$2 = _$getNextMatch(_el$.firstChild, "head"),
-  _el$3 = _el$2.firstChild,
+  _el$3 = _$getHeadStart(_el$2),
   _el$4 = _el$3.nextSibling,
   _el$5 = _el$4.nextSibling,
   _el$6 = _el$5.nextSibling,
@@ -19,7 +20,7 @@ _$insert(_el$2, _$createComponent(Assets, {}), _el$8, _co$);
 _$insert(_el$9, _$createComponent(App, {}), _el$11, _co$2);
 const template = _el$;
 var _el$12 = _$getNextElement(),
-  _el$13 = _el$12.firstChild,
+  _el$13 = _$getHeadStart(_el$12),
   _el$14 = _el$13.nextSibling,
   _el$15 = _el$14.nextSibling,
   _el$16 = _el$15.nextSibling,

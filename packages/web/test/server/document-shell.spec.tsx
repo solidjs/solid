@@ -72,8 +72,10 @@ describe("document-shell pattern — server render (#3000)", () => {
     // The charset prelude lands immediately after the <head> open tag —
     // BEFORE the shell's own first child. This placement is deliberate
     // (charset within the first 1024 bytes; base before URL-bearing tags);
-    // the client walk, not the server, is responsible for surviving it.
-    expect(html).toMatch(/<head><meta charset="utf-8" data-dh="charset"><meta name="shell-owned"/);
+    // the client's head walk starts after the compiled `<!--h-->` marker.
+    expect(html).toMatch(
+      /<head><meta charset="utf-8" data-dh="charset"><!--h--><meta name="shell-owned"/
+    );
     // The title winner is a byte rewrite of the shell's static <title> in
     // its authored position: data-dh ownership plus the data-dhf stash of
     // the fallback text. It is NOT an inserted tag.

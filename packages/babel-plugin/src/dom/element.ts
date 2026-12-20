@@ -1461,6 +1461,10 @@ function transformChildren(
     tagName = getTagName(path.node),
     childPostExprs: babelTypes.Statement[] = [],
     i = 0;
+  // A hydratable <head>'s shell children start after the server's head
+  // marker: the head prelude and nodes a browser extension prepends sit
+  // ahead of it (#5480).
+  const headStart = !!config.hydratable && tagName === "head";
   const filteredChildren = filterChildren(path.get("children")),
     lastElement = findLastElement(filteredChildren, config.hydratable),
     droppedLineBreak = leadingLineBreakChildren(tagName, filteredChildren),
@@ -1539,6 +1543,8 @@ function transformChildren(
           t.identifier(i === 0 ? "firstChild" : "nextSibling")
         );
         walkExpr = t.callExpression(getNextMatch, [walk, t.stringLiteral(child.tagName as string)]);
+      } else if (i === 0 && headStart) {
+        walkExpr = firstWalk(path, tempPath, headStart);
       } else if (config.dev && config.hydratable && child.tagName) {
         const helperName = i === 0 ? "getFirstChild" : "getNextSibling";
         const helper = registerImportMethod(
@@ -1551,10 +1557,10 @@ function transformChildren(
           t.stringLiteral(child.tagName)
         ]);
       } else {
-        walkExpr = t.memberExpression(
-          t.identifier(tempPath),
-          t.identifier(i === 0 ? "firstChild" : "nextSibling")
-        );
+        walkExpr =
+          i === 0
+            ? firstWalk(path, tempPath, headStart)
+            : t.memberExpression(t.identifier(tempPath), t.identifier("nextSibling"));
       }
       results.declarations.push(t.variableDeclarator(child.id, walkExpr));
       results.declarations.push(...(child.declarations as babelTypes.VariableDeclarator[]));
@@ -1618,7 +1624,8 @@ function transformChildren(
       if (markers || perSlot || wrappedByText(childNodes, index)) {
         let exprId: babelTypes.Identifier | undefined;
         let contentId: babelTypes.Identifier | undefined;
-        if (markers) tempPath = createPlaceholder(path, results, tempPath, i++, "$")[0].name;
+        if (markers)
+          tempPath = createPlaceholder(path, results, tempPath, i++, "$", headStart)[0].name;
         // Ride the immediately following sibling's reference when it exists —
         // unless the slot is boxed by text, where a placeholder is structurally
         // required to keep the surrounding template text nodes from merging.
@@ -1626,7 +1633,14 @@ function transformChildren(
           exprId = (childNodes[index + 1] && childNodes[index + 1].id) || undefined;
         }
         if (!exprId) {
-          [exprId, contentId] = createPlaceholder(path, results, tempPath, i++, markers ? "/" : "");
+          [exprId, contentId] = createPlaceholder(
+            path,
+            results,
+            tempPath,
+            i++,
+            markers ? "/" : "",
+            headStart
+          );
           tempPath = exprId.name;
         }
         const args = contentId
@@ -1661,7 +1675,8 @@ function createPlaceholder(
   results: DOMTransformResult,
   tempPath: string,
   i: number,
-  char: string
+  char: string,
+  headStart: boolean
 ): [babelTypes.Identifier, babelTypes.Identifier | undefined] {
   const exprId = path.scope.generateUidIdentifier("el$"),
     config = getConfig(path);
@@ -1683,13 +1698,26 @@ function createPlaceholder(
     results.declarations.push(
       t.variableDeclarator(
         exprId,
-        t.memberExpression(
-          t.identifier(tempPath),
-          t.identifier(i === 0 ? "firstChild" : "nextSibling")
-        )
+        i === 0
+          ? firstWalk(path, tempPath, headStart)
+          : t.memberExpression(t.identifier(tempPath), t.identifier("nextSibling"))
       )
     );
   return [exprId, contentId];
+}
+
+/** `parent.firstChild`, or `getHeadStart(parent)` for a hydratable `<head>`. */
+function firstWalk(
+  path: BabelPath<babelTypes.JSXElement>,
+  parent: string,
+  headStart: boolean
+): babelTypes.Expression {
+  return headStart
+    ? t.callExpression(
+        registerImportMethod(path, "getHeadStart", getRendererConfig(path, "dom").moduleName),
+        [t.identifier(parent)]
+      )
+    : t.memberExpression(t.identifier(parent), t.identifier("firstChild"));
 }
 
 function nextChild(children: TransformResult[], index: number): babelTypes.Identifier | undefined {

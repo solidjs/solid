@@ -139,16 +139,16 @@ describe("document-shell pattern — client hydrate (#3000)", () => {
     await sleep(20);
     flush();
 
-    // The registry-inserted charset prelude no longer sits ahead of the
-    // shell's authored children — the positional walk saw exactly what the
-    // shell compiled. Everything claimed, nothing recreated.
+    // The registry-inserted charset prelude sits ahead of the head marker,
+    // where the shell's walk starts — the walk saw exactly what the shell
+    // compiled. Everything claimed, nothing recreated.
     expect(document.head.querySelector('meta[name="shell-owned"]')).toBe(shellMeta);
     expect(document.head.querySelector('meta[name="shell-owned-dynamic"]')).toBe(dynamicMeta);
     // The in-place rewritten title (data-dh + data-dhf) kept its authored
     // position and was claimed as the shell's own node.
     expect(document.head.querySelector("title")).toBe(titleEl);
     expect(titleEl!.textContent).toBe("managed title");
-    // The charset tag survives, registry-findable, just out of the walk.
+    // The charset tag survives, registry-findable, out of the walk.
     expect(document.head.querySelector("meta[charset]")).not.toBeNull();
 
     // Hydration is alive: a post-hydration write reaches its binding
@@ -168,7 +168,51 @@ describe("document-shell pattern — client hydrate (#3000)", () => {
     setHeadShellStarted(false);
   });
 
-  test("head of only registry-inserted tags: the prelude move stops after one pass", async () => {
+  test("nodes an extension prepends to <head> before hydration stay put (#5480)", async () => {
+    (globalThis as any)._$HY = { events: [], completed: new WeakSet(), r: {}, fe() {} };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { html } = JSON.parse(
+      readFileSync(resolve(artifactsDir, "document-shell-usehead.json"), "utf-8")
+    ) as { html: string };
+
+    document.open();
+    document.write(html);
+    document.close();
+
+    // What Dark Reader does: style tags at the very front of <head>, ahead of
+    // the prelude and the shell's own children.
+    const injected = ["a", "b"].map(id => {
+      const style = document.createElement("style");
+      style.className = "ext-" + id;
+      return style;
+    });
+    document.head.prepend(...injected);
+    const shellMeta = document.head.querySelector('meta[name="shell-owned"]');
+    const titleEl = document.head.querySelector("title");
+
+    const dispose = hydrate(() => <HeadShellApp />, document);
+    flush();
+    await sleep(20);
+    flush();
+
+    // The shell's children were claimed, and the injected nodes kept their
+    // place and order at the front of <head>.
+    expect(document.head.querySelector('meta[name="shell-owned"]')).toBe(shellMeta);
+    expect(document.head.querySelector("title")).toBe(titleEl);
+    expect([...document.head.children].slice(0, 2)).toEqual(injected);
+
+    setHeadShellStarted(true);
+    flush();
+    expect(document.getElementById("status")!.textContent).toBe("started");
+    // No hydration-mismatch warnings (the charset notice is deduped per page
+    // load, so the #3081 test above may already have printed it).
+    expect(warn.mock.calls.filter(c => !String(c[0]).startsWith("useHead:"))).toEqual([]);
+    warn.mockRestore();
+    dispose();
+    setHeadShellStarted(false);
+  });
+
+  test("head of only registry-inserted tags hydrates in place", async () => {
     (globalThis as any)._$HY = { events: [], completed: new WeakSet(), r: {}, fe() {} };
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { html } = JSON.parse(
@@ -182,8 +226,7 @@ describe("document-shell pattern — client hydrate (#3000)", () => {
     const before = [...document.head.children];
     expect(before.map(n => n.tagName)).toEqual(["TITLE", "META"]);
 
-    // Every head child is a leading registry tag: moving the run to the end
-    // used to rotate the head forever and hang hydrate().
+    // Every head child is a registry tag ahead of the head marker.
     const dispose = hydrate(() => <RegistryOnlyHeadApp />, document);
     flush();
     await sleep(20);
