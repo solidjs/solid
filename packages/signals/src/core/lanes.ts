@@ -1073,6 +1073,9 @@ function laneWait(el: Computed<any>, l: Transaction): void {
   // lane's answer to its old question (the limit of this build).
   const o = l.over && liveTx(l.over);
   if (o && o !== t) return;
+  // A flight that is only a re-ask holds nothing new (D-34 ¶3): the frame
+  // does not take it as its question, so the lane does not wait on it.
+  if (el._x!._pendingSources && reasks(el)) return;
   joinFuture(null);
   l.over = flushTransaction!;
   (l.waits ??= []).push(el);
