@@ -23,6 +23,7 @@ import {
   claimElement,
   SVGElements,
   MathMLElements,
+  Namespaces,
   VoidElements,
   RawTextElements,
   trustedHTML,
@@ -52,6 +53,15 @@ function createHtml() {
           ? MATHML_NS
           : ns || (SVGElements.has(name) ? SVG_NS : MathMLElements.has(name) ? MATHML_NS : ns);
     return ns ? document.createElementNS(ns, name) : document.createElement(name);
+  };
+
+  // The HTML parser puts `xlink:` and `xml:` attributes of SVG and MathML
+  // elements in their namespaces; without one `xlink:href` is inert.
+  const setStaticAttribute = (elem: Element, name: string, value: string) => {
+    const foreign = elem.namespaceURI === SVG_NS || elem.namespaceURI === MATHML_NS;
+    const prefix = foreign && /^(xlink|xml):/.exec(name)?.[1];
+    if (prefix) elem.setAttributeNS(Namespaces[prefix], name, value);
+    else elem.setAttribute(name, value);
   };
 
   // Internal: build a tagged JSX tag bound to a component registry.
@@ -148,12 +158,12 @@ function createHtml() {
         node.props = node.props.filter(prop => {
           if (prop.type === STATIC_PROP) {
             if (prop.name.startsWith("prop:") || prop.name === "children") return true;
-            elem.setAttribute(prop.name, prop.value);
+            setStaticAttribute(elem, prop.name, prop.value);
             if (!hasSpread && prop.name === claimAttr) node.claim = true;
             return hasSpread;
           } else if (prop.type === BOOLEAN_PROP) {
             if (prop.name === "children") return true;
-            elem.setAttribute(prop.name, "");
+            setStaticAttribute(elem, prop.name, "");
             if (!hasSpread && prop.name === claimAttr) node.claim = true;
             return hasSpread;
           } else if (prop.type === SPREAD_PROP) {
