@@ -774,7 +774,9 @@ export function createReaction(
         {
           ...options,
           user: true,
-          defer: true
+          defer: true,
+          // Client-only: the server's reaction creates no node.
+          transparent: true
         }
       );
     });
