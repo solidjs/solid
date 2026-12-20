@@ -1,5 +1,30 @@
 # @solidjs/html
 
+## 2.0.4
+
+### Patch Changes
+
+- 5ae3491: Treat falsy spread values as empty on tagged template elements and components.
+- Updated dependencies [b9091d3]
+- Updated dependencies [7b1137d]
+- Updated dependencies [195d110]
+- Updated dependencies [011d6ee]
+- Updated dependencies [0e792f7]
+- Updated dependencies [f614c7a]
+- Updated dependencies [ff37cc0]
+- Updated dependencies [b280f4d]
+- Updated dependencies [fa884d4]
+- Updated dependencies [9c6d07c]
+- Updated dependencies [408c353]
+- Updated dependencies [ef969a3]
+- Updated dependencies [9e93444]
+- Updated dependencies [21e6722]
+- Updated dependencies [be3ef37]
+- Updated dependencies [2633c18]
+- Updated dependencies [447c46b]
+- Updated dependencies [b96b723]
+  - @solidjs/web@2.0.6
+
 ## 2.0.3
 
 ### Patch Changes
