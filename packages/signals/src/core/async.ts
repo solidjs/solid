@@ -532,141 +532,177 @@ export function handleAsync<T>(
     return false;
   };
 
-  // One driver for every flight shape. A thenable is a one-step source; an
-  // AsyncIterable pulls `next` until done. A thenable's answer that is an
-  // AsyncIterable continues as the stream (one level: A+ `then` already
-  // collapses nested thenables). Inside the read (`live`) a sync answer is
-  // stashed for the caller; any later answer writes through `asyncWrite`.
-  let live = true;
-  // Whether the live drain landed synchronously; null when none ran.
-  let liveLanded: boolean | null = null;
-  let hadValue = false;
-  let completed = false;
-  let it: AsyncIterator<T>;
-  // The stream's next step; null while the flight is a thenable's one step.
-  let next: (() => any) | null = null;
+  // Consume an AsyncIterable as this flight's values. Live (called inside the
+  // read): a sync first yield is stashed for the caller. Deferred (a thenable
+  // resolved to an iterable later): every step writes through `asyncWrite`
+  // and close registers on `owner`. Returns whether a sync answer landed.
+  const consumeIterator = (source: AsyncIterable<T>, owner?: Owner): boolean => {
+    const it = source[Symbol.asyncIterator]();
+    let hadValue = false;
+    let completed = false;
+    let initialRead = !owner;
 
-  const close = () => {
-    if (completed) return;
-    completed = true;
-    try {
-      const returned = it.return?.();
-      if (isThenable(returned)) returned.then(undefined, () => {});
-    } catch {}
-  };
-
-  // Release before each pull, or an unobserved stream pumps forever (#2935).
-  // A protocol throw settles as this flight's error, not a rejection (#4112).
-  const iterateOrRelease = () => {
-    try {
-      if (!settleAutodispose()) drive(next!());
-    } catch (e) {
-      handleError(e);
-    }
-  };
-
-  // A later answer: a thenable's value (or its stream), or a stream step.
-  const land = (v: any) => {
-    if (next === null) {
-      // The first yield clears pending as a resolution would. A disposed node never
-      // starts a pump. The ambient owner is gone, so close registers on `el`; a
-      // protocol throw settles as this flight's error (#4112).
-      try {
-        if (el._x?._inFlight === result && !(el._flags & REACTIVE_DISPOSED) && stream(v, el))
-          return;
-        asyncWrite(v);
-      } catch (e) {
-        handleError(e);
-      }
-      settleAutodispose();
-    } else if (el._x?._inFlight === result) {
-      if (!v.done) {
-        hadValue = true;
-        asyncWrite(v.value, iterateOrRelease);
-      } else {
-        completed = true;
-        if (hadValue) {
-          schedule();
-          flush();
-        } else {
-          asyncWrite(undefined as T);
-        }
-        settleAutodispose();
-      }
-    }
-  };
-
-  const fail = (e: any) => {
-    if (next === null || el._x?._inFlight === result) {
-      if (next !== null) completed = true;
-      handleError(e);
-      settleAutodispose();
-    }
-  };
-
-  // One step. Like `for await`, a bare IteratorResult is a settled step.
-  // Returns whether the live drain ended with an answer.
-  const drive = (step: any): boolean => {
-    let r: any,
-      e: any,
-      state = 0,
-      isSync = true;
-    (isThenable(step) ? step : { then: (f: (v: any) => void) => void f(step) }).then(
-      (v: any) => {
-        if (isSync && live) ((r = v), (state = 1));
-        else land(v);
-      },
-      (x: any) => {
-        if (isSync && live) ((e = x), (state = 2));
-        else fail(x);
-      }
-    );
-    isSync = false;
-    if (state === 2) {
-      // Settle as a rejection does, then unwind so the read is not `undefined`.
+    const close = () => {
+      if (completed) return;
       completed = true;
-      handleError(e);
-      throw e;
-    }
-    if (state !== 1) return false;
-    if (next === null) {
-      syncValue = r;
-      if (!stream(r)) el._loading = false;
-      return true;
-    }
-    if (r.done) return (completed = true);
-    syncValue = r.value;
-    hadValue = true;
-    return drive(next());
-  };
-
-  // Start consuming `value` as this flight's stream if it is an AsyncIterable.
-  // Live (no `owner`), close registers on the ambient owner; deferred, on `el`.
-  const stream = (value: any, owner?: Owner): boolean => {
-    let inner: any = false;
-    if (typeof value === "object" && value !== null) {
-      untrack(() => {
-        inner = value[Symbol.asyncIterator];
-      });
-    }
-    if (!inner) return false;
-    syncValue = undefined as T;
-    it = (value as AsyncIterable<T>)[Symbol.asyncIterator]();
-    next = () => it.next();
+      try {
+        const returned = it.return?.();
+        if (isThenable(returned)) returned.then(undefined, () => {});
+      } catch {}
+    };
     cleanup(close, owner);
     // Supersede stops the stream at once (#3122). Assigned, not chained, for bytes:
     // it replaces an earlier `onSupersede` teardown, which falls back to owner cleanup.
     ext(el)._flightTeardown = close;
-    const done = drive(next());
-    if (!owner) liveLanded = hadValue || done;
+
+    // Release before each pull, or an unobserved stream pumps forever (#2935).
+    // A protocol throw settles as this flight's error, not a rejection (#4112).
+    const iterateOrRelease = () => {
+      try {
+        if (!settleAutodispose()) iterate();
+      } catch (e) {
+        handleError(e);
+      }
+    };
+
+    const iterate = (): boolean => {
+      let syncResult: IteratorResult<T>,
+        syncError: unknown,
+        resolved = false,
+        rejected = false,
+        isSync = true;
+      // Like `for await`, accept a bare IteratorResult as a settled step.
+      const step = it.next();
+      const settled: PromiseLike<IteratorResult<T>> = isThenable(step)
+        ? step
+        : { then: onSettle => void onSettle!(step) as any };
+      settled.then(
+        r => {
+          // Only the initial drain has a caller for the stash; later sync steps write
+          // through, or the value is dropped.
+          if (isSync && initialRead) {
+            syncResult = r;
+            resolved = true;
+            if (r.done) completed = true;
+          } else if (el._x?._inFlight !== result) {
+            return;
+          } else if (!r.done) {
+            hadValue = true;
+            asyncWrite(r.value, iterateOrRelease);
+          } else {
+            completed = true;
+            if (hadValue) {
+              schedule();
+              flush();
+            } else {
+              asyncWrite(undefined as T);
+            }
+            settleAutodispose();
+          }
+        },
+        e => {
+          if (isSync && initialRead) {
+            syncError = e;
+            rejected = true;
+          } else if (el._x?._inFlight === result) {
+            completed = true;
+            handleError(e);
+            settleAutodispose();
+          }
+        }
+      );
+      isSync = false;
+      if (rejected) {
+        completed = true;
+        handleError(syncError);
+        if (initialRead) throw syncError;
+        return true;
+      }
+      if (resolved && !syncResult!.done) {
+        syncValue = syncResult!.value;
+        hadValue = true;
+        return iterate();
+      }
+      return resolved && syncResult!.done;
+    };
+
+    const immediatelyDone = iterate();
+    // Later calls run from `asyncWrite`, where a rethrow would be unhandled.
+    initialRead = false;
+    return hadValue || immediatelyDone;
+  };
+
+  // Whether a live drain landed synchronously; null when none ran.
+  let liveLanded: boolean | null = null;
+
+  // A thenable that resolves to an AsyncIterable is consumed as the stream.
+  // One level: A+ `then` already collapses nested thenables.
+  const flattenIfIterable = (value: any, owner?: Owner): boolean => {
+    let innerIterator: any = false;
+    if (typeof value === "object" && value !== null) {
+      untrack(() => {
+        innerIterator = value[Symbol.asyncIterator];
+      });
+    }
+    if (!innerIterator) return false;
+    syncValue = undefined as T;
+    const landed = consumeIterator(value as AsyncIterable<T>, owner);
+    if (!owner) liveLanded = landed;
     return true;
   };
 
   if (thenable) {
-    // Not landed: the tail suspends, or a loading window serves commit #0.
-    if (!drive(__DEV__ ? watchAsyncTail(el, result as PromiseLike<T>) : result)) liveLanded = false;
-  } else stream(result);
-  live = false;
+    let resolved = false,
+      rejected = false,
+      syncError: any,
+      isSync = true;
+    (__DEV__ ? watchAsyncTail(el, result as PromiseLike<T>) : (result as PromiseLike<T>)).then(
+      v => {
+        if (isSync) {
+          syncValue = v;
+          resolved = true;
+        } else {
+          // The first yield clears pending as a resolution would. A disposed node never
+          // starts a pump. The ambient owner is gone, so close registers on `el`; a
+          // protocol throw settles as this flight's error (#4112).
+          try {
+            if (
+              el._x?._inFlight === result &&
+              !(el._flags & REACTIVE_DISPOSED) &&
+              flattenIfIterable(v, el)
+            )
+              return;
+            asyncWrite(v);
+          } catch (e) {
+            handleError(e);
+          }
+          settleAutodispose();
+        }
+      },
+      e => {
+        if (isSync) {
+          syncError = e;
+          rejected = true;
+        } else {
+          handleError(e);
+          settleAutodispose();
+        }
+      }
+    );
+    isSync = false;
+    if (rejected) {
+      // Settle as a rejection does, then unwind so the read is not `undefined`.
+      handleError(syncError);
+      throw syncError;
+    } else if (!resolved) {
+      // Not landed: the tail suspends, or a loading window serves commit #0.
+      liveLanded = false;
+    } else if (!flattenIfIterable(syncValue!)) {
+      el._loading = false;
+    }
+  }
+
+  if (iterator) flattenIfIterable(result);
 
   if (liveLanded !== null) {
     if (!liveLanded) {
