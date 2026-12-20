@@ -801,9 +801,11 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
           c._flags |= REACTIVE_FRAME_READ | REACTIVE_SCREEN_READ;
           l._reruns.push(c);
         }
-        // Nothing on screen yet (uninitialized: NOT_PENDING).
+        // Nothing on screen yet (uninitialized: NOT_PENDING). A pending
+        // node is the reader's source: waiting only on re-asks, it holds
+        // nothing (D-34 ¶3).
         const v = screenOf(el);
-        if (v === NOT_PENDING) throw new NotReadyError(null);
+        if (v === NOT_PENDING) throw new NotReadyError(pending ? el : null);
         if (__TEST__) shadowActual(SLOT_DV);
         return v;
       }
