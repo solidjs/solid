@@ -47,6 +47,7 @@ import {
   chainedRaw,
   linkedTo,
   releaseSettled,
+  storeKeyOf as keyOf,
   storeSetter as storeSetter,
   unwrapStore
 } from "./store.js";
@@ -155,7 +156,7 @@ onListGuess((t: any, view: any[], rows: any[], committed: any[], carried: boolea
   // Written while the derive asks a new question (an input changed, not a
   // `refresh()`): it does not answer that question.
   if (d && d._statusFlags & STATUS_PENDING && !reasked(d)) t.over = true;
-  const kOf = (r: any) => (isWrappable(r) ? kf(r) : undefined);
+  const kOf = (r: any) => keyOf(t._fam.map as any, kf, r);
   const kept = new Set(rows.map(kOf));
   const base = new Set(committed);
   const removed = new Set();
@@ -168,7 +169,7 @@ onListGuess((t: any, view: any[], rows: any[], committed: any[], carried: boolea
 });
 function edited(t: any, truth: any[]): any[] {
   const kf = t._fam.key;
-  const kOf = (r: any) => (isWrappable(r) ? kf(r) : undefined);
+  const kOf = (r: any) => keyOf(t._fam.map as any, kf, r);
   const { rows, removed } = t.lg;
   const byKey = new Map(truth.map(r => [kOf(r), r]));
   const used = new Set();

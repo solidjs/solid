@@ -1308,7 +1308,14 @@ const BASE: ProxyHandler<any> = {
         : held(t, value);
     // A derive's new child over a child carrying guesses: the truth lands
     // into it, so the guesses re-base over it (D-34, #4336).
-    if (t._fam?.opt && !userWrite && guessed !== null && isWrappable(v)) {
+    // A row the derive carried over is the store's own: its raw is not a new answer.
+    if (
+      t._fam?.opt &&
+      !userWrite &&
+      guessed !== null &&
+      isWrappable(v) &&
+      !(isStoreProxy(value) && value[$STORE]._fam === t._fam)
+    ) {
       const pv = valueOf(t, key);
       let pt = isWrappable(pv) ? (t._fam.map.get(pv) as unknown as Target | undefined) : undefined;
       const kf = t._fam.key;

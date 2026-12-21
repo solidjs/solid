@@ -73,6 +73,7 @@ import {
   isWrappable,
   markRawIngest,
   setWriteOverride,
+  writeOverride,
   type NoArray,
   type NoFn,
   type ProjectionOptions,
@@ -102,6 +103,7 @@ function wrapDraft(
 ): any {
   const mutate = (op: () => void): true => {
     if (!isActive()) return true;
+    const prevOverride = writeOverride;
     setWriteOverride(true);
     // A continuation's write is the flight's answer: it asks the flight's
     // question (A18 provenance — a landing beneath a newer guess is held,
@@ -111,18 +113,19 @@ function wrapDraft(
     try {
       aroundWrite ? aroundWrite(op) : op();
     } finally {
-      setWriteOverride(false);
+      setWriteOverride(prevOverride);
       setQuestion(prevQ);
     }
     if (afterWrite) afterWrite();
     return true;
   };
   const read = <T>(op: () => T): T => {
+    const prevOverride = writeOverride;
     setWriteOverride(true);
     try {
       return op();
     } finally {
-      setWriteOverride(false);
+      setWriteOverride(prevOverride);
     }
   };
   const traps: ProxyHandler<any> = {
