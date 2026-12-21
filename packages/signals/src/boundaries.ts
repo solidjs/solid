@@ -309,7 +309,12 @@ function catchStatus(
     if (collecting.size)
       for (let b: Boundary | null | undefined = boundaryOf(node), s: any; b; b = b._parent)
         if (
-          !(((s = b._readers.get(node))?._statusFlags as number) & keeps(b, node)) &&
+          // A reader whose first run is still held has nothing on screen yet:
+          // the fallback stays until that run commits (F-4, F-7, #5519).
+          !(
+            ((s = b._readers.get(node))?._statusFlags as number) &
+            (keeps(b, node) | STATUS_UNINITIALIZED)
+          ) &&
           // A reader that recovers by reading a held answer keeps the error
           // fallback until that hold commits; `latest` shows it now (D-41, #5517).
           (b._type & STATUS_PENDING ||
