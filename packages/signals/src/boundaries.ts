@@ -307,9 +307,14 @@ function catchStatus(
     // and left for the seam, they revealed the stale content outside the
     // hold (#4526).
     if (collecting.size)
-      for (let b: Boundary | null | undefined = boundaryOf(node); b; b = b._parent)
+      for (let b: Boundary | null | undefined = boundaryOf(node), s: any; b; b = b._parent)
         if (
-          !((b._readers.get(node)?._statusFlags as number) & keeps(b, node)) &&
+          !(((s = b._readers.get(node))?._statusFlags as number) & keeps(b, node)) &&
+          // A reader that recovers by reading a held answer keeps the error
+          // fallback until that hold commits; `latest` shows it now (D-41, #5517).
+          (b._type & STATUS_PENDING ||
+            node._config & CONFIG_VERDICT ||
+            (s?._config & (CONFIG_HELD | CONFIG_OVERRIDE)) !== CONFIG_HELD) &&
           b._readers.delete(node) &&
           !prune(b, 0)
         ) {
