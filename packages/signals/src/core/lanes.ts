@@ -604,14 +604,13 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
       // it: an input's truth equal to its committed value is silent).
       x._transaction = null;
       if (!effect) {
-        // Its readers re-derive unless the lane was held: a shown lane's runs,
-        // released below, show the void staging, and its own re-derivation
-        // may land on what the screen shows and notify nobody (F-1, D-34,
-        // #4971).
-        // Held or not, a derivation whose staging is voided re-derives from
-        // the truth and the remaining hold: the write that dirtied it may be
-        // held in that hold, whose landing notifies nobody, so without the
-        // re-run it keeps its pre-hold `_value` forever (#5412, #5499).
+        // Its readers are notified now unless the lane was held: a shown
+        // lane's runs, released below, show the void staging, and its own
+        // re-derivation may land on what the screen shows and notify nobody
+        // (F-1, D-34, #4971). The derivation itself re-derives, held lane or
+        // not, from the truth and the remaining hold: the write that dirtied
+        // it may be held in that hold, whose landing notifies nobody, so
+        // without the re-run it keeps its pre-hold `_value` (#5412, #5499).
         const hadStaged = n._pendingValue !== NOT_PENDING;
         if (!l._held && hadStaged) insertSubs(n);
         // A staged error is a staging too: void with it, or the commit below

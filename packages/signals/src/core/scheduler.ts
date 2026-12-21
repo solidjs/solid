@@ -1648,17 +1648,6 @@ export function reasks(c: Computed<any>, seen: Set<Computed<any>> = new NewSet()
     p === c ? p._x!._reask : seen.has(p) || (seen.add(p), reasks(p, seen))
   );
 }
-/** A held staged error that is a `refresh()` re-ask's answer: its own pass's
- * (`_reask`), or every staged error it read is. */
-function reaskError(c: Computed<any>): boolean {
-  let r = c._x!._reask;
-  for (let d = c._deps; d !== null; d = d._nextDep)
-    if (d._dep._config & CONFIG_STAGED_ERROR) {
-      if (!reaskError(d._dep as Computed<any>)) return false;
-      r = true;
-    }
-  return r;
-}
 /** Lane work re-staged (lanes.ts; `recompute`): the node's subscribers are
  * notified (`insertSubs`), and the lane's members among them re-derive as
  * the lane's work (REACTIVE_LANE_DIRTY), their runs held with it — not as
@@ -1688,13 +1677,13 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
     // One waiting on a new question stays with the hold that asked it
     // (D-33): seated, it would ask over the screen's input. A memo the
     // guess's own hold holds is that hold's question either way. A reader
-    // holding a re-ask's error (staged in a hold still out) is the same: the
-    // error is no new question, and its pass would throw it before the
-    // guess's read seated it (#5505).
+    // holding an answered error (staged until its hold lands, D-41) asks no
+    // question: it follows the guess too, or its pass would throw that error
+    // before the guess's read seated it (#5505).
     if (
       !(c._config & CONFIG_OVERRIDE) &&
       ((c._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) !== STATUS_PENDING
-        ? !c._statusFlags && c._config & CONFIG_STAGED_ERROR && reaskError(c)
+        ? !c._statusFlags && c._config & CONFIG_STAGED_ERROR
         : reasks(c) ||
           (!(c as any)._type && t && !t._lane && resolveTx(t) === resolveTx(l._parent!)))
     )
