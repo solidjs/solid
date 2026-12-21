@@ -136,7 +136,7 @@ export function forEachDependent(
   el: Computed<any>,
   fn: (node: Computed<any>, link: Link) => void
 ): void {
-  for (let s = el._subs; s !== null; s = s._nextSub) fn(s._sub, s);
+  for (let s = el._subs; s; s = s._nextSub) fn(s._sub, s);
 }
 
 /** Depth first. `fn` sees every arrival (`seen` on a diamond's second);

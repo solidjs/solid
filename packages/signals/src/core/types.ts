@@ -8,6 +8,7 @@ export interface Link {
   _dep: Signal<unknown> | Computed<unknown>;
   _sub: Computed<unknown>;
   _nextDep: Link | null;
+  // The head has no predecessor, so it can cache the latest reader without another slot (#5452).
   _prevSub: Link | null;
   _nextSub: Link | null;
   /** The subscriber's `_depGen` when this link was last validated: equal means

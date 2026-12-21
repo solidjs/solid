@@ -657,7 +657,7 @@ function blockedBy(
         return true;
       continue;
     }
-    for (let s = n._subs; s !== null; s = s._nextSub) {
+    for (let s = n._subs; s; s = s._nextSub) {
       const r = s._sub;
       // A frame reader: a render effect, or a stale reader of the flight
       // (REACTIVE_FRAME_READ — a verdict reader, `observeFlight`; lane work,
@@ -1606,7 +1606,7 @@ export function insertSubs(node: Signal<any> | Computed<any>): void {
   // Observe-tier fan-out: this walk visits every subscriber edge anyway, so
   // the graph-size count is one local increment here and no field anywhere.
   let fanOut = 0;
-  for (let s = node._subs; s !== null; s = s._nextSub) {
+  for (let s = node._subs; s; s = s._nextSub) {
     const sub = s._sub;
     if (__OBSERVE__) fanOut++;
     // Missed-wake latch (#3037): this write is landing while the subscriber
@@ -1667,7 +1667,7 @@ export function reasks(c: Computed<any>, seen: Set<Computed<any>> = new NewSet()
  * `laneRead` re-derives it on the screen if that lane holds (`entered`). */
 export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): void {
   insertSubs(node);
-  for (let s = node._subs; s !== null; s = s._nextSub) {
+  for (let s = node._subs; s; s = s._nextSub) {
     const c = s._sub;
     let t = c._x?._transaction,
       render = (c as any)._type === EFFECT_RENDER;
