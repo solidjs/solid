@@ -777,6 +777,16 @@ function isLinkClaimCandidate(attributes: JSXAttributePath[]): boolean {
  */
 type LinkClaimEntry = [key: string, value: string | babelTypes.Identifier, dynamic: boolean];
 
+function isStatefulBooleanAttribute(tag: string, key: string): boolean {
+  return (
+    (key === "checked" || key === "selected" || key === "muted") && isStatefulDOMProperty(tag, key)
+  );
+}
+
+function toBoolean(value: babelTypes.Expression): babelTypes.Expression {
+  return t.unaryExpression("!", t.unaryExpression("!", value));
+}
+
 function transformAttributes(
   path: BabelPath<babelTypes.JSXElement> & { doNotEscape?: boolean },
   results: SSRTransformResult,
@@ -813,6 +823,26 @@ function transformAttributes(
       !t.isJSXExpressionContainer(value)
     ) {
       node.value = value = t.jsxExpressionContainer(value || t.jsxEmptyExpression());
+    }
+
+    if (
+      t.isJSXExpressionContainer(value) &&
+      !t.isJSXEmptyExpression(value.expression) &&
+      isStatefulBooleanAttribute(tagName, key)
+    ) {
+      const expression = value.expression as babelTypes.Expression;
+      if (t.isStringLiteral(expression) || t.isNumericLiteral(expression)) {
+        if (expression.value) appendToTemplate(results.template, ` ${key}`);
+        return;
+      }
+      if (!t.isBooleanLiteral(expression)) {
+        const dynamic = isDynamic(attribute.get("value").get("expression"), {
+          checkMember: true,
+          checkTags: true
+        });
+        setAttr(tagName, attribute, results, key, toBoolean(expression), dynamic, false);
+        return;
+      }
     }
 
     if (
@@ -1549,7 +1579,10 @@ function tailAttribute(
     : value;
   if (literal == null) return ` ${key}`;
   if (t.isBooleanLiteral(literal)) return literal.value ? ` ${key}` : "";
+  const statefulBoolean =
+    t.isJSXExpressionContainer(value) && isStatefulBooleanAttribute(tagName, key);
   if (t.isStringLiteral(literal) || t.isNumericLiteral(literal)) {
+    if (statefulBoolean) return literal.value ? ` ${key}` : "";
     let text = String(literal.value);
     if (key === "style" || key === "class") {
       text = trimWhitespace(text);
@@ -1561,6 +1594,8 @@ function tailAttribute(
     return undefined;
   return t.callExpression(registerImportMethod(path, "ssrElementAttribute"), [
     t.stringLiteral(key),
-    literal as babelTypes.Expression
+    statefulBoolean
+      ? toBoolean(literal as babelTypes.Expression)
+      : (literal as babelTypes.Expression)
   ]);
 }

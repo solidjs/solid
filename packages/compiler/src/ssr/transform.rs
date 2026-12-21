@@ -41,6 +41,11 @@ use crate::shared::utils::{
 
 use super::template::SsrTemplate;
 
+fn is_stateful_boolean_attribute(tag: &str, key: &str) -> bool {
+    matches!(key, "checked" | "selected" | "muted")
+        && dom_with_state(tag, key) == Some(DomPropertyState::Stateful)
+}
+
 pub(crate) struct AstSsrTransform<'a, 'source> {
     pub(crate) allocator: &'a Allocator,
     source: &'source str,
@@ -2340,6 +2345,26 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 | Expression::BooleanLiteral(_)
         );
 
+        if is_stateful_boolean_attribute(tag_name, &key) {
+            let truthy = match &expression {
+                Expression::BooleanLiteral(literal) => Some(literal.value),
+                Expression::NumericLiteral(literal) => Some(literal.value != 0.0),
+                Expression::StringLiteral(literal) => Some(!literal.value.is_empty()),
+                _ => None,
+            };
+            if let Some(truthy) = truthy {
+                if truthy {
+                    template.current_mut().push_str(&format!(" {key}"));
+                }
+            } else {
+                let dynamic =
+                    !plan.marker_static && self.classify().is_dynamic(None, &expression, true);
+                let value = self.stateful_boolean_value(span, expression);
+                self.set_attr(tag_name, span, template, &key, value, dynamic);
+            }
+            return Ok(());
+        }
+
         if !reserved && !child_properties(&key) && is_literal_container {
             // Babel's static branch for literal expression containers.
             if key == "$ServerOnly" {
@@ -2567,6 +2592,12 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             ast.vec1(expression_to_argument(value)),
             false,
         )
+    }
+
+    fn stateful_boolean_value(&self, span: Span, value: Expression<'a>) -> Expression<'a> {
+        use oxc_syntax::operator::UnaryOperator::LogicalNot;
+        let ast = self.ast();
+        ast.expression_unary(span, LogicalNot, ast.expression_unary(span, LogicalNot, value))
     }
 
     /// Babel's SSR `setAttr`: `_$ssrAttribute(name, value)`, hoisted behind an
@@ -4290,9 +4321,20 @@ impl<'a> AstSsrTransform<'a, '_> {
                 append_ssr_static_attribute(&mut markup, key, &text);
             }
             Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                let stateful_boolean = is_stateful_boolean_attribute(tag_name, key);
                 match &container.expression {
                     JSXExpression::BooleanLiteral(literal) => {
                         if literal.value {
+                            markup.push_str(&format!(" {key}"));
+                        }
+                    }
+                    JSXExpression::StringLiteral(literal) if stateful_boolean => {
+                        if !literal.value.is_empty() {
+                            markup.push_str(&format!(" {key}"));
+                        }
+                    }
+                    JSXExpression::NumericLiteral(literal) if stateful_boolean => {
+                        if literal.value != 0.0 {
                             markup.push_str(&format!(" {key}"));
                         }
                     }
@@ -4315,6 +4357,11 @@ impl<'a> AstSsrTransform<'a, '_> {
                             .clone_in(self.allocator);
                         self.uses_ssr_element_attribute = true;
                         let span = attr.span;
+                        let expression = if stateful_boolean {
+                            self.stateful_boolean_value(span, expression)
+                        } else {
+                            expression
+                        };
                         let callee = self
                             .ast()
                             .expression_identifier(span, self.ast().ident("_$ssrElementAttribute"));

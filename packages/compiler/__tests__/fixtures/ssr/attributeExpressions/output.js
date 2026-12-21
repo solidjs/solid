@@ -217,7 +217,7 @@ const template10 = _$ssr(_tmpl$9);
 const template12 = _$ssr(_tmpl$10);
 const template13 = _$ssr(_tmpl$11);
 var _v$9 = () => {
-	return _$ssrAttribute("checked", _$escape(state.visible, true));
+	return _$ssrAttribute("checked", !!state.visible);
 };
 const template14 = _$ssr(_tmpl$12, _v$9);
 const template15 = _$ssr(_tmpl$13);
@@ -236,7 +236,7 @@ var _g$3 = _$ssrGroup(() => {
 }, 2), _v$12 = () => {
 	return _$ssrAttribute("value", _$escape(s(), true));
 }, _v$15 = () => {
-	return _$ssrAttribute("checked", _$escape(s2(), true));
+	return _$ssrAttribute("checked", !!s2());
 };
 const template20 = _$ssr(_tmpl$17, _v$12, _g$3, _g$3, _v$15, _g$2, _g$2, _$ssrAttribute("readonly", _$escape(value, true)));
 var _v$18 = () => {
@@ -511,7 +511,7 @@ var _v$59 = () => {
 };
 const template94 = _$ssr(_tmpl$52, _v$59, _v$60, _v$61, _v$62);
 var _v$63 = () => {
-	return _$ssrAttribute("muted", _$escape(dynamicAttribute(), true));
+	return _$ssrAttribute("muted", !!dynamicAttribute());
 };
 const template95 = _$ssr(_tmpl$53, _v$63);
 var _v$64 = _$ssrElement("textarea", [spread, { value: "a <b> & c" }], undefined, false), _v$65 = _$ssrElement("textarea", [spread, { value: "static" }], undefined, false), _v$66 = _$ssrElement("textarea", [{ value: "static" }, spread], undefined, false);
