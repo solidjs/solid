@@ -1129,7 +1129,14 @@ function frameRead(c: Computed<any>, el: Signal<any> | Computed<any>): boolean {
         (c._statusFlags & STATUS_UNINITIALIZED &&
           (el as Computed<any>)._statusFlags & STATUS_PENDING)) &&
       !verdict &&
-      (!(c._config & (EFFECT_RENDER << 23)) || el._config & CONFIG_INPUTS_PUBLISHED)
+      // A memo born in a lane's render effect pass reads as that effect: the
+      // compiled condition memo of `a() ? x : y` must not change what the
+      // effect sees (D-25, #5509).
+      (!(
+        c._config & (EFFECT_RENDER << 23) ||
+        (lane && (c._parent as any)?._type === EFFECT_RENDER)
+      ) ||
+        el._config & CONFIG_INPUTS_PUBLISHED)
     )
   ) {
     const t = txOf(el);
