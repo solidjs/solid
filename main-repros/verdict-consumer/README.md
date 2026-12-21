@@ -1,7 +1,16 @@
 # Verdict consumer tear (main f61fcd27, 2026-12-21)
 
 `verdict-consumer-tear.spec.tsx.txt`: drop into `packages/web/test/` as a
-`.spec.tsx`. E2, E2m, E2p fail on main; E2n, E2o (controls) pass.
+`.spec.tsx`. On main f61fcd27: E2, E2m, E2p, E2g, H2p fail; E2n, E2o, E2g0,
+H2o (controls) pass. Every test asserts the exact screen once the hold's own
+questions have answered, and the final screen, so a stuck hold fails.
+
+- E2g: the guess-lane analog (createOptimistic guess in the key). Main never
+  lands: every request answered, the screen stays "u1 [p1]".
+- H2p: `{isPending(a) ? "… " : ""}{A()} | {B()}`, setA(2) then setB(2). Main
+  keeps A2 back until B2 answers (either write order). B2 lands alone if it
+  answers first. Without the probe (H2o) A2 lands alone. D-9: disjoint graphs
+  settle independently; D-25: a verdict read joins nothing. Not traced.
 
 Shape: `busy = isPending(id)`; `query = { id: id(), stale: busy() }` (a verdict
 reader by D-25: it reads a memo that probes); an async memo keys a fetch on

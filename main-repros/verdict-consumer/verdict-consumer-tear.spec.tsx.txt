@@ -8,11 +8,16 @@
  * last sentence ("a hold's commit lands each async node on the answer to
  * its own question") too.
  *
- * Drop into packages/web/test/ as a .spec.tsx file. E2, E2m and E2p FAIL on
- * main; E2n and E2o are controls that pass.
+ * Drop into packages/web/test/ as a .spec.tsx file. E2, E2m, E2p, E2g and H2p
+ * FAIL on main; E2n, E2o, E2g0 and H2o are controls that pass.
+ *
+ * Each test asserts three things: no frame pairs the new user with a
+ * derivation of the old id; once every question the hold asked of the new id
+ * has answered, the hold has published (the exact screen); and the final
+ * screen. A hold stuck on u1 fails the second and third.
  */
 import { expect, test } from "vitest";
-import { Show, createMemo, createSignal, isPending, flush } from "solid-js";
+import { Show, action, createMemo, createOptimistic, createSignal, isPending, flush } from "solid-js";
 import { render } from "../src/index.js";
 
 const tick = async () => {
@@ -40,6 +45,7 @@ function harness(app: (ask: (k: string) => Promise<any>, s: any) => any) {
     rs.forEach(r => r(v));
     await tick();
     shot();
+    return c.textContent!;
   };
   const step = async (name: string, f: () => void) => {
     log.push(name);
@@ -83,10 +89,13 @@ test("E2 verdict in a fetch key, keyed branch, spinner", async () => {
   await h.step("setId(2)", () => h.s.setId(2));
   await h.ans("user2", "u2");
   await h.ans("posts1s", "p1s");
-  await h.ans("posts2", "p2");
-  await h.ans("posts2s", "p2s");
+  const published = await h.ans("posts2", "p2");
+  const final = await h.ans("posts2s", "p2s");
   h.done();
-  expect(h.screens.filter(x => x.includes("u2") && !x.includes("[p2]")), h.log.join("\n")).toEqual([]);
+  const why = h.log.join("\n");
+  expect(h.screens.filter(x => x.includes("u2") && !x.includes("[p2]")), why).toEqual([]);
+  expect(published, why).toBe("u2 [p2]");
+  expect(final, why).toBe("u2 [p2]");
 });
 
 // Smallest: no spinner. Main: "u2 [p1s]".
@@ -117,9 +126,13 @@ test("E2m minimal", async () => {
   await h.step("setId(2)", () => h.s.setId(2));
   await h.ans("user2", "u2");
   await h.ans("posts1s", "p1s");
-  await h.ans("posts2", "p2");
+  const published = await h.ans("posts2", "p2");
+  const final = await h.ans("posts2s", "p2s");
   h.done();
-  expect(h.screens.filter(x => x.includes("u2") && !x.includes("[p2]")), h.log.join("\n")).toEqual([]);
+  const why = h.log.join("\n");
+  expect(h.screens.filter(x => x.includes("u2") && !x.includes("[p2]")), why).toEqual([]);
+  expect(published, why).toBe("u2 [p2]");
+  expect(final, why).toBe("u2 [p2]");
 });
 
 // Second shape: an existing async reader of the consumer (p0) stays mounted.
@@ -155,10 +168,13 @@ test("E2p existing async asker beside a new mount", async () => {
   await h.ans("old1s", "o1s");
   await h.ans("posts1s", "p1s");
   await h.ans("posts2", "p2");
-  await h.ans("old2", "o2");
-  await h.ans("posts2s", "p2s");
+  const published = await h.ans("old2", "o2");
+  const final = await h.ans("posts2s", "p2s");
   h.done();
-  expect(h.screens.filter(x => x.includes("u2") && !x.startsWith("o2")), h.log.join("\n")).toEqual([]);
+  const why = h.log.join("\n");
+  expect(h.screens.filter(x => x.includes("u2") && !x.startsWith("o2")), why).toEqual([]);
+  expect(published, why).toBe("o2 | u2 [p2]");
+  expect(final, why).toBe("o2 | u2 [p2]");
 });
 
 // Control: no earlier async reader of `query`. Main lands "false u2 [p2]".
@@ -187,10 +203,13 @@ test("E2n control: only the new mount reads the consumer", async () => {
   await h.step("setId(2)", () => h.s.setId(2));
   await h.ans("user2", "u2");
   await h.ans("posts1s", "p1s");
-  await h.ans("posts2", "p2");
-  await h.ans("posts2s", "p2s");
+  const published = await h.ans("posts2", "p2");
+  const final = await h.ans("posts2s", "p2s");
   h.done();
-  expect(h.screens.filter(x => x.includes("u2") && !x.includes("[p2]")), h.log.join("\n")).toEqual([]);
+  const why = h.log.join("\n");
+  expect(h.screens.filter(x => x.includes("u2") && !x.includes("[p2]")), why).toEqual([]);
+  expect(published, why).toBe("false u2 [p2]");
+  expect(final, why).toBe("false u2 [p2]");
 });
 
 // Control: the earlier reader is a sync binding. Main lands "2 | u2 [p2]".
@@ -220,8 +239,155 @@ test("E2o control: earlier reader is sync", async () => {
   await h.step("setId(2)", () => h.s.setId(2));
   await h.ans("user2", "u2");
   await h.ans("posts1s", "p1s");
-  await h.ans("posts2", "p2");
-  await h.ans("posts2s", "p2s");
+  const published = await h.ans("posts2", "p2");
+  const final = await h.ans("posts2s", "p2s");
   h.done();
-  expect(h.screens.filter(x => x.includes("u2") && !x.includes("[p2]")), h.log.join("\n")).toEqual([]);
+  const why = h.log.join("\n");
+  expect(h.screens.filter(x => x.includes("u2") && !x.includes("[p2]")), why).toEqual([]);
+  expect(published, why).toBe("2 | u2 [p2]");
+  expect(final, why).toBe("2 | u2 [p2]");
+});
+
+// Guess-lane analog of E2m: an optimistic guess in the fetch key instead of a
+// verdict. Main asks posts1* for the lane and, from the branch the hold
+// mounts, posts1* again; every request answered, the screen stays "u1 [p1]"
+// forever (F-2: the hold never lands).
+test("E2g guess in a fetch key, keyed branch", async () => {
+  const h = harness((ask, s) => {
+    const [id, setId] = createSignal(1);
+    const user = createMemo(() => ask("user" + id()));
+    const [star, guessStar] = createOptimistic(false);
+    const query = createMemo(() => ({ id: id(), star: star() }));
+    function Posts() {
+      const posts = createMemo(() => ask("posts" + query().id + (query().star ? "*" : "")));
+      return <>[{posts()}]</>;
+    }
+    s.go = action(function* () {
+      guessStar(true);
+      setId(2);
+      yield ask("save");
+    });
+    return (
+      <Show when={user()} keyed>
+        {u => (
+          <>
+            {u} <Posts />
+          </>
+        )}
+      </Show>
+    );
+  });
+  await tick();
+  await h.ans("user1", "u1");
+  await h.ans("posts1", "p1");
+  await h.step("go()", () => h.s.go());
+  await h.ans("user2", "u2");
+  await h.ans("save", 1);
+  await h.ans("posts1*", "p1*");
+  const published = await h.ans("posts2", "p2");
+  const final = await h.ans("posts2*", "p2*");
+  h.done();
+  const why = h.log.join("\n");
+  expect(h.screens.filter(x => x.includes("u2") && !x.includes("[p2]")), why).toEqual([]);
+  expect(published, why).toBe("u2 [p2]");
+  expect(final, why).toBe("u2 [p2]");
+});
+
+// Control: the guess is shown beside the content, not in the key. Main lands.
+test("E2g0 control: guess not in the key", async () => {
+  const h = harness((ask, s) => {
+    const [id, setId] = createSignal(1);
+    const user = createMemo(() => ask("user" + id()));
+    const [star, guessStar] = createOptimistic(false);
+    function Posts() {
+      const posts = createMemo(() => ask("posts" + id()));
+      return <>[{posts()}]</>;
+    }
+    s.go = action(function* () {
+      guessStar(true);
+      setId(2);
+      yield ask("save");
+    });
+    return (
+      <>
+        {star() ? "* " : ""}
+        <Show when={user()} keyed>
+          {u => (
+            <>
+              {u} <Posts />
+            </>
+          )}
+        </Show>
+      </>
+    );
+  });
+  await tick();
+  await h.ans("user1", "u1");
+  await h.ans("posts1", "p1");
+  await h.step("go()", () => h.s.go());
+  await h.ans("user2", "u2");
+  await h.ans("save", 1);
+  const published = await h.ans("posts2", "p2");
+  h.done();
+  expect(published, h.log.join("\n")).toBe("u2 [p2]");
+});
+
+// Two holds on disjoint graphs (a -> A, b -> B). One isPending(a) probe on
+// screen. Main: A2 answers and nothing lands; hold a waits for hold b (both
+// orders of the writes). D-9: "changes on fully disjoint graphs settle
+// independently"; D-25: a verdict read joins nothing.
+test("H2p a probe on one hold entangles an unrelated hold", async () => {
+  const h = harness((ask, s) => {
+    const [a, setA] = createSignal(1),
+      [b, setB] = createSignal(1);
+    s.setA = setA;
+    s.setB = setB;
+    const A = createMemo(() => ask("A" + a())),
+      B = createMemo(() => ask("B" + b()));
+    return (
+      <>
+        {isPending(a) ? "… " : ""}
+        {A()} | {B()}
+      </>
+    );
+  });
+  await tick();
+  await h.ans("A1", "A1");
+  await h.ans("B1", "B1");
+  await h.step("setA(2)", () => h.s.setA(2));
+  await h.step("setB(2)", () => h.s.setB(2));
+  const afterA = await h.ans("A2", "A2");
+  const final = await h.ans("B2", "B2");
+  h.done();
+  const why = h.log.join("\n");
+  expect(afterA, why).toBe("A2 | B1");
+  expect(final, why).toBe("A2 | B2");
+});
+
+// Control: no probe. Main lands A2 alone.
+test("H2o control: no probe", async () => {
+  const h = harness((ask, s) => {
+    const [a, setA] = createSignal(1),
+      [b, setB] = createSignal(1);
+    s.setA = setA;
+    s.setB = setB;
+    const A = createMemo(() => ask("A" + a())),
+      B = createMemo(() => ask("B" + b()));
+    return (
+      <>
+        {A()} | {B()}
+      </>
+    );
+  });
+  await tick();
+  await h.ans("A1", "A1");
+  await h.ans("B1", "B1");
+  await h.step("setA(2)", () => h.s.setA(2));
+  await h.step("setB(2)", () => h.s.setB(2));
+  const afterA = await h.ans("A2", "A2");
+  const final = await h.ans("B2", "B2");
+  h.done();
+  const why = h.log.join("\n");
+  expect(afterA, why).toBe("A2 | B1");
+  expect(final, why).toBe("A2 | B2");
 });
