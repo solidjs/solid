@@ -2483,22 +2483,27 @@ export function renderToStream(code, options = {}) {
       queue(() => queue(writeTasks));
     }
   };
+  // The shell of a render that settled before its flush loop got there;
+  // `false` when the render failed instead.
+  const settleShell = () => {
+    writeTasks();
+    // A key that failed before the first flush: nothing went out, and the
+    // render fails as a rejection there would, already reported (#4647).
+    if (claim()) return (abandon(), false);
+    // Every blocker has settled by definition here (the render is complete),
+    // so doShell's growth gate has nothing to wait for: align its baseline
+    // rather than let a stale flush-loop snapshot hold a finished shell.
+    lastBlockingSize = blockingPromises.size;
+    doShell();
+    return true;
+  };
   const onDone = () => {
     // An abandoned render has no shell to assemble: `dispose` cleared the
     // trace `doShell` reads (`traceMetaMarkup(context.trace)`), and the
     // consumer was completed by the wind-down (`abandon`) — a disconnect has
     // nobody to complete. Serialized promises still settle after the
     // wind-down, so seroval still reaches here; do nothing (#3569).
-    if (dead) return;
-    writeTasks();
-    // A key that failed before the first flush: nothing went out, and the
-    // render fails as a rejection there would, already reported (#4647).
-    if (claim()) return abandon();
-    // Every blocker has settled by definition here (the render is complete),
-    // so doShell's growth gate has nothing to wait for: align its baseline
-    // rather than let a stale flush-loop snapshot hold a finished shell.
-    lastBlockingSize = blockingPromises.size;
-    doShell();
+    if (dead || !settleShell()) return;
     onCompleteAll &&
       onCompleteAll({
         write(v) {
@@ -2646,6 +2651,7 @@ export function renderToStream(code, options = {}) {
     plugins: options.plugins,
     onData: payload => sink.data(payload),
     onDone,
+    onSettle: sink.latch && (() => !dead && settleShell() && sink.latch()),
     // Always wired (#4193), unlike `renderToString`'s: a stream has no caller
     // to throw a late value's failure to, and without an `onError` seroval
     // throws from its promise callback and never reaches `onDone` — the
