@@ -218,10 +218,15 @@ function fold(el: any, truth: unknown): boolean {
   return true;
 }
 function foldedRead(c: Computed<any>, el: any): unknown {
+  let o: any = c._statusFlags & STATUS_UNINITIALIZED && c._parent;
+  while (o && !o._fn) o = o._parent;
   if (
     !(el._config & CONFIG_GUESS) ||
     passLane !== null ||
     (c as any)._type === EFFECT_RENDER ||
+    // A mount's first pass (created by a pass) reads the guess the screen
+    // shows, as its render effects do (F-6, F-11, #5520).
+    o ||
     c._config & CONFIG_CHILDREN_FORBIDDEN ||
     el._host?._fam?.node === c
   )
