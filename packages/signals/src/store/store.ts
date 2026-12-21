@@ -666,7 +666,7 @@ function keyNode(t: Target): Signal<any> {
   return t.k!;
 }
 /** An index (>= 0), "length" (-1), or neither (-2). */
-function track(t: Target): void {
+export function track(t: Target): void {
   if (!inDraft(t) && getObserver() !== null) {
     read(keyNode(t));
     if (t.ks)
