@@ -93,6 +93,7 @@ impl<'a> AstDomTransform<'a, '_> {
         // shell, so positional walks are unreliable there.
         let html_tag_walk = self.hydratable && tag_name == "html";
         let mut previous_html_child: Option<String> = None;
+        let content_start = template.html.len();
         let dropped = self.leading_line_break_end(tag_name, &element.children);
         self.dropped_leading_children = dropped;
         if dropped > 0 {
@@ -112,7 +113,16 @@ impl<'a> AstDomTransform<'a, '_> {
                 JSXChild::Text(text) => {
                     let text = trim_jsx_text(&text.value);
                     if !text.is_empty() {
-                        template.push_both(&escape_html_text(&text));
+                        let html = escape_html_text(&text);
+                        if template.html.len() == content_start {
+                            self.shield_line_break_after_slot(
+                                tag_name,
+                                &element.children[..index],
+                                &html,
+                                template,
+                            );
+                        }
+                        template.push_both(&html);
                         if !in_text_run {
                             // Babel allocates a positional id for text nodes
                             // whenever a sibling makes ids necessary
@@ -239,7 +249,16 @@ impl<'a> AstDomTransform<'a, '_> {
                         continue;
                     }
                     if let Some(value) = self.static_jsx_expression_value(&container.expression) {
-                        template.push_both(&escape_html_text_expression(&value));
+                        let html = escape_html_text_expression(&value);
+                        if template.html.len() == content_start {
+                            self.shield_line_break_after_slot(
+                                tag_name,
+                                &element.children[..index],
+                                &html,
+                                template,
+                            );
+                        }
+                        template.push_both(&html);
                         if !in_text_run {
                             let claimed = self.pending_child_walk.take();
                             if claimed.is_some() || self.child_facts.detects_expressions[index] {
@@ -611,7 +630,7 @@ impl<'a> AstDomTransform<'a, '_> {
         tag_name: &str,
         children: &[JSXChild<'a>],
     ) -> usize {
-        if !matches!(tag_name, "pre" | "listing") {
+        if !drops_leading_line_break(tag_name) {
             return 0;
         }
         let values: std::vec::Vec<String> = children
@@ -627,11 +646,26 @@ impl<'a> AstDomTransform<'a, '_> {
                 _ => None,
             })
             .collect();
-        let html = values.concat().replace("\r\n", "\n").replace('\r', "\n");
-        if decode_html_entities(&html) == "\n" {
+        if parsed_text(&values.concat()) == "\n" {
             values.len()
         } else {
             0
+        }
+    }
+
+    fn shield_line_break_after_slot(
+        &self,
+        tag_name: &str,
+        preceding: &[JSXChild<'a>],
+        text: &str,
+        template: &mut crate::dom::template::TemplateHtml,
+    ) {
+        if drops_leading_line_break(tag_name)
+            && parsed_text(text).starts_with('\n')
+            && self.dynamic_slot_count(preceding) > 0
+        {
+            // The parser drops this one, so the walk finds the authored text node.
+            template.push_both("\n");
         }
     }
 
@@ -1117,6 +1151,14 @@ fn is_filtered_child(child: &JSXChild<'_>) -> bool {
         }
         _ => false,
     }
+}
+
+fn drops_leading_line_break(tag_name: &str) -> bool {
+    matches!(tag_name, "pre" | "listing")
+}
+
+fn parsed_text(html: &str) -> String {
+    decode_html_entities(&html.replace("\r\n", "\n").replace('\r', "\n"))
 }
 
 fn spread_child_expression<'a>(
