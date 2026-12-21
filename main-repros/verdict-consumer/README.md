@@ -7,10 +7,14 @@ questions have answered, and the final screen, so a stuck hold fails.
 
 - E2g: the guess-lane analog (createOptimistic guess in the key). Main never
   lands: every request answered, the screen stays "u1 [p1]".
-- H2p: `{isPending(a) ? "… " : ""}{A()} | {B()}`, setA(2) then setB(2). Main
-  keeps A2 back until B2 answers (either write order). B2 lands alone if it
-  answers first. Without the probe (H2o) A2 lands alone. D-9: disjoint graphs
-  settle independently; D-25: a verdict read joins nothing. Not traced.
+- H2p: `<>{isPending(a) ? "… " : ""}{A()} | {B()}</>` at the root = ONE
+  render effect, a stale reader of both holds. Main keeps A2 back until B2
+  answers. Traced 12-21: a's landing clears the reader's one
+  REACTIVE_FRAME_READ bit (`reruns`, scheduler.ts), b is judged in the same
+  seam with no observer and lands with B in flight, and the reader's re-run
+  opens a new hold that parks the landed A2. Without the probe (H2o) the
+  effect is a's own pending observer, never cleared, and A2 lands alone. In
+  separate spans (not in this file) both forms land independently.
 
 Shape: `busy = isPending(id)`; `query = { id: id(), stale: busy() }` (a verdict
 reader by D-25: it reads a memo that probes); an async memo keys a fetch on

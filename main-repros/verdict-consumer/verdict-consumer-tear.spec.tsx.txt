@@ -332,10 +332,13 @@ test("E2g0 control: guess not in the key", async () => {
   expect(published, h.log.join("\n")).toBe("u2 [p2]");
 });
 
-// Two holds on disjoint graphs (a -> A, b -> B). One isPending(a) probe on
-// screen. Main: A2 answers and nothing lands; hold a waits for hold b (both
-// orders of the writes). D-9: "changes on fully disjoint graphs settle
-// independently"; D-25: a verdict read joins nothing.
+// Two holds (a -> A, b -> B). The root fragment is ONE render effect reading
+// the probe, A and B: a stale reader of both holds. Without the probe (H2o)
+// main lands A2 alone. With it, a's landing clears the reader's single
+// REACTIVE_FRAME_READ bit (scheduler.ts reruns), b is judged in the same seam
+// with no observer and lands with B in flight, and the reader's re-run opens a
+// new hold that keeps the landed A2 off screen until B answers. F-2, D-9 (a
+// hold lasts while an on-screen reader observes its flight).
 test("H2p a probe on one hold entangles an unrelated hold", async () => {
   const h = harness((ask, s) => {
     const [a, setA] = createSignal(1),
