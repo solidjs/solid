@@ -14,7 +14,8 @@ import {
   EFFECT_RENDER,
   NOT_PENDING,
   REACTIVE_REASK,
-  STATUS_PENDING
+  STATUS_PENDING,
+  STATUS_UNINITIALIZED
 } from "../core/constants.js";
 import { link } from "../core/graph.js";
 import { devGuardOptimisticBeforeLoad, devWarnOptimisticWhileLoading } from "../core/dev.js";
@@ -49,6 +50,7 @@ import {
   releaseSettled,
   storeKeyOf as keyOf,
   storeSetter as storeSetter,
+  track,
   unwrapStore
 } from "./store.js";
 import { onListGuess, listEngine } from "./list.js";
@@ -279,7 +281,13 @@ let standR: any = null,
   standG = 0;
 const standsOf = (t: any): boolean | 2 | 3 => {
   const f: any = t._fam;
-  if (live(f).length === 0) return ((t as any).over = false);
+  if (live(f).length === 0) {
+    // A first pass about to wait on a re-ask hears the target's keys too: a
+    // later guess stands in for the re-ask, and it re-runs on it as a reader
+    // with a value does (D-34 ¶3, #5514).
+    if ((context as any)?._statusFlags & STATUS_UNINITIALIZED && reasked(f.node)) track(t);
+    return ((t as any).over = false);
+  }
   const a = f._asked;
   const own = (n: any) => n !== null && n !== undefined && n._config & CONFIG_OVERRIDE;
   const has = () =>
@@ -322,8 +330,13 @@ const standsOf = (t: any): boolean | 2 | 3 => {
       if (st === 2 || st === 3) return st;
       if (h % HELD_STRIDE === 3 && foreignReask()) return keep(3);
       f.h.delete(c);
+      return false;
     }
-    return false;
+    // A first pass linked only by its earlier pass's wait on the re-ask
+    // (`pullFamily`) is not that hold's: the guess stands in (D-34 ¶3, #5514).
+    if (!(c._statusFlags & STATUS_UNINITIALIZED)) return false;
+    for (let s = d._subs; s !== null; s = s._nextSub)
+      if (s._sub === c && s._gen === c._depGen) return false;
   }
   // A guess over a question in flight it does not answer (D-34): a reader
   // in the frame's hold keeps observing the flight (F-1, #4561) — linked as
