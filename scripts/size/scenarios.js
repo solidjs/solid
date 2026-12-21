@@ -6353,8 +6353,9 @@ module.exports = [
     // 2026-12-19 (#5292: the lane hooks install with the first lane or isPending/latest read, not at import; lanes.ts armLanes, verdict bundles only; growth accepted by the maintainer 2026-12-19, PR #5479): cap 46.46 -> 46.54 KB, recorded minified 135,528 -> 135,570 B, measured 46,529 B brotli.
     // 2026-12-20 (#5484, #5485: a lane pass no longer keeps waiting on a frame it stopped asking for (S-57), and a mount another hold's pass creates stays with that hold when it reads a guess (F-7, F-1); lanes.ts laneStage + enterLane, lane bundles only, +145 B minified; growth accepted by the maintainer 2026-12-20, PR #5486): cap 46.54 -> 46.58 KB, recorded minified 135,570 -> 135,715 B, measured 46,568 B brotli.
     // 2026-12-20 (#5490: a lane pass pending only on a refresh() re-ask no longer makes its lane wait on the frame (S-57, D-34 ¶3); lanes.ts laneWait, lane bundles only, +15 B minified over main @ f61fcd2, CI size job 156203592167, PR #5491): cap 46.58 -> 46.60 KB, recorded minified 135,715 -> 135,744 B, measured 46,587 B brotli.
-    limit: "46.60 KB",
-    capMinified: 135744,
+    // 2026-12-21 (#5505: a reader holding a failed refresh() re-ask's error follows a later guess, as a reader waiting on a re-ask does (D-34); scheduler.ts laneDirty, lane bundles only, +36 B minified over main @ 4f080ec, CI size job 156621442148; growth accepted by the maintainer 2026-12-21, PR #5506): cap 46.60 -> 46.66 KB, recorded minified 135,744 -> 135,782 B, measured 46,649 B brotli (main was already 55 B over this cap within its minified allowance).
+    limit: "46.66 KB",
+    capMinified: 135782,
     alias: pageAlias
   },
   {
