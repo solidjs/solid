@@ -1,0 +1,227 @@
+/**
+ * @jsxImportSource @solidjs/web
+ * @vitest-environment jsdom
+ *
+ * Regression repros (main f61fcd27): a memo that reads a verdict memo
+ * (`query` over `busy = isPending(id)`) lands a hold beside a derivation of
+ * the value the hold replaced. F-1 and F-2 prohibit those screens; D-25's
+ * last sentence ("a hold's commit lands each async node on the answer to
+ * its own question") too.
+ *
+ * Drop into packages/web/test/ as a .spec.tsx file. E2, E2m and E2p FAIL on
+ * main; E2n and E2o are controls that pass.
+ */
+import { expect, test } from "vitest";
+import { Show, createMemo, createSignal, isPending, flush } from "solid-js";
+import { render } from "../src/index.js";
+
+const tick = async () => {
+  for (let i = 0; i < 4; i++) {
+    await new Promise(r => setTimeout(r, 0));
+    flush();
+  }
+};
+function harness(app: (ask: (k: string) => Promise<any>, s: any) => any) {
+  const asks = new Map<string, ((v: any) => void)[]>();
+  const log: string[] = [];
+  const screens: string[] = [];
+  const ask = (k: string) => {
+    log.push("ask " + k);
+    return new Promise<any>(r => asks.set(k, [...(asks.get(k) ?? []), r]));
+  };
+  const c = document.body.appendChild(document.createElement("div"));
+  const s: any = {};
+  const dispose = render(() => app(ask, s), c);
+  const shot = () => (screens.push(c.textContent!), log.push("  screen: " + c.textContent));
+  const ans = async (k: string, v: any) => {
+    log.push("answer " + k);
+    const rs = asks.get(k) ?? [];
+    asks.delete(k);
+    rs.forEach(r => r(v));
+    await tick();
+    shot();
+  };
+  const step = async (name: string, f: () => void) => {
+    log.push(name);
+    f();
+    await tick();
+    shot();
+  };
+  return { log, screens, ans, step, s, done: () => (dispose(), c.remove()) };
+}
+
+// Main: "spin u2 [p1s]" after posts1s answers — the new user beside posts
+// fetched for the old id. Asks: posts1s x3 (one by the branch the landing
+// mounts), posts2 only after the landing.
+test("E2 verdict in a fetch key, keyed branch, spinner", async () => {
+  const h = harness((ask, s) => {
+    const [id, setId] = createSignal(1);
+    s.setId = setId;
+    const user = createMemo(() => ask("user" + id()));
+    const busy = createMemo(() => isPending(id));
+    const query = createMemo(() => ({ id: id(), stale: busy() }));
+    function Posts() {
+      const posts = createMemo(() => ask("posts" + query().id + (query().stale ? "s" : "")));
+      return <>[{posts()}]</>;
+    }
+    return (
+      <>
+        {busy() ? "spin " : ""}
+        <Show when={user()} keyed>
+          {u => (
+            <>
+              {u} <Posts />
+            </>
+          )}
+        </Show>
+      </>
+    );
+  });
+  await tick();
+  await h.ans("user1", "u1");
+  await h.ans("posts1", "p1");
+  await h.step("setId(2)", () => h.s.setId(2));
+  await h.ans("user2", "u2");
+  await h.ans("posts1s", "p1s");
+  await h.ans("posts2", "p2");
+  await h.ans("posts2s", "p2s");
+  h.done();
+  expect(h.screens.filter(x => x.includes("u2") && !x.includes("[p2]")), h.log.join("\n")).toEqual([]);
+});
+
+// Smallest: no spinner. Main: "u2 [p1s]".
+test("E2m minimal", async () => {
+  const h = harness((ask, s) => {
+    const [id, setId] = createSignal(1);
+    s.setId = setId;
+    const user = createMemo(() => ask("user" + id()));
+    const busy = createMemo(() => isPending(id));
+    const query = createMemo(() => ({ id: id(), stale: busy() }));
+    function Posts() {
+      const posts = createMemo(() => ask("posts" + query().id + (query().stale ? "s" : "")));
+      return <>[{posts()}]</>;
+    }
+    return (
+      <Show when={user()} keyed>
+        {u => (
+          <>
+            {u} <Posts />
+          </>
+        )}
+      </Show>
+    );
+  });
+  await tick();
+  await h.ans("user1", "u1");
+  await h.ans("posts1", "p1");
+  await h.step("setId(2)", () => h.s.setId(2));
+  await h.ans("user2", "u2");
+  await h.ans("posts1s", "p1s");
+  await h.ans("posts2", "p2");
+  h.done();
+  expect(h.screens.filter(x => x.includes("u2") && !x.includes("[p2]")), h.log.join("\n")).toEqual([]);
+});
+
+// Second shape: an existing async reader of the consumer (p0) stays mounted.
+// Main lands "o1s | u2 [p2]": p0's display answer for id 1 beside user 2;
+// old2 was asked before the landing and the landing did not wait for it.
+test("E2p existing async asker beside a new mount", async () => {
+  const h = harness((ask, s) => {
+    const [id, setId] = createSignal(1);
+    s.setId = setId;
+    const user = createMemo(() => ask("user" + id()));
+    const busy = createMemo(() => isPending(id));
+    const query = createMemo(() => ({ id: id(), stale: busy() }));
+    const key = () => query().id + (query().stale ? "s" : "");
+    const p0 = createMemo(() => ask("old" + key()));
+    const P = () => {
+      const p = createMemo(() => ask("posts" + key()));
+      return <>[{p()}]</>;
+    };
+    return (
+      <>
+        {p0()} |{" "}
+        <Show when={user() === "u2"}>
+          {user()} <P />
+        </Show>
+      </>
+    );
+  });
+  await tick();
+  await h.ans("user1", "u1");
+  await h.ans("old1", "o1");
+  await h.step("setId(2)", () => h.s.setId(2));
+  await h.ans("user2", "u2");
+  await h.ans("old1s", "o1s");
+  await h.ans("posts1s", "p1s");
+  await h.ans("posts2", "p2");
+  await h.ans("old2", "o2");
+  await h.ans("posts2s", "p2s");
+  h.done();
+  expect(h.screens.filter(x => x.includes("u2") && !x.startsWith("o2")), h.log.join("\n")).toEqual([]);
+});
+
+// Control: no earlier async reader of `query`. Main lands "false u2 [p2]".
+test("E2n control: only the new mount reads the consumer", async () => {
+  const h = harness((ask, s) => {
+    const [id, setId] = createSignal(1);
+    s.setId = setId;
+    const user = createMemo(() => ask("user" + id()));
+    const busy = createMemo(() => isPending(id));
+    const query = createMemo(() => ({ id: id(), stale: busy() }));
+    const P = () => {
+      const p = createMemo(() => ask("posts" + query().id + (query().stale ? "s" : "")));
+      return <>[{p()}]</>;
+    };
+    return (
+      <>
+        {String(busy())}{" "}
+        <Show when={user() === "u2"}>
+          {user()} <P />
+        </Show>
+      </>
+    );
+  });
+  await tick();
+  await h.ans("user1", "u1");
+  await h.step("setId(2)", () => h.s.setId(2));
+  await h.ans("user2", "u2");
+  await h.ans("posts1s", "p1s");
+  await h.ans("posts2", "p2");
+  await h.ans("posts2s", "p2s");
+  h.done();
+  expect(h.screens.filter(x => x.includes("u2") && !x.includes("[p2]")), h.log.join("\n")).toEqual([]);
+});
+
+// Control: the earlier reader is a sync binding. Main lands "2 | u2 [p2]".
+test("E2o control: earlier reader is sync", async () => {
+  const h = harness((ask, s) => {
+    const [id, setId] = createSignal(1);
+    s.setId = setId;
+    const user = createMemo(() => ask("user" + id()));
+    const busy = createMemo(() => isPending(id));
+    const query = createMemo(() => ({ id: id(), stale: busy() }));
+    const key = () => query().id + (query().stale ? "s" : "");
+    const P = () => {
+      const p = createMemo(() => ask("posts" + key()));
+      return <>[{p()}]</>;
+    };
+    return (
+      <>
+        {key()} |{" "}
+        <Show when={user() === "u2"}>
+          {user()} <P />
+        </Show>
+      </>
+    );
+  });
+  await tick();
+  await h.ans("user1", "u1");
+  await h.step("setId(2)", () => h.s.setId(2));
+  await h.ans("user2", "u2");
+  await h.ans("posts1s", "p1s");
+  await h.ans("posts2", "p2");
+  await h.ans("posts2s", "p2s");
+  h.done();
+  expect(h.screens.filter(x => x.includes("u2") && !x.includes("[p2]")), h.log.join("\n")).toEqual([]);
+});
