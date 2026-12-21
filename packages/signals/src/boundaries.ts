@@ -307,9 +307,17 @@ function catchStatus(
     // and left for the seam, they revealed the stale content outside the
     // hold (#4526).
     if (collecting.size)
-      for (let b: Boundary | null | undefined = boundaryOf(node); b; b = b._parent)
+      for (let b: Boundary | null | undefined = boundaryOf(node), s: any; b; b = b._parent)
         if (
-          !((b._readers.get(node)?._statusFlags as number) & keeps(b, node)) &&
+          // A reader whose first run is still held has nothing on screen yet:
+          // the fallback stays until that run commits (F-4, F-7, #5519).
+          !(
+            ((s = b._readers.get(node))?._statusFlags as number) &
+            (keeps(b, node) | STATUS_UNINITIALIZED)
+          ) &&
+          // A reader that recovers by reading an answer while its source still
+          // shows the error keeps the fallback until that commit (D-41, #5517).
+          (s === node || !s?._x?._shownError) &&
           b._readers.delete(node) &&
           !prune(b, 0)
         ) {

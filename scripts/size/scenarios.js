@@ -3221,8 +3221,9 @@ module.exports = [
     // 2026-11-16 (#4926: an error boundary whose fallback was never on screen (the loading boundary above it fresh, or behind an error fallback) lets a pending through to that boundary instead of keeping its stale error; over next @ 93fa11a, measured locally): 13.81 KB -> 13.84 KB, recorded minified unchanged at 37,611 B (measured 37,593 B, +41 B), measured at 13,827 B brotli (+39 B, mostly layout: +40 B minified on every boundary page). Regression fix for #4908. Cap at measured + 10 B rounded up to 0.01 KB, never lowered here; recorded minified = measured.
     // 2026-11-18 (#5011, #5017 from #5013: a delegated container's capture listener clears the event-owner mark so a re-dispatched Event runs its handlers again; +89 B minified on every bundle with delegation; CI Size run 44281451857, over main @ e57fc3f): cap 13.84 KB -> 13.86 KB, recorded minified 37,611 -> 37,620 B, measured at 13,847 B brotli. Growth accepted by the maintainer (2026-11-18: "We shouldn't block a good pr on size").
     // 2026-12-19 (#5162: a first load under an open action waits for the commit while a render effect outside its boundary still shows the frame before the write (F-1, F-4); boundaries.ts shownOutside, carries #5227; Loading bundles only; growth accepted by the maintainer 2026-12-19, PR #5477): cap 13.86 -> 13.97 KB, recorded minified 37,620 -> 37,957 B, measured 13,960 B brotli.
-    limit: "13.97 KB",
-    capMinified: 37957,
+    // 2026-12-21 (#5523 for #5517/#5519: an Errored keeps its fallback while the reader's source still shows the error (D-41), a Loading while a reader's first run is held (F-4, F-7); +30 B minified on every boundary bundle, brotli mostly layout; CI size head job 157103934420 on 7d2827d, over main @ 3ac4e7b; growth accepted by the maintainer 2026-12-21): cap 13.97 -> 13.99 KB, recorded minified 37,957 -> 37,987 B, measured 13,978 B brotli.
+    limit: "13.99 KB",
+    capMinified: 37987,
     alias
   },
   {
@@ -3588,8 +3589,9 @@ module.exports = [
     // 2026-11-16 (#4908, Milo's lean.test.ts repros: sync glitches S0-S4, netted ticks, held user effects, T1/E1/K1; over next @ 221b5f9, measured locally with the native compiler, which matched CI's size check to the byte on this branch): 15.50 KB -> 15.59 KB, recorded minified unchanged at 42,513 B (measured 42,392 B), measured at 15,571 B brotli. Growth accepted by the maintainer (2026-11-16). Cap at measured + 10 B rounded up to 0.01 KB, never lowered here; recorded minified = measured.
     // 2026-11-18 (#5011, #5017 from #5013: a delegated container's capture listener clears the event-owner mark so a re-dispatched Event runs its handlers again; +89 B minified on every bundle with delegation; CI Size run 44281451857, over main @ e57fc3f): cap 15.59 KB unchanged, recorded minified 42,513 -> 42,570 B, measured at 15,569 B brotli. Growth accepted by the maintainer (2026-11-18: "We shouldn't block a good pr on size").
     // 2026-12-19 (#5162: a first load under an open action waits for the commit while a render effect outside its boundary still shows the frame before the write (F-1, F-4); boundaries.ts shownOutside, carries #5227; Loading bundles only; growth accepted by the maintainer 2026-12-19, PR #5477): cap 15.59 -> 15.70 KB, recorded minified 42,570 -> 42,903 B, measured 15,689 B brotli.
-    limit: "15.70 KB",
-    capMinified: 42903,
+    // 2026-12-21 (#5523 for #5517/#5519: an Errored keeps its fallback while the reader's source still shows the error (D-41), a Loading while a reader's first run is held (F-4, F-7); +30 B minified on every boundary bundle, brotli mostly layout; CI size head job 157103934420 on 7d2827d, over main @ 3ac4e7b; growth accepted by the maintainer 2026-12-21): cap 15.70 -> 15.72 KB, recorded minified 42,903 -> 42,933 B, measured 15,707 B brotli.
+    limit: "15.72 KB",
+    capMinified: 42933,
     alias: observeAlias
   },
   {
@@ -5520,6 +5522,7 @@ module.exports = [
     // #5448 (2026-12-17, same change, +12 B minified; CI size head job 154661160484 on 87aeb74): frozen floor 34.47 -> 34.49 KB, recorded minified 102,944 -> 102,956 B, measured 34,479 B brotli. Size-Exception in the PR body.
     // #5460 (2026-12-18, carries #5332: a sync optimistic memo's input change holds with its guess, +9 B minified on every bundle; CI size head job 155009722262 on ce7bb68): frozen floor 34.49 -> 34.52 KB, recorded minified 102,956 -> 102,978 B, measured 34,503 B brotli. Size-Exception in the PR body.
     // 2026-12-19 (#5162: a first load under an open action waits for the commit while a render effect outside its boundary still shows the frame before the write (F-1, F-4); boundaries.ts shownOutside, carries #5227; Loading bundles only; growth accepted by the maintainer 2026-12-19, PR #5477): cap 34.52 -> 34.62 KB, recorded minified 102,978 -> 103,451 B, measured 34,607 B brotli.
+    // 2026-12-21 (#5523 for #5517/#5519: an Errored keeps its fallback while the reader's source still shows the error (D-41), a Loading while a reader's first run is held (F-4, F-7); +30 B minified on every boundary bundle, brotli mostly layout; CI size head job 157103934420 on 7d2827d, over main @ 3ac4e7b; growth accepted by the maintainer 2026-12-21): frozen floor (floor-caps.json) 34.62 -> 34.73 KB, recorded minified 103,451 -> 103,489 B, measured 34,713 B brotli. Size-Exception in the PR body.
     limit: floorCaps["page: base server components (hydrating + dynamic + frames + sf reference)"],
     capMinified:
       floorMinified["page: base server components (hydrating + dynamic + frames + sf reference)"],
@@ -6127,8 +6130,9 @@ module.exports = [
     // #5448 (2026-12-17, same change, +12 B minified; CI size head job 154661160484 on 87aeb74): cap unchanged at 36.47 KB, recorded minified 109,255 -> 109,267 B, measured 36,397 B brotli.
     // #5460 (2026-12-18, carries #5332, +9 B minified; brotli +92 B over base is mangle-layout noise; CI size head job 155009722262 on ce7bb68): cap 36.47 -> 36.52 KB, recorded minified 109,267 -> 109,289 B, measured 36,507 B brotli.
     // 2026-12-19 (#5162: a first load under an open action waits for the commit while a render effect outside its boundary still shows the frame before the write (F-1, F-4); boundaries.ts shownOutside, carries #5227; Loading bundles only; growth accepted by the maintainer 2026-12-19, PR #5477): cap 36.52 -> 36.60 KB, recorded minified 109,289 -> 109,764 B, measured 36,581 B brotli.
-    limit: "36.60 KB",
-    capMinified: 109764,
+    // 2026-12-21 (#5523 for #5517/#5519: an Errored keeps its fallback while the reader's source still shows the error (D-41), a Loading while a reader's first run is held (F-4, F-7); +30 B minified on every boundary bundle, brotli mostly layout; CI size head job 157103934420 on 7d2827d, over main @ 3ac4e7b; growth accepted by the maintainer 2026-12-21): cap 36.60 -> 36.67 KB, recorded minified 109,764 -> 109,802 B, measured 36,656 B brotli.
+    limit: "36.67 KB",
+    capMinified: 109802,
     alias: pageAlias
   },
   {
