@@ -1677,13 +1677,15 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
     // One waiting on a new question stays with the hold that asked it
     // (D-33): seated, it would ask over the screen's input. A memo the
     // guess's own hold holds is that hold's question either way. A reader
-    // holding an answered error (staged until its hold lands, D-41) asks no
-    // question: it follows the guess too, or its pass would throw that error
-    // before the guess's read seated it (#5505).
+    // holding a re-ask's error (staged until its hold lands, D-41) follows
+    // the guess too, or its pass would throw that error before the guess's
+    // read seated it (#5505); a new question's error stays with its hold.
     if (
       !(c._config & CONFIG_OVERRIDE) &&
       ((c._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) !== STATUS_PENDING
-        ? !c._statusFlags && c._config & CONFIG_STAGED_ERROR
+        ? !c._statusFlags &&
+          c._config & CONFIG_STAGED_ERROR &&
+          (c._pendingValue as any).source._x?._reask
         : reasks(c) ||
           (!(c as any)._type && t && !t._lane && resolveTx(t) === resolveTx(l._parent!)))
     )
