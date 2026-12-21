@@ -162,7 +162,7 @@ function createHtml() {
             if (!hasSpread && prop.name === claimAttr) node.claim = true;
             return hasSpread;
           } else if (prop.type === BOOLEAN_PROP) {
-            if (prop.name === "children") return true;
+            if (prop.name.startsWith("prop:") || prop.name === "children") return true;
             setStaticAttribute(elem, prop.name, "");
             if (!hasSpread && prop.name === claimAttr) node.claim = true;
             return hasSpread;
