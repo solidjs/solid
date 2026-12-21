@@ -315,11 +315,9 @@ function catchStatus(
             ((s = b._readers.get(node))?._statusFlags as number) &
             (keeps(b, node) | STATUS_UNINITIALIZED)
           ) &&
-          // A reader that recovers by reading a held answer keeps the error
-          // fallback until that hold commits; `latest` shows it now (D-41, #5517).
-          (b._type & STATUS_PENDING ||
-            node._config & CONFIG_VERDICT ||
-            (s?._config & (CONFIG_HELD | CONFIG_OVERRIDE)) !== CONFIG_HELD) &&
+          // A reader that recovers by reading an answer while its source still
+          // shows the error keeps the fallback until that commit (D-41, #5517).
+          (s === node || !s?._x?._shownError) &&
           b._readers.delete(node) &&
           !prune(b, 0)
         ) {
