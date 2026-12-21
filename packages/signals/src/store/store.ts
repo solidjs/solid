@@ -1507,7 +1507,20 @@ function chainTo(t: Target, next: any): void {
 }
 /** Own values give way to the chain's (a guess or a pending write too). */
 function giveWay(t: Target, keys: boolean): void {
-  if (t.n !== null) for (const key of Reflect.ownKeys(t.n)) put(t, t.n[key as any], () => DELEGATE);
+  if (t.n !== null)
+    for (const key of Reflect.ownKeys(t.n)) {
+      const node = t.n[key as any];
+      // Only a guess's reader also hears the chain, so an own value equal to
+      // the chain's must still give way and notify its reader (#5501).
+      const eq = node._equals;
+      const force = !(node._config & CONFIG_GUESS);
+      if (force) node._equals = Object.is;
+      try {
+        put(t, node, () => DELEGATE);
+      } finally {
+        if (force) node._equals = eq;
+      }
+    }
   if (t.l ? t.k !== null : keys && t.k !== null)
     put(t, t.k!, t.l ? () => CHAINED : (x: number) => x + 1);
   if (t.cv !== null) put(t, t.cv, (x: number) => x + 1);
