@@ -837,6 +837,24 @@ describe("Tagged JSX Integration Tests", () => {
         dispose();
       }));
 
+    it("puts static xlink: and xml: attributes in their namespaces", () =>
+      createRoot(dispose => {
+        const svg = html`<svg xml:lang="en">
+          <use xlink:href="#icon" />
+          <use xlink:href="#before" ...${{ width: "10" }} />
+        </svg>` as SVGSVGElement;
+        const [use, before] = Array.from(svg.querySelectorAll("use"));
+
+        expect(svg.getAttributeNS("http://www.w3.org/XML/1998/namespace", "lang")).toBe("en");
+        expect(use.getAttributeNS("http://www.w3.org/1999/xlink", "href")).toBe("#icon");
+        expect(before.getAttributeNS("http://www.w3.org/1999/xlink", "href")).toBe("#before");
+        expect(before.getAttribute("width")).toBe("10");
+
+        const div = html`<div xml:lang="en"></div>` as HTMLDivElement;
+        expect(div.attributes[0].namespaceURI).toBeNull();
+        dispose();
+      }));
+
     it("keeps an ambiguous tag outside <svg> in the HTML namespace (#5057)", () =>
       createRoot(dispose => {
         const div = html`<div><a href="#x">link</a></div>` as HTMLDivElement;
