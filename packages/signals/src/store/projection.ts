@@ -99,8 +99,12 @@ function wrapDraft(
   aroundWrite?: (op: () => void) => void,
   shallow?: boolean,
   afterWrite?: () => void,
-  asking?: () => number
+  asking?: () => number,
+  drafts = new WeakMap<object, object>()
 ): any {
+  const existing = drafts.get(inner);
+  if (existing !== undefined) return existing;
+
   const mutate = (op: () => void): true => {
     if (!isActive()) return true;
     const prevOverride = writeOverride;
@@ -132,7 +136,7 @@ function wrapDraft(
     get(_, prop) {
       const value = read(() => inner[prop]);
       return !shallow && prop !== $STORE && isWrappable(value)
-        ? wrapDraft(value, isActive, aroundWrite, false, afterWrite, asking)
+        ? wrapDraft(value, isActive, aroundWrite, false, afterWrite, asking, drafts)
         : value;
     },
     has: (_, prop) => read(() => prop in inner),
@@ -159,7 +163,9 @@ function wrapDraft(
         Reflect.defineProperty(inner, prop, desc);
       })
   };
-  return new Proxy(Array.isArray(inner) ? [] : {}, traps);
+  const draft = new Proxy(Array.isArray(inner) ? [] : {}, traps);
+  drafts.set(inner, draft);
+  return draft;
 }
 
 function cloneState<T extends object>(v: T, shallow: boolean): T {
