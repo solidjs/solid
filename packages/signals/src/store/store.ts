@@ -848,9 +848,12 @@ function pullFamily(t: Target): void {
       const st = stands(t);
       if (st) return void (st === 2 ? (serving = context) : st === 3 && (standing = context));
     }
+    // A render effect showing a value keeps it beside another hold's flight;
+    // one with nothing shown yet waits like any first read (F-4, #5532).
     if (
       c !== null &&
       c._type === EFFECT_RENDER &&
+      !(c._statusFlags & STATUS_UNINITIALIZED) &&
       fw._statusFlags & STATUS_PENDING &&
       fw._config & CONFIG_HELD &&
       flushTransaction !== txOf(fw) &&
