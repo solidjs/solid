@@ -1657,10 +1657,9 @@ export function installHydrationRuntime() {
       // A swap can take a middle node of the region, past a live head (#4807).
       if (
         Array.isArray(current)
-          ? current.length > 0 &&
-            !(current.length === 1 && current[0]?.nodeType === 3 && current[0].nodeValue === "") &&
-            !(current.length === 1 && !current[0]) &&
-            current.every(n => !n || n.isConnected)
+          ? current[0] &&
+            current[0].nodeValue !== "" &&
+            current.every(n => n?.isConnected)
           : current && current.isConnected
       )
         return current;
