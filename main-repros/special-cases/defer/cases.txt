@@ -1,0 +1,58 @@
+#### 1. K ready holds, each lands through the branches landed before it: requests / round trips / joins / peak live
+never join                             K=2 4/2/0/6         K=4 20/4/0/12       K=8 120/8/0/30      K=16 816/16/0/90    
+any committed execution (before)       K=2 4/2/0/6         K=4 14/2/2/12       K=8 30/2/6/28       K=16 62/2/14/60     
+both waiting, ask at once              K=2 4/2/0/6         K=4 20/4/0/12       K=8 120/8/0/30      K=16 816/16/0/90    
+both waiting, ask last                 K=2 4/3/0/6         K=4 11/4/2/12       K=8 23/4/6/28       K=16 47/4/14/60     
+both waiting, ask last if contended    K=2 4/2/0/6         K=4 14/3/1/12       K=8 30/3/5/28       K=16 62/3/13/60     
+
+#### 2. K=4, some request never answers
+0's branch never answers              never join                             landed ["1","2","3"]      waiting ["0"]
+0's branch never answers              any committed execution (before)       landed ["1"]              waiting ["0+2+3"]
+0's branch never answers              both waiting, ask at once              landed ["1","2","3"]      waiting ["0"]
+0's branch never answers              both waiting, ask last                 landed ["1","2+3"]        waiting ["0"]
+0's branch never answers              both waiting, ask last if contended    landed ["1","2+3"]        waiting ["0"]
+0's branch answers once, then never   never join                             landed ["0"]              waiting ["1","2","3"]
+0's branch answers once, then never   any committed execution (before)       landed ["0"]              waiting ["1+2+3"]
+0's branch answers once, then never   both waiting, ask at once              landed ["0"]              waiting ["1+2+3"]
+0's branch answers once, then never   both waiting, ask last                 landed ["0"]              waiting ["1+2+3"]
+0's branch answers once, then never   both waiting, ask last if contended    landed ["0"]              waiting ["1+2+3"]
+1's branch never answers              never join                             landed ["0","2","3"]      waiting ["1"]
+1's branch never answers              any committed execution (before)       landed ["0"]              waiting ["1+2+3"]
+1's branch never answers              both waiting, ask at once              landed ["0","2","3"]      waiting ["1"]
+1's branch never answers              both waiting, ask last                 landed ["0","2+3"]        waiting ["1"]
+1's branch never answers              both waiting, ask last if contended    landed ["0","2+3"]        waiting ["1"]
+
+#### 3. both change only the displayed async memo  (landing@round trip)
+never join                             B@1 C@2         requests 3
+any committed execution (before)       B+C@1           requests 3
+both waiting, ask at once              B+C@1           requests 3
+both waiting, ask last                 B+C@1           requests 1
+both waiting, ask last if contended    B+C@1           requests 2
+
+#### 4. as 3, C also has a request of its own that never answers  (landing@round trip)
+never join                             B@1             requests 4  still waiting C
+any committed execution (before)       nothing         requests 4  still waiting B+C
+both waiting, ask at once              B@1             requests 4  still waiting C
+both waiting, ask last                 B@1             requests 2  still waiting C
+both waiting, ask last if contended    B@1             requests 3  still waiting C
+
+#### 5. as 4, C's own request answers  (landing@round trip)
+never join                             B@1 C@2         requests 4
+any committed execution (before)       B+C@1           requests 4
+both waiting, ask at once              B@1 C@2         requests 4
+both waiting, ask last                 B@1 C@2         requests 3
+both waiting, ask last if contended    B@1 C@2         requests 3
+
+#### 6. memo has a committed answer but nothing on screen reads it; C's own request never answers  (landing@round trip)
+never join                             B@1             requests 4  still waiting C
+any committed execution (before)       nothing         requests 4  still waiting B+C
+both waiting, ask at once              B@1             requests 4  still waiting C
+both waiting, ask last                 B@1             requests 3  still waiting C
+both waiting, ask last if contended    B@1             requests 4  still waiting C
+
+#### 7. one hold alone: displayed async memo plus a request of its own (is anything asked in series?)
+never join                             B@1             requests 2
+any committed execution (before)       B@1             requests 2
+both waiting, ask at once              B@1             requests 2
+both waiting, ask last                 B@2             requests 2
+both waiting, ask last if contended    B@1             requests 2
