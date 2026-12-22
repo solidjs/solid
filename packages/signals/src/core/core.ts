@@ -807,14 +807,17 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       for (let s = el._subs; s !== null; s = s._nextSub) insertIntoHeapHeight(s._sub, dirtyQueue);
     }
 
-    // Silent recovery to an unchanged value: re-run dependents still holding the
-    // propagated error (#2949).
-    if (!valueChanged && !el._x?._error) {
-      if (outgoingError) settleErroredDependents(el, outgoingError);
+    if (!el._x?._error) {
+      // Silent recovery to an unchanged value: re-run dependents still holding
+      // the propagated error (#2949).
+      if (!valueChanged && outgoingError) settleErroredDependents(el, outgoingError);
+      // A changed value can also drop a pending dependency; its readers must
+      // retire that source even if publication waits for another flight (F-2).
       // Self-registration is the #3181 sweep's below.
       if (outgoingPendingSources)
         for (const source of outgoingPendingSources)
-          if (source !== el) settlePendingSource(el, source);
+          if (source !== el && (!valueChanged || source._statusFlags & STATUS_PENDING))
+            settlePendingSource(el, source);
     }
 
     // A synchronous settle supersedes the old landing callback, so this pass
