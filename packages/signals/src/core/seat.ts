@@ -63,7 +63,7 @@ import {
   STATUS_UNINITIALIZED,
   REACTIVE_ZOMBIE
 } from "./constants.js";
-import { keptGuess } from "./lanes.js";
+import { keptEdge, keptGuess } from "./lanes.js";
 import {
   clock,
   flushTransaction,
@@ -681,7 +681,8 @@ export function slot(
         // `staged` throws it); `isPending`'s value is the screen's (Vp1).
         // Vl1g (D-34, #4689): a shown guess a correction re-homed into the
         // hold keeps the screen's value for `latest` until the commit.
-        if (latest && staged && keptGuess(el) && blocked(t))
+        // Not for a memo that also read it plainly, the hold's work (D-25).
+        if (latest && staged && keptGuess(el) && !(tr && keptEdge(el, c!)._keptGen === 0))
           return pred("Vl1g", SLOT_C, tr ? MARK_AH : 0, t);
         if (latest && staged) return pred("Vl1", stagedSlot, tr ? MARK_AH : 0, t);
         return pred(latest ? "Vl1" : "Vp1", SLOT_C, tr ? MARK_AH : 0, t);
