@@ -1237,6 +1237,10 @@ export class GlobalQueue implements IQueue {
         // or a write that reaches them joins; they effect at the landing.
         if (n._config & CONFIG_STAGED) holdFrame(n as unknown as Owner, t);
       }
+      // A render effect's run waits with the frame too: what its pass
+      // created is the frame's, as a held memo's is (F-7, #5531).
+      for (const e of this._queues[0])
+        if ((e as Computed<any>)._fn) holdFrame(e as unknown as Owner, t);
       pendingNodes.length = 0;
       storeParkHook?.(t);
 
