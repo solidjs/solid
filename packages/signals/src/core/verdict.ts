@@ -716,15 +716,14 @@ function holdStaging(c: Computed<any>, el?: Signal<any> | Computed<any>): unknow
  * Adopted at the reader's own turn in the next round, not at the landing,
  * so the hold is judged with the flight on it (F-1). Through a promise of
  * its own, so the frame pass's listener cannot land it twice. */
-const armed: Computed<any>[] = [];
+const armed = new Set<Computed<any>>();
 /** Readers whose parked frame flight is up: the hold waits on it, however
  * the lane pass came out (F-2, #3884). */
-const parks: Computed<any>[] = [];
+const parks = new Set<Computed<any>>();
 function park(r: Computed<any>, t: Transaction): void {
   const p = (r._x!._parked = r._x!._inFlight as PromiseLike<any>),
     done = () => {
-      const i = parks.indexOf(r);
-      if (i !== -1 && r._x!._parked === p) (parks.splice(i, 1), schedule());
+      if (r._x!._parked === p && parks.delete(r)) schedule();
     };
   // Only a flight a reader on screen waits on, judged as `blockedBy` does
   // and before the lane's passes replace the frame's pending (F-3, #4504).
@@ -744,56 +743,50 @@ function park(r: Computed<any>, t: Transaction): void {
       }
     })
   ) {
-    parks.indexOf(r) === -1 && parks.push(r);
+    parks.add(r);
     p.then(done, done);
   }
 }
 function parkUp(t: Transaction): boolean {
-  for (let i = parks.length - 1; i >= 0; i--) {
-    const x = parks[i]._x!,
+  for (const r of parks) {
+    const x = r._x!,
       l = x._transaction;
-    if (!x._parked || parks[i]._flags & REACTIVE_DISPOSED) parks.splice(i, 1);
+    if (!x._parked || r._flags & REACTIVE_DISPOSED) parks.delete(r);
     else if (l?._lane && resolveTx(l._parent!) === t) return true;
   }
   return false;
 }
-/** Passes `reask` returned to the frame; truthy when the lane pass was unanswered. */
-const left = new Map<Computed<any>, unknown>();
+/** Passes `reask` returned to the frame. */
+const left = new Set<Computed<any>>();
 /** A write the hold took reached lane member `c` while the hold waits on a
  * parked flight of it: that flight answers a superseded question, so the
  * new one is asked now by returning `c` (and the lane members it reads) to
  * the frame (F-2, F-9, D-25; #3884). */
-function reask(c: Computed<any>, l: Transaction, cur: Computed<any>): void {
+function reask(c: Computed<any>, l: Transaction): void {
   if (left.has(c)) return;
-  const i = parks.indexOf(c);
-  if (i === -1) {
-    if (!(c as any)._type && c._x?._transaction === l)
-      for (let s = c._subs; s; s = s._nextSub) reask(s._sub, l, cur);
-    return;
-  }
-  parks.splice(i, 1);
-  leave(c, l, cur);
+  if (c._x) c._x._parked = undefined;
+  if (parks.delete(c)) leave(c, l);
+  else if (c._x?._transaction === l)
+    for (let s = c._subs; s; s = s._nextSub) if (parks.size || s._sub._x?._parked) reask(s._sub, l);
 }
 /** Seat a lane pass from its first read. */
 function seat(r: Computed<any>, t: Transaction): void {
   list(r, verdictLane(t));
   r._flags |= REACTIVE_LANE_DIRTY;
 }
-function leave(c: Computed<any>, l: Transaction, cur: Computed<any>): void {
+function leave(c: Computed<any>, l: Transaction): void {
   const x = c._x!;
-  // Not a frame pass its lane pass has yet to follow: only what it reads left.
-  if (x._transaction === l) {
-    left.set(c, !x._shown && c._statusFlags & STATUS_PENDING);
-    x._shown = false;
-    x._transaction = null;
-    x._parked = undefined;
-    c._pendingValue = NOT_PENDING;
-    c._config &= ~(CONFIG_OVERRIDE | CONFIG_VERDICT);
-    if (c !== cur) ((c._flags |= REACTIVE_DIRTY), enqueueSub(c));
-  }
+  left.add(c);
+  x._shown = false;
+  x._transaction = null;
+  x._parked = undefined;
+  c._pendingValue = NOT_PENDING;
+  c._config &= ~(CONFIG_OVERRIDE | CONFIG_VERDICT);
+  c._flags |= REACTIVE_DIRTY;
+  enqueueSub(c);
   for (let d = c._deps; d; d = d._nextDep) {
     const n = d._dep as Computed<any>;
-    if ((n as any)._fn && n._x?._transaction === l && !left.has(n)) leave(n, l, cur);
+    if ((n as any)._fn && n._x?._transaction === l && !left.has(n)) leave(n, l);
   }
 }
 /** Re-validates the links of the pass that asked a parked flight, which lead
@@ -811,28 +804,21 @@ function askedTail(r: Computed<any>): Link {
  * now (D-25, F-2). */
 function asked(r: Computed<any>): Link | null {
   const x = r._x!,
-    t = x._transaction,
-    superseded = !(r._flags & REACTIVE_LANE_DIRTY) && (x._parked || r._config & CONFIG_OVERRIDE);
-  let kept: unknown = !superseded && x._parked;
-  if (superseded) {
+    l = x._transaction;
+  let kept: unknown = x._parked;
+  if (!(r._flags & REACTIVE_LANE_DIRTY) && (kept || r._config & CONFIG_OVERRIDE)) {
     x._parked = undefined;
-    // A frame pass whose lane pass is still to come: the hold's verdict lane.
-    const l = t && (t._lane ? t : resolveTx(t)._verdict);
-    if (parks.length && isVerdict(l)) reask(r, l!, r);
+    if (isVerdict(l)) reask(r, l!);
+    return null;
   }
   // (A landing's pass is in no hold: it keeps nothing.)
-  for (let s = t && r._subs; s; s = s._nextSub) {
-    const sx = s._sub._x;
-    if (sx?._parked) superseded ? (sx._parked = undefined) : (kept = 1);
-  }
+  for (let s = l && r._subs; s; s = s._nextSub) kept ||= s._sub._x?._parked;
   return kept && r._deps ? askedTail(r) : null;
 }
 const adoptParked = (r: Computed<any>, visit?: number): unknown => {
   if (visit === 2) return asked(r);
   if (visit) {
-    const i = armed.indexOf(r);
-    if (i < 0) return false;
-    armed.splice(i, 1);
+    if (!armed.delete(r)) return false;
     const parked = r._x!._parked!;
     // The flight's own reads are the pass's again; the lane pass's are the
     // screen's until the answer commits (D-10).
@@ -865,8 +851,7 @@ const adoptParked = (r: Computed<any>, visit?: number): unknown => {
 const arm = (r: Computed<any>): unknown =>
   r._x?._parked &&
   !(r._flags & (REACTIVE_DIRTY | REACTIVE_CHECK | REACTIVE_IN_HEAP)) &&
-  !armed.includes(r) &&
-  armed.push(r);
+  armed.add(r);
 
 /** The seam's park step (lanes.ts `laneSeams`, `lanesBlocked`). `r` set:
  * its probe is unanswered, truthy when nothing re-derives. `r` null: does
@@ -874,7 +859,7 @@ const arm = (r: Computed<any>): unknown =>
 function r5(r: Computed<any> | null, t: Transaction | null): unknown {
   if (!r) {
     if (t) return parkUp(t);
-    armed.length = 0;
+    armed.clear();
     left.clear();
     return;
   }
@@ -896,8 +881,8 @@ function r5(r: Computed<any> | null, t: Transaction | null): unknown {
         !(n._flags & REACTIVE_FRAME_READ)
       ) {
         park(n, t!);
-        // An unanswered lane pass `reask` took asks again; nothing else would.
-        if (left.get(n)) (seat(n, t!), enqueueSub(n));
+        // A lane pass `reask` took runs again; nothing else would re-run it.
+        if (left.has(n)) (seat(n, t!), enqueueSub(n));
       }
   }
 }
