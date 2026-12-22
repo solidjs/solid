@@ -10,6 +10,7 @@ import {
   CONFIG_STAGED_ERROR,
   CONFIG_SYNC,
   CONFIG_VERDICT,
+  EFFECT_RENDER,
   EFFECT_USER,
   NOT_PENDING,
   REACTIVE_DIRTY,
@@ -823,8 +824,14 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
       return;
     }
     // Already pending on this source: nothing re-notifies, but the re-asking
-    // write is held with the flight the observer waits on (D-9).
-    if (pendingSource && sub._x?._pendingSources?.has(pendingSource)) {
+    // write is held with the flight the observer waits on (D-9). One still on
+    // its first load is queued again: the hold the re-ask joins is its too, and
+    // its own readers' (D-25, #5330).
+    if (
+      pendingSource &&
+      sub._x?._pendingSources?.has(pendingSource) &&
+      ((sub as any)._type === EFFECT_RENDER || !(sub._statusFlags & STATUS_UNINITIALIZED))
+    ) {
       if (
         passLane === null &&
         (sub._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD &&
