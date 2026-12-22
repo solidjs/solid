@@ -760,7 +760,7 @@ export function list(n: Signal<any>, t: Transaction): void {
  * next read of it trips over (`laneRead` → `txOf`). Its frame is the lane's
  * too (ruling A: a lane pass's children are the lane's), revealed and
  * retired at the lane's seam. */
-function holdFrame(owner: Owner, t: Transaction): void {
+export function holdFrame(owner: Owner, t: Transaction): void {
   for (let c = owner._firstChild; c !== null; c = c._nextSibling) {
     if ((c as Computed<any>)._x?._transaction?._lane) continue;
     if ((c as Computed<any>)._fn !== undefined) {

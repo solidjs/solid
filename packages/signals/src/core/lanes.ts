@@ -224,8 +224,11 @@ export function inFlight(n: Signal<any>): unknown {
   );
 }
 
-/** A pass of a hold other than `h` is creating `c`. */
+/** A pass of a hold other than `h` is creating `c`, or built it. */
 function heldCreator(c: Computed<any>, h: Transaction): unknown {
+  // A mount another hold built is that hold's on any later run too: a guess
+  // it reads does not carry it out to the screen (F-7, #5531).
+  if (c._config & CONFIG_HELD && txOf(c) !== h && bornInto(c, txOf(c))) return 1;
   for (
     let p: Computed<any> | null = c;
     (p = creatorPass(p._parent)) && p._flags & REACTIVE_RECOMPUTING_DEPS;

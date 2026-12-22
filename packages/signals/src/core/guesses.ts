@@ -21,6 +21,8 @@ import {
   clock,
   flushTransaction,
   GlobalQueue,
+  globalQueue,
+  holdFrame,
   holdNode,
   insertSubs,
   installGuessHooks,
@@ -262,4 +264,16 @@ function answered(el: Computed<any>): number {
 }
 
 installGuessLayer(guessWrite);
-installGuessHooks(laneOutcome, applyGuessesAt, () => lanes.length !== 0 && laneCorrections());
+installGuessHooks(
+  laneOutcome,
+  j => {
+    applyGuessesAt(j);
+    // A render effect's run that waits with the frame holds what its pass
+    // built, as a held memo's frame is: a guess re-running it later does
+    // not carry it out to the screen (F-7, #5531: a lowered `<Show>`).
+    if (j !== null && !j._lane)
+      for (const e of globalQueue._queues[0])
+        if ((e as Computed<any>)._fn) holdFrame(e as Computed<any>, resolveTx(j));
+  },
+  () => lanes.length !== 0 && laneCorrections()
+);
