@@ -10,6 +10,7 @@ import {
   CONFIG_OVERRIDE,
   CONFIG_SLOT_NODE,
   NOT_PENDING,
+  REACTIVE_LANE_READ,
   REACTIVE_CHECK,
   REACTIVE_OWNER_READS,
   REACTIVE_ZOMBIE
@@ -65,8 +66,6 @@ import type { Computed, Signal } from "./types.js";
 const pendingGuesses: any[] = [];
 /** How many guesses wait for the seam (a setter that wrote none: store/optimistic.ts). */
 export const guessesWaiting = (): number => pendingGuesses.length;
-/** The lanes this seam's guesses read from (D-33). */
-const readFrom: Transaction[] = [];
 /** What an optimistic updater composes on (F-10: the writer sees its own
  * unflushed writes). */
 export function guessedValueOf<T>(n: Signal<T> | Computed<T>): T {
@@ -90,8 +89,10 @@ export function optimisticWrite<T>(n: Signal<T> | Computed<T>, v: T | ((prev: T)
   if (n._equals && n._equals(prev, v) && !(n._config & CONFIG_GUESS || marked.has(n))) return v;
   pendingGuesses.push(n, v, question || nextQuestion());
   if (__OBSERVE__ && attrHooks !== null) attrHooks.staged(n);
+  // A guess written after reading another hold's guess entangles the holds (D-33).
   for (let i = 0; i < readGuesses.length; i += 2)
-    if (readGuesses[i + 1] === question) readFrom.push(readGuesses[i] as Transaction);
+    if (readGuesses[i + 1] === question && lanes.includes(readGuesses[i] as Transaction))
+      joinFuture((readGuesses[i] as Transaction)._parent);
   armGuessing();
   armGuessed();
   schedule();
@@ -147,17 +148,12 @@ function applyGuesses(parent: Transaction | null): void {
 /** `markJudged` first: a lane born at this seam has no work to judge yet. */
 const applyGuessesAt = (parent: Transaction | null): void => {
   markJudged();
-  if (pendingGuesses.length !== 0) {
-    // A guess written after reading another hold's guess entangles the holds (D-33).
-    if (parent !== null) for (const r of readFrom) if (lanes.includes(r)) merge(parent, r._parent!);
-    applyGuesses(parent);
-  }
+  if (pendingGuesses.length !== 0) applyGuesses(parent);
   // Keep reads of live lanes: the reading action may guess after a yield.
   let k = 0;
   for (let i = 0; i < readGuesses.length; i += 2)
     if (lanes.includes(readGuesses[i] as Transaction))
       ((readGuesses[k++] = readGuesses[i]), (readGuesses[k++] = readGuesses[i + 1]));
-  readFrom.length = 0;
   readGuesses.length = k;
 };
 
@@ -287,9 +283,17 @@ installGuessHooks(
     // A render effect's run that waits with the frame holds what its pass
     // built, as a held memo's frame is: a guess re-running it later does
     // not carry it out to the screen (F-7, #5531: a lowered `<Show>`).
+    // The run of one another hold built, kept out of a guess's lane, is that
+    // hold's: here it would wait with this one while that lands (F-7, #5543).
     if (j !== null && !j._lane)
-      for (const e of globalQueue._queues[0])
-        if ((e as Computed<any>)._fn) holdFrame(e as Computed<any>, resolveTx(j));
+      globalQueue._queues[0] = globalQueue._queues[0].filter(e => {
+        const c = e as Computed<any>;
+        if (!c._fn) return true;
+        if (c._flags & REACTIVE_LANE_READ && c._config & CONFIG_HELD)
+          return void txOf(c)._queues[0].push(e);
+        holdFrame(c, resolveTx(j));
+        return true;
+      });
   },
   () => lanes.length !== 0 && laneCorrections()
 );

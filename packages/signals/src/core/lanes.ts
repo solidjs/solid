@@ -721,12 +721,13 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
     if (c !== null && tracking && !(c._config & CONFIG_CHILDREN_FORBIDDEN)) enterLane(l, c);
     return NOT_PENDING;
   }
+  // #4788 (D-33): an action's imperative read of a guess — its body, a
+  // setter — that a guess it writes next may derive from. A cleanup's action
+  // has the owner being disposed as `c` (#5239).
+  // A store's node is its own key (store/store.ts), noted like any other.
+  if (guess && actionDepth && !tracking) readGuesses.push(l, question);
   if (c === null) {
     if (__TEST__) shadowActual(SLOT_LV);
-    // #4788 (D-33): an action's imperative read of a guess — its body, a
-    // setter — that a guess it writes next may derive from.
-    // A store's node is its own key (store/store.ts), noted like any other.
-    if (guess && actionDepth) readGuesses.push(l, question);
     return latestOf(el);
   }
   const pending = !guess && status & STATUS_PENDING;

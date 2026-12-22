@@ -1,7 +1,7 @@
 // Bug repros from the author of the reactive core (2026-11-15), run against
 // `next` after rc.22. Each test's trailing comment gives the result `next`
-// had before the fix. `it.fails` pins what is still open: E2 and K2 (a first
-// load's frame), T3 (S-44, ruled-not-built) and S5 (the #3469 trade-off: an
+// had before the fix. `it.fails` pins what is still open: E2 (a first load's
+// frame), T3 (S-44, ruled-not-built) and S5 (the #3469 trade-off: an
 // unchanged pass keeps its stale tail until the flush's verdict).
 import { afterEach, describe, expect, it } from "vitest";
 import {
