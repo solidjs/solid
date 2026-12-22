@@ -479,8 +479,12 @@ function remove(list: any[], n: Node): boolean {
   return i >= 0;
 }
 
+/** A guess stands while the hold it was written under is open, or while the
+ * node's own next answer is still coming, in whichever hold that is (F-11). */
 const live = (f: Fork): boolean =>
-  !f._void && (f._hold ? liveTx(f._hold) !== null : !!(f._base._statusFlags & STATUS_PENDING));
+  !f._void &&
+  (!!(f._hold && liveTx(f._hold)) ||
+    !!(f._base._statusFlags & STATUS_PENDING || f._base._config & CONFIG_HELD));
 
 /** Decides what the screen shows of `n`: its own pass, or its fork's. */
 function look(n: Node, changed: boolean): void {
