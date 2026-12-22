@@ -130,7 +130,7 @@ export interface AheadHooks {
   opening(t: Transaction | null): void;
   display(t: Transaction | null): QueueItem[][] | null;
   blocksHold(t: Transaction): boolean;
-  withheld(node: Computed<any>): boolean;
+  withheld(node: Computed<any>, type: number): boolean;
   differs(f: Signal<any> | Computed<any>): void;
   parked(n: any): boolean;
 }
