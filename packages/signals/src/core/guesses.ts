@@ -10,6 +10,7 @@ import {
   CONFIG_OVERRIDE,
   CONFIG_SLOT_NODE,
   NOT_PENDING,
+  REACTIVE_LANE_READ,
   REACTIVE_CHECK,
   REACTIVE_OWNER_READS,
   REACTIVE_ZOMBIE
@@ -287,9 +288,17 @@ installGuessHooks(
     // A render effect's run that waits with the frame holds what its pass
     // built, as a held memo's frame is: a guess re-running it later does
     // not carry it out to the screen (F-7, #5531: a lowered `<Show>`).
+    // The run of one another hold built, kept out of a guess's lane, is that
+    // hold's: here it would wait with this one while that lands (F-7, #5543).
     if (j !== null && !j._lane)
-      for (const e of globalQueue._queues[0])
-        if ((e as Computed<any>)._fn) holdFrame(e as Computed<any>, resolveTx(j));
+      globalQueue._queues[0] = globalQueue._queues[0].filter(e => {
+        const c = e as Computed<any>;
+        if (!c._fn) return true;
+        if (c._flags & REACTIVE_LANE_READ && c._config & CONFIG_HELD)
+          return void txOf(c)._queues[0].push(e);
+        holdFrame(c, resolveTx(j));
+        return true;
+      });
   },
   () => lanes.length !== 0 && laneCorrections()
 );
