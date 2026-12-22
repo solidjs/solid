@@ -1,0 +1,114 @@
+/**
+ * @jsxImportSource @solidjs/web
+ * @vitest-environment jsdom
+ */
+// Three-place prototype acceptance (web). Screens, requests, disposal, progress.
+import { expect, test } from "vitest";
+import { Show, createMemo, createSignal, isPending, flush } from "solid-js";
+import { render } from "../src/index.js";
+import { writeFileSync } from "fs";
+
+const tick = async () => {
+  for (let i = 0; i < 4; i++) {
+    await new Promise(r => setTimeout(r, 0));
+    flush();
+  }
+};
+function harness(app: (ask: (k: string) => Promise<any>, s: any, ev: (e: string) => void) => any) {
+  const asks = new Map<string, ((v: any) => void)[]>();
+  const log: string[] = [];
+  const asked: string[] = [];
+  const events: string[] = [];
+  const screens: string[] = [];
+  (globalThis as any).__3p = log; (globalThis as any).__settled = !!process.env.SETTLED;
+  (globalThis as any).__abl = process.env.ABL;
+  (globalThis as any).__3pStack = process.env.STK;
+  (globalThis as any).__noHeldFx = !process.env.HF;
+  const ask = (k: string) => {
+    log.push("ask " + k);
+    asked.push(k);
+    return new Promise<any>(r => asks.set(k, [...(asks.get(k) ?? []), r]));
+  };
+  let closed = false;
+  const dump = () => {
+    if (!process.env.DUMP) return;
+    const n = (expect.getState().currentTestName || "x").replace(/[^A-Za-z0-9]+/g, "_");
+    writeFileSync(process.env.DUMP + "/" + n + ".json", JSON.stringify({ screens, asked, events, trace }));
+  };
+  const ev = (e: string) => (closed || events.push(e), log.push("  ev " + e));
+  const c = document.body.appendChild(document.createElement("div"));
+  const s: any = {};
+  const dispose = render(() => app(ask, s, ev), c);
+  const trace: string[] = [];
+  let mark = 0;
+  const shot = () => {
+    screens.push(c.textContent!);
+    trace.push(c.textContent! + " << " + asked.slice(mark).sort().join(","));
+    mark = asked.length;
+    log.push("  screen: " + c.textContent);
+  };
+  const ans = async (k: string, v: any) => {
+    log.push("answer " + k);
+    const rs = asks.get(k) ?? [];
+    asks.delete(k);
+    rs.forEach(r => r(v));
+    await tick();
+    shot();
+    return c.textContent!;
+  };
+  const step = async (name: string, f: () => void) => {
+    log.push(name);
+    f();
+    await tick();
+    shot();
+    return c.textContent!;
+  };
+  return { log, asked, events, screens, trace, ans, step, s, open: () => [...asks.keys()], done: () => ((closed = true), dump(), dispose(), c.remove()) };
+}
+const uniq = (a: string[]) => [...new Set(a)];
+
+// H2 through both landing orders. `text` renders the shared verdict as well.
+const app2 = (opts: { onscreen?: boolean } = {}) => (ask: any, s: any) => {
+  const [a, setA] = createSignal(1), [b, setB] = createSignal(1), [c, setC] = createSignal(1);
+  Object.assign(s, { setA, setB, setC });
+  const M = createMemo(() => ask("M" + a())), E = createMemo(() => ask("E" + b())), N = createMemo(() => ask("N" + c()));
+  const syncing = createMemo(() =>
+    [isPending(a) && "inbox", isPending(b) && "cal", isPending(c) && "notes"].filter(Boolean).join(","));
+  const T = (p: { k: string }) => { const t = createMemo(() => ask(p.k + ":" + syncing())); return <>[{t()}]</>; };
+  return (
+    <>
+      <i>{syncing()}</i>/
+      <span>{opts.onscreen ? <>{M()}</> : <Show when={M()} keyed>{(m: any) => <>{m}{m === "M2" ? <T k="A" /> : ""}</>}</Show>}</span>|
+      <span>{opts.onscreen ? <>{E()}</> : <Show when={E()} keyed>{(e: any) => <>{e}{e === "E2" ? <T k="B" /> : ""}</>}</Show>}</span>|
+      <span>{N()}</span>{opts.onscreen ? <T k="T" /> : ""}
+    </>
+  );
+};
+async function open(opts = {}) {
+  const h = harness(app2(opts));
+  await tick();
+  for (const k of ["M1", "E1", "N1"]) await h.ans(k, k);
+  if ((opts as any).onscreen) await h.ans("T:", "T:");
+  await h.step("setA", () => h.s.setA(2));
+  await h.step("setB", () => h.s.setB(2));
+  return h;
+}
+// Answer everything open whose key matches, one at a time, until none is left.
+async function drain(h: any, ok: (k: string) => boolean) {
+  for (let i = 0; i < 12; i++) { const k = h.open().find(ok); if (!k) return; await h.ans(k, k); }
+  h.trace.push("(never quiet)");
+}
+const A = (k: string) => /^(M|A:)/.test(k), B = (k: string) => /^(E|B:)/.test(k);
+const fin = (h: any) => { h.done(); writeFileSync(process.env.OUT + "/" + expect.getState().currentTestName!.slice(0,2), "@@ " + expect.getState().currentTestName + "\n" + h.trace.slice(3).join("\n") + "\nopen: " + h.open().join(" ") + "\n"); };
+
+test("X1 A first then B", async () => { const h = await open(); await h.ans("M2","M2"); await h.ans("E2","E2"); await drain(h, A); await drain(h, B); await drain(h, () => true); fin(h); });
+test("X2 B first then A", async () => { const h = await open(); await h.ans("M2","M2"); await h.ans("E2","E2"); await drain(h, B); await drain(h, A); await drain(h, () => true); fin(h); });
+test("X3 A thread never answers", async () => { const h = await open(); await h.ans("M2","M2"); await h.ans("E2","E2"); await drain(h, B); fin(h); });
+test("X4 B thread never answers", async () => { const h = await open(); await h.ans("M2","M2"); await h.ans("E2","E2"); await drain(h, A); fin(h); });
+test("X5 other hold opens and closes under A", async () => {
+  const h = await open(); await h.ans("M2","M2");
+  await h.step("setC(2)", () => h.s.setC(2)); await h.ans("N2","N2");
+  await h.step("setC(3)", () => h.s.setC(3)); await h.ans("N3","N3");
+  await drain(h, A); fin(h); });
+test("X6 on-screen thread, A lands first", async () => { const h = await open({ onscreen: true }); await h.ans("M2","M2"); await h.ans("E2","E2"); await drain(h, () => true); fin(h); });
+test("X7 on-screen thread never answers again", async () => { const h = await open({ onscreen: true }); await h.ans("M2","M2"); await h.ans("E2","E2"); fin(h); });

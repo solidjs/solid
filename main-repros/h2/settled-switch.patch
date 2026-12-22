@@ -1,0 +1,12 @@
+diff --git a/packages/signals/src/core/verdict.ts b/packages/signals/src/core/verdict.ts
+index a59c36aa..07012ae5 100644
+--- a/packages/signals/src/core/verdict.ts
++++ b/packages/signals/src/core/verdict.ts
+@@ -387,6 +387,7 @@ export function isPending(fn: () => any): boolean {
+   try {
+     fn();
+     if (probeHold) {
++      if ((globalThis as any).__settled) return false; // EXPERIMENT: hold work reads proposed data only
+       if (probeOther && EXP_S60R) markProvisional(context as Computed<any>);
+       return probeOther;
+     }

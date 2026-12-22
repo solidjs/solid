@@ -1,0 +1,67 @@
+@@ X1 A first then B
+inbox/M1|E1|N1 << M2
+inbox,cal/M1|E1|N1 << E2
+inbox,cal/M1|E1|N1 << A:cal
+inbox,cal/M1|E1|N1 << B:cal
+inbox,cal/M2[A:cal]|E1|N1 << B:cal
+inbox,cal/M2[A:cal]|E2[B:cal]|N1 << A:,B:
+inbox,cal/M2[A:cal]|E2[B:cal]|N1 << 
+/M2[A:]|E2[B:]|N1 << 
+open: 
+@@ X2 B first then A
+inbox/M1|E1|N1 << M2
+inbox,cal/M1|E1|N1 << E2
+inbox,cal/M1|E1|N1 << A:cal
+inbox,cal/M1|E1|N1 << B:cal
+inbox,cal/M1|E2[B:cal]|N1 << A:,B:,B:inbox
+inbox/M1|E2[B:inbox]|N1 << 
+inbox/M1|E2[B:inbox]|N1 << 
+inbox/M1|E2[B:inbox]|N1 << 
+/M2[A:]|E2[B:]|N1 << 
+open: 
+@@ X3 A thread never answers
+inbox/M1|E1|N1 << M2
+inbox,cal/M1|E1|N1 << E2
+inbox,cal/M1|E1|N1 << A:cal
+inbox,cal/M1|E1|N1 << B:cal
+inbox,cal/M1|E2[B:cal]|N1 << A:,B:,B:inbox
+inbox/M1|E2[B:inbox]|N1 << 
+inbox/M1|E2[B:inbox]|N1 << 
+open: A:cal A:
+@@ X4 B thread never answers
+inbox/M1|E1|N1 << M2
+inbox,cal/M1|E1|N1 << E2
+inbox,cal/M1|E1|N1 << A:cal
+inbox,cal/M1|E1|N1 << B:cal
+inbox,cal/M2[A:cal]|E1|N1 << B:cal
+open: B:cal
+@@ X5 other hold opens and closes under A
+inbox/M1|E1|N1 << M2
+inbox,cal/M1|E1|N1 << E2
+inbox,cal/M1|E1|N1 << A:cal
+inbox,cal,notes/M1|E1|N1 << A:inbox,notes,N2
+inbox,cal,notes/M1|E1|N1 << 
+inbox,cal,notes/M1|E1|N1 << A:cal,N3
+inbox,cal,notes/M1|E1|N1 << 
+cal/M2[A:cal]|E1|N3 << 
+cal/M2[A:cal]|E1|N3 << 
+open: E2
+@@ X6 on-screen thread, A lands first
+/M1|E1|N1[T:] << 
+/M1|E1|N1[T:] << M2,T:,T:inbox
+/M1|E1|N1[T:] << E2,T:cal,T:inbox,cal
+/M1|E1|N1[T:] << 
+/M1|E1|N1[T:] << 
+/M1|E1|N1[T:] << 
+/M1|E1|N1[T:] << 
+inbox,cal/M1|E1|N1[T:inbox,cal] << 
+inbox,cal/M1|E1|N1[T:cal] << T:
+/M2|E2|N1[T:] << 
+open: 
+@@ X7 on-screen thread never answers again
+/M1|E1|N1[T:] << 
+/M1|E1|N1[T:] << M2,T:,T:inbox
+/M1|E1|N1[T:] << E2,T:cal,T:inbox,cal
+/M1|E1|N1[T:] << 
+/M1|E1|N1[T:] << 
+open: T:inbox T: T:inbox,cal T:cal
