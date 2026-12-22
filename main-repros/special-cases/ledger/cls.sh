@@ -1,0 +1,2 @@
+W=/tmp/claude-0/led/$1; N=$2; cd $W; git checkout -q -- packages/signals/src packages/signals/scripts; [ $N = base ] || python3 /tmp/claude-0/led/cls.py $N $W/packages/signals/src
+cd packages/signals; npx rollup -c >$W.log 2>&1 && node ./scripts/mangle-props.mjs dist/prod dist/observe >>$W.log 2>&1; cp /tmp/claude-0/led/zz-led.mjs ../../scripts/size/; cd ../../scripts/size; echo "$N $(SIZE_PACKAGES_ROOT=$W node zz-led.mjs)"; cd $W; git checkout -q -- packages/signals/src packages/signals/scripts

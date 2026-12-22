@@ -1,0 +1,21 @@
+same      staged-reader re-derive, #4014: one effect reads a guess and a held write
+same      parked flights, S-51: async memo reads id and isPending(id)
+same      hold staging, #4778: the same through a memo of the verdict
+same      pass restart, #4777: plain read before latest
+same      pass restart, #4777: plain read after latest
+same      kept readers, #4417: a held reader is not run again at the landing
+same      served flight, #4397: a guess shows beside a re-asked answer without waiting for it
+same      plain read beside a verdict, S-52: [isPending(x), x()] holds and stays whole
+same      hold work, #3884: a second write reaches an async memo over a verdict
+same      landing wait set, #4677: plain readers and verdict readers land as one frame
+same      lane wait, S-57: a plain write whose only pending answer is the guess's
+same      kept guess, D-34: a correction restarts the derivation and leaves the screen
+same      mount of another hold, #5531: a mount hold A builds reads B's guess
+DIFFERENT link group, #3335: one memo reads two guesses, one of them still asking
+     model [["sum 10 | <d0>"],["sum 10 | <d0>","sum 11 | <d1>"]] 
+     main  [[],["sum 11 | <d1>"]]
+DIFFERENT born-held mount, S-46: latest(id) opens a branch that reads id plainly
+     model ["0 | <d0> | id 0","1 | <d1> | id 1"] 
+     main  ["1 | <d1> | id 1"]
+
+2 different
