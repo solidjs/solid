@@ -35,7 +35,8 @@ import {
 } from "./core.js";
 import { deleteFromHeap, enqueueSub, runHeap } from "./heap.js";
 import { NotReadyError } from "./error.js";
-import { clearDeps, link } from "./graph.js";
+import { isThenable } from "./async.js";
+import { link } from "./graph.js";
 import { dispose, linkChild } from "./owner.js";
 import {
   commitPendingNode,
@@ -213,28 +214,27 @@ function windowed(el: any, c: Node | null): unknown {
     prev = windowRead;
   probing = latestOn = false;
   setWindowRead(null);
-  const tracked = c !== null && tracking && !(c._config & CONFIG_CHILDREN_FORBIDDEN);
-  const display = c === null || isDisplay(c);
-  try {
-    if ((el as any)._fn) prepareComputed(el, false);
-    if (c !== null && tracking) {
-      const plain = linked(c, el);
-      link(el, c);
-      if ((el as any)._fn) pullComputed(el, c);
-      if (tracked)
-        note(
-          c,
-          el,
-          wasProbing
-            ? (wasLatest ? FLIGHT : PENDING) *
-                (display && pendingNow(el, wasLatest) ? (wasLatest ? 3 : 5) : 1)
-            : LATEST,
-          plain
-        );
+  const tracked = c !== null && tracking,
+    display = c === null || isDisplay(c);
+  const follow = (n: Node): void => {
+    if ((n as any)._fn) prepareComputed(n, false);
+    if (!tracked) return;
+    const plain = linked(c, n);
+    link(n, c);
+    if ((n as any)._fn) pullComputed(n, c);
+    if (c._config & CONFIG_CHILDREN_FORBIDDEN) return;
+    let kind = LATEST;
+    if (wasProbing) {
+      const said = display && pendingNow(n, wasLatest);
+      kind = wasLatest ? FLIGHT | (said ? SAID_FLIGHT : 0) : PENDING | (said ? SAID : 0);
     }
+    note(c, n, kind, plain);
+  };
+  try {
+    follow(el);
     const f = display ? forkOf(el) : null;
     if (f !== null) {
-      if (c !== null && tracking) (link(f, c), (f as any)._fn && pullComputed(f, c));
+      follow(f);
       if (wasProbing) found ||= pendingNow(el, wasLatest);
       if (f._statusFlags & STATUS_ERROR) throw f._x!._error;
       if (f._statusFlags & STATUS_PENDING && f._statusFlags & STATUS_UNINITIALIZED)
@@ -322,9 +322,8 @@ function applyGuesses(t: Transaction | null): void {
     if (f._hold && hold && resolveTx(f._hold) !== hold) merge(hold, resolveTx(f._hold));
     f._hold = hold;
     f._asked = q;
-    if (f._deps) clearDeps(f);
     deleteFromHeap(f, dirtyQueue);
-    (f as any)._fn = undefined as any;
+    if ((n as any)._fn) f._fn = truth.bind(null, f);
     f._config |= CONFIG_GUESS;
     n._config |= CONFIG_GUESS;
     if (isSame(n, newest(f), v)) continue;
@@ -334,6 +333,25 @@ function applyGuesses(t: Transaction | null): void {
     pendingNodes.push(f);
     differs(f);
     for (let s = f._subs; s !== null; s = s._nextSub) enqueueSub(s._sub);
+  }
+}
+
+/** A guess's own derivation on screen, over another guess: it stands until that
+ * answers, and an answer that differs replaces it (F-11). */
+function truth(f: Fork, guess: any): unknown {
+  const n = f._base;
+  // Its own request is the base graph's.
+  if (n._x?._q) return guess;
+  try {
+    const v = n._fn(guess);
+    if (isThenable(v) || isSame(n, guess, v)) return guess;
+    f._fn = n._fn;
+    f._config &= ~CONFIG_GUESS;
+    n._config &= ~CONFIG_GUESS;
+    return v;
+  } catch (e) {
+    if (e instanceof NotReadyError) return guess;
+    throw e;
   }
 }
 
@@ -407,7 +425,7 @@ function needed(f: Fork, seen = new Set<Node>()): boolean {
   if (f._void || f._base._flags & REACTIVE_DISPOSED) return false;
   if (f._config & CONFIG_GUESS)
     return f._hold ? liveTx(f._hold) !== null : !!(f._base._statusFlags & STATUS_PENDING);
-  if (f._deps === null) return true;
+  if (f._deps === null || wants(f._base)) return true;
   if (seen.has(f)) return false;
   seen.add(f);
   return reads(f, seen);
@@ -566,7 +584,6 @@ function display(t: Transaction | null): QueueItem[][] | null {
         for (let s = n._subs; s !== null; s = s._nextSub)
           if (s._gen === s._sub._depGen && !published.has(s._sub)) deferred.add(s._sub);
     for (const w of waiting) (staged.push(...w.nodes), runs.push(...w.runs));
-    waiting = [];
     pendingNodes.push(...new Set(staged));
     staged = [];
     for (const n of runs) out[(n as any)._type - 1].push(n);
@@ -621,9 +638,14 @@ function owed(): boolean {
 function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
   const all = new Set<Node>();
   for (const n of pendingNodes.splice(0) as Node[]) if (!(n._flags & REACTIVE_DISPOSED)) all.add(n);
+  for (let i = 0; i < 2; i++) out[i] = [...new Set(out[i])];
   const queued = [...out[0], ...out[1]].filter(n => (n as any)._fn) as any as Node[];
   for (const n of queued) all.add(n);
+  // What the screen shows of a forked node is its fork's.
+  for (const n of all) if (forkOf(n)) (all.delete(n), commitPendingNode(n));
   const taken = new Set<Node>();
+  // Until here a probe answered by the last round's wait.
+  waiting = [];
   for (const seed of all) {
     if (
       taken.has(seed) ||
@@ -635,7 +657,9 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
     const nodes = new Set<Node>([seed]);
     for (const n of nodes) {
       const p = probesOf(n);
-      for (let d = n._deps; d !== null && d._gen === n._depGen; d = d._nextDep) {
+      // A pass that threw at a request kept the links it did not reach.
+      for (let d = n._deps; d !== null; d = d._nextDep) {
+        if (d._gen !== n._depGen && !(n._statusFlags & STATUS_PENDING)) break;
         const el = d._dep as Node,
           k = p?.get(el);
         // `latest` of display work follows it alone; `latest` of a held node is
@@ -646,7 +670,11 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
             if (all.has(s._sub) && probesOf(s._sub)?.get(el)! & LATEST) nodes.add(s._sub);
       }
       for (let s = n._subs; s !== null; s = s._nextSub)
-        if (s._gen === s._sub._depGen && all.has(s._sub) && !probesOf(s._sub)?.has(n))
+        if (
+          (s._gen === s._sub._depGen || s._sub._statusFlags & STATUS_PENDING) &&
+          all.has(s._sub) &&
+          !probesOf(s._sub)?.has(n)
+        )
           nodes.add(s._sub);
     }
     for (const n of nodes) taken.add(n);
