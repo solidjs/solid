@@ -1,0 +1,120 @@
+/**
+ * @jsxImportSource @solidjs/web
+ * @vitest-environment jsdom
+ */
+// Three-place prototype acceptance (web). Screens, requests, disposal, progress.
+import { expect, test } from "vitest";
+import { Show, action, createMemo, createOptimistic, createSignal, latest, flush, onCleanup } from "solid-js";
+import { render } from "../src/index.js";
+import { writeFileSync } from "fs";
+
+const tick = async () => {
+  for (let i = 0; i < 4; i++) {
+    await new Promise(r => setTimeout(r, 0));
+    flush();
+  }
+};
+function harness(app: (ask: (k: string) => Promise<any>, s: any, ev: (e: string) => void) => any) {
+  const asks = new Map<string, ((v: any) => void)[]>();
+  const log: string[] = [];
+  const asked: string[] = [];
+  const events: string[] = [];
+  const screens: string[] = [];
+  (globalThis as any).__3p = log; (globalThis as any).__settled = !!process.env.SETTLED;
+  (globalThis as any).__abl = process.env.ABL;
+  (globalThis as any).__3pStack = process.env.STK;
+  (globalThis as any).__noHeldFx = !process.env.HF;
+  const ask = (k: string) => {
+    log.push("ask " + k);
+    asked.push(k);
+    return new Promise<any>(r => asks.set(k, [...(asks.get(k) ?? []), r]));
+  };
+  let closed = false;
+  const dump = () => {
+    if (!process.env.DUMP) return;
+    const n = (expect.getState().currentTestName || "x").replace(/[^A-Za-z0-9]+/g, "_");
+    writeFileSync(process.env.DUMP + "/" + n + ".json", JSON.stringify({ screens, asked, events, trace }));
+  };
+  const ev = (e: string) => (closed || events.push(e), log.push("  ev " + e));
+  const c = document.body.appendChild(document.createElement("div"));
+  const s: any = {};
+  const dispose = render(() => app(ask, s, ev), c);
+  const trace: string[] = [];
+  let mark = 0;
+  const shot = () => {
+    screens.push(c.textContent!);
+    trace.push(c.textContent! + " << " + asked.slice(mark).sort().join(","));
+    mark = asked.length;
+    log.push("  screen: " + c.textContent);
+  };
+  const ans = async (k: string, v: any) => {
+    log.push("answer " + k);
+    const rs = asks.get(k) ?? [];
+    asks.delete(k);
+    rs.forEach(r => r(v));
+    await tick();
+    shot();
+    return c.textContent!;
+  };
+  const step = async (name: string, f: () => void) => {
+    log.push(name);
+    f();
+    await tick();
+    shot();
+    return c.textContent!;
+  };
+  return { log, asked, events, screens, trace, ans, step, s, open: () => [...asks.keys()], done: () => ((closed = true), dump(), dispose(), c.remove()) };
+}
+const uniq = (a: string[]) => [...new Set(a)];
+
+
+// H2 with no isPending: each action sets its own optimistic flag, writes its
+// own data, and its landing reverts only its own flag.
+const appF = (o: { onscreen?: boolean; hint?: boolean; object?: boolean } = {}) => (ask: any, s: any, ev: any) => {
+  const [a, setA] = createSignal(1), [b, setB] = createSignal(1);
+  const [fa, setFa] = createOptimistic(false), [fb, setFb] = createOptimistic(false), [fc, setFc] = createOptimistic(false);
+  s.setA = action(function* () { setFa(true); setA(2); yield ask("saveA"); });
+  s.setB = action(function* () { setFb(true); setB(2); yield ask("saveB"); });
+  s.setC = action(function* () { setFc(true); yield ask("saveC"); });
+  const M = createMemo(() => ask("M" + a())), E = createMemo(() => ask("E" + b()));
+  const text = () => [latest(fa) && "inbox", latest(fb) && "cal", latest(fc) && "notes"].filter(Boolean).join(",");
+  const syncing: any = createMemo(() => o.object ? { text: text() } : text());
+  const str = () => (o.object ? syncing().text : syncing());
+  const T = (p: { k: string }) => { const t = createMemo(() => ask(p.k + ":" + str())); return <>[{t()}]</>; };
+  const Hint = (p: { k: string }) => { ev("mount " + p.k); onCleanup(() => ev("dispose " + p.k)); const t = createMemo(() => ask("hint:" + p.k)); return <>[{t()}]</>; };
+  const br = !o.onscreen && !o.hint;
+  return (
+    <>
+      <i>{str()}</i>/
+      <span>{!br ? <>{M()}</> : <Show when={M()} keyed>{(m: any) => <>{m}{m === "M2" ? <T k="A" /> : ""}</>}</Show>}</span>|
+      <span>{!br ? <>{E()}</> : <Show when={E()} keyed>{(e: any) => <>{e}{e === "E2" ? <T k="B" /> : ""}</>}</Show>}</span>
+      {o.onscreen ? <T k="T" /> : ""}
+      {o.hint ? <Show when={str()} keyed>{(k: any) => <Hint k={k} />}</Show> : ""}
+    </>
+  );
+};
+async function open(o: any = {}) {
+  const h = harness(appF(o));
+  await tick();
+  for (const k of ["M1", "E1"]) await h.ans(k, k);
+  if (o.onscreen) await h.ans("T:", "T:");
+  h.trace.push("--");
+  await h.step("setA", () => void h.s.setA()); await h.step("setB", () => void h.s.setB());
+  for (const k of ["saveA", "saveB", "M2", "E2"]) await h.ans(k, k);
+  h.trace.push("-- data answered");
+  return h;
+}
+async function drain(h: any, ok: (k: string) => boolean) {
+  for (let i = 0; i < 12; i++) { const k = h.open().find(ok); if (!k) return; h.trace.push("  answer " + k); await h.ans(k, k); }
+  h.trace.push("(never quiet)");
+}
+const A = (k: string) => /^A:/.test(k), B = (k: string) => /^B:/.test(k);
+const fin = (h: any) => { h.done(); writeFileSync(process.env.OUT + "/" + expect.getState().currentTestName!.slice(0, 2), "@@ " + expect.getState().currentTestName + "\n" + h.trace.slice(h.trace.indexOf("--") + 1).join("\n") + "\nopen: " + h.open().join(" ") + (h.events.length ? "\nevents: " + h.events.join(", ") : "") + "\n"); };
+test("G1 A first then B", async () => { const h = await open(); await drain(h, A); await drain(h, B); await drain(h, () => true); fin(h); });
+test("G2 B first then A", async () => { const h = await open(); await drain(h, B); await drain(h, A); await drain(h, () => true); fin(h); });
+test("G3 A's request never answers", async () => { const h = await open(); await drain(h, B); fin(h); });
+test("G4 B's request never answers", async () => { const h = await open(); await drain(h, A); fin(h); });
+test("G5 third flag on and off, then answer", async () => { const h = await open(); await h.step("setC", () => void h.s.setC()); await h.ans("saveC", 1); await drain(h, A); fin(h); });
+test("G6 shared on-screen thread", async () => { const h = await open({ onscreen: true }); await drain(h, () => true); fin(h); });
+test("G7 shared keyed branch that asks", async () => { const h = await open({ hint: true }); await drain(h, () => true); fin(h); });
+test("G8 memo returns a new object", async () => { const h = await open({ object: true }); await drain(h, A); await drain(h, B); fin(h); });

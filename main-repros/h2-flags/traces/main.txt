@@ -1,0 +1,149 @@
+@@ G1 A first then B
+inbox/M1|E1 << M2,saveA
+inbox,cal/M1|E1 << E2,saveB
+inbox,cal/M1|E1 << 
+inbox,cal/M1|E1 << 
+cal/M1|E1 << A:cal,A:inbox,cal
+inbox/M1|E1 << A:inbox,B:cal,B:inbox
+-- data answered
+  answer A:inbox,cal
+inbox/M1|E1 << 
+  answer A:cal
+inbox/M1|E1 << 
+  answer A:inbox
+inbox/M2[A:inbox]|E1 << A:cal,B:cal
+  answer A:cal
+cal/M2[A:cal]|E1 << 
+  answer B:cal
+cal/M2[A:cal]|E2[B:cal] << A:,B:
+  answer B:inbox
+cal/M2[A:cal]|E2[B:cal] << 
+  answer B:
+cal/M2[A:cal]|E2[B:cal] << 
+  answer A:
+/M2[A:]|E2[B:] << 
+open: 
+@@ G2 B first then A
+inbox/M1|E1 << M2,saveA
+inbox,cal/M1|E1 << E2,saveB
+inbox,cal/M1|E1 << 
+inbox,cal/M1|E1 << 
+cal/M1|E1 << A:cal,A:inbox,cal
+inbox/M1|E1 << A:inbox,B:cal,B:inbox
+-- data answered
+  answer B:cal
+inbox/M1|E1 << 
+  answer B:inbox
+inbox/M1|E2[B:inbox] << 
+  answer A:inbox,cal
+inbox/M1|E2[B:inbox] << 
+  answer A:cal
+inbox/M1|E2[B:inbox] << 
+  answer A:inbox
+inbox/M2[A:inbox]|E2[B:inbox] << A:,B:
+  answer A:
+inbox/M2[A:inbox]|E2[B:inbox] << 
+  answer B:
+/M2[A:]|E2[B:] << 
+open: 
+@@ G3 A's request never answers
+inbox/M1|E1 << M2,saveA
+inbox,cal/M1|E1 << E2,saveB
+inbox,cal/M1|E1 << 
+inbox,cal/M1|E1 << 
+cal/M1|E1 << A:cal,A:inbox,cal
+inbox/M1|E1 << A:inbox,B:cal,B:inbox
+-- data answered
+  answer B:cal
+inbox/M1|E1 << 
+  answer B:inbox
+inbox/M1|E2[B:inbox] << 
+open: A:inbox,cal A:cal A:inbox
+@@ G4 B's request never answers
+inbox/M1|E1 << M2,saveA
+inbox,cal/M1|E1 << E2,saveB
+inbox,cal/M1|E1 << 
+inbox,cal/M1|E1 << 
+cal/M1|E1 << A:cal,A:inbox,cal
+inbox/M1|E1 << A:inbox,B:cal,B:inbox
+-- data answered
+  answer A:inbox,cal
+inbox/M1|E1 << 
+  answer A:cal
+inbox/M1|E1 << 
+  answer A:inbox
+inbox/M2[A:inbox]|E1 << A:cal,B:cal
+  answer A:cal
+cal/M2[A:cal]|E1 << 
+open: B:cal B:inbox
+@@ G5 third flag on and off, then answer
+inbox/M1|E1 << M2,saveA
+inbox,cal/M1|E1 << E2,saveB
+inbox,cal/M1|E1 << 
+inbox,cal/M1|E1 << 
+cal/M1|E1 << A:cal,A:inbox,cal
+inbox/M1|E1 << A:inbox,B:cal,B:inbox
+-- data answered
+inbox,cal,notes/M1|E1 << A:inbox,cal,notes,B:inbox,cal,notes,saveC
+inbox,cal/M1|E1 << A:inbox,cal,B:inbox,cal
+  answer A:inbox,cal
+inbox,cal/M2[A:inbox,cal]|E1 << A:cal,B:cal
+  answer A:cal
+cal/M2[A:cal]|E1 << 
+  answer A:inbox
+cal/M2[A:cal]|E1 << 
+  answer A:inbox,cal,notes
+cal/M2[A:cal]|E1 << 
+open: B:cal B:inbox B:inbox,cal,notes B:inbox,cal
+@@ G6 shared on-screen thread
+/M1|E1[T:] << M2,T:inbox,saveA
+/M1|E1[T:] << E2,T:inbox,cal,saveB
+/M1|E1[T:] << 
+/M1|E1[T:] << 
+/M1|E1[T:] << 
+/M1|E2[T:] << T:inbox
+-- data answered
+  answer T:inbox
+/M1|E2[T:inbox] << T:
+  answer T:inbox,cal
+/M1|E2[T:inbox] << 
+  answer T:
+/M2|E2[T:] << 
+open: 
+@@ G7 shared keyed branch that asks
+/M1|E1 << M2,hint:inbox,saveA
+/M1|E1 << E2,hint:inbox,cal,saveB
+/M1|E1 << 
+/M1|E1 << 
+/M1|E1 << 
+/M1|E2 << hint:inbox
+-- data answered
+  answer hint:inbox
+/M2|E2 << 
+  answer hint:inbox,cal
+/M2|E2 << 
+open: 
+events: mount inbox, dispose inbox, mount inbox,cal, dispose inbox,cal, mount inbox, dispose inbox
+@@ G8 memo returns a new object
+inbox/M1|E1 << M2,saveA
+inbox,cal/M1|E1 << E2,saveB
+inbox,cal/M1|E1 << 
+inbox,cal/M1|E1 << 
+cal/M1|E1 << A:cal,A:inbox,cal
+inbox/M1|E1 << A:inbox,B:cal,B:inbox
+-- data answered
+  answer A:inbox,cal
+inbox/M1|E1 << 
+  answer A:cal
+inbox/M1|E1 << 
+  answer A:inbox
+inbox/M2[A:inbox]|E1 << A:cal,B:cal
+  answer A:cal
+cal/M2[A:cal]|E1 << 
+  answer B:cal
+cal/M2[A:cal]|E2[B:cal] << A:,B:
+  answer B:inbox
+cal/M2[A:cal]|E2[B:cal] << 
+  answer B:
+cal/M2[A:cal]|E2[B:cal] << 
+open: A:
