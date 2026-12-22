@@ -67,6 +67,12 @@ function protoHas(property: PropertyKey): boolean {
 function protoOf() {
   return Object.prototype;
 }
+// An own key of a plain source whose prototype is Object.prototype or null:
+// `in` answers without the prototype walk unless the key is one of
+// Object.prototype's own.
+function plainOwns(s: any, property: PropertyKey): boolean {
+  return property in s && (!(property in Object.prototype) || Object.hasOwn(s, property));
+}
 // The object behind a LEAF entry (any kind but OMIT): a memo is read
 // (tracked, as merge's own reads are) and a nullish result has no keys.
 function leafOf(s: any, kind: SourceKind): any {
@@ -362,11 +368,37 @@ export class MergeView {
   /** see `tableOwnKeys` / `tableDescriptor` */
   keys: (string | symbol)[] | undefined = undefined;
   descs: Map<PropertyKey, PropertyDescriptor> | undefined = undefined;
+  /** see `mergeFastMask` */
+  declare fast?: number;
   constructor(
     public sources: any[],
     /** `kinds[i]` is what `sources[i]` is (see `SourceKind`). */
     public kinds: SourceKind[]
   ) {}
+}
+
+// Bit i is set when `sources[i]` is a plain object (or an omit over one)
+// whose prototype is Object.prototype or null, so `plainOwns` is its own-key
+// test. Computed on the first read: a getPrototypeOf per source at merge()
+// time would cost the view's build, and a view read a few times does not
+// need the shortcut.
+function mergeFastMask(view: MergeView): number {
+  const f = view.sources,
+    k = view.kinds;
+  let mask = 0;
+  if (f.length <= 30) {
+    for (let i = 0; i < f.length; i++) {
+      const kind = k[i];
+      let s: any;
+      if (kind === SOURCE_PLAIN) s = f[i];
+      else if (kind === SOURCE_OMIT && (f[i] as OmitView).kind === SOURCE_PLAIN)
+        s = (f[i] as OmitView).source;
+      else continue;
+      const p = Object.getPrototypeOf(s);
+      if (p === Object.prototype || p === null) mask |= 1 << i;
+    }
+  }
+  return (view.fast = mask);
 }
 
 /** @internal The `MergeView` behind a `merge()` proxy — its flattened
@@ -638,13 +670,16 @@ function mergeLookup(view: MergeView, property: PropertyKey): any {
   }
   const f = view.sources,
     k = view.kinds;
+  let mask = view.fast;
+  if (mask === undefined) mask = mergeFastMask(view);
   for (let i = f.length - 1; i >= 0; i--) {
     const kind = k[i];
     // The common leaf first, read in place: a component's props view is a
     // few plain objects, read once per key on the server.
     if (kind === SOURCE_PLAIN) {
       const s = f[i];
-      if (Object.hasOwn(s, property)) return s[property];
+      if ((mask & (1 << i)) !== 0 ? plainOwns(s, property) : Object.hasOwn(s, property))
+        return s[property];
       continue;
     }
     if (kind === SOURCE_OMIT) {
@@ -656,7 +691,14 @@ function mergeLookup(view: MergeView, property: PropertyKey): any {
         continue;
       }
       const s = viewSource(v);
-      if (v.kind === SOURCE_PLAIN ? Object.hasOwn(s, property) : property in s) return s[property];
+      if (
+        v.kind === SOURCE_PLAIN
+          ? (mask & (1 << i)) !== 0
+            ? plainOwns(s, property)
+            : Object.hasOwn(s, property)
+          : property in s
+      )
+        return s[property];
     } else {
       const s = leafOf(f[i], kind);
       if (property in s) return s[property];
@@ -843,10 +885,13 @@ const mergeTraps: ProxyHandler<MergeView> = {
         view.table = state + 1;
         const f = view.sources,
           k = view.kinds;
+        let mask = view.fast;
+        if (mask === undefined) mask = mergeFastMask(view);
         for (let i = f.length - 1; i >= 0; i--) {
           if (k[i] !== SOURCE_PLAIN) return mergeGet(view, property, receiver);
           const s = f[i];
-          if (Object.hasOwn(s, property)) return s[property];
+          if ((mask & (1 << i)) !== 0 ? plainOwns(s, property) : Object.hasOwn(s, property))
+            return s[property];
         }
         return protoGet(property, receiver);
       }

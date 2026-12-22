@@ -160,4 +160,40 @@ describe("#5559 merge views keep Object.prototype members and own precedence", (
     expect("toString" in m).toBe(false);
     expect(Object.getOwnPropertyDescriptor(m, "toString")).toBeUndefined();
   });
+
+  it("does not expose custom-prototype members at any read count", () => {
+    const proto = { method: () => "m" };
+    const source: any = Object.create(proto);
+    source.a = 1;
+    const m: any = merge(source, { b: 2 });
+    expect(m.a).toBe(1);
+    expect(m.method).toBeUndefined();
+    expect("method" in m).toBe(false);
+    expect(Object.getOwnPropertyDescriptor(m, "method")).toBeUndefined();
+    expect(m.toString).toBe(Object.prototype.toString);
+    expect(Object.keys(m)).toEqual(["a", "b"]);
+    expect(m.method).toBeUndefined();
+    expect("method" in m).toBe(false);
+
+    const shadow: any = Object.create(proto);
+    Object.defineProperty(shadow, "__proto__", {
+      value: Object.prototype,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+    const s: any = merge(shadow, { b: 2 });
+    expect(s.method).toBeUndefined();
+    expect("method" in s).toBe(false);
+    expect(s.__proto__).toBe(Object.prototype);
+
+    class Foo {
+      method() {
+        return "m";
+      }
+    }
+    const c: any = merge(new Foo(), { b: 2 });
+    expect(c.method).toBeUndefined();
+    expect("method" in c).toBe(false);
+  });
 });
