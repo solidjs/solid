@@ -24,7 +24,6 @@ import {
   globalQueue,
   holdFrame,
   holdNode,
-  insertSubs,
   installGuessHooks,
   joinFuture,
   laneDirty,
@@ -42,6 +41,7 @@ import {
 } from "./scheduler.js";
 import {
   armGuessed,
+  corrected,
   dissolveLane,
   guessFlights,
   inFlight,
@@ -184,7 +184,7 @@ export function supersede(n: Signal<any> | Computed<any>, value: unknown, change
     // it, or it keeps showing the guess (#5077).
     for (let s = n._subs; s; s = s._nextSub)
       if (s._sub._flags & REACTIVE_ZOMBIE) staleReader(s._sub, parent);
-    if (n._subs !== null) insertSubs(n);
+    corrected(n);
   } else {
     landBeneath(n, value);
     GlobalQueue._confirmed?.(l);

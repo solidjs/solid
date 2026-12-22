@@ -13,8 +13,8 @@ export interface Link {
   /** The subscriber's `_depGen` when this link was last validated: equal means
    * it is inside the `[deps.._depsTail]` prefix, an O(1) membership test. */
   _gen: number;
-  /** The subscriber's `_depGen` when its pass was served a kept guess
-   * through this link (lanes.ts `keptEdge`, D-34). */
+  /** The subscriber's `_depGen` when only `latest` read a guess through this
+   * link; negated when a plain read did too (lanes.ts `keptEdge`, D-34). */
   _keptGen?: number;
   /** The subscriber's `_depGen` when its pass read this link inside an
    * `isPending` window (verdict.ts `verdictValue`, #5255). */

@@ -681,8 +681,7 @@ export function slot(
         // `staged` throws it); `isPending`'s value is the screen's (Vp1).
         // Vl1g (D-34, #4689): a shown guess a correction re-homed into the
         // hold keeps the screen's value for `latest` until the commit.
-        if (latest && staged && keptGuess(el) && blocked(t))
-          return pred("Vl1g", SLOT_C, tr ? MARK_AH : 0, t);
+        if (latest && staged && keptGuess(el)) return pred("Vl1g", SLOT_C, tr ? MARK_AH : 0, t);
         if (latest && staged) return pred("Vl1", stagedSlot, tr ? MARK_AH : 0, t);
         return pred(latest ? "Vl1" : "Vp1", SLOT_C, tr ? MARK_AH : 0, t);
       }

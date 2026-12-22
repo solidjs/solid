@@ -70,7 +70,7 @@ import { bornInto, creatorPass, creatorReads, ext, stagedRead, tracking } from "
 import { NotReadyError, type StatusError } from "./error.js";
 import { removePendingSource, settlePendingSource } from "./async.js";
 import { covers, latestOf, underOf } from "./truth.js";
-import { enqueueSub } from "./heap.js";
+import { deleteFromHeap, enqueueSub } from "./heap.js";
 import {
   actionDepth,
   laneReadHook,
@@ -78,6 +78,7 @@ import {
   question,
   clock,
   commitPendingNode,
+  dirtyQueue,
   flushTransaction,
   GlobalQueue,
   holdNode,
@@ -200,14 +201,36 @@ export const marked = /* @__PURE__ */ new WeakSet<Signal<any>>();
 export function keptGuess(n: Signal<any> | Computed<any>): boolean {
   return guessed && marked.has(n);
 }
-/** `c`'s pass was served `n`'s kept guess as `latest` (verdict.ts, D-34):
- * its link to `n` records the pass, for the hold's landing (`endLanes`).
- * Nothing linked into `c` since `link(n, c)` (a pull of `n` links into `n`):
- * the edge is `c`'s dep tail, or `n`'s sub tail where `link` kept a
- * non-consecutive re-read. */
-export function keptEdge(n: Signal<any> | Computed<any>, c: Computed<any>): void {
-  const d = c._depsTail;
-  (d?._dep === n ? d : n._subsTail!)._keptGen = c._depGen;
+/** `c`'s pass read `n`'s guess: its link records the pass if only `latest`
+ * read through it (D-34, `corrected`, `endLanes`). Nothing linked into `c`
+ * since `link(n, c)`: the edge is `c`'s dep tail, or `n`'s sub tail where
+ * `link` kept a non-consecutive re-read. */
+export function keptEdge(n: Signal<any> | Computed<any>, c: Computed<any>, plain?: unknown): void {
+  const d = c._depsTail,
+    e = d?._dep === n ? d : n._subsTail!,
+    g = c._depGen;
+  if (plain || e._keptGen !== -g) e._keptGen = plain ? -g : g;
+}
+/** `n`'s guess was corrected: its readers re-derive. One served only the shown
+ * guess, which `latest` keeps until the commit (D-34), re-runs at the landing
+ * instead: now, it would ask an answered question again (F-9). */
+export function corrected(n: Signal<any> | Computed<any>): void {
+  const quiet = new Set<Computed<any>>();
+  if (marked.has(n)) {
+    for (let s = n._subs; s; s = s._nextSub)
+      if (
+        s._keptGen === s._sub._depGen &&
+        !(s._sub._flags & (REACTIVE_IN_HEAP | REACTIVE_DIRTY | REACTIVE_CHECK | REACTIVE_ZOMBIE))
+      )
+        quiet.add(s._sub);
+    for (let s = n._subs; s; s = s._nextSub)
+      if (s._keptGen !== s._sub._depGen) quiet.delete(s._sub);
+  }
+  insertSubs(n);
+  for (const c of quiet) {
+    deleteFromHeap(c, dirtyQueue);
+    c._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK);
+  }
 }
 /** `n`'s readers are stale readers of `t` (re-derived at its landing). */
 export function rerun(n: Signal<any>, t: Transaction): void {
@@ -596,7 +619,7 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
       if (guess) n._pendingValue = truth;
       if (l._shown && guessed) marked.add(n);
       holdNode(n, into);
-      insertSubs(n);
+      if (guessed) corrected(n);
     } else {
       // A correction: the lane's derivations are void. Shown, what the
       // screen showed stays the screen (committed, inputs published — every
@@ -696,6 +719,7 @@ export const readGuesses: unknown[] = [];
 export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any>): unknown {
   const guess = el._config & CONFIG_GUESS;
   const l = txOf(el);
+  if (guessed && guess && c !== null && tracking) keptEdge(el, c, 1);
   // A lane a correction folded under (D-34): store/optimistic.ts reads it.
   // Before the authoritative arm: an `until` outside the lane reads the
   // same truth there, and joins the hold it folded into — its posture over
@@ -1142,18 +1166,31 @@ function landing(u: Transaction): void {
 }
 /** Read before the lanes end: a lane's runs are its reveal's (F-6). */
 function walk(u: Transaction): void {
+  // A memo served a kept guess re-derives after this landing (`endLanes`).
+  const kept =
+    guessed &&
+    u._nodes.some(n => {
+      if (marked.has(n))
+        for (let s = n._subs; s; s = s._nextSub)
+          if (!(s._sub as any)._type && s._keptGen === s._sub._depGen) return true;
+    });
   // As `reruns` judges it: a stale-reader memo re-derives onto a question of
   // its own, and the landing's held runs wait for a re-derivation.
   if (
-    !u._reruns.some(r => !(r as any)._type && r._flags & REACTIVE_FRAME_READ) ||
-    !u._reruns.some(
-      r =>
-        (r._flags & REACTIVE_FRAME_READ || r._config & CONFIG_VERDICT) &&
-        ((r as any)._type || r._config & CONFIG_HELD)
-    )
+    !kept &&
+    (!u._reruns.some(r => !(r as any)._type && r._flags & REACTIVE_FRAME_READ) ||
+      !u._reruns.some(
+        r =>
+          (r._flags & REACTIVE_FRAME_READ || r._config & CONFIG_VERDICT) &&
+          ((r as any)._type || r._config & CONFIG_HELD)
+      ))
   )
     return;
   if (!waiting) ((waiting = new Set()), globalQueue._queues[1].push(() => (waiting = null)));
+  // The hold's own effects wait with its held runs, or a landing answer shows
+  // beside content the hold still keeps back (F-1, F-2).
+  if (kept)
+    for (const n of u._nodes) if ((n as any)._type && !n._x!._transaction?._lane) waiting.add(n);
   const q: any[] = u._nodes.filter(n => !(n._config & CONFIG_VERDICT));
   for (let n; (n = q.pop()); )
     for (let s = n._subs; s; s = s._nextSub) {
