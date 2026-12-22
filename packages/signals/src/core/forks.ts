@@ -145,11 +145,11 @@ function redirect(el: any, c: Node | null): any {
     const p = probesOf(c);
     if (p?.has(el)) p.set(el, p.get(el)! | PLAIN);
   }
+  const f = forkOf(el);
   if (c === null || isDisplay(c)) {
-    const f = forkOf(el);
     if (f) return f;
-    if (c === null && el._config & CONFIG_PROBES) return demand(el) ?? el;
-  }
+    if (c === null && (el._config & CONFIG_PROBES || due.has(el))) return demand(el) ?? el;
+  } else if (f && tracking) due.has(c) || due.set(c, false);
   return el;
 }
 
@@ -499,7 +499,12 @@ function look(n: Node, changed: boolean): void {
     }
     f = null;
   }
-  if (mounting(n)) return;
+  // A mount is decided with the pass that created it.
+  if (mounting(n)) {
+    const c = creator(n)!;
+    if (!isDisplay(c) && !due.has(c) && agrees(c) === 1) due.set(c, false);
+    return;
+  }
   const same = (n as any)._fn ? agrees(n) : 1;
   if (same !== 1 && published.delete(n))
     for (let d = n._deps; d !== null; d = d._nextDep)
@@ -818,7 +823,7 @@ function withheld(node: any, type: number): boolean {
     node._prevValue = n._prevValue;
     n._cleanup = undefined;
   }
-  if (!type && node._config & CONFIG_PROBES && !forkOf(node)) {
+  if (!type && (node._config & CONFIG_PROBES || due.has(node)) && !forkOf(node)) {
     const f = demand(node);
     if (f) {
       GlobalQueue._runEffect(f, 0);
