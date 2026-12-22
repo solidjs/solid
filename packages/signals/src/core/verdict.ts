@@ -125,7 +125,7 @@ import {
   shadowExpect,
   shadowWindow
 } from "./seat.js";
-import type { Computed, Signal } from "./types.js";
+import type { Computed, Link, Signal } from "./types.js";
 
 /** The seam decides this reader's answer: it re-runs if the flush parks. */
 function watchVerdict(c: Computed<any>, unanswered = false): void {
@@ -781,29 +781,62 @@ function seat(r: Computed<any>, t: Transaction): void {
 }
 function leave(c: Computed<any>, l: Transaction, cur: Computed<any>): void {
   const x = c._x!;
-  left.set(c, !x._shown && c._statusFlags & STATUS_PENDING);
-  x._shown = false;
-  x._transaction = null;
-  x._parked = undefined;
-  c._pendingValue = NOT_PENDING;
-  c._config &= ~(CONFIG_OVERRIDE | CONFIG_VERDICT);
-  if (c !== cur) ((c._flags |= REACTIVE_DIRTY), enqueueSub(c));
+  // Not a frame pass its lane pass has yet to follow: only what it reads left.
+  if (x._transaction === l) {
+    left.set(c, !x._shown && c._statusFlags & STATUS_PENDING);
+    x._shown = false;
+    x._transaction = null;
+    x._parked = undefined;
+    c._pendingValue = NOT_PENDING;
+    c._config &= ~(CONFIG_OVERRIDE | CONFIG_VERDICT);
+    if (c !== cur) ((c._flags |= REACTIVE_DIRTY), enqueueSub(c));
+  }
   for (let d = c._deps; d; d = d._nextDep) {
     const n = d._dep as Computed<any>;
     if ((n as any)._fn && n._x?._transaction === l && !left.has(n)) leave(n, l, cur);
   }
 }
-const adoptParked = (r: Computed<any>, visit?: number): boolean => {
-  if (visit === 2) {
-    const l = r._x!._transaction;
+/** Re-validates the links of the pass that asked a parked flight, which lead
+ * the list and share a generation, and returns the last. */
+function askedTail(r: Computed<any>): Link {
+  let d = r._deps!;
+  const asked = d._gen;
+  r._depGen++;
+  while (((d._gen = r._depGen), d._nextDep?._gen === asked)) d = d._nextDep!;
+  return d;
+}
+/** At a pass's head. The lane's passes beside a parked flight, and a sync
+ * memo's it was asked through, link after the asking pass's reads, which stay
+ * subscribed. A write to one supersedes the flight: the new question is asked
+ * now (D-25, F-2). */
+function asked(r: Computed<any>): Link | null {
+  const x = r._x!,
+    t = x._transaction,
+    superseded = !(r._flags & REACTIVE_LANE_DIRTY) && (x._parked || r._config & CONFIG_OVERRIDE);
+  let kept: unknown = !superseded && x._parked;
+  if (superseded) {
+    x._parked = undefined;
+    // A frame pass whose lane pass is still to come: the hold's verdict lane.
+    const l = t && (t._lane ? t : resolveTx(t)._verdict);
     if (parks.length && isVerdict(l)) reask(r, l!, r);
-    return false;
   }
+  // (A landing's pass is in no hold: it keeps nothing.)
+  for (let s = t && r._subs; s; s = s._nextSub) {
+    const sx = s._sub._x;
+    if (sx?._parked) superseded ? (sx._parked = undefined) : (kept = 1);
+  }
+  return kept && r._deps ? askedTail(r) : null;
+}
+const adoptParked = (r: Computed<any>, visit?: number): unknown => {
+  if (visit === 2) return asked(r);
   if (visit) {
     const i = armed.indexOf(r);
     if (i < 0) return false;
     armed.splice(i, 1);
     const parked = r._x!._parked!;
+    // The flight's own reads are the pass's again; the lane pass's are the
+    // screen's until the answer commits (D-10).
+    r._depsTail = askedTail(r);
     deleteFromHeap(r, dirtyQueue);
     r._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK);
     r._x!._parked = undefined;

@@ -366,17 +366,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   // The mount a first pass belongs to, inherited from its creator (#4166).
   const prevMount = laneRoot;
   const mount = laneStageHook && (laneRoot = create && (prevLane || prevMount));
-  // The seam's re-derive runs with its parked flight current; a later pass
-  // asks its own question (D-25, verdict.ts `reask`).
-  if (laneAdoptHook && !create && el._x) {
-    const p = el._x._parked;
-    if (
-      p
-        ? p !== el._x._inFlight && ((el._x._parked = undefined), 1)
-        : el._config & CONFIG_OVERRIDE && !(el._flags & REACTIVE_LANE_DIRTY)
-    )
-      laneAdoptHook(el, 2);
-  }
+  // The pass beside a parked flight links after that flight's reads; a later
+  // pass asks its own question (D-25, verdict.ts `asked`).
+  const tail = laneAdoptHook && !create && el._x ? (laneAdoptHook(el, 2) as Link | null) : null;
   // Shadow seat: the node's own lane.
   const shadowOwnLane = __TEST__
     ? (el._flags & REACTIVE_LANE_DIRTY ||
@@ -530,7 +522,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     );
   const oldcontext = context;
   context = el;
-  el._depsTail = null;
+  el._depsTail = tail;
   el._depGen++;
   // REACTIVE_ZOMBIE is position (on its owner's parked frame), so every per-pass
   // wipe keeps it (#3543). A release found while queued is this pass's tail's (#4474).

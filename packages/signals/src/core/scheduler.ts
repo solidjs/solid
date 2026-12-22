@@ -91,7 +91,7 @@ export let lanesBlockedHook: ((t: Transaction) => boolean) | null = null;
 /** R5 (verdict.ts: the seam parks a frame flight of a reader that reads
  * ahead): the landing's re-derive of the reader adopts the flight instead
  * (`adoptParked`; true: adopted, nothing to queue). */
-export let laneAdoptHook: ((r: Computed<any>, visit?: number) => boolean) | null = null;
+export let laneAdoptHook: ((r: Computed<any>, visit?: number) => unknown) | null = null;
 /** R5 at the seam (verdict.ts `r5`): a reader whose probe is unanswered, a
  * hold's parked flight still up (`r` null), the seam's end (both null). */
 export let r5Hook: ((r: Computed<any> | null, t: Transaction | null) => unknown) | null = null;
