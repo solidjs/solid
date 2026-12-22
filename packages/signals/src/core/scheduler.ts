@@ -25,7 +25,8 @@ import {
   STATUS_ERROR,
   STATUS_PENDING,
   STATUS_UNINITIALIZED,
-  NewSet
+  NewSet,
+  CONFIG_DISPLAY
 } from "./constants.js";
 import { attrHooks } from "./attribution-hooks.js";
 import { notifyStatus } from "./async.js";
@@ -120,6 +121,22 @@ export function installMarkHooks(
 ): void {
   releaseMarksHook = release;
   releaseAmbientMarksHook = releaseAmbient;
+}
+/** Display executions (forks.ts), installed with `isPending`, `latest` or
+ * `createOptimistic`; a build without them folds every call away. */
+export interface AheadHooks {
+  redirect(el: any, c: Computed<any> | null): any;
+  defer(el: Computed<any>): boolean;
+  opening(t: Transaction | null): void;
+  display(t: Transaction | null): QueueItem[][] | null;
+  blocksHold(t: Transaction): boolean;
+  withheld(node: Computed<any>): boolean;
+  differs(f: Signal<any> | Computed<any>): void;
+  parked(n: any): boolean;
+}
+export let ahead: AheadHooks | null = null;
+export function installAheadHooks(h: AheadHooks): void {
+  ahead = h;
 }
 /** External-source bridge (wired by enableExternalSource(); undefined while
  * no config is active — including after _resetExternalSourceConfig()). */
@@ -229,6 +246,9 @@ export let flushTransaction: Transaction | null = null;
  * and a flush that has joined nothing keeps it pass-scoped as outside one.
  * Cleared by the flush the join schedules, and at the end of a flush that
  * set it. */
+export function setFlushTransaction(t: Transaction | null): void {
+  flushTransaction = t;
+}
 export let passTx: Transaction | null = null;
 export function joinPassTx(t: Transaction, own?: unknown): void {
   if ((globalQueue._running && !own) || flushTransaction !== null) return joinFuture(t);
@@ -308,7 +328,7 @@ export function merge(t: Transaction, f: Transaction): void {
 export function blocked(t: Transaction): boolean {
   // An action still running in it holds it open (action.ts). Its lanes
   // (lanes.ts): a lane under `t` blocks it while blocked itself.
-  return t._open !== 0 || blockedBy(t._nodes, t);
+  return t._open !== 0 || blockedBy(t._nodes, t) || (ahead !== null && ahead.blocksHold(t));
 }
 /** Observe tier: the flights `t` waits on — its pending held sources a
  * frame reader observes (`blockedBy`'s predicate, collected; the readers
@@ -618,7 +638,7 @@ export function setEffectCallback(
 
 export type QueueCallback = (type: number) => void;
 /** A queued run: a callback, or an effect node `runQueue` hands to `_runEffect`. */
-type QueueItem = QueueCallback | Computed<any>;
+export type QueueItem = QueueCallback | Computed<any>;
 
 export function schedule() {
   if (halted) {
@@ -825,7 +845,9 @@ export class GlobalQueue implements IQueue {
       if (__DEV__ && !scheduled) {
         // Fully drained: no staged value may survive this point unqueued or
         // unheld.
-        devCheckQuiescent(n => pendingNodes.includes(n) || (n._config & CONFIG_HELD) !== 0);
+        devCheckQuiescent(
+          n => pendingNodes.includes(n) || (n._config & CONFIG_HELD) !== 0 || !!ahead?.parked(n)
+        );
       }
       if (__DEV__) DEV.hooks.onUpdate?.();
     } finally {
@@ -856,6 +878,7 @@ export class GlobalQueue implements IQueue {
     // lane's work reached it per pass; the frame's plain writes commit.
     // (Resolved: a guess over another transaction's guess merged them.)
     const t = joined !== null ? resolveTx(joined) : null;
+    if (ahead !== null) ahead.opening(t);
     if (t !== null) {
       // `t._nodes` grows under the walk (holdFrame pushes); the bound is
       // this flush's list, which does not.
@@ -960,23 +983,9 @@ export class GlobalQueue implements IQueue {
     // world (a lane's runs wait this round).
 
     this._queues = [[], []];
-    for (let k = transactions.length - 1; k >= 0; k--) {
-      const u = transactions[k];
-      if (blocked(u)) continue;
-      // A landed transaction holds nothing (#5161): the flush stops calling
-      // `u` its own before its lanes end and its commits run. A cleanup an
-      // earlier landing ran can have opened it; a callback either step runs
-      // (a cleanup, a guess's `equals`) that starts an action must start a
-      // transaction of its own, not merge into `u` (#5233).
-      if (flushTransaction && resolveTx(flushTransaction) === u) flushTransaction = null;
-      transactions.splice(k, 1);
-
-      land(u);
-      // A landing's commits can dispose a zombie a transaction judged above
-      // was blocked on (#3463: live "until the commit that disposes it") —
-      // judge them again.
-      k = transactions.length;
-    }
+    landReady();
+    const shown = ahead !== null ? ahead.display(t) : null;
+    if (shown !== null) landReady();
     // The store folds the pending backings whose container nodes committed
     // — this flush's, or a landing's (store/store.ts installs it).
     storeCommitHook?.();
@@ -1009,7 +1018,12 @@ export class GlobalQueue implements IQueue {
       // same array, not a copy; `run` takes it whole). Every other seam
       // builds the ordered queue above.
       this._queues[i] =
-        parked || this._queues[i].length ? (parked ? [] : own[i]).concat(this._queues[i]) : own[i];
+        parked || (ahead !== null && shown !== null) || this._queues[i].length
+          ? (ahead !== null && shown !== null ? shown[i] : []).concat(
+              parked ? [] : own[i],
+              this._queues[i]
+            )
+          : own[i];
     }
     if (deferredZombies.length !== 0) {
       // Survivors are the displayed frame of a held pass: they rerun for the
@@ -1154,6 +1168,27 @@ export function reruns(u: Transaction): unknown {
   return frame;
 }
 
+/** Lands every transaction no frame is waiting on. */
+function landReady(): void {
+  for (let k = transactions.length - 1; k >= 0; k--) {
+    const u = transactions[k];
+    if (blocked(u)) continue;
+    // A landed transaction holds nothing (#5161): the flush stops calling
+    // `u` its own before its lanes end and its commits run. A cleanup an
+    // earlier landing ran can have opened it; a callback either step runs
+    // (a cleanup, a guess's `equals`) that starts an action must start a
+    // transaction of its own, not merge into `u` (#5233).
+    if (flushTransaction && resolveTx(flushTransaction) === u) flushTransaction = null;
+    transactions.splice(k, 1);
+
+    land(u);
+    // A landing's commits can dispose a zombie a transaction judged above
+    // was blocked on (#3463: live "until the commit that disposes it") —
+    // judge them again.
+    k = transactions.length;
+  }
+}
+
 /** The landing: the held frame becomes the frame. */
 function land(u: Transaction): void {
   // Attribution hook: judged complete — its held writes commit next
@@ -1242,6 +1277,7 @@ export function insertSubs(node: Signal<any> | Computed<any>): void {
   // §12d: stamp before walking — setSignal's staged-rewrite fast path skips
   // the next walk for this node while the epoch holds (marking is idempotent).
   node._notifiedAt = notifyEpoch;
+  if (ahead !== null && node._config & CONFIG_DISPLAY) ahead.differs(node);
   // Presence bits gate the optional-slot probes (see constants.ts): one
   // masked read of the always-present _config instead of missing-property
   // lookups in the hottest notify loop.

@@ -48,7 +48,8 @@ import {
   setEffectCallback,
   heldRunHook,
   queueEvent,
-  applyStaged
+  applyStaged,
+  ahead
 } from "./scheduler.js";
 import type { Computed, NodeOptions, Owner } from "./types.js";
 
@@ -192,6 +193,7 @@ function runEffect(node: Effect<any>, type: number): void {
   // fallback then — an outer one about to reveal in this flush included
   // (#4343). `_modified` stays set; the boundary re-queues the run
   // (`release`).
+  if (ahead !== null && ahead.withheld(node)) return;
   if (type && heldRunHook?.(node)) return;
   // An attach whose subtree holds a hole born into an open hold waits for
   // that hold (#4574, verdict.ts `attachWaits`).

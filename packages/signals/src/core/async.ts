@@ -18,7 +18,8 @@ import {
   STATUS_PENDING,
   STATUS_UNINITIALIZED,
   STATUS_NO_VALUE,
-  NewSet
+  NewSet,
+  CONFIG_DISPLAY
 } from "./constants.js";
 import { attrHooks } from "./attribution-hooks.js";
 import {
@@ -50,7 +51,8 @@ import {
   schedule,
   txOf,
   freshHook,
-  storeParkHook
+  storeParkHook,
+  ahead
 } from "./scheduler.js";
 import type { Computed, Link, Owner } from "./types.js";
 
@@ -762,6 +764,7 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
  * family's leaves, which are not the derive's dependents. */
 export function propagateStatus(el: Computed<any>, status: number, error: any): void {
   const pendingSource = status === STATUS_PENDING && error instanceof NotReadyError && error.source;
+  if (ahead !== null && el._config & CONFIG_DISPLAY) ahead.differs(el);
   forEachDependent(el, (sub, link) => {
     sub._time = clock;
     // Re-derive instead of marking when:

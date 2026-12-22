@@ -10,13 +10,13 @@ import {
 import {
   CONFIG_GUESS,
   CONFIG_HELD,
-  CONFIG_OVERRIDE,
+  CONFIG_FORKED,
   CONFIG_SLOT_NODE,
   CONFIG_KEY_BAG,
   CONFIG_PLUMBING,
   CONFIG_WIDE,
   CONFIG_SUPERSEDES,
-  CONFIG_VERDICT,
+  CONFIG_PROBES,
   NOT_PENDING,
   REACTIVE_DISPOSED,
   STATUS_UNINITIALIZED
@@ -2837,7 +2837,7 @@ let holdLog: HoldEvent[] = [];
  * written guess — lanes.ts) is a lane pass's result, not a write anyone
  * made: not an acknowledgement. */
 function isCompanion(node: Signal<any> | Computed<any>): boolean {
-  return (node._config & (CONFIG_OVERRIDE | CONFIG_GUESS)) === CONFIG_OVERRIDE;
+  return (node._config & (CONFIG_FORKED | CONFIG_GUESS)) === CONFIG_FORKED;
 }
 
 const HOLD_CENSUS_CAP = 10_000;
@@ -2899,7 +2899,7 @@ function reachesEffect(
 
 /** Verdict readers an effect reads, anywhere downstream of the hold's nodes
  * (L2: a pass that entered an `isPending`/`latest` window is marked
- * CONFIG_VERDICT; the observe tier notes which windows — verdict.ts
+ * CONFIG_PROBES; the observe tier notes which windows — verdict.ts
  * `_devWindows`). The reader acknowledges the node it derives from. */
 function censusCompanions(roots: Iterable<Signal<any> | Computed<any>>, state: HoldState): void {
   const visited = new Set<Signal<any> | Computed<any>>();
@@ -2911,7 +2911,7 @@ function censusCompanions(roots: Iterable<Signal<any> | Computed<any>>, state: H
     visited.add(node);
     for (let s = node._subs; s !== null; s = s._nextSub) {
       const sub = s._sub;
-      if (sub._config & CONFIG_VERDICT) {
+      if (sub._config & CONFIG_PROBES) {
         const windows = (sub as { _devWindows?: number })._devWindows ?? 0;
         const reader = (sub as { _type?: number })._type ? sub : reachesEffect(sub, budget);
         if (windows & 1 && reader !== null) acknowledge(state, "isPending", nodeName(node), reader);
@@ -3935,7 +3935,7 @@ function showsGuess(n: Signal<any> | Computed<any>): boolean {
 function unsettled(n: Signal<any> | Computed<any>): boolean {
   return (
     n._pendingValue !== NOT_PENDING ||
-    (n._config & (CONFIG_HELD | CONFIG_OVERRIDE)) !== 0 ||
+    (n._config & (CONFIG_HELD | CONFIG_FORKED)) !== 0 ||
     (n._x != null && n._x._transaction !== null)
   );
 }

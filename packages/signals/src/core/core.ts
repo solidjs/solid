@@ -64,7 +64,9 @@ import {
   STATUS_NO_VALUE,
   STATUS_UNINITIALIZED,
   EVENT_HANDLER_READ,
-  NewSet
+  NewSet,
+  CONFIG_DISPLAY,
+  CONFIG_FRAME
 } from "./constants.js";
 import { NotReadyError } from "./error.js";
 import {
@@ -129,7 +131,8 @@ import {
   staleReader,
   externalUntrackHook,
   freshHook,
-  wireExternalSourceHook
+  wireExternalSourceHook,
+  ahead
 } from "./scheduler.js";
 import type { Transaction } from "./scheduler.js";
 import type { Computed, NodeExtension, NodeOptions, Owner, Root, Signal } from "./types.js";
@@ -146,6 +149,8 @@ GlobalQueue._update = el => {
   // A zombie's fate is the seam's; it runs now only for its lane's re-staging,
   // which shows ahead of any park (#3463).
   else if (el._flags & REACTIVE_ZOMBIE) deferZombie(el);
+  else if (ahead !== null && ahead.defer(el)) {
+  }
   // Under the lane engine, cancel a lane-frame zombie's lane dirty
   // (#3698, #4137) or defer one whose mainline owner is closing unheld
   // (#5160). Folded away without the lane engine.
@@ -262,10 +267,18 @@ export function clearSnapshots(): void {
   snapshotCaptureActive = false;
 }
 
+/** forks.ts: whether `el` was created by a display pass. */
+function inDisplay(el: any): boolean {
+  while ((el = el._root ? el._parentComputed : el._parent) && !el._fn);
+  return !!el && (el._config & CONFIG_DISPLAY) !== 0;
+}
+
 export function recompute(el: Computed<any>, create: boolean = false): void {
   // Any recompute can clean a marked subscriber: invalidate the skip (§12d).
   bumpNotifyEpoch();
   const isEffect = (el as any)._type;
+  // What a display pass creates is display work.
+  if (ahead !== null && create && inDisplay(el)) el._config |= CONFIG_DISPLAY | CONFIG_FRAME;
   let released: Computed<any>[] | undefined;
   // Lanes: a pass is seated by its node. A node carrying a lane's value runs
   // as the lane's whoever dirtied it; a guess's own pass is its truth arriving,
@@ -603,7 +616,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       }
 
       // Lane work notifies its members as lane work (`laneDirty`).
-      if (el._subs !== null) insertSubs(el);
+      if (el._subs !== null || (ahead !== null && el._config & CONFIG_DISPLAY)) insertSubs(el);
     } else if (el._height != oldHeight) {
       for (let s = el._subs; s !== null; s = s._nextSub) insertIntoHeapHeight(s._sub, dirtyQueue);
     }
@@ -1292,6 +1305,10 @@ export function strictReadActive(): boolean {
  * const initialColor = untrack(color); // "gray" while the fetch is unresolved
  * ```
  */
+export let windowRead: ((el: any, c: Computed<any> | null) => unknown) | null = null;
+export function setWindowRead(fn: typeof windowRead): void {
+  windowRead = fn;
+}
 export function untrack<T>(fn: () => T, strictReadLabel?: string | false): T {
   const prevTracking = tracking;
   const prevStrictRead = strictRead;
@@ -1511,6 +1528,9 @@ export function read<T>(el: any): T {
   if (__DEV__) devRead(el);
 
   let c: Owner | null = creatorPass(context);
+  // The windows (`isPending`, `latest`), then a display pass's own graph (forks.ts).
+  if (windowRead !== null) return windowRead(el, c as Computed<any> | null) as T;
+  if (ahead !== null) el = ahead.redirect(el, c as Computed<any> | null);
 
   // The verdict windows' read (verdict.ts), off this path. It wakes a lazy or
   // dormant memo outside the window (#4366).

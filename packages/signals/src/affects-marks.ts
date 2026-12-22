@@ -15,7 +15,7 @@
 import {
   CONFIG_AUTHORITATIVE,
   CONFIG_SLOT_NODE,
-  CONFIG_VERDICT,
+  CONFIG_PROBES,
   REACTIVE_RECOMPUTING_DEPS,
   STATUS_ERROR
 } from "./core/constants.js";
@@ -41,7 +41,7 @@ let active = 0;
 export function repoll(
   node: Marked,
   seen = new Set<Computed<any>>(),
-  readers = CONFIG_VERDICT | CONFIG_AUTHORITATIVE
+  readers = CONFIG_PROBES | CONFIG_AUTHORITATIVE
 ): void {
   for (let s = node._subs; s !== null; s = s._nextSub) {
     const sub = s._sub;
@@ -55,7 +55,7 @@ export function repoll(
     if (fam)
       for (const t of fam.live)
         for (const o of [t.n, t.h, { k: t.k, d: t.dk }])
-          if (o) for (const k of Reflect.ownKeys(o)) o[k] && repoll(o[k], seen, CONFIG_VERDICT);
+          if (o) for (const k of Reflect.ownKeys(o)) o[k] && repoll(o[k], seen, CONFIG_PROBES);
   }
 }
 

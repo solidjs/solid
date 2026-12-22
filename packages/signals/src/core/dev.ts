@@ -33,7 +33,7 @@ import {
   untrack
 } from "./core.js";
 import {
-  CONFIG_OVERRIDE,
+  CONFIG_FORKED,
   CONFIG_SLOT_NODE,
   REACTIVE_REASK,
   STATUS_PENDING,
@@ -941,7 +941,7 @@ export function devWarnOptimisticWhileLoading(n: Computed<any> | null | undefine
   if (
     n &&
     (n._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) === STATUS_PENDING &&
-    !(n._config & CONFIG_OVERRIDE) &&
+    !(n._config & CONFIG_FORKED) &&
     !reasked(n) &&
     !warnedWhileLoading.has(n)
   ) {
