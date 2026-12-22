@@ -33,7 +33,7 @@ import {
   ownerPath,
   reportDiagnostic
 } from "./dev.js";
-import { blockersOf, GlobalQueue } from "./scheduler.js";
+import { blockersOf } from "./scheduler.js";
 import type { Computed, Owner, Signal } from "./types.js";
 
 /**
@@ -2862,13 +2862,9 @@ function acknowledge(
 }
 
 /** The declarations made against the hold: the guesses of its lanes
- * (lanes.ts `_laneGuesses`) and its `affects()` marks (`_marks`). */
+ *  (`_marks`). */
 function censusRegistrations(t: Transition, state: HoldState): void {
   const budget = { left: HOLD_CENSUS_CAP };
-  const guesses = GlobalQueue._laneGuesses?.(t);
-  if (guesses !== undefined)
-    for (const node of guesses)
-      acknowledge(state, "optimistic", nodeName(node), reachesEffect(node, budget));
   if (t._marks !== null)
     for (const node of t._marks)
       acknowledge(state, "affects", nodeName(node), reachesEffect(node, budget));
@@ -3962,8 +3958,7 @@ function trackStaged(el: Signal<any> | Computed<any>): void {
   // Watched for the flush record's audience, or for the revert finding (a
   // guess enters a lane through `list`). Nothing wants it: no origin walk —
   // this runs on every write while the engine is enabled.
-  if (!records.observed("flush") && !(options.optimisticReverts && el._x?._transaction?._lane))
-    return;
+  if (!records.observed("flush") && !options.optimisticReverts) return;
   const guess = showsGuess(el);
   watched.set(el, { shown: shownOf(el), guess, covered: el._value, origin: ambientOrigin() });
 }

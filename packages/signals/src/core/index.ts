@@ -1,5 +1,5 @@
 export { ContextNotFoundError, NoOwnerError, NotReadyError, TimeoutError } from "./error.js";
-export { isPending, latest } from "./verdict.js";
+export { isPending, latest } from "./forks.js";
 export { action } from "./action.js";
 export {
   isEqual,
@@ -20,8 +20,7 @@ export {
   setSnapshotCapture,
   markSnapshotScope,
   releaseSnapshotScope,
-  clearSnapshots,
-  verdict
+  clearSnapshots
 } from "./core.js";
 export {
   enableExternalSource,

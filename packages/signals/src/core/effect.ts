@@ -3,7 +3,6 @@ import {
   CONFIG_AUTO_DISPOSE,
   CONFIG_CHILDREN_FORBIDDEN,
   CONFIG_HELD,
-  CONFIG_OVERRIDE,
   EFFECT_RENDER,
   EFFECT_TRACKED,
   EFFECT_USER,
@@ -48,7 +47,6 @@ import {
   setTrackedQueueCallback,
   setEffectCallback,
   heldRunHook,
-  attachHook,
   queueEvent,
   applyStaged
 } from "./scheduler.js";
@@ -96,8 +94,8 @@ export function effect<T>(
   options?.defer
     ? applyStaged(node)
     : node._pendingValue === NOT_PENDING &&
-      (node._x?._transaction?._lane || node._type === EFFECT_USER || options?.schedule
-        ? globalQueue.enqueue(node._type, node, node._x?._transaction)
+      (node._type === EFFECT_USER || options?.schedule
+        ? globalQueue.enqueue(node._type, node)
         : // Type 0: the synchronous first render, not a queued run (D-19).
           runEffect(node, 0));
   if (__DEV__ && !node._parent) {
@@ -197,7 +195,7 @@ function runEffect(node: Effect<any>, type: number): void {
   if (type && heldRunHook?.(node)) return;
   // An attach whose subtree holds a hole born into an open hold waits for
   // that hold (#4574, verdict.ts `attachWaits`).
-  if (type && attachHook?.(node)) return;
+
   // Error arm (#2840), user effects only: a compute-phase error that is still
   // the node's settled state at effect time runs the bundle's error handler in
   // this same imperative, writable scope. Unwrap the StatusError used for
@@ -327,7 +325,6 @@ export function trackedEffect(fn: () => void | (() => void), options?: NodeOptio
       const dep = d._dep;
       if (
         dep._pendingValue !== NOT_PENDING &&
-        !(dep._config & CONFIG_OVERRIDE) &&
         (dep._pendingValue !== dep._value || !Object.is(dep._pendingValue, dep._value))
       ) {
         // Held: it commits at its hold's landing, which runs the hold's

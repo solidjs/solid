@@ -16,7 +16,7 @@ import { context, read, untrack } from "../core/core.js";
 import { attrHooks } from "../core/attribution-hooks.js";
 import { link } from "../core/graph.js";
 import { signalHook } from "../core/identities.js";
-import { resolveTx, txOf } from "../core/scheduler.js";
+import { txOf } from "../core/scheduler.js";
 import type { Signal } from "../core/types.js";
 import {
   $STORE,
@@ -358,7 +358,7 @@ function pair(t: Target, row: any, rows: WeakMap<object, Target>): Target | unde
     return e;
   }
 }
-const hold = (t: Target): any => resolveTx(txOf(t.k!)._parent ?? txOf(t.k!));
+const hold = (t: Target): any => txOf(t.k!);
 
 export const listEngine: ListEngine = {
   ix,

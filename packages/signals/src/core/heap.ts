@@ -1,4 +1,4 @@
-import { creatorPass, ext } from "./core.js";
+import { creatorPass } from "./core.js";
 import {
   REACTIVE_CHECK,
   REACTIVE_DIRTY,

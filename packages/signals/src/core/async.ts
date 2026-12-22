@@ -1,23 +1,16 @@
 import {
-  CONFIG_ASYNC,
   CONFIG_AUTO_DISPOSE,
   CONFIG_REDERIVE,
-  CONFIG_GUESS,
-  CONFIG_OVERRIDE,
   CONFIG_HELD,
   CONFIG_INPUTS_PUBLISHED,
   CONFIG_STAGED,
   CONFIG_STAGED_ERROR,
   CONFIG_SYNC,
-  CONFIG_VERDICT,
-  EFFECT_USER,
   NOT_PENDING,
   REACTIVE_DIRTY,
-  REACTIVE_WINDOW,
   REACTIVE_DISPOSED,
   REACTIVE_IN_HEAP,
   REACTIVE_RECOMPUTING_DEPS,
-  REACTIVE_REASK,
   REACTIVE_RELEASE_AFTER,
   REACTIVE_STAGED_READ,
   REACTIVE_ZOMBIE,
@@ -36,7 +29,6 @@ import {
   statusNotifierOf,
   landThroughSetSignal
 } from "./core.js";
-import { devTrackHeldPending } from "./invariants.js";
 import {
   caughtReadFlightSettled,
   emitDiagnostic,
@@ -53,19 +45,11 @@ import {
   globalQueue,
   joinFuture,
   MAINLINE_QUESTION,
-  passLane,
-  pendingNodes,
   question,
   queuePendingNode,
   schedule,
   txOf,
-  reasks,
-  unhold,
   freshHook,
-  holdWorkHook,
-  stageMarkHook,
-  guessing,
-  laneStageHook,
   storeParkHook
 } from "./scheduler.js";
 import type { Computed, Link, Owner } from "./types.js";
@@ -192,8 +176,7 @@ export function stageError(el: Computed<any>, error: any, inPass?: boolean): boo
     !(
       el._config & CONFIG_HELD ||
       (inPass && el._flags & REACTIVE_STAGED_READ && globalQueue._running && !(el as any)._fam)
-    ) ||
-    passLane
+    )
   )
     return false;
   // An error ends the wait (D-41); a shown error stays until the commit.
@@ -270,11 +253,7 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
       // A verdict reader holds no pending of its own: the source settling is its
       // verdict changing, so it re-runs (F-9). A derivation of a staged error
       // carries it (D-41).
-      return (
-        holdWorkHook &&
-          (node._config & CONFIG_VERDICT ? enqueueSub(node) : stageMarkHook!(node, el)),
-        false
-      );
+      return false;
     node._time = clock;
     const remaining = node._x?._pendingSources?.values().next().value;
     // An errored loading-window park keeps its error through the settle (#2989).
@@ -300,7 +279,6 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
       if (!node._subs && node._config & CONFIG_AUTO_DISPOSE) (released ??= []).push(node);
       // A chain's single arrival marks what a diamond's second does: graph shape
       // is not observable (D-41, #4562).
-      stageMarkHook?.(node, el);
     }
   });
 
@@ -407,7 +385,6 @@ export function handleAsync<T>(
   if (!thenable && !iterator) {
     if (el._x !== null) {
       el._x._inFlight = null;
-      if (holdWorkHook) el._config &= ~CONFIG_ASYNC;
     }
     el._loading = false;
     return result as T;
@@ -435,7 +412,7 @@ export function handleAsync<T>(
   // A registration path outside `recompute` must release it here.
   ext(el)._inFlight = result as PromiseLike<T> | AsyncIterable<T>;
   // Upkept only with the verdict engine (`holdWorkHook`); see `holdWork` (D-25).
-  if (holdWorkHook) el._config |= CONFIG_ASYNC;
+
   // Provenance (D-34): the question this flight answers.
   el._x!._q = question || MAINLINE_QUESTION;
   // The asking pass read every input, so earlier propagated pending does not
@@ -490,10 +467,9 @@ export function handleAsync<T>(
     if (__DEV__) caughtReadFlightSettled(el, result as object, true);
     // A newer write re-runs the node. A first answer is still a produced value:
     // it lands before the re-ask (D-22, F-9). Only the verdict engine can tell.
-    if (el._flags & REACTIVE_DIRTY && !(holdWorkHook && el._statusFlags & STATUS_UNINITIALIZED))
-      return;
+    if (el._flags & REACTIVE_DIRTY) return;
     // A write's flush is queued: it carries this landing (#4495).
-    const carried = holdWorkHook && pendingNodes.some(n => n._pendingValue !== NOT_PENDING);
+    const carried = null;
     const wasUninitialized = el._statusFlags & STATUS_UNINITIALIZED;
     landStatus(el);
     const observed = __OBSERVE__ && attrHooks !== null;
@@ -773,17 +749,6 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
   // readers' (F-9, F-11). An input changed outside the guess's hold asks a
   // new question, held with that hold (D-34, #4336); a `refresh()` opens no
   // hold of its own, and joins a running hold at the seam (D-31, D-33).
-  if (guessing && status === STATUS_PENDING && el._config & CONFIG_GUESS) {
-    if (passLane === null && !(el._flags & REACTIVE_REASK)) {
-      joinFuture(txOf(el)._parent);
-      // A new question: its own probes (`isPending` readers) learn of it now
-      // (F-9, D-23, S-44); its other readers stay with the guess (#5255).
-      forEachDependent(el, (sub, l) => {
-        if (l._probeGen === sub._depGen) (enqueueSub(sub), schedule());
-      });
-    }
-    return;
-  }
 
   const elNotify = statusNotifierOf(el);
   if (elNotify) {
@@ -807,13 +772,7 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
     // - it carries a staged error: the source asks again (#4109).
     // Not an async memo D-25 makes the hold's work: it waits like any
     // derivation and asks once, at the landing (F-9, #4397).
-    if (
-      sub._config & CONFIG_REDERIVE ||
-      (holdWorkHook &&
-        (sub._config & CONFIG_VERDICT || (pendingSource && sub._config & CONFIG_STAGED_ERROR)) &&
-        !(pendingSource && holdWorkHook(sub, el))) ||
-      (status === STATUS_PENDING && link._gen !== sub._depGen)
-    ) {
+    if (sub._config & CONFIG_REDERIVE || (status === STATUS_PENDING && link._gen !== sub._depGen)) {
       // A re-derived subscriber no longer waits on a settled source: retire the
       // entry there and on its dependents, or the subscriber stays pending on a
       // source that never settles again.
@@ -826,8 +785,7 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
     // write is held with the flight the observer waits on (D-9).
     if (pendingSource && sub._x?._pendingSources?.has(pendingSource)) {
       if (
-        passLane === null &&
-        (sub._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD &&
+        (sub._config & CONFIG_HELD) === CONFIG_HELD &&
         globalQueue._running &&
         !freshHook?.(sub, pendingSource._time === clock)
       )
@@ -839,23 +797,17 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
       (status !== STATUS_PENDING && (sub._x?._error !== error || sub._x?._pendingSources))
     ) {
       // Queued for the commit sweep, with the lane when the pass is lane work.
-      if (laneStageHook && passLane !== null) laneStageHook(sub, passLane, true, el);
-      else {
+      {
         queuePendingNode(sub);
         // Pending enters a held memo's hold without re-running it, so the write that
         // started the flight is held with it (D-9). A render effect's membership is
         // its pass's.
         if (
           status === STATUS_PENDING &&
-          (sub._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD &&
+          (sub._config & CONFIG_HELD) === CONFIG_HELD &&
           !(sub as any)._type
         )
-          if (guessing && sub._statusFlags & STATUS_PENDING && reasks(sub))
-            // A hold waiting only on re-asks holds nothing new (D-34, F-9): the memo
-            // leaves it and publishes with the write's frame. Only guesses can keep such a
-            // hold open (#4828).
-            unhold(sub);
-          else joinFuture(txOf(sub));
+          joinFuture(txOf(sub));
       }
       notifyStatus(sub, status, error);
       // A derived store's derive is marked, not re-run: its family walks the leaves.

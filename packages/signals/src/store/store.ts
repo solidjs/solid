@@ -6,23 +6,16 @@
  * key's whole state: committed value, staging, holds and lanes are core's.
  */
 import { checkForeignRead } from "../core/copies.js";
-import { forEachDependent } from "../core/async.js";
 import {
   $REFRESH,
-  CONFIG_GUESS,
   CONFIG_HELD,
   CONFIG_MANUAL_WRITE,
   REACTIVE_CHECK,
   REACTIVE_DIRTY,
-  REACTIVE_LANE_DIRTY,
   CONFIG_NO_SNAPSHOT,
   REACTIVE_DISPOSED,
   REACTIVE_RECOMPUTING_DEPS,
-  REACTIVE_ZOMBIE,
-  CONFIG_SLOT_NODE,
-  CONFIG_OVERRIDE,
   CONFIG_STAGED_ERROR,
-  CONFIG_VERDICT,
   EFFECT_RENDER,
   NOT_PENDING,
   STATUS_ERROR,
@@ -41,12 +34,10 @@ import {
   read,
   setSignal,
   writeHook,
-  signal,
   slotSignal,
   tracking,
   untrackDepth,
-  untrack,
-  verdict
+  untrack
 } from "../core/core.js";
 import {
   asyncTailFlights,
@@ -69,13 +60,9 @@ import {
   holdNode,
   installStoreHooks,
   joinFuture,
-  laneStageHook,
   list,
   queuePendingNode,
-  observeFlightHook,
-  passLane,
   question,
-  resolveTx,
   schedule,
   txOf,
   staleReader
@@ -124,10 +111,7 @@ function release(node: any, settled?: boolean): void {
   if (node._subs !== null) return;
   // A staged write or a guess the node still carries: released at its
   // commit.
-  if (
-    node._pendingValue !== NOT_PENDING ||
-    node._config & (CONFIG_OVERRIDE | CONFIG_HELD | CONFIG_GUESS)
-  )
+  if (node._pendingValue !== NOT_PENDING || node._config & CONFIG_HELD)
     return void (staged ??= new Set()).add(node);
   // One a lane carried may come back while anything is still out (a
   // revert's kept guess, #4336): released once everything settled (S7).
@@ -428,21 +412,15 @@ function peek(node: Signal<any>, t: Target, mode = 0): any {
           if (isWrappable(v)) v !== o && placed.set(v, [p[0], o]);
           else if (!Object.is(v, o)) read(p[0]);
         }
-        if (
-          node._config & CONFIG_GUESS &&
-          (mode === 1 || (v === ABSENT) !== (under!(node) === ABSENT))
-        )
-          read(node);
       }
       return v;
     }
     // The derive writes the truth: it composes on the truth beneath a guess.
-    if (node._config & CONFIG_GUESS) return under!(node);
   }
   if (inDraft(t)) {
     if (node._pendingValue === NOT_PENDING) return node._value;
     // A user setter that reads a held write joins its hold at its exit (D-33).
-    if (mode === 1 && userWrite && (node._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD)
+    if (mode === 1 && userWrite && (node._config & CONFIG_HELD) === CONFIG_HELD)
       draftRead = txOf(node);
     return node._pendingValue;
   }
@@ -669,9 +647,7 @@ function keyNode(t: Target): Signal<any> {
 export function track(t: Target): void {
   if (!inDraft(t) && getObserver() !== null) {
     read(keyNode(t));
-    if (t.ks)
-      for (const [q, o] of t.ks)
-        o._config & (CONFIG_GUESS | CONFIG_OVERRIDE) || q === question ? read(o) : t.ks.delete(q);
+    if (t.ks) for (const [q, o] of t.ks) q === question ? read(o) : t.ks.delete(q);
   }
 }
 /** One node write: core stages it. A derive's own write is its derive's
@@ -705,11 +681,7 @@ function put(t: Target, node: Signal<any>, v: any): void {
       userWrite
         ? (node._config |= CONFIG_MANUAL_WRITE)
         : ((node._config &= ~CONFIG_MANUAL_WRITE), holdWithDerive(t, node));
-    if (
-      holdIn !== null &&
-      node._pendingValue !== NOT_PENDING &&
-      !(node._config & (CONFIG_HELD | CONFIG_OVERRIDE))
-    )
+    if (holdIn !== null && node._pendingValue !== NOT_PENDING && !(node._config & CONFIG_HELD))
       holdNode(node, holdIn);
     // A continuation's write held with the derive: its readers re-run in
     // the hold's flush, staged with it (F-10; store.ts `notifyContainer`).
@@ -743,17 +715,16 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
   // A guess of an object the truth beneath echoes is that object (#3672):
   // its end compares against the truth's live value, not a copy's identity.
   if (echo !== null && userWrite && t._fam?.opt && isWrappable(v)) {
-    const u = node._config & CONFIG_GUESS ? under!(node) : node._value;
+    const u = node._value;
     if (u !== v && echo(u, v)) v = u;
   }
   // A derive's landing on a guess is its truth even when the truth beneath
   // was already this (A18): the guess is judged with the rest of the
   // landing, not left over a key set the landing moved.
-  if (Object.is(prev, v) && (userWrite || !(node._config & CONFIG_GUESS))) {
+  if (Object.is(prev, v)) {
     // A user write another action's guess already made is a read of that
     // guess: the setter depends on it landing (D-33).
-    if (userWrite && guessed !== null && node._config & CONFIG_GUESS && context === null)
-      read(node);
+
     return;
   }
   if (__DEV__ && DEV.hooks.onStoreNodeUpdate && !(t.r && key === "length"))
@@ -778,22 +749,7 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
     // the two share (D-33). This action's bump goes to a key node of its
     // own, which the readers read beside it.
     let k = t.k;
-    if (
-      userWrite &&
-      guess !== null &&
-      !t.r &&
-      t._fam?.opt &&
-      k._config & CONFIG_GUESS &&
-      k._x!._q !== question
-    ) {
-      const ks = (t.ks ??= new Map());
-      let o = ks.get(question);
-      if (o === undefined) {
-        ks.set(question, (o = slot(t, 0, isEqual, $TRACK)));
-        forEachDependent(k as any, sub => link(o!, sub));
-      }
-      k = o;
-    }
+
     put(t, k, (x: number) => x + 1);
   }
 }
@@ -844,7 +800,7 @@ function pullFamily(t: Target): void {
   if (fw._statusFlags & (STATUS_PENDING | STATUS_ERROR) || fw._config & CONFIG_STAGED_ERROR) {
     // Guesses that stand in for the flight (A17) are the display: a reader
     // is served the leaves and does not suspend on the derive.
-    if (verdict === null && fw._statusFlags & STATUS_PENDING) {
+    if (fw._statusFlags & STATUS_PENDING) {
       const st = stands(t);
       if (st) return void (st === 2 ? (serving = context) : st === 3 && (standing = context));
     }
@@ -861,67 +817,25 @@ function pullFamily(t: Target): void {
     )
       return;
     if (c?._deps !== undefined && fw._config & CONFIG_STAGED_ERROR) link(fw, c);
-    if (
-      observeFlightHook &&
-      fw._config & CONFIG_VERDICT &&
-      !(fw._flags & (EFFECT_RENDER << 21)) &&
-      tracking
-    )
-      for (let l = fw._deps; l; l = l._nextDep)
-        if ((l._dep as Computed<any>)._statusFlags & STATUS_PENDING) read(l._dep);
+
     read(fw);
   } else {
     let r: any = context;
     if (r?._root) r = r._parentComputed;
     if (r) pullComputed(fw, r);
     untrack(() => read(fw));
-    if (
-      observeFlightHook &&
-      fw._config & CONFIG_VERDICT &&
-      !(fw._flags & (EFFECT_RENDER << 21)) &&
-      tracking
-    ) {
-      const fam = t._fam!;
-      fam.w = 0;
-      for (let l = fw._deps; l; l = l._nextDep)
-        if ((l._dep as Computed<any>)._statusFlags & STATUS_PENDING) ((fam.w = 1), read(l._dep));
-    }
   }
 }
 
 /** store.ts `holdWithDerive`: a derive's staging is its derive's. */
 function holdWithDerive(t: Target, node: Signal<any>): void {
   const fw = t._fam!.node;
-  if (
-    laneStageHook &&
-    passLane !== null &&
-    node._pendingValue !== NOT_PENDING &&
-    !(node._config & CONFIG_OVERRIDE)
-  ) {
-    const lane = passLane;
-    list(node, lane);
-    node._config |= CONFIG_OVERRIDE;
-    // A leaf's notified readers re-derive as the lane's work, as `laneDirty` marks them.
-    if (node !== t.k)
-      for (let s = node._subs; s !== null; s = s._nextSub) {
-        const c = s._sub;
-        const tx = c._x?._transaction;
-        if (
-          tx?._lane
-            ? tx === lane ||
-              (tx._links !== null && tx._links === lane._links) ||
-              c._flags & REACTIVE_ZOMBIE
-            : (c as any)._type
-        )
-          c._flags |= REACTIVE_LANE_DIRTY;
-      }
-    return;
-  }
+
   if (
     fw !== null &&
     fw._config & CONFIG_HELD &&
     node._pendingValue !== NOT_PENDING &&
-    !(node._config & (CONFIG_HELD | CONFIG_OVERRIDE))
+    !(node._config & CONFIG_HELD)
   ) {
     holdNode(node, txOf(fw));
     node._x!._reask = fw._x!._reask;
@@ -1013,7 +927,7 @@ function famGuessing(fam: any): boolean {
 class Box {
   constructor(public d: PropertyDescriptor) {}
 }
-const carries = (n: any): boolean => n != null && (n._config & CONFIG_OVERRIDE) !== 0;
+const carries = (n: any): boolean => false;
 function hasGuess(t: Target): boolean {
   if (carries(t.k)) return true;
   if (t.n !== null) for (const k of Reflect.ownKeys(t.n)) if (carries(t.n[k as any])) return true;
@@ -1040,8 +954,7 @@ function storeSlice(this: any, s?: number, e?: number): any[] {
       t.c === null &&
       (!tracked || standing === null) &&
       (getObserver() !== null ||
-        ((verdict === null || affectsHooks === null) &&
-          !(__DEV__ && (asyncTailFlights !== 0 || (strictRead && strictReadActive()))))) &&
+        !(__DEV__ && (asyncTailFlights !== 0 || (strictRead && strictReadActive())))) &&
       !inDraft(t);
   if (__DEV__ && lean && getObserver() === null) checkForeignRead();
   for (let i = 0, v, node: any; i < n; i++) {
@@ -1075,7 +988,7 @@ function frameRead(t: Target, node: Signal<any>, tracked: boolean): any {
   if (standing !== null && tracked && stoodIn(node, context))
     (link(node, context as any), staleReader(context as any, txOf(node)), (v = node._value));
   else v = tracked ? read(node) : peek(node, t, 1);
-  if (serving !== null && serving === context && node._config & CONFIG_GUESS) v = guessed!(node);
+
   return v;
 }
 /** `Reflect.ownKeys` of a plain raw, several times faster on a fast-mode
@@ -1102,8 +1015,7 @@ const protoNow = (t: Target): any => (t.o ? peek(t.o, t) : protoOf(t.v));
  * checks cost twice the trap. */
 function ownKeysOf(t: Target): (string | symbol)[] {
   if (t.c !== null) return CHAIN.ownKeys!({ [$S]: t } as any) as any;
-  if (verdict !== null && affectsHooks !== null && getObserver() === null)
-    affectsHooks._witness(t as any, undefined);
+
   if (t._fam !== null) pullFamily(t);
   track(t);
   return keysOf(t);
@@ -1114,8 +1026,7 @@ const BASE: ProxyHandler<any> = {
     const t: Target = _[$S];
     if (__DEV__ && getObserver() === null) checkForeignRead();
     // A marked view is witnessed where it is read, not at its source.
-    if (verdict !== null && affectsHooks !== null && getObserver() === null)
-      affectsHooks._witness(t as any, typeof key === "symbol" ? undefined : key);
+
     if (t.c !== null) return CHAIN.get!(_, key, receiver);
     // Brands are symbols: a string key skips their checks.
     const sym = typeof key === "symbol";
@@ -1188,8 +1099,7 @@ const BASE: ProxyHandler<any> = {
           : seed(t, key)
       );
     }
-    if ((node._config & (CONFIG_HELD | CONFIG_GUESS)) === CONFIG_HELD && t._fam !== null)
-      pairLate(t, node);
+    if ((node._config & CONFIG_HELD) === CONFIG_HELD && t._fam !== null) pairLate(t, node);
     const v = frameRead(t, node, tracked);
     if (v === null || typeof v !== "object")
       // A removed own key reads what the prototype says (#4674 ruling).
@@ -1210,8 +1120,7 @@ const BASE: ProxyHandler<any> = {
   has(_, key) {
     const t: Target = _[$S];
     if (t.c !== null) return CHAIN.has!(_, key);
-    if (verdict !== null && affectsHooks !== null && getObserver() === null)
-      affectsHooks._witness(t as any, key);
+
     if (key === $STORE || key === $PROXY || key === $TRACK) return true;
     if (t._fam !== null) pullFamily(t);
     if (t.l) {
@@ -1225,10 +1134,7 @@ const BASE: ProxyHandler<any> = {
         const node = t.n?.[key];
         // A staged value: presence mirrors it, committed and staged in the
         // same flush or hold, so a pass reads one frame for both (#4887).
-        const staged =
-          node !== undefined &&
-          !(node._config & CONFIG_OVERRIDE) &&
-          node._pendingValue !== NOT_PENDING;
+        const staged = node !== undefined && node._pendingValue !== NOT_PENDING;
         const here = staged
           ? node._value !== ABSENT
           : node !== undefined
@@ -1254,8 +1160,7 @@ const BASE: ProxyHandler<any> = {
   getOwnPropertyDescriptor(_, key) {
     const t: Target = _[$S];
     if (t.c !== null) return CHAIN.getOwnPropertyDescriptor!(_, key);
-    if (verdict !== null && affectsHooks !== null && getObserver() === null)
-      affectsHooks._witness(t as any, key);
+
     if (t.r && key === "length")
       return {
         value: valueOf(t, key),
@@ -1422,7 +1327,7 @@ function chainGet(t: Target, key: PropertyKey, receiver: any): any {
   const v = node === undefined ? DELEGATE : tr ? read(node) : peek(node, t);
   // A guess over the chain: its reader also hears the chain, so a guess
   // that ends silently (equal through the chain, A17) leaves it listening.
-  if (tr && v !== DELEGATE && node!._config & CONFIG_GUESS) inner(t, () => t.c[key]);
+
   if (v === DELEGATE) {
     const iv = inner(t, () => t.c[key]);
     return t._fam !== null && isStoreProxy(iv) && iv[$STORE]._fam !== t._fam
@@ -1516,7 +1421,7 @@ function giveWay(t: Target, keys: boolean): void {
       // Only a guess's reader also hears the chain, so an own value equal to
       // the chain's must still give way and notify its reader (#5501).
       const eq = node._equals;
-      const force = !(node._config & CONFIG_GUESS);
+      const force = true;
       if (force) node._equals = Object.is;
       try {
         put(t, node, () => DELEGATE);

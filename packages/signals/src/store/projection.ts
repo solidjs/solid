@@ -19,7 +19,6 @@
 import { attrHooks } from "../core/attribution-hooks.js";
 import {
   CONFIG_AUTO_DISPOSE,
-  CONFIG_VERDICT,
   STATUS_ERROR,
   REACTIVE_DISPOSED,
   STATUS_PENDING,
@@ -37,17 +36,7 @@ import {
 } from "../core/async.js";
 import { enqueueSub } from "../core/heap.js";
 import { getOwner, isDisposed } from "../core/owner.js";
-import {
-  GlobalQueue,
-  insertSubs,
-  observeFlightHook,
-  passLane,
-  laneServedHook,
-  setPassLane,
-  question,
-  schedule,
-  setQuestion
-} from "../core/scheduler.js";
+import { GlobalQueue, insertSubs, question, schedule, setQuestion } from "../core/scheduler.js";
 import type { Computed, Signal } from "../core/types.js";
 import type { Refreshable } from "../core/index.js";
 /** The optimistic engine's re-ask judgement (optimistic.ts installs it). */
@@ -69,7 +58,6 @@ import {
 } from "./store.js";
 import { storeOwners, type StoreFamily, type StoreTarget } from "./target.js";
 import {
-  $TARGET,
   isWrappable,
   markRawIngest,
   setWriteOverride,
@@ -304,11 +292,7 @@ export function runProjectionComputed<T extends object>(
   // a verdict reader (`observeFlightHook`).
   // (Out of the hold's verdict lane too, where its seat put the pass — never
   // out of a guess's lane: a derivation of a guess is that lane's, F-6.)
-  if (observeFlightHook && (fam._woke || fam.w)) {
-    fam.w = 0;
-    owner._config &= ~CONFIG_VERDICT;
-    if (passLane?._parent!._verdict === passLane) setPassLane(null);
-  }
+
   let result: void | T | Promise<void | T> | AsyncIterable<void | T>;
   // Open loading window (seedLoadingValue): the observable store IS commit #0
   // for the whole first flight — the derive works a detached shadow of the
@@ -372,15 +356,7 @@ export function runProjectionComputed<T extends object>(
           // up: the derive keeps its pending (core `recompute`), and so do
           // the readers waiting on it — a boundary keeps its fallback (F-4,
           // #4862, #4927).
-          if (
-            (!first || !(owner._statusFlags & STATUS_UNINITIALIZED)) &&
-            !(
-              laneServedHook &&
-              owner._statusFlags & STATUS_PENDING &&
-              laneServedHook(owner, null, true)
-            )
-          )
-            settleFamily(fam);
+          if (!first || !(owner._statusFlags & STATUS_UNINITIALIZED)) settleFamily(fam);
           // A commit is the derive's change for the readers that observed its
           // flight (linked by `pullFamily`; a settled pull does not link), as
           // a memo's landing is for its readers: one that caught the NotReady

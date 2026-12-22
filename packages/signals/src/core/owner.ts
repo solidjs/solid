@@ -2,7 +2,6 @@ import { markCopyRooted } from "./copies.js";
 import {
   CONFIG_AUTO_DISPOSE,
   CONFIG_CHILDREN_FORBIDDEN,
-  CONFIG_HELD,
   CONFIG_TRANSPARENT,
   defaultContext,
   REACTIVE_DISPOSED,
