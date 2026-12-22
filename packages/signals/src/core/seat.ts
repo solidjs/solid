@@ -542,15 +542,6 @@ export function slot(
   const cUninit = c !== null && (c._statusFlags & STATUS_UNINITIALIZED) !== 0;
   const cType = c !== null ? ((c as any)._type as number | undefined) : undefined;
   const running = globalQueue._running;
-  /** D-41 (#2897): an errored derivation's retry — a tracked re-read on a
-   * later cycle than the one that found the error re-runs it and reads
-   * again; the re-read is compared on its own (a nested frame). */
-  const retry =
-    errored &&
-    tracked &&
-    c !== null &&
-    (el as Computed<any>)._time < clock &&
-    !((el as Computed<any>)._flags & REACTIVE_ZOMBIE);
 
   // ── U: no pass ──────────────────────────────────────────────────────────
   if (posture === POSTURE_U) {
@@ -574,7 +565,6 @@ export function slot(
       if (!dispNP(el, uninit)) return pred("F1", SLOT_DV);
       if (pending) return pred("F1", SLOT_NR); // nothing shown yet (#4362)
     }
-    if (retry) return pred("F1", SLOT_SNAPSHOT);
     if (errored) return pred("F1", SLOT_E);
     if (firstFlight || (uninit && staged)) return pred("F1", SLOT_NR);
     // D-29: the committed value (lane work's frame reader over a flight:
@@ -864,17 +854,15 @@ export function slot(
    * no transaction (#4393). */
   const stagedScreen = flushTransaction !== null && !seatBornInto(seat, flushTransaction);
 
-  // Error (D-41): the error — the retry re-reads (compared on its own). The
-  // hold arms run first: a derivation of a held errored node joins before it
+  // Error (D-41). The hold arms run first: a derivation of a held errored node joins before it
   // throws (D-1). A staged error replacing the shown one is served as the
   // staging would be: a reader served the screen throws the shown error, one
   // served the staging throws the staged one and stages its own with it (Fl).
   if (errored) {
     const row = leaf ? "L8" : rowBase + "D5";
     const p = held ? heldRow(row) : pred(row, SLOT_E);
-    p.slot = retry ? SLOT_SNAPSHOT : SLOT_E;
+    p.slot = SLOT_E;
     if (
-      !retry &&
       stagedError &&
       !uninit &&
       !(p.raise & MARK_ST) &&
