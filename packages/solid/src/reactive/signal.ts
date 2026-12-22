@@ -105,6 +105,7 @@ export interface Computation<Init, Next extends Init = Init> extends Owner {
   fn: EffectFunction<Init, Next>;
   state: ComputationState;
   tState?: ComputationState;
+  disposed?: boolean;
   sources: SignalState<Next>[] | null;
   sourceSlots: number[] | null;
   value?: Init;
@@ -1427,6 +1428,8 @@ function updateComputation(node: Computation<any>) {
 
   if (Transition && !Transition.running && Transition.sources.has(node as Memo<any>)) {
     queueMicrotask(() => {
+      // The computation can be permanently disposed before this pass runs.
+      if (node.disposed) return;
       runUpdates(() => {
         Transition && (Transition.running = true);
         Listener = Owner = node;
@@ -1787,7 +1790,12 @@ function cleanNode(node: Owner, recompute?: boolean) {
     node.cleanups = null;
   }
   if (Transition && Transition.running) (node as Computation<any>).tState = 0;
-  else (node as Computation<any>).state = 0;
+  else {
+    (node as Computation<any>).state = 0;
+    // A disposed effect's transition state must not revive it at commit.
+    if (!recompute && (node as Computation<any>).tState) (node as Computation<any>).tState = 0;
+  }
+  if (!recompute) (node as Computation<any>).disposed = true;
   IS_DEV && delete node.sourceMap;
 }
 

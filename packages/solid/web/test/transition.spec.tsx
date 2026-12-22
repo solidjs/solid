@@ -8,7 +8,10 @@ import {
   createSignal,
   createMemo,
   createResource,
+  createEffect,
+  createRoot,
   enableScheduling,
+  onCleanup,
   useTransition
 } from "../../src/index.js";
 import { getSuspenseContext } from "../../src/reactive/signal.js";
@@ -91,4 +94,109 @@ describe("Transition memo stale read (#2046)", () => {
       dispose();
     }
   });
+});
+
+describe("Transition effect disposal (#5450)", () => {
+  test.each([false, true])(
+    "runs only live effects when the transition commits (write: %s)",
+    async write => {
+      enableScheduling(null as any);
+      const div = document.createElement("div");
+      const [page, setPage] = createSignal(false);
+      const [online, setOnline] = createSignal(true);
+      const [pending, start] = useTransition();
+      let mounted = 0;
+      let resolveResource!: (value: string) => void;
+
+      function NewPage() {
+        const [data] = createResource(
+          () => new Promise<string>(resolve => (resolveResource = resolve))
+        );
+        createEffect(() => {
+          mounted++;
+          onCleanup(() => mounted--);
+        });
+        return <>{data()}</>;
+      }
+
+      function Page() {
+        const content = createMemo(() => {
+          online();
+          return page() ? <NewPage /> : "old";
+        });
+        return <>{content()}</>;
+      }
+
+      const dispose = render(
+        () => (
+          <Suspense fallback="loading">
+            <Page />
+          </Suspense>
+        ),
+        div
+      );
+
+      try {
+        const transition = start(() => setPage(true));
+        await vi.waitFor(() => expect(pending()).toBe(true));
+        expect(div.textContent).toBe("old");
+        expect(mounted).toBe(0);
+
+        if (write) setOnline(false);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        resolveResource("new");
+        await transition;
+        await vi.waitFor(() => expect(div.textContent).toBe("new"));
+        expect(mounted).toBe(1);
+      } finally {
+        dispose();
+      }
+      expect(mounted).toBe(0);
+    }
+  );
+
+  test.each([false, true])(
+    "runs queued transition updates only for live memos (dispose: %s)",
+    async disposeBeforeUpdate => {
+      enableScheduling(null as any);
+      const div = document.createElement("div");
+      const [key, setKey] = createSignal(0);
+      const [external, setExternal] = createSignal(0);
+      const [pending, start] = useTransition();
+      let runs = 0;
+      let resolveResource!: (value: string) => void;
+
+      const disposeMemo = createRoot(dispose => {
+        createMemo(() => {
+          runs++;
+          return key() + external();
+        });
+        return dispose;
+      });
+      const dispose = render(() => {
+        const [data] = createResource(key, id =>
+          id === 0
+            ? Promise.resolve("old")
+            : new Promise<string>(resolve => (resolveResource = resolve))
+        );
+        return <Suspense fallback="loading">{data()}</Suspense>;
+      }, div);
+
+      try {
+        await vi.waitFor(() => expect(div.textContent).toBe("old"));
+        const transition = start(() => setKey(1));
+        await vi.waitFor(() => expect(pending()).toBe(true));
+        setExternal(1);
+        if (disposeBeforeUpdate) disposeMemo();
+        const runsBeforeUpdate = runs;
+        await Promise.resolve();
+        resolveResource("new");
+        await transition;
+        expect(runs).toBe(runsBeforeUpdate + (disposeBeforeUpdate ? 0 : 1));
+      } finally {
+        disposeMemo();
+        dispose();
+      }
+    }
+  );
 });
