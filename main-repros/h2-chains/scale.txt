@@ -1,0 +1,77 @@
+#### holds never join
+-- holds (depth 1, 1 consumer)
+K=1                                live     3  links      3  children    0  requests     1  runs      3  round trips   1  frames 1  joins 0
+K=2                                live     6  links      8  children    0  requests     4  runs     10  round trips   2  frames 2  joins 0
+K=3                                live     9  links     15  children    0  requests    10  runs     22  round trips   3  frames 3  joins 0
+K=4                                live    12  links     24  children    0  requests    20  runs     40  round trips   4  frames 4  joins 0
+K=8                                live    30  links     80  children    0  requests   120  runs    192  round trips   8  frames 8  joins 0
+K=16                               live    90  links    288  children    0  requests   816  runs   1088  round trips  16  frames 16  joins 0
+-- depth (K=4)
+depth=1                            live    12  links     24  children    0  requests    20  runs     40  round trips   4  frames 4  joins 0
+depth=2                            live    16  links     28  children    0  requests    20  runs     50  round trips   4  frames 4  joins 0
+depth=4                            live    24  links     36  children    0  requests    20  runs     70  round trips   4  frames 4  joins 0
+depth=8                            live    40  links     52  children    0  requests    20  runs    110  round trips   4  frames 4  joins 0
+depth=16                           live    72  links     84  children    0  requests    20  runs    190  round trips   4  frames 4  joins 0
+-- consumers per branch (K=4, depth 4)
+consumers=1                        live    24  links     36  children    0  requests    20  runs     70  round trips   4  frames 4  joins 0
+consumers=2                        live    28  links     40  children    0  requests    40  runs     90  round trips   4  frames 4  joins 0
+consumers=4                        live    39  links     48  children    0  requests    80  runs    130  round trips   4  frames 4  joins 0
+consumers=8                        live    63  links     72  children    0  requests   160  runs    210  round trips   4  frames 4  joins 0
+-- extra stable inputs per memo (K=4, depth 4)
+inputs=+0                          live    24  links     36  children    0  requests    20  runs     70  round trips   4  frames 4  joins 0
+inputs=+4                          live    24  links    100  children    0  requests    20  runs     70  round trips   4  frames 4  joins 0
+inputs=+16                         live    24  links    292  children    0  requests    20  runs     70  round trips   4  frames 4  joins 0
+-- what the chain returns (K=4, depth 8)
+string                             live    40  links     52  children    0  requests    20  runs    110  round trips   4  frames 4  joins 0
+object                             live    40  links     52  children    0  requests    20  runs    110  round trips   4  frames 4  joins 0
+owner                              live    40  links     52  children   32  requests    20  runs    110  round trips   4  frames 4  joins 0
+owner, 10 children each            live    40  links     52  children  320  requests    20  runs    110  round trips   4  frames 4  joins 0
+boolean at level 1 of 8            live    13  links     20  children    0  requests     8  runs     26  round trips   2  frames 4  joins 0
+boolean at level 4 of 8            live    20  links     32  children    0  requests     8  runs     53  round trips   2  frames 4  joins 0
+-- shared async (K=4, depth 4)
+async memo at level 2, on screen   live    24  links     36  children    0  requests    30  runs    120  round trips   8  frames 4  joins 0
+async consumer already on screen   live    28  links     40  children    0  requests    30  runs     80  round trips   4  frames 4  joins 0
+
+#### holds join once both need an answer from one async node on screen (D-9)
+-- holds (depth 1, 1 consumer)
+K=1                                live     3  links      3  children    0  requests     1  runs      3  round trips   1  frames 1  joins 0
+K=2                                live     6  links      8  children    0  requests     4  runs     10  round trips   2  frames 2  joins 0
+K=3                                live     9  links     15  children    0  requests    10  runs     22  round trips   2  frames 2  joins 1
+K=4                                live    12  links     24  children    0  requests    14  runs     30  round trips   2  frames 2  joins 2
+K=8                                live    28  links     80  children    0  requests    30  runs     62  round trips   2  frames 2  joins 6
+K=16                               live    60  links    288  children    0  requests    62  runs    126  round trips   2  frames 2  joins 14
+-- depth (K=4)
+depth=1                            live    12  links     24  children    0  requests    14  runs     30  round trips   2  frames 2  joins 2
+depth=2                            live    16  links     28  children    0  requests    14  runs     38  round trips   2  frames 2  joins 2
+depth=4                            live    24  links     36  children    0  requests    14  runs     54  round trips   2  frames 2  joins 2
+depth=8                            live    40  links     52  children    0  requests    14  runs     86  round trips   2  frames 2  joins 2
+depth=16                           live    72  links     84  children    0  requests    14  runs    150  round trips   2  frames 2  joins 2
+-- consumers per branch (K=4, depth 4)
+consumers=1                        live    24  links     36  children    0  requests    14  runs     54  round trips   2  frames 2  joins 2
+consumers=2                        live    28  links     40  children    0  requests    28  runs     68  round trips   2  frames 2  joins 2
+consumers=4                        live    39  links     48  children    0  requests    56  runs     96  round trips   2  frames 2  joins 2
+consumers=8                        live    63  links     72  children    0  requests   112  runs    152  round trips   2  frames 2  joins 2
+-- extra stable inputs per memo (K=4, depth 4)
+inputs=+0                          live    24  links     36  children    0  requests    14  runs     54  round trips   2  frames 2  joins 2
+inputs=+4                          live    24  links    100  children    0  requests    14  runs     54  round trips   2  frames 2  joins 2
+inputs=+16                         live    24  links    292  children    0  requests    14  runs     54  round trips   2  frames 2  joins 2
+-- what the chain returns (K=4, depth 8)
+string                             live    40  links     52  children    0  requests    14  runs     86  round trips   2  frames 2  joins 2
+object                             live    40  links     52  children    0  requests    14  runs     86  round trips   2  frames 2  joins 2
+owner                              live    40  links     52  children   32  requests    14  runs     86  round trips   2  frames 2  joins 2
+owner, 10 children each            live    40  links     52  children  320  requests    14  runs     86  round trips   2  frames 2  joins 2
+boolean at level 1 of 8            live    13  links     20  children    0  requests     8  runs     26  round trips   2  frames 4  joins 0
+boolean at level 4 of 8            live    20  links     32  children    0  requests     8  runs     53  round trips   2  frames 4  joins 0
+-- shared async (K=4, depth 4)
+async memo at level 2, on screen   live    24  links     36  children    0  requests     9  runs     33  round trips   2  frames 1  joins 3
+async consumer already on screen   live    28  links     40  children    0  requests    13  runs     38  round trips   1  frames 1  joins 3
+
+#### progress: one hold's requests answer except as noted (K=4, depth 1). Which holds land?
+apart everything answers                       landed ["0","1","2","3"] waiting []
+apart 0's branch never answers                 landed ["1","2","3"] waiting ["0"]
+apart 0's branch answers once, then never      landed ["0"] waiting ["1","2","3"]
+apart 1's branch never answers                 landed ["0","2","3"] waiting ["1"]
+join  everything answers                       landed ["0","1+2+3"] waiting []
+join  0's branch never answers                 landed ["1"] waiting ["0+2+3"]
+join  0's branch answers once, then never      landed ["0"] waiting ["1+2+3"]
+join  1's branch never answers                 landed ["0"] waiting ["1+2+3"]

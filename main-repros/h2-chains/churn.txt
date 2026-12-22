@@ -1,0 +1,4 @@
+string  prev=oracle  1 commits: 0 more requests, all for the same question | 10 commits: 0 more requests, all for the same question | 100 commits: 0 more requests, all for the same question
+string  prev=always  1 commits: 0 more requests, all for the same question | 10 commits: 0 more requests, all for the same question | 100 commits: 0 more requests, all for the same question
+object  prev=oracle  1 commits: 0 more requests, all for the same question | 10 commits: 0 more requests, all for the same question | 100 commits: 0 more requests, all for the same question
+object  prev=always  1 commits: 1 more requests, all for the same question | 10 commits: 10 more requests, all for the same question | 100 commits: 100 more requests, all for the same question

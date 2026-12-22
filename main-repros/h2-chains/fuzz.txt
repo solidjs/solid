@@ -1,0 +1,9 @@
+prev=never strings, objects, owned children; none use prev: 17113 landings, 0 wrong, 0 unfinished; runs 89421, requests 34497, same question again 1070, reruns only because prev moved 0, joins 0, disposed in use 0
+prev=oracle strings, objects, owned children; none use prev: 17113 landings, 0 wrong, 0 unfinished; runs 89421, requests 34497, same question again 1070, reruns only because prev moved 0, joins 0, disposed in use 0
+prev=always strings, objects, owned children; none use prev: 17143 landings, 0 wrong, 0 unfinished; runs 95807, requests 36270, same question again 2616, reruns only because prev moved 3934, joins 0, disposed in use 0
+prev=always strings, objects, owned children; none use prev, D-9 join: 14365 landings, 0 wrong, 0 unfinished; runs 85467, requests 32318, same question again 1526, reruns only because prev moved 1507, joins 2200, disposed in use 0
+prev=never strings, half use prev: 17012 landings, 23 wrong, 0 unfinished; runs 86440, requests 32849, same question again 213, reruns only because prev moved 0, joins 0, disposed in use 0
+  graph 9 node 11: <T0:<5>> should be <T0:<3>>
+prev=oracle strings, half use prev: 17019 landings, 0 wrong, 0 unfinished; runs 88439, requests 33286, same question again 483, reruns only because prev moved 1445, joins 0, disposed in use 0
+prev=always strings, half use prev: 17040 landings, 0 wrong, 0 unfinished; runs 92062, requests 34196, same question again 1307, reruns only because prev moved 4656, joins 0, disposed in use 0
+prev=always strings, half use prev, D-9 join: 14473 landings, 0 wrong, 0 unfinished; runs 82757, requests 30725, same question again 405, reruns only because prev moved 1780, joins 2035, disposed in use 0
