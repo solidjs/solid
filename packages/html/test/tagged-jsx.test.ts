@@ -286,6 +286,19 @@ describe("Tagged JSX Integration Tests", () => {
       dispose();
     });
 
+    it("sets a valueless prop: attribute to true, as JSX does (#4180)", () =>
+      createRoot(dispose => {
+        const box = html`<input type="checkbox" prop:checked />` as HTMLInputElement;
+        const el = html`<div><x-term prop:active ...${{ title: "t" }} /></div>` as HTMLDivElement;
+        const term = el.firstChild as HTMLElement & { active?: boolean };
+
+        expect(box.checked).toBe(true);
+        expect(box.hasAttribute("prop:checked")).toBe(false);
+        expect(term.active).toBe(true);
+        expect(term.getAttributeNames()).toEqual(["title"]);
+        dispose();
+      }));
+
     it("handles mixed static and dynamic attribute parts", () =>
       createRoot(dispose => {
         const [welcoming] = createSignal("hello");
