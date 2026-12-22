@@ -322,13 +322,7 @@ function linkLanes(a: Transaction, b: Transaction): void {
  * blocks `k`'s parent, not `k` — nor, through the link, `l`: the guess
  * shows, A17.) */
 function linkBlocked(l: Transaction): boolean {
-  const g = l._links;
-  if (g !== null)
-    for (let i = 0; i < g.length; i++) {
-      const k = g[i];
-      if (k !== l && (k._open !== 0 || ownFlights(k))) return true;
-    }
-  return false;
+  return l._links !== null && l._links.some(k => k !== l && (k._open !== 0 || ownFlights(k)));
 }
 function unlink(l: Transaction): void {
   const g = l._links;
