@@ -326,7 +326,7 @@ function linkBlocked(l: Transaction): boolean {
   if (g !== null)
     for (let i = 0; i < g.length; i++) {
       const k = g[i];
-      if (k !== l && (k._open !== 0 || ownFlights(k) || nestedBlocked(k))) return true;
+      if (k !== l && (k._open !== 0 || ownFlights(k))) return true;
     }
   return false;
 }
@@ -975,7 +975,8 @@ function lanesBlocked(t: Transaction): boolean {
   // A frame flight the seam parked beside its reader's lane pass (R5) is the
   // hold's question still: the hold waits on it (`park`).
   if (!t._lane && r5Hook && r5Hook(null, t)) return true;
-  return (t._lane && linkBlocked(t)) || nestedBlocked(t);
+  // Lanes do not nest: a lane has a link group, a hold has lanes.
+  return t._lane ? linkBlocked(t) : nestedBlocked(t);
 }
 /** Mounts a probing pass opened and a hold holds (CONFIG_MOUNT_AHEAD,
  * born held render effects): collected from the live transactions' node
@@ -1089,7 +1090,7 @@ function laneWait(el: Computed<any>, l: Transaction): void {
  * a round later — after those readers have shown the lane's answer — even
  * when nothing else holds it (#4393). */
 const revealing: Transaction[] = [];
-/** The lanes under `t` (its own; a link group's are each other's). */
+/** The lanes under hold `t`. */
 function nestedBlocked(t: Transaction): boolean {
   if (revealing.indexOf(t) !== -1) return true;
   for (let i = 0; i < lanes.length; i++) {
