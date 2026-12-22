@@ -66,6 +66,7 @@ import {
   EVENT_HANDLER_READ,
   NewSet,
   CONFIG_DISPLAY,
+  CONFIG_FORKED,
   CONFIG_FRAME
 } from "./constants.js";
 import { NotReadyError } from "./error.js";
@@ -278,7 +279,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   bumpNotifyEpoch();
   const isEffect = (el as any)._type;
   // What a display pass creates is display work.
-  if (ahead !== null && create && inDisplay(el)) el._config |= CONFIG_DISPLAY | CONFIG_FRAME;
+  if (ahead !== null && create && inDisplay(el)) el._config |= CONFIG_DISPLAY;
   let released: Computed<any>[] | undefined;
   // Lanes: a pass is seated by its node. A node carrying a lane's value runs
   // as the lane's whoever dirtied it; a guess's own pass is its truth arriving,
@@ -324,7 +325,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // (D-40). A verdict reader born into the hold is its own work (D-25, D-12,
       // #4467). `EFFECT_RENDER << 23` is CONFIG_FRAME.
       if (el._config & CONFIG_LAGS) {
-      } else if (!(el._config & (EFFECT_RENDER << 23)))
+      } else if (!(el._config & (CONFIG_FRAME | CONFIG_DISPLAY)))
         joinPassTx(tx, freshHook?.(el, el._statusFlags & STATUS_UNINITIALIZED));
       else if (
         tx !== flushTransaction &&
@@ -426,7 +427,10 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     } else {
       // A projection self-registers its flight; its undefined return is not an answer.
       const prevInFlight = el._x?._inFlight;
-      const fnResult = el._fn(value);
+      const fnResult =
+        ahead !== null && el._config & (CONFIG_FORKED | CONFIG_DISPLAY)
+          ? ahead.run(el, value)
+          : el._fn(value);
       const isAsyncResult = typeof fnResult === "object" && fnResult !== null;
       const selfRegistered = el._x?._inFlight !== prevInFlight;
       // Dev: a body that returned after a read threw into it caught the throw,
@@ -891,7 +895,7 @@ function frameRead(c: Computed<any>, el: Signal<any> | Computed<any>): boolean {
   // staging or flight, whatever else it read (D-25, S-46, S-58). Not lane work
   // reading a held node that is not pending. Folded away without lanes.
 
-  if (c._config & (EFFECT_RENDER << 23) && !(el._config & CONFIG_INPUTS_PUBLISHED)) {
+  if (c._config & (CONFIG_FRAME | CONFIG_DISPLAY) && !(el._config & CONFIG_INPUTS_PUBLISHED)) {
     const t = txOf(el);
     // Lane work and verdict readers are never the hold's pass, except a lane
     // re-based over this hold's answer: it reads that staging without joining

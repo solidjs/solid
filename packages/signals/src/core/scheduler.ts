@@ -127,10 +127,12 @@ export function installMarkHooks(
 export interface AheadHooks {
   redirect(el: any, c: Computed<any> | null): any;
   defer(el: Computed<any>): boolean;
-  opening(t: Transaction | null): void;
-  display(t: Transaction | null): QueueItem[][] | null;
+  opening(): void;
+  display(t: Transaction | null, own: QueueItem[][]): QueueItem[][] | null;
+  run(el: Computed<any>, prev: unknown): any;
   blocksHold(t: Transaction): boolean;
   withheld(node: Computed<any>, type: number): boolean;
+  window(c: Computed<any>, el: Signal<any> | Computed<any>): boolean;
   differs(f: Signal<any> | Computed<any>): void;
   parked(n: any): boolean;
 }
@@ -878,7 +880,7 @@ export class GlobalQueue implements IQueue {
     // lane's work reached it per pass; the frame's plain writes commit.
     // (Resolved: a guess over another transaction's guess merged them.)
     const t = joined !== null ? resolveTx(joined) : null;
-    if (ahead !== null) ahead.opening(t);
+    if (ahead !== null) ahead.opening();
     if (t !== null) {
       // `t._nodes` grows under the walk (holdFrame pushes); the bound is
       // this flush's list, which does not.
@@ -984,7 +986,7 @@ export class GlobalQueue implements IQueue {
 
     this._queues = [[], []];
     landReady();
-    const shown = ahead !== null ? ahead.display(t) : null;
+    const shown = ahead !== null ? ahead.display(t, own) : null;
     if (shown !== null) landReady();
     // The store folds the pending backings whose container nodes committed
     // — this flush's, or a landing's (store/store.ts installs it).
