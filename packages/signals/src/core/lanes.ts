@@ -90,6 +90,7 @@ import {
   merge,
   newTransaction,
   ownFlights,
+  ownSource,
   passLane,
   queuePendingNode,
   releaseQueues,
@@ -385,7 +386,13 @@ export function laneStage(
     if (!(el._flags & REACTIVE_LANE_READ) && !(el._config & CONFIG_ASYNC)) errored = false;
     else laneWait(el, l);
   }
-  if (!(create || errored || el._flags & REACTIVE_LANE_READ || el._config & CONFIG_GUESS)) {
+  // A verdict reader that mounted content still waiting on its async is the
+  // hold's: the fallback stays until the landing, and the lane's other readers
+  // show now (D-25, F-2, S-46, #5092).
+  const h = resolveTx(l._parent!),
+    gate = !create && !errored && h._verdict === l && mountsPending(el, h);
+  if (gate) joinFuture(h);
+  if (gate || !(create || errored || el._flags & REACTIVE_LANE_READ || el._config & CONFIG_GUESS)) {
     const x = el._x;
     if (x !== null) {
       const tx = x._transaction;
@@ -1010,6 +1017,19 @@ function replacedIn(r: Computed<any>, l: Transaction): boolean {
   while (o._flags & REACTIVE_ZOMBIE) o = o._parent;
   const t = o._x?._transaction;
   return t === l || (!!t && !!l._links && l._links.indexOf(t) !== -1);
+}
+/** Whether `o`'s pass mounted content that waits on its own async, on screen
+ * once attached (F-2, S-46): not behind a fallback of its own (S-31). */
+function mountsPending(o: Owner, t: Transaction): unknown {
+  for (let c: any = o._firstChild; c !== null; c = c._nextSibling)
+    if (
+      (c._statusFlags & STATUS_UNINITIALIZED &&
+        c._statusFlags & STATUS_PENDING &&
+        (c._type ? !hiddenHook?.(c) : shownBy(c)) &&
+        ownSource(c, t)) ||
+      mountsPending(c, t)
+    )
+      return 1;
 }
 function shownBy(r: Computed<any>): unknown {
   for (let s = r._subs; s !== null; s = s._nextSub)
