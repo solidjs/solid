@@ -6,9 +6,11 @@
 import {
   CONFIG_GUESS,
   CONFIG_HELD,
+  CONFIG_HELD_FRAME,
   CONFIG_INPUTS_PUBLISHED,
   CONFIG_OVERRIDE,
   CONFIG_SLOT_NODE,
+  CONFIG_STAGED,
   NOT_PENDING,
   REACTIVE_LANE_READ,
   REACTIVE_CHECK,
@@ -16,7 +18,7 @@ import {
   REACTIVE_ZOMBIE
 } from "./constants.js";
 import { attrHooks } from "./attribution-hooks.js";
-import { ext } from "./core.js";
+import { creatorPass, ext } from "./core.js";
 import { devWarnOptimisticWhileLoading } from "./dev.js";
 import { enqueueSub, markNode } from "./heap.js";
 import { covers, latestOf, underOf } from "./truth.js";
@@ -291,14 +293,25 @@ installGuessHooks(
     // The run of one another hold built, kept out of a guess's lane, is that
     // hold's: here it would wait with this one while that lands (F-7, #5543).
     if (j !== null && !j._lane)
-      globalQueue._queues[0] = globalQueue._queues[0].filter(e => {
-        const c = e as Computed<any>;
-        if (!c._fn) return true;
-        if (c._flags & REACTIVE_LANE_READ && c._config & CONFIG_HELD)
-          return void txOf(c)._queues[0].push(e);
-        holdFrame(c, resolveTx(j));
-        return true;
-      });
+      for (let i = 0; i < 2; i++)
+        globalQueue._queues[i] = globalQueue._queues[i].filter(e => {
+          const c = e as Computed<any>;
+          if (!c._fn) return true;
+          if (c._flags & REACTIVE_LANE_READ && c._config & CONFIG_HELD)
+            return void txOf(c)._queues[i].push(e);
+          // A first run waiting here, of an effect a held pass mounted, is
+          // the hold's too: a list's rows are not under the list's own node,
+          // where `holdFrame` finds them (D-25, #5546).
+          if (c._depGen === 1 && !(c._config & CONFIG_HELD))
+            for (let p: Computed<any> | null = c; (p = creatorPass(p._parent)); )
+              if (p._config & (CONFIG_HELD | CONFIG_STAGED)) {
+                holdNode(c, resolveTx(j));
+                c._config |= CONFIG_HELD_FRAME;
+                break;
+              }
+          holdFrame(c, resolveTx(j));
+          return true;
+        });
   },
   () => lanes.length !== 0 && laneCorrections()
 );
