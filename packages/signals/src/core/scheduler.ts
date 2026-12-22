@@ -132,7 +132,7 @@ export interface AheadHooks {
   run(el: Computed<any>, prev: unknown): any;
   blocksHold(t: Transaction): boolean;
   withheld(node: Computed<any>, type: number): boolean;
-  window(c: Computed<any>, el: Signal<any> | Computed<any>): boolean;
+  window(c: Computed<any>, el: Signal<any> | Computed<any>, status: number): boolean;
   differs(f: Signal<any> | Computed<any>): void;
   parked(n: any): boolean;
 }

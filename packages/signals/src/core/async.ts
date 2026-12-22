@@ -768,7 +768,7 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
   forEachDependent(el, (sub, link) => {
     sub._time = clock;
     // A window (`isPending`, `latest`) does not wait on what it reads.
-    if (ahead !== null && ahead.window(sub, el)) return;
+    if (ahead !== null && ahead.window(sub, el, status)) return;
     // Re-derive instead of marking when:
     // - a pending mark arrives on a kept-tail link: it is a question for the next
     //   pass, not this one (#3494);
