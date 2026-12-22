@@ -526,6 +526,17 @@ export function joinFuture(t: Transaction | null): void {
   } else if (l) merge(l, f);
   if (!globalQueue._running) schedule();
 }
+/** An action started inside a flush whose slice staged nothing is its own
+ * frame: the writes of this flush's effects and of the next tick do not join it
+ * (D-4, D-9, #5251). Its guesses are judged over its own hold, void if it held
+ * nothing (D-33, #5239). */
+export function endSlice(): void {
+  if (pendingNodes.length === 0) {
+    applyGuessesHook?.(flushTransaction && liveTx(flushTransaction));
+    flushTransaction = null;
+    schedule();
+  }
+}
 /** `t` merges into `f`: the work that touched both entangles them (A15).
  * A lane never merges: it is a sub-frame, not a peer — its work is routed
  * per pass (`passLane`). */
