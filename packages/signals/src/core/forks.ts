@@ -652,7 +652,7 @@ function opening(): void {
   }
 }
 
-/** The runs of the frame that parked. */
+/** The runs of the frame. */
 let own: QueueItem[][] = [];
 
 /** After the frame's verdict and the landings: the display phase. */
@@ -660,7 +660,7 @@ function display(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | n
   let out: [QueueItem[], QueueItem[]] | null = null;
   const queues = globalQueue._queues,
     outer = flushTransaction;
-  own = t && liveTx(t) ? queue : [[], []];
+  own = queue;
   // A round's commits can change what a probe answers: ask again until it holds.
   for (let n = 0; owed(n === 0); ) {
     if (++n > 50) throw new Error("display phase does not settle");
