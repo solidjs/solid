@@ -15,7 +15,7 @@ afterEach(() => cleanup());
 
 type Form = "memo" | "inline";
 
-function scene(form: Form) {
+function scene(form: Form, plainToo = false) {
   const open = new Map<string, ((v: string) => void)[]>();
   let asked: string[] = [];
   const ask = (k: string) => {
@@ -58,7 +58,10 @@ function scene(form: Form) {
     };
     const contentA = createMemo(() => ask("A" + a())),
       contentB = createMemo(() => ask("B" + b()));
-    const text = () => [latest(savingA) && "a", latest(savingB) && "b"].filter(Boolean).join("+");
+    const text = () => {
+      if (plainToo) (savingA(), savingB());
+      return [latest(savingA) && "a", latest(savingB) && "b"].filter(Boolean).join("+");
+    };
     const shared = createMemo(text);
     const label = form === "memo" ? shared : text;
     const Thread = (p: { of: string }) => {
@@ -156,5 +159,15 @@ for (const form of ["memo", "inline"] as Form[])
         expect((await h.answer(k))[0]).toBe("a+b/A1|B1");
       // B's request over both flags never answers.
       expect((await h.answer("A:b"))[0]).toBe("b/A2[A:b]|B1");
+    });
+
+    // A plain read makes the label the hold's work: its thread reverts with it.
+    test("a label that also reads the flag plainly stays with its thread", async () => {
+      const h = scene(form, true);
+      await h.start();
+      await h.save("a");
+      await h.answer("A2");
+      expect((await h.answer("A:a"))[0]).toBe("a/A2[A:a]|B1");
+      expect((await h.answer("saveA"))[0]).toBe("a/A2[A:a]|B1");
     });
   });

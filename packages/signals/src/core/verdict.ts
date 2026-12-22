@@ -448,7 +448,7 @@ function verdictValue(el: Signal<any> | Computed<any>, c: Computed<any> | null):
       const inLane = passLane !== null && sameLane(passLane, l);
       if (tracked) verdictRead(c!, l._parent ?? l);
       if (guess) {
-        if (guessed && tracked) keptEdge(el, c!, probing || !latestActive);
+        if (guessed && tracked && latestActive && !inLane) keptEdge(el, c!)._keptGen = c!._depGen;
         if (
           probing &&
           (flying ||
@@ -527,8 +527,10 @@ function verdictValue(el: Signal<any> | Computed<any>, c: Computed<any> | null):
         // A corrected shown guess stays `latest`'s value until the commit
         // (D-34, #4689); the hold's landing re-runs a tracked reader there
         // (#5240: the commit publishes the staging and notifies nobody).
-        if (guessed && marked.has(el)) {
-          if (tracked) keptEdge(el, c!);
+        // A memo that also read it plainly is the hold's work: the truth (D-25).
+        const e = guessed && marked.has(el) && (tracked ? keptEdge(el, c!) : ({} as Link));
+        if (e && e._keptGen !== 0) {
+          if (tracked) e._keptGen = c!._depGen;
           if (__TEST__) shadowActual(SLOT_C);
           return el._value;
         }

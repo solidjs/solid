@@ -57,6 +57,7 @@ import {
   REACTIVE_JOINED,
   REACTIVE_LANE_DIRTY,
   REACTIVE_LANE_READ,
+  REACTIVE_OWNER_READS,
   REACTIVE_PROBE_UNANSWERED,
   REACTIVE_RECOMPUTING_DEPS,
   REACTIVE_SCREEN_READ,
@@ -70,7 +71,7 @@ import { bornInto, creatorPass, creatorReads, ext, stagedRead, tracking } from "
 import { NotReadyError, type StatusError } from "./error.js";
 import { removePendingSource, settlePendingSource } from "./async.js";
 import { covers, latestOf, underOf } from "./truth.js";
-import { deleteFromHeap, enqueueSub } from "./heap.js";
+import { enqueueSub, markNode } from "./heap.js";
 import {
   actionDepth,
   laneReadHook,
@@ -78,7 +79,6 @@ import {
   question,
   clock,
   commitPendingNode,
-  dirtyQueue,
   flushTransaction,
   GlobalQueue,
   holdNode,
@@ -110,7 +110,7 @@ import {
   reasks
 } from "./scheduler.js";
 import { SLOT_C, SLOT_DV, SLOT_LV, SLOT_P, SLOT_T, shadowActual } from "./seat.js";
-import type { Computed, Owner, Signal } from "./types.js";
+import type { Computed, Link, Owner, Signal } from "./types.js";
 
 export { latestOf };
 
@@ -201,36 +201,27 @@ export const marked = /* @__PURE__ */ new WeakSet<Signal<any>>();
 export function keptGuess(n: Signal<any> | Computed<any>): boolean {
   return guessed && marked.has(n);
 }
-/** `c`'s pass read `n`'s guess: its link records the pass if only `latest`
- * read through it (D-34, `corrected`, `endLanes`). Nothing linked into `c`
- * since `link(n, c)`: the edge is `c`'s dep tail, or `n`'s sub tail where
- * `link` kept a non-consecutive re-read. */
-export function keptEdge(n: Signal<any> | Computed<any>, c: Computed<any>, plain?: unknown): void {
-  const d = c._depsTail,
-    e = d?._dep === n ? d : n._subsTail!,
-    g = c._depGen;
-  if (plain || e._keptGen !== -g) e._keptGen = plain ? -g : g;
+/** `c`'s link to `n`, just read: its `_keptGen` records the pass `latest`
+ * served `n`'s guess (D-34), for `corrected` and `endLanes`; 0, a memo's pass
+ * read the guess plainly too (`laneRead`): corrected, it is the hold's work.
+ * Nothing linked into `c` since `link(n, c)` (a pull of `n` links into `n`):
+ * the edge is `c`'s dep tail, or `n`'s sub tail where `link` kept a
+ * non-consecutive re-read. */
+export function keptEdge(n: Signal<any> | Computed<any>, c: Computed<any>): Link {
+  const d = c._depsTail;
+  return d?._dep === n ? d : n._subsTail!;
 }
-/** `n`'s guess was corrected: its readers re-derive. One served only the shown
- * guess, which `latest` keeps until the commit (D-34), re-runs at the landing
- * instead: now, it would ask an answered question again (F-9). */
+/** `n`'s guess was corrected: its readers re-derive. A pass `latest` served
+ * the shown guess keeps it until the commit (D-34) and re-runs at the landing
+ * (`endLanes`): now, it would ask an answered question again (F-9). */
 export function corrected(n: Signal<any> | Computed<any>): void {
-  const quiet = new Set<Computed<any>>();
-  if (marked.has(n)) {
-    for (let s = n._subs; s; s = s._nextSub)
-      if (
-        s._keptGen === s._sub._depGen &&
-        !(s._sub._flags & (REACTIVE_IN_HEAP | REACTIVE_DIRTY | REACTIVE_CHECK | REACTIVE_ZOMBIE))
-      )
-        quiet.add(s._sub);
-    for (let s = n._subs; s; s = s._nextSub)
-      if (s._keptGen !== s._sub._depGen) quiet.delete(s._sub);
-  }
-  insertSubs(n);
-  for (const c of quiet) {
-    deleteFromHeap(c, dirtyQueue);
-    c._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK);
-  }
+  if (!marked.has(n)) return insertSubs(n);
+  for (let s = n._subs; s; s = s._nextSub)
+    if (s._keptGen !== s._sub._depGen) {
+      enqueueSub(s._sub);
+      if (s._sub._flags & REACTIVE_OWNER_READS)
+        markNode(s._sub._parent as Computed<any>, REACTIVE_CHECK);
+    }
 }
 /** `n`'s readers are stale readers of `t` (re-derived at its landing). */
 export function rerun(n: Signal<any>, t: Transaction): void {
@@ -719,7 +710,6 @@ export const readGuesses: unknown[] = [];
 export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any>): unknown {
   const guess = el._config & CONFIG_GUESS;
   const l = txOf(el);
-  if (guessed && guess && c !== null && tracking) keptEdge(el, c, 1);
   // A lane a correction folded under (D-34): store/optimistic.ts reads it.
   // Before the authoritative arm: an `until` outside the lane reads the
   // same truth there, and joins the hold it folded into — its posture over
@@ -846,6 +836,8 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
   // A boundary's tree (CONFIG_FRAME, not an effect) flattens what its insert
   // effects would show: a shown member reads as it shows, the lane's guesses
   // on the screen (D-33, #4999).
+  // A memo that reads the guess plainly re-derives at its correction (D-34).
+  if (guessed && tracking && !(c as any)._type) keptEdge(el, c)._keptGen = 0;
   enterLane(l, c);
   if (__TEST__ && !pending) shadowActual(SLOT_LV);
   return pending &&
@@ -1166,14 +1158,8 @@ function landing(u: Transaction): void {
 }
 /** Read before the lanes end: a lane's runs are its reveal's (F-6). */
 function walk(u: Transaction): void {
-  // A memo served a kept guess re-derives after this landing (`endLanes`).
-  const kept =
-    guessed &&
-    u._nodes.some(n => {
-      if (marked.has(n))
-        for (let s = n._subs; s; s = s._nextSub)
-          if (!(s._sub as any)._type && s._keptGen === s._sub._depGen) return true;
-    });
+  // A reader served a kept guess re-derives after this landing (`endLanes`).
+  const kept = guessed && u._nodes.some(n => marked.has(n));
   // As `reruns` judges it: a stale-reader memo re-derives onto a question of
   // its own, and the landing's held runs wait for a re-derivation.
   if (
