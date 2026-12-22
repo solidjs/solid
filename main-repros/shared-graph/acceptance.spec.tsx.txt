@@ -1,0 +1,741 @@
+/**
+ * @jsxImportSource @solidjs/web
+ * @vitest-environment jsdom
+ */
+// Three-place prototype acceptance (web). Screens, requests, disposal, progress.
+import { expect, test } from "vitest";
+import { Show, action, createMemo, createOptimistic, createSignal, isPending, flush, onCleanup } from "solid-js";
+import { render } from "../src/index.js";
+import { writeFileSync } from "fs";
+
+const tick = async () => {
+  for (let i = 0; i < 4; i++) {
+    await new Promise(r => setTimeout(r, 0));
+    flush();
+  }
+};
+function harness(app: (ask: (k: string) => Promise<any>, s: any, ev: (e: string) => void) => any) {
+  const asks = new Map<string, ((v: any) => void)[]>();
+  const log: string[] = [];
+  const asked: string[] = [];
+  const events: string[] = [];
+  const screens: string[] = [];
+  (globalThis as any).__3p = log;
+  (globalThis as any).__abl = process.env.ABL;
+  (globalThis as any).__3pStack = process.env.STK;
+  (globalThis as any).__noHeldFx = !process.env.HF;
+  const ask = (k: string) => {
+    log.push("ask " + k);
+    asked.push(k);
+    return new Promise<any>(r => asks.set(k, [...(asks.get(k) ?? []), r]));
+  };
+  let closed = false;
+  const dump = () => {
+    if (!process.env.DUMP) return;
+    const n = (expect.getState().currentTestName || "x").replace(/[^A-Za-z0-9]+/g, "_");
+    writeFileSync(process.env.DUMP + "/" + n + ".json", JSON.stringify({ screens, asked, events, trace }));
+  };
+  const ev = (e: string) => (closed || events.push(e), log.push("  ev " + e));
+  const c = document.body.appendChild(document.createElement("div"));
+  const s: any = {};
+  const dispose = render(() => app(ask, s, ev), c);
+  const trace: string[] = [];
+  let mark = 0;
+  const shot = () => {
+    screens.push(c.textContent!);
+    trace.push(c.textContent! + " << " + asked.slice(mark).sort().join(","));
+    mark = asked.length;
+    log.push("  screen: " + c.textContent);
+  };
+  const ans = async (k: string, v: any) => {
+    log.push("answer " + k);
+    const rs = asks.get(k) ?? [];
+    asks.delete(k);
+    rs.forEach(r => r(v));
+    await tick();
+    shot();
+    return c.textContent!;
+  };
+  const step = async (name: string, f: () => void) => {
+    log.push(name);
+    f();
+    await tick();
+    shot();
+    return c.textContent!;
+  };
+  return { log, asked, events, screens, trace, ans, step, s, open: () => [...asks.keys()], done: () => ((closed = true), dump(), dispose(), c.remove()) };
+}
+const uniq = (a: string[]) => [...new Set(a)];
+
+// E1: extracted verdict in a consumer memo.
+for (const inline of [false, true])
+  test(`E1${inline ? "i" : ""} verdict label`, async () => {
+    const h = harness((ask, s) => {
+      const [id, setId] = createSignal(1);
+      s.setId = setId;
+      const user = createMemo(() => ask("user" + id()));
+      const busy = createMemo(() => isPending(id));
+      const title = inline
+        ? createMemo(() => (isPending(id) ? "Saving… " : "") + "User " + id())
+        : createMemo(() => (busy() ? "Saving… " : "") + "User " + id());
+      return <>{title()}|{user()}</>;
+    });
+    await tick();
+    await h.ans("user1", "u1");
+    const w = await h.step("setId(2)", () => h.s.setId(2));
+    const l = await h.ans("user2", "u2");
+    h.done();
+  expect(h.trace, h.log.join("\n")).toEqual(["User 1|u1 << user1", "Saving… User 1|u1 << user2", "User 2|u2 << "]);
+    const why = h.log.join("\n");
+    expect(w, why).toBe("Saving… User 1|u1");
+    expect(l, why).toBe("User 2|u2");
+    expect(h.asked, why).toEqual(["user1", "user2"]);
+  });
+
+// E2 family: a verdict in a fetch key, keyed branch.
+function e2(opts: { spin?: boolean; stale?: boolean; prefs?: boolean }) {
+  return (ask: any, s: any, ev: any) => {
+    const [id, setId] = createSignal(1);
+    s.setId = setId;
+    const user = createMemo(() => ask("user" + id()));
+    const prefs = opts.prefs ? createMemo(() => ask("prefs" + id())) : () => "";
+    const busy = createMemo(() => isPending(id), { name: "busy" } as any);
+    const query = createMemo(() => ({ id: id(), stale: opts.stale === false ? false : busy() }), { name: "query" } as any);
+    function Posts(p: { u: string }) {
+      ev("mount " + p.u);
+      onCleanup(() => ev("dispose " + p.u));
+      const posts = createMemo(() => ask("posts" + query().id + (query().stale ? "s" : "")), { name: "posts@" + p.u } as any);
+      return <>[{posts()}]</>;
+    }
+    return (
+      <>
+        {opts.spin && busy() ? "spin " : ""}
+        <Show when={user()} keyed>
+          {u => (
+            <>
+              {u} {opts.prefs ? prefs() + " " : ""}<Posts u={u} />
+            </>
+          )}
+        </Show>
+      </>
+    );
+  };
+}
+test("E2 verdict in key, spinner", async () => {
+  const h = harness(e2({ spin: true }));
+  await tick();
+  await h.ans("user1", "u1");
+  await h.ans("posts1", "p1");
+  await h.step("setId(2)", () => h.s.setId(2));
+  await h.ans("user2", "u2");
+  await h.ans("posts1s", "p1s");
+  const published = await h.ans("posts2", "p2");
+  const final = await h.ans("posts2s", "p2s");
+  h.done();
+  expect(h.trace, h.log.join("\n")).toEqual([" << posts1,user1", "u1 [p1] << ", "u1 [p1] << posts1s,posts2,user2", "u1 [p1] << posts2", "spin u1 [p1s] << ", "u2 [p2] << ", "u2 [p2] << "]);
+  const why = h.log.join("\n");
+  expect(h.screens.filter(x => x.includes("u2") && !x.includes("[p2]")), why).toEqual([]);
+  expect(published, why).toBe("u2 [p2]");
+  expect(final, why).toBe("u2 [p2]");
+  expect(h.asked, why).not.toContain("posts2s");
+  expect(h.events, why).toEqual(["mount u1", "mount u2", "dispose u1"]);
+});
+test("E2m minimal", async () => {
+  const h = harness(e2({}));
+  await tick();
+  await h.ans("user1", "u1");
+  await h.ans("posts1", "p1");
+  await h.step("setId(2)", () => h.s.setId(2));
+  await h.ans("user2", "u2");
+  await h.ans("posts1s", "p1s");
+  const published = await h.ans("posts2", "p2");
+  const final = await h.ans("posts2s", "p2s");
+  h.done();
+  expect(h.trace, h.log.join("\n")).toEqual([" << posts1,user1", "u1 [p1] << ", "u1 [p1] << posts1s,posts2,user2", "u1 [p1] << posts2", "u1 [p1s] << ", "u2 [p2] << ", "u2 [p2] << "]);
+  const why = h.log.join("\n");
+  expect(h.screens.filter(x => x.includes("u2") && !x.includes("[p2]")), why).toEqual([]);
+  expect(published, why).toBe("u2 [p2]");
+  expect(final, why).toBe("u2 [p2]");
+  expect(h.asked, why).not.toContain("posts2s");
+  expect(h.events, why).toEqual(["mount u1", "mount u2", "dispose u1"]);
+});
+test("E2b control: no verdict in the key", async () => {
+  const h = harness(e2({ spin: true, stale: false }));
+  await tick();
+  await h.ans("user1", "u1");
+  await h.ans("posts1", "p1");
+  const w = await h.step("setId(2)", () => h.s.setId(2));
+  await h.ans("user2", "u2");
+  const published = await h.ans("posts2", "p2");
+  h.done();
+  expect(h.trace, h.log.join("\n")).toEqual([" << posts1,user1", "u1 [p1] << ", "spin u1 [p1] << posts2,user2", "spin u1 [p1] << posts2", "u2 [p2] << "]);
+  const why = h.log.join("\n");
+  expect(w, why).toBe("spin u1 [p1]");
+  expect(published, why).toBe("u2 [p2]");
+  expect(uniq(h.asked), why).toEqual(["user1", "posts1", "user2", "posts2"]);
+});
+// prefs: the hold still has its own request out when the branch mounts.
+// posts2s never answers (and should never be needed).
+test("E2x prefs outstanding when the branch mounts; posts2s never answers", async () => {
+  const h = harness(e2({ prefs: true }));
+  await tick();
+  await h.ans("user1", "u1");
+  await h.ans("prefs1", "f1");
+  await h.ans("posts1", "p1");
+  await h.step("setId(2)", () => h.s.setId(2));
+  await h.ans("user2", "u2");
+  await h.ans("prefs2", "f2");
+  await h.ans("posts1s", "p1s");
+  const published = await h.ans("posts2", "p2");
+  h.done();
+  expect(h.trace, h.log.join("\n")).toEqual([" << posts1,prefs1,user1", " << ", "u1 f1 [p1] << ", "u1 f1 [p1] << posts1s,posts2,prefs2,user2", "u1 f1 [p1] << posts2", "u1 f1 [p1] << ", "u1 f1 [p1s] << ", "u2 f2 [p2] << "]);
+  const why = h.log.join("\n");
+  expect(h.screens.filter(x => x.includes("u2") && !x.includes("[p2]")), why).toEqual([]);
+  expect(published, why).toBe("u2 f2 [p2]");
+  expect(h.events, why).toEqual(["mount u1", "mount u2", "dispose u1"]);
+});
+// A request that exists only while busy, in a branch only the hold opens.
+test("E2h conditional request only while busy; never answers", async () => {
+  const h = harness((ask, s) => {
+    const [id, setId] = createSignal(1);
+    s.setId = setId;
+    const user = createMemo(() => ask("user" + id()));
+    const prefs = createMemo(() => ask("prefs" + id()));
+    const busy = createMemo(() => isPending(id));
+    const P = () => {
+      const hint = createMemo(() => (busy() ? ask("hint" + id()) : ""));
+      const p = createMemo(() => ask("posts" + id()));
+      return <>[{p()}]{hint()}</>;
+    };
+    return (
+      <>
+        {String(busy())} {prefs()} <Show when={user() === "u2"}>{user()} <P /></Show>
+      </>
+    );
+  });
+  await tick();
+  await h.ans("user1", "u1");
+  await h.ans("prefs1", "f1");
+  await h.step("setId(2)", () => h.s.setId(2));
+  await h.ans("user2", "u2");
+  await h.ans("prefs2", "f2");
+  const published = await h.ans("posts2", "p2");
+  h.done();
+  expect(h.trace, h.log.join("\n")).toEqual([" << prefs1,user1", "false f1  << ", "true f1  << prefs2,user2", "true f1  << posts2", "true f1  << ", "false f2 u2 [p2] << "]);
+  const why = h.log.join("\n");
+  expect(published, why).toBe("false f2 u2 [p2]");
+});
+test("E2p existing async asker beside a new mount", async () => {
+  const h = harness((ask, s) => {
+    const [id, setId] = createSignal(1);
+    s.setId = setId;
+    const user = createMemo(() => ask("user" + id()));
+    const busy = createMemo(() => isPending(id), { name: "busy" } as any);
+    const query = createMemo(() => ({ id: id(), stale: busy() }), { name: "query" } as any);
+    const key = () => query().id + (query().stale ? "s" : "");
+    const p0 = createMemo(() => ask("old" + key()), { name: "p0" } as any);
+    const P = () => {
+      const p = createMemo(() => ask("posts" + key()));
+      return <>[{p()}]</>;
+    };
+    return (
+      <>
+        <span>{p0()}</span> | <Show when={user() === "u2"}>{user()} <P /></Show>
+      </>
+    );
+  });
+  await tick();
+  await h.ans("user1", "u1");
+  await h.ans("old1", "o1");
+  await h.step("setId(2)", () => h.s.setId(2));
+  await h.ans("user2", "u2");
+  await h.ans("old1s", "o1s");
+  await h.ans("posts1s", "p1s");
+  await h.ans("posts2", "p2");
+  const published = await h.ans("old2", "o2");
+  const final = await h.ans("posts2s", "p2s");
+  h.done();
+  expect(h.trace, h.log.join("\n")).toEqual([" << old1,user1", "o1 |  << ", "o1 |  << old1s,old2,user2", "o1 |  << posts2", "o1s |  << ", "o1s |  << ", "o1s |  << ", "o2 | u2 [p2] << ", "o2 | u2 [p2] << "]);
+  const why = h.log.join("\n");
+  expect(h.screens.filter(x => x.includes("u2") && !x.startsWith("o2")), why).toEqual([]);
+  expect(published, why).toBe("o2 | u2 [p2]");
+  expect(final, why).toBe("o2 | u2 [p2]");
+  expect(h.asked, why).not.toContain("posts2s");
+});
+test("E2n control: only the new mount reads the consumer", async () => {
+  const h = harness((ask, s) => {
+    const [id, setId] = createSignal(1);
+    s.setId = setId;
+    const user = createMemo(() => ask("user" + id()));
+    const busy = createMemo(() => isPending(id), { name: "busy" } as any);
+    const query = createMemo(() => ({ id: id(), stale: busy() }), { name: "query" } as any);
+    const P = () => {
+      const p = createMemo(() => ask("posts" + query().id + (query().stale ? "s" : "")));
+      return <>[{p()}]</>;
+    };
+    return (
+      <>
+        {String(busy())} <Show when={user() === "u2"}>{user()} <P /></Show>
+      </>
+    );
+  });
+  await tick();
+  await h.ans("user1", "u1");
+  const w = await h.step("setId(2)", () => h.s.setId(2));
+  await h.ans("user2", "u2");
+  await h.ans("posts1s", "p1s");
+  const published = await h.ans("posts2", "p2");
+  h.done();
+  expect(h.trace, h.log.join("\n")).toEqual(["false  << user1", "true  << user2", "true  << posts2", "true  << ", "false u2 [p2] << "]);
+  const why = h.log.join("\n");
+  expect(w, why).toBe("true ");
+  expect(published, why).toBe("false u2 [p2]");
+  expect(h.asked, why).not.toContain("posts2s");
+});
+test("E2o control: earlier reader is sync", async () => {
+  const h = harness((ask, s) => {
+    const [id, setId] = createSignal(1);
+    s.setId = setId;
+    const user = createMemo(() => ask("user" + id()));
+    const busy = createMemo(() => isPending(id), { name: "busy" } as any);
+    const query = createMemo(() => ({ id: id(), stale: busy() }), { name: "query" } as any);
+    const key = () => query().id + (query().stale ? "s" : "");
+    const P = () => {
+      const p = createMemo(() => ask("posts" + key()));
+      return <>[{p()}]</>;
+    };
+    return (
+      <>
+        {key()} | <Show when={user() === "u2"}>{user()} <P /></Show>
+      </>
+    );
+  });
+  await tick();
+  await h.ans("user1", "u1");
+  const w = await h.step("setId(2)", () => h.s.setId(2));
+  await h.ans("user2", "u2");
+  await h.ans("posts1s", "p1s");
+  const published = await h.ans("posts2", "p2");
+  h.done();
+  expect(h.trace, h.log.join("\n")).toEqual(["1 |  << user1", "1s |  << user2", "1s |  << posts2", "1s |  << ", "2 | u2 [p2] << "]);
+  const why = h.log.join("\n");
+  expect(w, why).toBe("1s | ");
+  expect(published, why).toBe("2 | u2 [p2]");
+  expect(h.asked, why).not.toContain("posts2s");
+});
+test("E2g guess in a fetch key, keyed branch", async () => {
+  const h = harness((ask, s, ev) => {
+    const [id, setId] = createSignal(1);
+    const user = createMemo(() => ask("user" + id()));
+    const [star, guessStar] = createOptimistic(false);
+    const query = createMemo(() => ({ id: id(), star: star() }), { name: "query" } as any);
+    function Posts(p: { u: string }) {
+      ev("mount " + p.u);
+      onCleanup(() => ev("dispose " + p.u));
+      const posts = createMemo(() => ask("posts" + query().id + (query().star ? "*" : "")));
+      return <>[{posts()}]</>;
+    }
+    s.go = action(function* () {
+      guessStar(true);
+      setId(2);
+      yield ask("save");
+    });
+    return <Show when={user()} keyed>{u => <>{u} <Posts u={u} /></>}</Show>;
+  });
+  await tick();
+  await h.ans("user1", "u1");
+  await h.ans("posts1", "p1");
+  await h.step("go()", () => h.s.go());
+  await h.ans("user2", "u2");
+  await h.ans("save", 1);
+  await h.ans("posts1*", "p1*");
+  const published = await h.ans("posts2", "p2");
+  const final = await h.ans("posts2*", "p2*");
+  h.done();
+  expect(h.trace, h.log.join("\n")).toEqual([" << posts1,user1", "u1 [p1] << ", "u1 [p1] << posts1*,posts2,save,user2", "u1 [p1] << posts2", "u1 [p1] << ", "u1 [p1*] << ", "u2 [p2] << ", "u2 [p2] << "]);
+  const why = h.log.join("\n");
+  expect(h.screens.filter(x => x.includes("u2") && !x.includes("[p2]")), why).toEqual([]);
+  expect(published, why).toBe("u2 [p2]");
+  expect(final, why).toBe("u2 [p2]");
+  expect(h.asked, why).not.toContain("posts2*");
+  expect(h.events, why).toEqual(["mount u1", "mount u2", "dispose u1"]);
+});
+test("E2g0 control: guess not in the key", async () => {
+  const h = harness((ask, s) => {
+    const [id, setId] = createSignal(1);
+    const user = createMemo(() => ask("user" + id()));
+    const [star, guessStar] = createOptimistic(false);
+    function Posts() {
+      const posts = createMemo(() => ask("posts" + id()));
+      return <>[{posts()}]</>;
+    }
+    s.go = action(function* () {
+      guessStar(true);
+      setId(2);
+      yield ask("save");
+    });
+    return <>{star() ? "* " : ""}<Show when={user()} keyed>{u => <>{u} <Posts /></>}</Show></>;
+  });
+  await tick();
+  await h.ans("user1", "u1");
+  await h.ans("posts1", "p1");
+  const w = await h.step("go()", () => h.s.go());
+  await h.ans("user2", "u2");
+  await h.ans("save", 1);
+  const published = await h.ans("posts2", "p2");
+  h.done();
+  expect(h.trace, h.log.join("\n")).toEqual([" << posts1,user1", "u1 [p1] << ", "* u1 [p1] << posts2,save,user2", "* u1 [p1] << posts2", "* u1 [p1] << ", "u2 [p2] << "]);
+  const why = h.log.join("\n");
+  expect(w, why).toBe("* u1 [p1]");
+  expect(published, why).toBe("u2 [p2]");
+});
+// E3-E6: one label (verdict + id) read by the display and by what the hold opens.
+function lbl(kind: "crumb" | "plain" | "tag" | "fetch" | "control") {
+  return (ask: any, s: any) => {
+    const [id, setId] = createSignal(1);
+    s.setId = setId;
+    const user = createMemo(() => ask("user" + id()));
+    const busy = createMemo(() => isPending(id));
+    const label = createMemo(() => (busy() ? "Saving… " : "") + "User " + id());
+    if (kind === "crumb") {
+      const Crumb = () => {
+        const p = createMemo(() => ask("crumb:" + label()));
+        return <>({p()})</>;
+      };
+      return <>{label()}|<Show when={user()} keyed>{u => <>{u} <Crumb /></>}</Show></>;
+    }
+    const Tag = () => {
+      const m =
+        kind === "tag"
+          ? createMemo(() => label().toUpperCase())
+          : kind === "fetch"
+            ? createMemo(() => ask("tag:" + label()))
+            : kind === "control"
+              ? createMemo(() => String(id()))
+              : label;
+      return <i>{m()}</i>;
+    };
+    return <>{label()}|{user()}|<Show when={id() > 1}><Tag /></Show></>;
+  };
+}
+test("E3 consumer memo read by display and a held branch's fetch", async () => {
+  const h = harness(lbl("crumb"));
+  await tick();
+  await h.ans("user1", "u1");
+  await h.ans("crumb:User 1", "c1");
+  const w = await h.step("setId(2)", () => h.s.setId(2));
+  await h.ans("user2", "u2");
+  const d = await h.ans("crumb:Saving… User 1", "cS1");
+  const published = await h.ans("crumb:User 2", "c2");
+  h.done();
+  expect(h.trace, h.log.join("\n")).toEqual([" << crumb:User 1,user1", "User 1|u1 (c1) << ", "User 1|u1 (c1) << crumb:Saving… User 1,crumb:User 2,user2", "User 1|u1 (c1) << crumb:User 2", "Saving… User 1|u1 (cS1) << ", "User 2|u2 (c2) << "]);
+  const why = h.log.join("\n");
+  // S-51: the display's asker holds the reveal; the hold waits on its display.
+  expect(w, why).toBe("User 1|u1 (c1)");
+  expect(d, why).toBe("Saving… User 1|u1 (cS1)");
+  expect(published, why).toBe("User 2|u2 (c2)");
+  expect(h.asked, why).not.toContain("crumb:Saving… User 2");
+});
+test("E4 branch the hold opens reads the label", async () => {
+  const h = harness(lbl("plain"));
+  await tick();
+  await h.ans("user1", "u1");
+  const w = await h.step("setId(2)", () => h.s.setId(2));
+  const l = await h.ans("user2", "u2");
+  h.done();
+  expect(h.trace, h.log.join("\n")).toEqual(["User 1|u1| << user1", "Saving… User 1|u1| << user2", "User 2|u2|User 2 << "]);
+  const why = h.log.join("\n");
+  expect(w, why).toBe("Saving… User 1|u1|");
+  expect(l, why).toBe("User 2|u2|User 2");
+  expect(h.screens.filter(x => x.includes("Saving… User 2")), why).toEqual([]);
+});
+test("E4c control: branch reads id", async () => {
+  const h = harness(lbl("control"));
+  await tick();
+  await h.ans("user1", "u1");
+  const w = await h.step("setId(2)", () => h.s.setId(2));
+  const l = await h.ans("user2", "u2");
+  h.done();
+  expect(h.trace, h.log.join("\n")).toEqual(["User 1|u1| << user1", "Saving… User 1|u1| << user2", "User 2|u2|2 << "]);
+  expect(w).toBe("Saving… User 1|u1|");
+  expect(l).toBe("User 2|u2|2");
+});
+test("E5 branch derives a memo from the label", async () => {
+  const h = harness(lbl("tag"));
+  await tick();
+  await h.ans("user1", "u1");
+  await h.step("setId(2)", () => h.s.setId(2));
+  const l = await h.ans("user2", "u2");
+  h.done();
+  expect(h.trace, h.log.join("\n")).toEqual(["User 1|u1| << user1", "Saving… User 1|u1| << user2", "User 2|u2|USER 2 << "]);
+  expect(l, h.log.join("\n")).toBe("User 2|u2|USER 2");
+});
+test("E6 branch fetches from the label", async () => {
+  const h = harness(lbl("fetch"));
+  await tick();
+  await h.ans("user1", "u1");
+  await h.step("setId(2)", () => h.s.setId(2));
+  await h.ans("user2", "u2");
+  const published = await h.ans("tag:User 2", "t2");
+  h.done();
+  expect(h.trace, h.log.join("\n")).toEqual(["User 1|u1| << user1", "Saving… User 1|u1| << tag:User 2,user2", "Saving… User 1|u1| << ", "User 2|u2|t2 << "]);
+  const why = h.log.join("\n");
+  expect(published, why).toBe("User 2|u2|t2");
+  expect(h.asked, why).not.toContain("tag:Saving… User 2");
+  expect(h.asked, why).not.toContain("tag:Saving… User 1");
+});
+
+// Two overlapping holds sharing a verdict-only derivation, both landing orders.
+function twoHolds(thread: boolean) {
+  return (ask: any, s: any) => {
+    const [a, setA] = createSignal(1),
+      [b, setB] = createSignal(1);
+    s.setA = setA;
+    s.setB = setB;
+    const M = createMemo(() => ask("M" + a())),
+      E = createMemo(() => ask("E" + b()));
+    const syncing = createMemo(
+      () =>
+      [isPending(a) && "inbox", isPending(b) && "cal"].filter(Boolean).join(","),
+      undefined,
+      { name: "syncing" } as any
+    );
+    const T = () => {
+      const t = createMemo(() => ask("T:" + syncing()));
+      return <>[{t()}]</>;
+    };
+    return (
+      <>
+        <span><Show when={M()} keyed>{m => <>{m}{thread && m === "M2" ? <T /> : ""} {syncing()}</>}</Show></span>|
+        <span><Show when={E()} keyed>{e => <>{e} {syncing()}</>}</Show></span>
+      </>
+    );
+  };
+}
+for (const order of ["a-first", "b-first"])
+  test(`H shared verdict-only memo, ${order}`, async () => {
+    const h = harness(twoHolds(false));
+    await tick();
+    await h.ans("M1", "M1");
+    await h.ans("E1", "E1");
+    await h.step("setA(2)", () => h.s.setA(2));
+    const w = await h.step("setB(2)", () => h.s.setB(2));
+    const first = order === "a-first" ? await h.ans("M2", "M2") : await h.ans("E2", "E2");
+    const second = order === "a-first" ? await h.ans("E2", "E2") : await h.ans("M2", "M2");
+    h.done();
+    const why = h.log.join("\n");
+    expect(h.trace, why).toEqual([
+      " << E1,M1", "M1 |E1  << ", "M1 inbox|E1 inbox << M2", "M1 inbox,cal|E1 inbox,cal << E2",
+      ...(order === "a-first" ? ["M2 cal|E1 cal << ", "M2 |E2  << "] : ["M1 inbox|E2 inbox << ", "M2 |E2  << "])
+    ]);
+    expect(w, why).toBe("M1 inbox,cal|E1 inbox,cal");
+    expect(first, why).toBe(order === "a-first" ? "M2 cal|E1 cal" : "M1 inbox|E2 inbox");
+    expect(second, why).toBe("M2 |E2 ");
+  });
+// A's branch asks a request keyed on the shared observation.
+test("H thread keyed on shared observation; B lands first; T:cal never answers", async () => {
+  const h = harness(twoHolds(true));
+  await tick();
+  await h.ans("M1", "M1");
+  await h.ans("E1", "E1");
+  await h.step("setA(2)", () => h.s.setA(2));
+  await h.step("setB(2)", () => h.s.setB(2));
+  const a1 = await h.ans("M2", "M2");
+  const b1 = await h.ans("E2", "E2");
+  const a2 = await h.ans("T:", "t0");
+  h.done();
+  const why = h.log.join("\n");
+  expect(h.trace, why).toEqual([" << E1,M1", "M1 |E1  << ", "M1 inbox|E1 inbox << M2", "M1 inbox,cal|E1 inbox,cal << E2", "M1 inbox,cal|E1 inbox,cal << T:cal", "M1 inbox|E2 inbox << T:", "M2[t0] |E2  << "]);
+  expect(a1, why).toBe("M1 inbox,cal|E1 inbox,cal");
+  expect(b1, why).toBe("M1 inbox|E2 inbox");
+  expect(a2, why).toBe("M2[t0] |E2 ");
+});
+test("H thread keyed on shared observation; A's thread answers first", async () => {
+  const h = harness(twoHolds(true));
+  await tick();
+  await h.ans("M1", "M1");
+  await h.ans("E1", "E1");
+  await h.step("setA(2)", () => h.s.setA(2));
+  await h.step("setB(2)", () => h.s.setB(2));
+  await h.ans("M2", "M2");
+  const a1 = await h.ans("T:cal", "tc");
+  const b1 = await h.ans("E2", "E2");
+  const b2 = await h.ans("T:", "t0");
+  h.done();
+  const why = h.log.join("\n");
+  expect(h.trace, why).toEqual([" << E1,M1", "M1 |E1  << ", "M1 inbox|E1 inbox << M2", "M1 inbox,cal|E1 inbox,cal << E2", "M1 inbox,cal|E1 inbox,cal << T:cal", "M2[tc] cal|E1 cal << ", "M2[tc] cal|E1 cal << T:", "M2[t0] |E2  << "]);
+  expect(a1, why).toBe("M2[tc] cal|E1 cal");
+  expect(b1, why).toBe("M2[tc] cal|E1 cal");
+  expect(b2, why).toBe("M2[t0] |E2 ");
+});
+
+// Withdrawal: the hold's pass of `detail` reads `extra` only when busy() is
+// false (its own hold's verdict, landed); the display pass reads busy() true
+// and never reads `extra`. `extra` changes while d2:x1 is out; d2:x1 never
+// answers. The hold must re-ask d2:x2 and land on it. W2 re-runs the display
+// pass in between (note changes), which must not drop the hold's reading of
+// `extra`.
+for (const redisplay of [false, true])
+  test(`W${redisplay ? 2 : 1} withdrawal: held-only conditional input changes`, async () => {
+    const h = harness((ask, s) => {
+      const [id, setId] = createSignal(1);
+      const [extra, setExtra] = createSignal("x1");
+      const [note, setNote] = createSignal("");
+      Object.assign(s, { setId, setExtra, setNote });
+      const busy = createMemo(() => isPending(id), { name: "busy" } as any);
+      const detail = createMemo(() => (busy() ? "…" + note() : ask("d" + id() + ":" + extra())), {
+        name: "detail"
+      } as any);
+      return <>{detail()}</>;
+    });
+    await tick();
+    await h.ans("d1:x1", "A");
+    await h.step("setId(2)", () => h.s.setId(2));
+    if (redisplay) await h.step("setNote(!)", () => h.s.setNote("!"));
+    await h.step("setExtra(x2)", () => h.s.setExtra("x2"));
+    await h.ans("d2:x2", "B");
+    h.done();
+    const why = h.log.join("\n");
+    const n = redisplay ? "!" : "";
+    expect(h.trace, why).toEqual([
+      "A << d1:x1",
+      "… << d2:x1",
+      ...(redisplay ? ["…! << "] : []),
+      "…" + n + " << d2:x2",
+      "B << "
+    ]);
+  });
+
+// Cleanup per place: each request registers its own abort. A display re-run
+// must not abort the hold's request; a withdrawn request aborts once.
+test("K1 cleanup of a held request", async () => {
+  const h = harness((ask, s, ev) => {
+    const [id, setId] = createSignal(1);
+    const [extra, setExtra] = createSignal("x1");
+    const [note, setNote] = createSignal("");
+    Object.assign(s, { setId, setExtra, setNote });
+    const busy = createMemo(() => isPending(id), { name: "busy" } as any);
+    const detail = createMemo(
+      () => {
+        if (busy()) return "…" + note();
+        const k = "d" + id() + ":" + extra();
+        onCleanup(() => ev("abort " + k));
+        return ask(k);
+      },
+      { name: "detail" } as any
+    );
+    return <>{detail()}</>;
+  });
+  await tick();
+  await h.ans("d1:x1", "A");
+  await h.step("setId(2)", () => h.s.setId(2));
+  const e1 = [...h.events];
+  await h.step("setNote(!)", () => h.s.setNote("!"));
+  const e2 = [...h.events];
+  await h.step("setExtra(x2)", () => h.s.setExtra("x2"));
+  const e3 = [...h.events];
+  await h.ans("d2:x2", "B");
+  h.done();
+  const why = h.log.join("\n");
+  expect([e1, e2, e3, h.events], why).toEqual([
+    ["abort d1:x1"],
+    ["abort d1:x1"],
+    ["abort d1:x1", "abort d2:x1"],
+    ["abort d1:x1", "abort d2:x1"]
+  ]);
+  expect(h.trace, why).toEqual(["A << d1:x1", "… << d2:x1", "…! << ", "…! << d2:x2", "B << "]);
+});
+// Ownership per place: one memo builds a different component in its display
+// pass (Spin) and in its hold pass (Detail 2). Three child sets are live
+// between the hold pass and the reveal: Detail 1, Spin, Detail 2.
+test("O1 owned children of a display pass and a hold pass", async () => {
+  const h = harness((ask, s, ev) => {
+    const [id, setId] = createSignal(1);
+    const [note, setNote] = createSignal("");
+    Object.assign(s, { setId, setNote });
+    const busy = createMemo(() => isPending(id), { name: "busy" } as any);
+    const Detail = (p: { id: number }) => {
+      const i = p.id;
+      ev("mount D" + i);
+      onCleanup(() => ev("dispose D" + i));
+      const d = createMemo(() => ask("d" + i), { name: "d" } as any);
+      return <>[{d()}]</>;
+    };
+    const Spin = (p: { n: string }) => {
+      const n = p.n;
+      ev("mount S" + n);
+      onCleanup(() => ev("dispose S" + n));
+      return <>spin{n}</>;
+    };
+    const view = createMemo(
+      () => {
+        if (busy()) {
+          const n = note();
+          return <Spin n={n} />;
+        }
+        const i = id();
+        return <Detail id={i} />;
+      },
+      { name: "view" } as any
+    );
+    return <>{view()}</>;
+  });
+  await tick();
+  await h.ans("d1", "A");
+  await h.step("setId(2)", () => h.s.setId(2));
+  const e1 = [...h.events];
+  await h.step("setNote(!)", () => h.s.setNote("!"));
+  await h.ans("d2", "B");
+  h.done();
+  const why = h.log.join("\n");
+  expect(h.trace, why).toEqual(["[A] << d1", "spin << d2", "spin! << ", "[B] << "]);
+  expect(e1, why).toEqual(["mount D1", "mount D2", "mount S", "dispose D1"]);
+  expect([...h.events].sort(), why).toEqual(
+    ["mount D1", "mount D2", "mount S", "dispose D1", "mount S!", "dispose S", "dispose S!"].sort()
+  );
+});
+// Two unmerged holds, each with its own work over one shared verdict-only
+// memo. In A's landing world only "cal" is pending; in B's, only "inbox".
+test("H2 two holds' requests keyed on one shared observation", async () => {
+  const h = harness((ask, s) => {
+    const [a, setA] = createSignal(1),
+      [b, setB] = createSignal(1);
+    Object.assign(s, { setA, setB });
+    const M = createMemo(() => ask("M" + a())),
+      E = createMemo(() => ask("E" + b()));
+    const syncing = createMemo(
+      () => [isPending(a) && "inbox", isPending(b) && "cal"].filter(Boolean).join(","),
+      { name: "syncing" } as any
+    );
+    const T = (p: { k: string }) => {
+      const t = createMemo(() => ask(p.k + ":" + syncing()), { name: "T" + p.k } as any);
+      return <>[{t()}]</>;
+    };
+    return (
+      <>
+        <span>
+          <Show when={M()} keyed>{m => <>{m}{m === "M2" ? <T k="A" /> : ""}</>}</Show>
+        </span>|
+        <span>
+          <Show when={E()} keyed>{e => <>{e}{e === "E2" ? <T k="B" /> : ""}</>}</Show>
+        </span>
+      </>
+    );
+  });
+  await tick();
+  await h.ans("M1", "M1");
+  await h.ans("E1", "E1");
+  await h.step("setA(2)", () => h.s.setA(2));
+  await h.step("setB(2)", () => h.s.setB(2));
+  await h.ans("M2", "M2");
+  await h.ans("E2", "E2");
+  h.done();
+  expect(h.trace, h.log.join("\n")).toEqual([
+    " << E1,M1",
+    "M1|E1 << ",
+    "M1|E1 << M2",
+    "M1|E1 << E2",
+    "M1|E1 << A:cal",
+    "M1|E1 << B:inbox"
+  ]);
+});

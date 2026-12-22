@@ -1,0 +1,29 @@
+/**
+ * @jsxImportSource @solidjs/web
+ * @vitest-environment jsdom
+ */
+import { test } from "vitest";
+import { createMemo, createSignal, isPending, flush } from "solid-js";
+import { render } from "../src/index.js";
+const tick = async () => { for (let i = 0; i < 4; i++) { await new Promise(r => setTimeout(r, 0)); flush(); } };
+for (const late of [false, true])
+test("W3 late=" + late, async () => {
+  const asks: any = {}, out: string[] = [];
+  const ask = (k: string) => (out.push("ask " + k), new Promise<string>(r => (asks[k] = r)));
+  const [id, setId] = createSignal(1), [x, setX] = createSignal("x1");
+  const c = document.body.appendChild(document.createElement("div"));
+  render(() => {
+    const busy = createMemo(() => isPending(id));
+    const d = createMemo(() => (busy() ? "loading" : ask("d" + id() + ":" + x())));
+    return <><b>{x()}</b> {d()}</>;
+  }, c);
+  const s = async (n: string, f: any) => { f(); await tick(); out.push(n + " => " + c.textContent); };
+  await tick();
+  await s("ans d1:x1", () => asks["d1:x1"]("d1:x1"));
+  await s("setId 2", () => setId(2));
+  await s("setX x2", () => setX("x2"));
+  if (late) await s("ans d2:x1", () => asks["d2:x1"]("d2:x1"));
+  await s("ans d2:x2", () => asks["d2:x2"]?.("d2:x2"));
+  await s("setX x3", () => setX("x3"));
+  console.log(out.join("\n"));
+});

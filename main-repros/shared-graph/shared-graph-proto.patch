@@ -1,0 +1,1316 @@
+diff --git a/packages/signals/src/core/async.ts b/packages/signals/src/core/async.ts
+index 84749753..f8684c64 100644
+--- a/packages/signals/src/core/async.ts
++++ b/packages/signals/src/core/async.ts
+@@ -1,3 +1,4 @@
++import { EXP3, abl, laneAnswerHook } from "./three.js";
+ import {
+   CONFIG_ASYNC,
+   CONFIG_AUTO_DISPOSE,
+@@ -50,6 +51,7 @@ import { cleanup, disposeChildren } from "./owner.js";
+ import {
+   clock,
+   flush,
++  insertSubs,
+   globalQueue,
+   joinFuture,
+   MAINLINE_QUESTION,
+@@ -433,7 +435,16 @@ export function handleAsync<T>(
+ 
+   // Iterator teardown already ran in `recompute`'s supersede release (#3122).
+   // A registration path outside `recompute` must release it here.
+-  ext(el)._inFlight = result as PromiseLike<T> | AsyncIterable<T>;
++  // EXP3: a lane pass's flight is the lane place's; a hold or plain pass's is
++  // the other place's. Each supersedes only its own place's flight.
++  const lanePlace = EXP3 && !abl("flight") && passLane !== null && !(el as any)._type;
++  if (lanePlace) ext(el)._laneFlight = result;
++  else (ext(el)._inFlight = result as PromiseLike<T> | AsyncIterable<T>), ((el._x as any)._hp = result);
++  const cur = () => (lanePlace ? el._x?._laneFlight : el._x?._inFlight);
++  if ((globalThis as any).__3p && (el as any)._name)
++    (globalThis as any).__3p.push(
++      `      flight ${(el as any)._name} place=${lanePlace ? "lane" : "hold"}`
++    );
+   // Upkept only with the verdict engine (`holdWorkHook`); see `holdWork` (D-25).
+   if (holdWorkHook) el._config |= CONFIG_ASYNC;
+   // Provenance (D-34): the question this flight answers.
+@@ -447,7 +458,8 @@ export function handleAsync<T>(
+   let syncValue: T;
+ 
+   const handleError = (error: any) => {
+-    if (el._x?._inFlight !== result) return;
++    if (cur() !== result) return;
++    if (!lanePlace && (el._x as any)._hp === result && !(error instanceof NotReadyError)) (el._x as any)._hp = null;
+     // Dev: a rejection continues the read's throw; it is not a catch (D-42).
+     if (__DEV__) caughtReadFlightSettled(el, result as object, false);
+     let stillPending = error instanceof NotReadyError;
+@@ -485,7 +497,24 @@ export function handleAsync<T>(
+   };
+ 
+   const asyncWrite = (value: T, then?: () => void) => {
+-    if (el._x?._inFlight !== result) return;
++    if (cur() !== result) return;
++    if ((globalThis as any).__3p && (el as any)._name)
++      (globalThis as any).__3p.push(
++        `      answer ${(el as any)._name} place=${lanePlace ? "lane" : "hold"} v=${JSON.stringify(value)}`
++      );
++    if (!lanePlace && (el._x as any)._hp === result) (el._x as any)._hp = null;
++    if (lanePlace) {
++      // EXP3: the lane place's answer: staged in the third place for the
++      // lane's next seam; the node stays pending while the other place asks.
++      el._x!._laneFlight = null;
++      if (!el._x!._inFlight) landStatus(el);
++      laneAnswerHook!(el, value);
++      settlePendingSource(el);
++      schedule();
++      flush();
++      then?.();
++      return;
++    }
+     // Dev: a value after a throw into this pass means the body caught it (D-42).
+     if (__DEV__) caughtReadFlightSettled(el, result as object, true);
+     // A newer write re-runs the node. A first answer is still a produced value:
+@@ -503,6 +532,15 @@ export function handleAsync<T>(
+     } else if (observed) {
+       const changed = landThroughSetSignal(el, value);
+       attrHooks!.asyncLanded(el, value, changed);
++    } else if (EXP3 && el._config & CONFIG_OVERRIDE && el._x?._transaction?._lane) {
++      // EXP3: a lane member's hold-place answer: staged as its hold's, never
++      // as a lane write (the lane's place has its own flight).
++      // Its hold's flush carries it (as `setSignal` joins a held node's).
++      if (el._x._hold) joinFuture(txOf({ _x: { _transaction: el._x._hold } } as any));
++      el._pendingValue = value;
++      el._x._revert = false;
++      el._time = clock;
++      insertSubs(el);
+     } else {
+       // A held node stages the answer into its hold (`setSignal`).
+       setSignal(el, () => value);
+@@ -584,7 +622,7 @@ export function handleAsync<T>(
+             syncResult = r;
+             resolved = true;
+             if (r.done) completed = true;
+-          } else if (el._x?._inFlight !== result) {
++          } else if (cur() !== result) {
+             return;
+           } else if (!r.done) {
+             hadValue = true;
+diff --git a/packages/signals/src/core/core.ts b/packages/signals/src/core/core.ts
+index 56215c00..fbe6864b 100644
+--- a/packages/signals/src/core/core.ts
++++ b/packages/signals/src/core/core.ts
+@@ -1,4 +1,7 @@
+ import { checkForeignRead, enterCopy, exitCopy } from "./copies.js";
++import { EXP3, abl, EXP_S60R, PL_C, PL_H, PL_L, forceHold, provisional, setChangePlace, setForceHold, toLane } from "./three.js";
++import { endPlace } from "./graph.js";
++import { covers } from "./truth.js";
+ import {
+   clearInFlight,
+   clearStatus,
+@@ -169,6 +172,7 @@ import {
+   setPassLane,
+   txOf,
+   resolveTx,
++  list,
+   inEffectCallback,
+   effectCallbackEvent,
+   effectCallbackOwner,
+@@ -400,16 +404,31 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+     )
+       el._config |= CONFIG_MOUNT_AHEAD;
+     setPassLane(
+-      (el._flags & REACTIVE_LANE_DIRTY ||
+-        (el._config & (CONFIG_OVERRIDE | CONFIG_GUESS)) === CONFIG_OVERRIDE) &&
+-        el._x?._transaction?._lane
+-        ? el._x._transaction
+-        : // Loose `!=`: false with no creator lane (undefined == null).
+-          prevLane?._parent!._verdict != prevLane && cf & REACTIVE_RECOMPUTING_DEPS
+-          ? prevLane
+-          : null
++      EXP3 && forceHold === el
++        ? null
++        : (el._flags & REACTIVE_LANE_DIRTY ||
++              // EXP3: a display change reaching a lane member re-runs its
++              // display place, which is the lane's.
++              (EXP3 && (el as any)._dpl & (PL_C | PL_L)) ||
++              (!EXP3 && (el._config & (CONFIG_OVERRIDE | CONFIG_GUESS)) === CONFIG_OVERRIDE)) &&
++            el._x?._transaction?._lane
++          ? el._x._transaction
++          : // Loose `!=`: false with no creator lane (undefined == null).
++            prevLane?._parent!._verdict != prevLane && cf & REACTIVE_RECOMPUTING_DEPS
++            ? prevLane
++            : null
+     );
+   }
++  if (
++    (globalThis as any).__3p &&
++    (globalThis as any).__3pStack === (el as any)._name &&
++    !flushTransaction
++  )
++    (globalThis as any).__3p.push(new Error().stack!.split("\n").slice(2, 9).join("\n"));
++  if ((globalThis as any).__3p && (el as any)._name)
++    (globalThis as any).__3p.push(
++      `    seat ${(el as any)._name} ld=${el._flags & REACTIVE_LANE_DIRTY ? 1 : 0} tx=${(globalThis as any).__lid(el._x?._transaction)} -> ${(globalThis as any).__lid(passLane)}`
++    );
+   // Observe: fired while `_deps` still holds the previous run's links.
+   let devChanged = false;
+   if (__OBSERVE__) {
+@@ -434,7 +453,10 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+           (CONFIG_ASYNC | CONFIG_HELD))
+     )
+       el._config &= ~CONFIG_VERDICT;
+-    if (el._x !== null) {
++    // EXP3: a pass supersedes its own place's flight only.
++    if (EXP3 && !abl("flight") && el._x !== null && passLane !== null && !isEffect)
++      (el._x as any)._laneFlight = null;
++    else if (el._x !== null) {
+       el._x._inFlight = null;
+       // Supersede kills an iterator flight (#3122).
+       releaseFlightTeardown(el);
+@@ -538,9 +560,19 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+   // Read before the end-of-pass wipe clears it: the guess layer's outcome needs it.
+   const refreshed = el._flags & REACTIVE_REASK;
+   el._flags = REACTIVE_RECOMPUTING_DEPS | (el._flags & (REACTIVE_ZOMBIE | REACTIVE_REASK));
++  if (EXP3) (el as any)._dpl = 0;
+   el._time = clock;
+   // The previous value: the staging, else the committed value.
+-  let value = el._pendingValue !== NOT_PENDING ? el._pendingValue : el._value;
++  // EXP3: a lane pass's previous value is its lane answer, else the screen;
++  // a hold pass's is the hold's answer, else the committed value.
++  let value =
++    EXP3 && passLane !== null && !isEffect
++      ? covers.has(el)
++        ? covers.get(el)
++        : el._value
++      : el._pendingValue !== NOT_PENDING
++        ? el._pendingValue
++        : el._value;
+   let oldHeight = el._height;
+   let missedWake = false;
+   // Whether this pass read the future, or for a lane's mount, this flush's staging (#3851, #4166).
+@@ -578,7 +610,11 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+       value = selfRegistered || !isAsyncResult ? fnResult : handleAsync(el, fnResult);
+       if (!selfRegistered && !isAsyncResult) {
+         if (el._x !== null) {
+-          el._x._inFlight = null;
++          // EXP3: a lane pass's sync answer ends the lane place's flight only;
++          // the hold place's flight is its own.
++          if (EXP3 && !abl("flight") && passLane !== null && !isEffect)
++            (el._x as any)._laneFlight = null;
++          else el._x._inFlight = null;
+           if (holdWorkHook) el._config &= ~CONFIG_ASYNC;
+         }
+         // A sync return is the first real answer.
+@@ -700,6 +736,10 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+     if (laneStageHook(el, lane, create, errored)) setPassLane(lane);
+     else lane = null;
+   }
++  if ((globalThis as any).__3p && (el as any)._name)
++    (globalThis as any).__3p.push(
++      `    pass ${(el as any)._name}${create ? "*" : ""} ${lane ? "LANE" + (lane._parent?._verdict === lane ? "v" : "g") + (globalThis as any).__lid(lane) : "-"} ft=${flushTransaction ? 1 : 0} ptx=${passTx ? 1 : 0} held=${el._config & CONFIG_HELD ? 1 : 0} st=${el._statusFlags} src=${[...(el._x?._pendingSources ?? [])].map((n: any) => n._name).join("+")} v=${JSON.stringify(value)}`
++    );
+ 
+   if (!errored) {
+     // Observe (HUGE_FAN_IN): count the validated prefix here, not per link;
+@@ -714,7 +754,14 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+     }
+     // INV-11 (#3330): compare against the slot this run publishes to.
+     const unstaged = el._pendingValue === NOT_PENDING;
+-    const compareValue = !unstaged ? el._pendingValue : el._value;
++    const compareValue =
++      EXP3 && lane !== null && !isEffect
++        ? covers.has(el)
++          ? covers.get(el)
++          : el._value
++        : !unstaged
++          ? el._pendingValue
++          : el._value;
+     // A throwing comparator is contained in `isSame` (#2837, #4111). Replacing a
+     // staged error is a new answer even at the committed value (D-41, #4403); a
+     // re-pass equal to a first value staged this frame changes nothing (#4540).
+@@ -775,6 +822,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+       if (lane !== null) {
+         // Lane work stages for the lane's next seam. An effect born held re-stages.
+         if (isEffect && el._pendingValue === NOT_PENDING) el._value = value;
++        else if (EXP3 && !isEffect) covers.set(el, value);
+         else el._pendingValue = value;
+         // A derivation born in the lane has no committed value until the lane lands.
+         // Not an effect: marked uninitialized it re-ran without end (#4871).
+@@ -810,7 +858,15 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+       }
+ 
+       // Lane work notifies its members as lane work (`laneDirty`).
+-      if (el._subs !== null) lane !== null ? laneDirty(el, lane) : insertSubs(el);
++      if (el._subs !== null) {
++        if (lane !== null) laneDirty(el, lane);
++        else {
++          if (EXP3 && (forceHold === el || flushTransaction !== null || passTx !== null))
++            setChangePlace(PL_H);
++          insertSubs(el);
++          if (EXP3) setChangePlace(0);
++        }
++      }
+     } else if (el._height != oldHeight) {
+       for (let s = el._subs; s !== null; s = s._nextSub) insertIntoHeapHeight(s._sub, dirtyQueue);
+     }
+@@ -843,7 +899,23 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+   // pass keeps its list. An effect trims when its run applies (#3438). An
+   // unchanged pass waits on the flush's verdict (#3469). Creation passes and
+   // tracked effects trim now; lane work counts as unchanged.
+-  if (
++  if (EXP3) {
++    const pl =
++      lane !== null
++        ? isEffect
++          ? PL_C
++          : PL_L
++        : forceHold === el ||
++            flushTransaction !== null ||
++            passTx !== null ||
++            // A plain pass whose flight is a hold's: its reads are that hold's.
++            (!isEffect && el._x?._inFlight && el._statusFlags & STATUS_PENDING)
++          ? PL_H
++          : PL_C;
++    endPlace(el, pl, !!el._x?._error);
++    if (pl === PL_H) heldTrim(el);
++  }
++  else if (
+     !el._x?._error &&
+     (lane !== null || el._pendingValue === NOT_PENDING) &&
+     !(isEffect && (el as any)._modified)
+@@ -878,6 +950,52 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
+     if (lane === null) queuePendingNode(el);
+   }
+   if (laneStageHook) setPassLane(prevLane);
++  // EXP3: a lane member's hold execution in a hold's flush is that hold's
++  // work: its place (answer or flight) is on the hold's list (`list`: `_hold`).
++  if (
++    EXP3 &&
++    lane === null &&
++    !isEffect &&
++    el._x?._transaction?._lane &&
++    (flushTransaction ?? passTx)
++  )
++    list(el, resolveTx((flushTransaction ?? passTx)!));
++  // EXP3: a lane pass of a derivation a hold's change also reached: the hold's
++  // own execution follows, writing the hold's place (upstream-only: each
++  // change's place is where it came from).
++  if (
++    EXP3 &&
++    lane !== null &&
++    !isEffect &&
++    forceHold !== el &&
++    !hValid(el) &&
++    (readsHeldDep(el) ||
++      (EXP_S60R && provisional.has(el) && el._x?._hold) ||
++      (lane._parent!._verdict === lane &&
++        flushTransaction !== null &&
++        resolveTx(flushTransaction) === resolveTx(lane._parent!)))
++  ) {
++    const prevForce = forceHold;
++    setForceHold(el);
++    try {
++      recompute(el);
++    } finally {
++      setForceHold(prevForce);
++    }
++  }
++  // EXP3: the display execution a probe link owes (verdict.ts `route`).
++  if (EXP3 && lane === null && toLane.has(el)) {
++    const l = toLane.get(el);
++    toLane.delete(el);
++    const x = ext(el);
++    if (!x._transaction?._lane) {
++      if (x._transaction) x._hold = x._transaction;
++      x._transaction = null;
++      list(el, l);
++    }
++    el._flags |= REACTIVE_LANE_DIRTY;
++    recompute(el);
++  }
+   // Missed wake: values read before the nested commit are stale, so run again.
+   // Equality gates keep it convergent.
+   if (missedWake) {
+@@ -1108,7 +1226,7 @@ function frameRead(c: Computed<any>, el: Signal<any> | Computed<any>): boolean {
+   // boundary's tree and output too (#4283). Not a mount's memo: the hold's own
+   // later passes read it (D-1). Not a pass with only an inherited posture
+   // reading the hold's own write (D-25, #4544).
+-  const verdict = observeFlightHook && c._config & CONFIG_VERDICT;
++  const verdict = !EXP3 && observeFlightHook && c._config & CONFIG_VERDICT;
+   const lane = laneStageHook && passLane !== null;
+   // A render effect a probing pass is mounting is born held on the hold's
+   // staging or flight, whatever else it read (D-25, S-46, S-58). Not lane work
+@@ -1813,6 +1931,20 @@ export function heldRead(): number {
+ export function read<T>(el: Signal<T> | Computed<T>): T;
+ // Typed `any` so `el` needs no cast alias: an alias the minifier keeps.
+ export function read<T>(el: any): T {
++  if (!EXP3) return read0(el);
++  const c = context as Computed<any> | null;
++  const v = read0<T>(el);
++  // EXP3: what a hold pass read through each link: a committed change equal
++  // to it is no change to the hold's place (its landing).
++  if (c && (c as any)._fn && c._flags & REACTIVE_RECOMPUTING_DEPS && passLane === null)
++    for (let l = c._deps; l !== null; l = l._nextDep)
++      if (l._dep === el) {
++        (l as any)._tv = v;
++        break;
++      }
++  return v;
++}
++function read0<T>(el: any): T {
+   // Shadow (seat.ts): compare the slot the table predicts with the one served.
+   if (__TEST__ && !shadowConsumeBypass()) return shadowRead(el);
+   if (__DEV__) devRead(el);
+@@ -1880,7 +2012,9 @@ export function read<T>(el: any): T {
+     // screen (D-34).
+     if (
+       netted ||
+-      (((observeFlightHook && c._config & CONFIG_VERDICT) || (laneStageHook && passLane?.folded)) &&
++      (EXP3 && passLane !== null && (flushTransaction !== null || passTx !== null || el._config & CONFIG_HELD || el._x?._transaction || el._x?._hold)) ||
++      (((observeFlightHook && c._config & CONFIG_VERDICT && !EXP3) ||
++        (laneStageHook && passLane?.folded)) &&
+         stagedScreen(c as Computed<any>, el))
+     ) {
+       if (__TEST__) shadowActual(netted ? SLOT_P : SLOT_C);
+@@ -1946,7 +2080,8 @@ export function read<T>(el: any): T {
+                 c._config & CONFIG_HELD ? txOf(c as Computed<any>) : flushTransaction!
+               ),
+               x = ext(el);
+-            if (x._readIn !== t) {
++            // EXP3: the hold's place has its own answer already.
++            if (!EXP3 && x._readIn !== t) {
+               x._readIn = t;
+               recompute(el);
+             }
+@@ -2186,8 +2321,10 @@ export function serve(el: Signal<any> | Computed<any>, c: Computed<any> | null):
+   }
+   if (
+     readerSeesCommitted(el, c) ||
++    (EXP3 && passLane !== null && (flushTransaction !== null || passTx !== null || el._config & CONFIG_HELD || el._x?._transaction || el._x?._hold)) ||
+     (observeFlightHook &&
+       c!._config & CONFIG_VERDICT &&
++      !EXP3 &&
+       !((el as Computed<any>)._statusFlags & STATUS_UNINITIALIZED) &&
+       stagedScreen(c!, el) &&
+       !throwShown(el))
+@@ -2232,11 +2369,40 @@ function shadowRead<T>(el: Signal<T> | Computed<T>): T {
+  * its lane waits that round, so the held write never shows through it. A
+  * folded lane only before the frame has a transaction (D-34). Not a node
+  * born staged: a re-run would read the same staging every round (#3969). */
++/** EXP3: `n` has an answer in a hold's place (not a demoted base). */
++function holdPlace(n: any): boolean {
++  const x = n._x,
++    t = x?._hold || x?._transaction;
++  return n._pendingValue !== NOT_PENDING && !x?._revert && !(t && t._lane);
++}
++/** EXP3: `el`'s hold place is still valid: every link of its hold membership
++ * reads what its hold pass read. */
++function hValid(el: Computed<any>): boolean {
++  if (abl("value")) return false;
++  let any = false;
++  for (let l = el._deps as any; l !== null; l = l._nextDep)
++    if (l._pl & PL_H) {
++      const d = l._dep;
++      if (!("_hv" in l) || l._hv !== (d._pendingValue !== NOT_PENDING ? d._pendingValue : d._value)) return false;
++      any = true;
++    }
++  return any;
++}
++/** EXP3: `el`'s pass read a node a hold holds (not a lane's). */
++function readsHeldDep(el: Computed<any>): boolean {
++  for (let d = el._deps; d; d = d._nextDep) if (holdPlace(d._dep)) return true;
++  return false;
++}
++
+ export function stagedRead(c: Computed<any>, el?: Signal<any> | Computed<any>): void {
+   if (!((el as Computed<any> | undefined)?._statusFlags! & STATUS_UNINITIALIZED)) {
+     // Lane work that was served a flight's committed value now reads a staging:
+     // it throws (#4859).
+     if (laneServedHook && passLane !== null) laneServedHook(c, null);
++    if ((globalThis as any).__3p)
++      (globalThis as any).__3p.push(
++        `      stagedRead ${(c as any)._name}<-${(el as any)?._name} ${new Error().stack!.split("\n")[2].trim()}`
++      );
+     c._flags |= REACTIVE_STAGED_READ;
+     if (__TEST__) shadowExternalRaise(c, RAISE_FL);
+     // A verdict effect's staging read is the frame's, re-derived once if the
+diff --git a/packages/signals/src/core/graph.ts b/packages/signals/src/core/graph.ts
+index a9315874..c5f7748e 100644
+--- a/packages/signals/src/core/graph.ts
++++ b/packages/signals/src/core/graph.ts
+@@ -11,6 +11,7 @@ import { deleteFromHeap } from "./heap.js";
+ import { disposeChildren, runCleanup } from "./owner.js";
+ import { bumpNotifyEpoch, dirtyQueue } from "./scheduler.js";
+ import type { Computed, Link, Signal } from "./types.js";
++import { EXP3, abl, PL_C, PL_H, PL_LANDED, landedLinks } from "./three.js";
+ 
+ /** The store's shared slot-node release handler (store/store.ts installs it
+  * once) — a live binding read directly by the sweep site: no wrapper frame,
+@@ -62,6 +63,9 @@ export function unlinkSubs(link: Link): Link | null {
+ }
+ 
+ export function trimStaleDeps(el: Computed<any>): void {
++  // EXP3: memberships end per place (`endPlace`, `placeShift`); only a full
++  // clear unlinks here.
++  if (EXP3 && !clearing) return;
+   const depsTail = el._depsTail;
+   let toRemove = depsTail !== null ? depsTail._nextDep : el._deps;
+   if (toRemove !== null) {
+@@ -78,10 +82,16 @@ export function trimStaleDeps(el: Computed<any>): void {
+ // and skipping early also avoids adding one (hidden-class churn) via the
+ // null-out below. With `_depsTail` cleared, `trimStaleDeps` unlinks the whole
+ // list and nulls `_deps`.
++let clearing = false;
+ export function clearDeps(el: Computed<unknown>): void {
+   if (el._deps) {
+     el._depsTail = null;
+-    trimStaleDeps(el);
++    clearing = true;
++    try {
++      trimStaleDeps(el);
++    } finally {
++      clearing = false;
++    }
+   }
+ }
+ 
+@@ -150,6 +160,26 @@ export function sweepDormant(): void {
+ export function link(dep: Signal<any> | Computed<any>, sub: Computed<any>): unknown {
+   const prevDep = sub._depsTail;
+   if (prevDep !== null && prevDep._dep === dep) return;
++  if (EXP3 && sub._flags & REACTIVE_RECOMPUTING_DEPS) {
++    // One link per (dep, sub) in one list, whatever place reads it; this
++    // pass's reads are stamped, its place is applied when it ends.
++    let last: Link | null = null;
++    for (let l = sub._deps; l !== null; last = l, l = l._nextDep)
++      if (l._dep === dep) {
++        if (l._gen === sub._depGen) return;
++        l._gen = sub._depGen;
++        return (sub._depsTail = l);
++      }
++    const prevSub = dep._subsTail;
++    const nl: Link = (sub._depsTail = dep._subsTail =
++      { _dep: dep, _sub: sub, _nextDep: null, _prevSub: prevSub, _nextSub: null, _gen: sub._depGen, _pl: 0 } as any);
++    if (last !== null) last._nextDep = nl;
++    else sub._deps = nl;
++    if (prevSub !== null) prevSub._nextSub = nl;
++    else dep._subs = nl;
++    bumpNotifyEpoch();
++    return;
++  }
+ 
+   let nextDep: Link | null = null;
+   const isRecomputing = sub._flags & REACTIVE_RECOMPUTING_DEPS;
+@@ -190,3 +220,48 @@ export function link(dep: Signal<any> | Computed<any>, sub: Computed<any>): unkn
+   // New subscriber edge: staged-rewrite skips (§12d) must not miss it.
+   bumpNotifyEpoch();
+ }
++
++/** EXP3: the pass of `el` in place `p` ended: its reads are `p`'s
++ * membership, every other link leaves `p` (an errored pass keeps what it
++ * had). Links no place holds go. */
++export function endPlace(el: Computed<any>, p: number, errored: boolean): void {
++  for (let l = el._deps; l !== null; ) {
++    const n = l._nextDep;
++    if (l._gen === el._depGen) {
++      (l as any)._pl |= abl("links") ? 7 : p;
++      if (p === PL_H) (l as any)._hv = (l as any)._tv;
++    }
++    else if (!errored) (l as any)._pl &= abl("links") ? 0 : ~p;
++    if (!(l as any)._pl) dropLink(el, l);
++    l = n;
++  }
++}
++/** EXP3: a place's answer became the committed one: its membership is the
++ * committed membership; the old committed membership goes, or moves to
++ * the hold's place (`demote`: it is the hold's base). */
++export function placeShift(el: Computed<any>, from: number, demote: boolean): void {
++  let any = false;
++  for (let l = el._deps; l !== null; l = l._nextDep) if ((l as any)._pl & from) any = true;
++  if (!any) return;
++  for (let l = el._deps; l !== null; ) {
++    const n = l._nextDep;
++    let m = (l as any)._pl;
++    if (m & from) {
++      m = (m & ~from) | PL_C;
++      if (from === PL_H) (m |= PL_LANDED), landedLinks.push(l);
++    }
++    else if (m & PL_C) m = (m & ~PL_C) | (demote ? PL_H : 0);
++    (l as any)._pl = m;
++    if (!m) dropLink(el, l);
++    l = n;
++  }
++}
++function dropLink(el: Computed<any>, l: Link): void {
++  let p: Link | null = null;
++  for (let q = el._deps; q !== null && q !== l; q = q._nextDep) p = q;
++  if (p) p._nextDep = l._nextDep;
++  else el._deps = l._nextDep;
++  if (el._depsTail === l) el._depsTail = p;
++  l._nextDep = null;
++  unlinkSubs(l);
++}
+diff --git a/packages/signals/src/core/lanes.ts b/packages/signals/src/core/lanes.ts
+index 4306c97b..2efd341d 100644
+--- a/packages/signals/src/core/lanes.ts
++++ b/packages/signals/src/core/lanes.ts
+@@ -70,6 +70,12 @@ import { bornInto, creatorPass, creatorReads, ext, stagedRead, tracking } from "
+ import { NotReadyError, type StatusError } from "./error.js";
+ import { removePendingSource, settlePendingSource } from "./async.js";
+ import { covers, latestOf, underOf } from "./truth.js";
++import { EXP3, forceHold, setLaneAnswerHook, setRevealing } from "./three.js";
++import { passTx } from "./scheduler.js";
++const passTxNow = () => passTx;
++const forceHoldOf = (c: object) => forceHold === c;
++// A first pass under a lane-seated creator is lane work (mounts take their creator's place).
++const laneRootHold = (_c: Computed<any>) => false;
+ import { enqueueSub } from "./heap.js";
+ import {
+   actionDepth,
+@@ -411,10 +417,16 @@ export function laneStage(
+       // this pass shows the void value and a re-derivation equal to their
+       // committed one notifies nobody (a Show's condition read the hold's
+       // selection through the lane, F-1, F-7, D-34, #4990).
+-      if (el._pendingValue !== NOT_PENDING) insertSubs(el);
+-      el._pendingValue = NOT_PENDING;
++      if (EXP3) {
++        // The lane's answer is void; the hold's answer stays the hold's.
++        if (covers.has(el)) (insertSubs(el), covers.delete(el));
++        if (x._hold) ((x._transaction = x._hold), (x._hold = null));
++      } else {
++        if (el._pendingValue !== NOT_PENDING) insertSubs(el);
++        el._pendingValue = NOT_PENDING;
++      }
+     }
+-    el._config &= ~(CONFIG_OVERRIDE | CONFIG_HELD | CONFIG_HELD_FRAME);
++    el._config &= EXP3 ? ~CONFIG_OVERRIDE : ~(CONFIG_OVERRIDE | CONFIG_HELD | CONFIG_HELD_FRAME);
+     // A store derive's pass (a projection's): the leaves it wrote in the
+     // lane's seat leave with it, what it wrote this pass the frame's staging
+     // (the screen kept until the landing, as above). Left in the lane, they
+@@ -439,11 +451,22 @@ export function laneStage(
+       // the guess (#4825; as a mainline pass superseding one does, core.ts
+       // `recompute`, #4378). A verdict lane's display-ahead pass leaves the
+       // frame's question with its readers (S-51).
+-      if (el._config & CONFIG_HELD && el._pendingValue !== NOT_PENDING && l._parent!._verdict !== l)
+-        insertSubs(el);
+-      el._pendingValue = NOT_PENDING;
+-      el._config = (el._config & ~(CONFIG_HELD | CONFIG_HELD_FRAME)) | CONFIG_OVERRIDE;
+-      ext(el);
++      if (EXP3) {
++        // Entering a lane keeps the hold's answer and membership beside it.
++        const x = ext(el);
++        if (x._transaction && !x._transaction._lane) x._hold = x._transaction;
++        el._config |= CONFIG_OVERRIDE;
++      } else {
++        if (
++          el._config & CONFIG_HELD &&
++          el._pendingValue !== NOT_PENDING &&
++          l._parent!._verdict !== l
++        )
++          insertSubs(el);
++        el._pendingValue = NOT_PENDING;
++        el._config = (el._config & ~(CONFIG_HELD | CONFIG_HELD_FRAME)) | CONFIG_OVERRIDE;
++        ext(el);
++      }
+     }
+     // A written guess whose own pass is the lane's work — its source is a
+     // derivation of another guess (a guess over `config().courier` under a
+@@ -543,6 +566,22 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?:
+     // A guess's truth: a landing held beneath it, else the value it covered.
+     const truth = guess ? underOf(n) : NOT_PENDING;
+     n._config &= ~(CONFIG_OVERRIDE | CONFIG_GUESS);
++    // EXP3: the lane's places are void; a hold answer or flight of its own
++    // stays, nothing to re-derive.
++    if (
++      EXP3 &&
++      into !== null &&
++      !effect &&
++      !guess &&
++      x._hold &&
++      ((n._pendingValue !== NOT_PENDING && !x._revert) || (x as any)._hp)
++    ) {
++      covers.delete(n);
++      x._shown = x._revert = false;
++      x._transaction = x._hold;
++      x._hold = null;
++      continue;
++    }
+     n._x!._shown = n._x!._revert = false;
+     covers.delete(n);
+     if (into === null) {
+@@ -558,6 +597,16 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?:
+       // until its flight answers (D-22, A19 exc. 1): nothing is staged.
+       x._transaction = null;
+       if (guess) n._pendingValue = truth;
++      else if (EXP3) {
++        // A demoted base is no answer: the lane's shown answer stays. With no
++        // hold answer, an unrevealed lane answer commits (as the lane's latest).
++        if (x._revert) ((n._pendingValue = NOT_PENDING), (x._revert = false));
++        if (covers.has(n)) {
++          if (n._pendingValue === NOT_PENDING) n._pendingValue = covers.get(n);
++          covers.delete(n);
++        }
++        x._hold = null;
++      }
+       commitPendingNode(n);
+       if (!effect) {
+         if (
+@@ -691,8 +740,50 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?:
+  * its own. Kept while the lane read lives (guesses.ts `applyGuessesAt`). */
+ export const readGuesses: unknown[] = [];
+ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any>): unknown {
++  const r = laneRead0(c, el);
++  if ((globalThis as any).__3p)
++    (globalThis as any).__3p.push(
++      `      read ${(c as any)?._name ?? (c as any)?._type ?? "-"}<-${(el as any)._name ?? "?"} pl=${lid(passLane)} l=${lid(txOf(el))} par=${lid(txOf(el)?._parent)} -> ${JSON.stringify(r)}`
++    );
++  return r;
++}
++const lidm = new WeakMap<object, number>();
++let lidn = 0;
++export const lid: any = ((globalThis as any).__lid = (t: any) =>
++  t ? (lidm.has(t) || lidm.set(t, ++lidn), (t._lane ? "L" : "T") + lidm.get(t)) : "0");
++function laneRead0(c: Computed<any> | null, el: Signal<any> | Computed<any>): unknown {
+   const guess = el._config & CONFIG_GUESS;
+   const l = txOf(el);
++  // EXP3 (upstream-only): a pass not seated in a lane never enters one by
++  // reading. Hold work reads the hold's place (its answer, or the base a
++  // reveal kept), else the committed value; display work reads the screen.
++  if (
++    EXP3 &&
++    c !== null &&
++    passLane === null &&
++    !(
++      c._statusFlags & STATUS_UNINITIALIZED &&
++      c._flags & REACTIVE_RECOMPUTING_DEPS &&
++      laneRootHold(c)
++    ) &&
++    !(c._config & CONFIG_AUTHORITATIVE)
++  ) {
++    const hold = forceHoldOf(c) || passTxNow() || c._config & CONFIG_HELD || flushTransaction;
++    if (hold && !guess) {
++      if (el._pendingValue !== NOT_PENDING) return el._pendingValue;
++      // The hold's place is asking: hold work waits on that flight.
++      if (el._x?._inFlight && (el as Computed<any>)._statusFlags & STATUS_PENDING)
++        throw new NotReadyError(el);
++      const v = screenOf(el);
++      if (v === NOT_PENDING) throw new NotReadyError(null);
++      return el._x!._revert ? el._pendingValue : v;
++    }
++    if (!guess) {
++      const v = screenOf(el);
++      if (v === NOT_PENDING) throw new NotReadyError(null);
++      return v;
++    }
++  }
+   // A lane a correction folded under (D-34): store/optimistic.ts reads it.
+   // Before the authoritative arm: an `until` outside the lane reads the
+   // same truth there, and joins the hold it folded into — its posture over
+@@ -725,7 +816,12 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
+     if (guess && actionDepth) readGuesses.push(l, question);
+     return latestOf(el);
+   }
+-  const pending = !guess && status & STATUS_PENDING;
++  // EXP3: pending in the lane's place only — a flight of the hold's place is
++  // not the lane's to wait on.
++  const pending =
++    !guess &&
++    status & STATUS_PENDING &&
++    !(EXP3 && el._x?._inFlight && !el._x._laneFlight && !el._x._pendingSources?.size);
+   if (!tracking || c._config & CONFIG_CHILDREN_FORBIDDEN) {
+     // An untracked read inside lane work derives from the lane like a
+     // tracked one, minus the subscription — `untrack` is about
+@@ -849,6 +945,10 @@ function laneSeam(l: Transaction, leaked: boolean): void {
+   // Re-based over a question still parked on another read (#4525): its rows
+   // are that answer's, shown only with the question (F-1, D-34 ¶3, #4559).
+   if (leaked || blocked(l) || (l.over && blocked(liveTx(l.over) || l))) {
++    if ((globalThis as any).__3p)
++      (globalThis as any).__3p.push(
++        `    seam held leaked=${leaked} blocked=${blocked(l)} nodes=${l._nodes.map((n: any) => n._name).join(",")}`
++      );
+     l._held = true;
+     return;
+   }
+@@ -879,6 +979,8 @@ function laneSeam(l: Transaction, leaked: boolean): void {
+     if (!(n as any)._type)
+       if (n._config & CONFIG_GUESS) {
+         if (covers.has(n)) reveal(n);
++      } else if (EXP3) {
++        if (covers.has(n)) revealDerived(n);
+       } else if (n._pendingValue !== NOT_PENDING) {
+         commitPendingNode(n);
+         n._x!._shown = true;
+@@ -892,6 +994,30 @@ function laneSeam(l: Transaction, leaked: boolean): void {
+   releaseQueues(l);
+ }
+ 
++/** EXP3: a lane derivation's answer moves from the third place to the
++ * screen. The hold keeps its own answer; with none, the value the screen
++ * showed becomes the hold's base (prev, equality, what hold work reads), as
++ * a guess's revert target does (`reveal`). Not an answer: dropped at the
++ * lane's end. */
++function revealDerived(n: Computed<any>): void {
++  const x = n._x!,
++    pv = n._pendingValue,
++    base = n._value,
++    cfg = n._config & (CONFIG_HELD | CONFIG_HELD_FRAME | CONFIG_STAGED);
++  n._pendingValue = covers.get(n);
++  covers.delete(n);
++  setRevealing({ demote: pv === NOT_PENDING && !(n._statusFlags & STATUS_UNINITIALIZED) && !!x._hold });
++  try {
++    commitPendingNode(n);
++  } finally {
++    setRevealing(null);
++  }
++  if (pv !== NOT_PENDING) n._pendingValue = pv;
++  else if (!(n._statusFlags & STATUS_UNINITIALIZED)) ((n._pendingValue = base), (x._revert = true));
++  n._config |= cfg;
++  x._shown = true;
++}
++
+ /** The parent landed: its lanes end, nested first. (None is blocked: a
+  * blocked lane blocks its parent.) */
+ function endLanes(u: Transaction): void {
+@@ -1102,6 +1228,15 @@ function nestedBlocked(t: Transaction): boolean {
+  * landing), judged against the guess. On a derivation it is the lane's
+  * latest: its staging once the lane has shown (promoted at the next
+  * reveal), its slot before; the lane's members re-derive as its work. */
++if (EXP3)
++  setLaneAnswerHook((el: Computed<any>, v: unknown) => {
++    const l = el._x?._transaction;
++    if (!l?._lane) return; // left the lane meanwhile: the answer is void
++    if (el._equals && el._equals(latestOf(el), v)) return;
++    covers.set(el, v);
++    el._time = clock;
++    laneDirty(el, l);
++  });
+ function laneWrite<T>(el: Signal<T> | Computed<T>, v: T): T {
+   // A write on a guess is the guess layer's: judged against the guess, or
+   // held beneath it (guesses.ts `guessWrite`).
+@@ -1185,7 +1320,31 @@ const laneSeams = (t: Transaction | null): void => {
+     c._flags & REACTIVE_FRAME_READ &&
+       ((c._flags ^= REACTIVE_FRAME_READ), t?._reruns.splice(t._reruns.indexOf(c) >>> 0, 1));
+   const leaked: Transaction[] = [];
+-  if (t !== null)
++  // EXP3 (upstream-only): a park is a verdict flip for the probes that ran
++  // before the hold existed: their display place re-runs in the holder's
++  // verdict lane. (Not a repair: nothing they read is re-based.)
++  if (t !== null && EXP3)
++    for (let i = 0; i < stagedReaders.length; i++) {
++      const r = stagedReaders[i];
++      if (
++        r._flags & REACTIVE_DISPOSED ||
++        (r as any)._type ||
++        !(r._config & CONFIG_VERDICT) ||
++        !(r._flags & REACTIVE_PROBE_UNANSWERED) ||
++        r._x?._transaction?._lane
++      )
++        continue;
++      const vl = verdictLane(resolveTx(t));
++      const x = ext(r);
++      if (x._transaction && !x._transaction._lane) x._hold = x._transaction;
++      x._transaction = null;
++      list(r, vl);
++      r._flags |= REACTIVE_LANE_DIRTY;
++      enqueueSub(r);
++    }
++  // EXP3: no park repair — lane work reads the screen and hold work its own
++  // place, so nothing read a staging it must re-derive away from.
++  if (t !== null && !EXP3)
+     for (let i = 0; i < stagedReaders.length; i++) {
+       const r = stagedReaders[i],
+         // A pass no transaction holds that read the frame's staging (an
+@@ -1263,6 +1422,17 @@ const laneSeams = (t: Transaction | null): void => {
+         if (r5Hook!(r, t)) continue;
+         if (t?._verdict && leaked.indexOf(t._verdict) === -1) leaked.push(t._verdict);
+       }
++      // EXP3 (upstream-only): the park is the verdict's flip — the change that
++      // makes a probe reader's re-run display work of the holder's verdict
++      // lane, seated by that change, not by what the re-run reads.
++      if (EXP3 && !l?._lane && r._config & CONFIG_VERDICT && !(r as any)._type) {
++        const vl = verdictLane(resolveTx(t));
++        const x = ext(r);
++        if (x._transaction && !x._transaction._lane) x._hold = x._transaction;
++        x._transaction = null;
++        list(r, vl);
++        r._flags |= REACTIVE_LANE_DIRTY;
++      }
+       enqueueSub(r);
+       if (l?._lane && leaked.indexOf(l) === -1) leaked.push(l);
+     }
+@@ -1329,12 +1499,18 @@ const laneServed = (
+     if (c._flags & REACTIVE_STAGED_READ) return false;
+     const u = (el as Computed<any>)._x?._transaction || flushTransaction;
+     if (u) staleReader(c, resolveTx(u));
+-    served.set(c, [el as Computed<any>, c._depGen]);
+-    return true;
++    // EXP3: display work of a verdict lane is served the screen and does not
++    // wait on the hold's flight (D-25): nothing to keep pending.
++    if (!(EXP3 && isVerdict(passLane))) served.set(c, [el as Computed<any>, c._depGen]);
++    if (!EXP3) return true;
+   }
+   const from = (el as Computed<any>)._x?._pendingSources;
+   if (from && c._x?._pendingSources)
+     for (const s of from) if (removePendingSource(c, s)) settlePendingSource(c, s);
++  if (EXP3 && flight) {
++    if (removePendingSource(c, el as Computed<any>)) settlePendingSource(c, el as Computed<any>);
++    return true;
++  }
+ };
+ /** This flush's verdict readers that read a flight ahead of the frame
+  * (#4661, the seam). */
+diff --git a/packages/signals/src/core/scheduler.ts b/packages/signals/src/core/scheduler.ts
+index 5a58d9cf..42e1ee1e 100644
+--- a/packages/signals/src/core/scheduler.ts
++++ b/packages/signals/src/core/scheduler.ts
+@@ -35,6 +35,7 @@ import {
+   NewSet
+ } from "./constants.js";
+ import { attrHooks } from "./attribution-hooks.js";
++import { EXP3, abl, PL_C, PL_H, PL_L, PL_LANDED, changePlace, clearLanded, provisional, revealing } from "./three.js";
+ import { notifyStatus } from "./async.js";
+ import {
+   adopter,
+@@ -55,7 +56,7 @@ import {
+   reportDiagnostic,
+   type DiagnosticSubject
+ } from "./dev.js";
+-import { sweepDormant, trimStaleDeps } from "./graph.js";
++import { placeShift, sweepDormant, trimStaleDeps } from "./graph.js";
+ import { deleteFromHeap, enqueueSub, markNode, runHeap, type Heap } from "./heap.js";
+ import { devCheckQuiescent } from "./invariants.js";
+ import { disposeChildren, rethrowCleanupError } from "./owner.js";
+@@ -570,6 +571,10 @@ export function merge(t: Transaction, f: Transaction): void {
+ export function blocked(t: Transaction): boolean {
+   // An action still running in it holds it open (action.ts). Its lanes
+   // (lanes.ts): a lane under `t` blocks it while blocked itself.
++  if ((globalThis as any).__3p && !t._lane)
++    (globalThis as any).__3p.push(
++      `    blocked? ${(globalThis as any).__lid(t)} open=${t._open} nodes=${blockedBy(t._nodes, t)} lanes=${!!lanesBlockedHook?.(t)} [${t._nodes.map((n: any) => (n._name ?? "?") + (n._statusFlags & STATUS_PENDING ? "!" : "") + (n._x?._inFlight ? "f" : "") + (n._x?._laneFlight ? "l" : "")).join(",")}]`
++    );
+   return t._open !== 0 || blockedBy(t._nodes, t) || !!lanesBlockedHook?.(t);
+ }
+ /** The transaction being judged — the outermost `blocked` of a nest (a lane
+@@ -630,6 +635,25 @@ function blockedBy(
+ ): boolean {
+   for (let i = 0; i < nodes.length; i++) {
+     const n = nodes[i] as Computed<any>;
++    // EXP3: a lane member's places wait apart. Its hold place's flight holds
++    // its hold (it is on that hold's list too); its lane place's flight holds
++    // its lane; neither holds the other.
++    if (EXP3 && !(n as any)._type && n._x && !(n._flags & REACTIVE_DISPOSED)) {
++      const x = n._x;
++      if (x._hold && !owner._lane && resolveTx(x._hold) === owner) {
++        if (
++          abl("pending")
++            ? x._inFlight && n._statusFlags & STATUS_PENDING && n._subs
++            : (x as any)._hp && x._inFlight === (x as any)._hp && n._subs
++        )
++          return true;
++        continue;
++      }
++      if (owner._lane && x._transaction && txOf(n) === owner && !(n._config & CONFIG_GUESS)) {
++        if (x._laneFlight && n._subs) return true;
++        continue;
++      }
++    }
+     if (
+       !(n._statusFlags & STATUS_PENDING) ||
+       n._flags & REACTIVE_DISPOSED ||
+@@ -676,7 +700,7 @@ function blockedBy(
+           !(observeFlightHook && r._config & CONFIG_AHEAD && !owner._lane)) ||
+           r._flags & REACTIVE_FRAME_READ ||
+           (r._config & CONFIG_REDERIVE && r._statusFlags === STATUS_PENDING)) &&
+-        (s._gen === r._depGen || r._x?._error != null) &&
++        (s._gen === r._depGen || (EXP3 && (s as any)._pl & PL_H) || r._x?._error != null) &&
+         !(r._flags & REACTIVE_DISPOSED) &&
+         onScreen(r, judge ?? owner)
+       )
+@@ -742,6 +766,11 @@ export function holdNode(n: Signal<any>, t: Transaction): void {
+ export function list(n: Signal<any>, t: Transaction): void {
+   const x = ext(n);
+   if (x._transaction === t) return;
++  // EXP3: a lane member's hold membership sits beside its lane membership.
++  if (EXP3 && x._transaction?._lane && !t._lane && !(n._config & CONFIG_GUESS)) {
++    if (x._hold !== t) ((x._hold = t), t._nodes.push(n));
++    return;
++  }
+   x._transaction = t;
+   t._nodes.push(n);
+   if (__OBSERVE__ && attrHooks !== null) attrHooks.staged(n);
+@@ -1152,6 +1181,7 @@ export class GlobalQueue implements IQueue {
+     } finally {
+       this._running = false;
+       passTx = null;
++      if (EXP3) clearLanded();
+     }
+   }
+   /** L2 — the seam: end of the pure phase. Commit this flush's staged nodes,
+@@ -1183,6 +1213,19 @@ export class GlobalQueue implements IQueue {
+       const count = pendingNodes.length;
+       for (let i = 0; i < count; i++) {
+         const n = pendingNodes[i];
++        // EXP3: a derivation a lane seated since keeps its hold answer, on
++        // the hold's list.
++        if (
++          EXP3 &&
++          (n as any)._fn &&
++          !(n as any)._type &&
++          n._x?._transaction?._lane &&
++          !n._x._hold &&
++          !(n._config & CONFIG_GUESS) &&
++          n._pendingValue !== NOT_PENDING &&
++          !n._x._revert
++        )
++          list(n, t);
+         // Already held: the pass that re-staged it joined its transaction,
+         // which is `t` (or merged into it). Lane work is the lane's (a
+         // pending mark propagated onto it queued it here too).
+@@ -1261,6 +1304,9 @@ export class GlobalQueue implements IQueue {
+           if (
+             (z._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) === REACTIVE_ZOMBIE &&
+             z._config & CONFIG_VERDICT &&
++            // EXP3: hold work in a frame the hold removes is moot; only a
++            // lane's change re-runs a zombie (it stays on screen till then).
++            !(EXP3 && !(z._flags & REACTIVE_LANE_DIRTY) && !((z as any)._dpl & (PL_C | PL_L))) &&
+             !(s && s._sub === z._parent && !s._nextSub) &&
+             !(laneStageHook && zombieState(z) === 1)
+           )
+@@ -1278,7 +1324,8 @@ export class GlobalQueue implements IQueue {
+       // `recompute`'s own gates.
+       for (let i = 0; i < heldTrims.length; i++) {
+         const t = heldTrims[i];
+-        if (t._x?._error == null && !(t as any)._modified) trimStaleDeps(t);
++        if (EXP3) placeShift(t, PL_H, false);
++        else if (t._x?._error == null && !(t as any)._modified) trimStaleDeps(t);
+       }
+     }
+     // The list is the flush's either way. Reset only when there is something
+@@ -1464,6 +1511,20 @@ export function reruns(u: Transaction): unknown {
+         (s?._statusFlags ?? STATUS_ERROR) & STATUS_ERROR)
+     )
+       continue;
++    // EXP3: a derivation with its own answer in this hold read the hold's
++    // verdicts as landed: the landing replaces its display place with that
++    // answer, nothing to re-derive (unless provisional).
++    if (
++      EXP3 &&
++      !(r as any)._type &&
++      !provisional.has(r) &&
++      r._pendingValue !== NOT_PENDING &&
++      !r._x?._revert &&
++      ((r._x?._hold && resolveTx(r._x._hold) === u) || (r._x?._transaction && txOf(r) === u))
++    ) {
++      r._flags &= ~REACTIVE_FRAME_READ;
++      continue;
++    }
+     if (r._flags & REACTIVE_FRAME_READ || (observeFlightHook && r._config & CONFIG_VERDICT)) {
+       // A memo re-deriving its own error holds the release as an effect
+       // does (`land`): run first, the held runs showed that error beside a
+@@ -1492,6 +1553,10 @@ export function reruns(u: Transaction): unknown {
+       // A frame flight the seam parked (verdict.ts `r5`, R5) asked the
+       // question this landing would: adopted, it is asked once (F-9).
+       laneAdoptHook?.(r);
++      // EXP3: the landing flips this hold's verdicts — a display change: a
++      // lane member re-derives its display place (and, provisional, its own
++      // hold's place after it, core.ts).
++      if (EXP3 && !(r as any)._type && r._x?._transaction?._lane) r._flags |= REACTIVE_LANE_DIRTY;
+       enqueueSub(r);
+     }
+   }
+@@ -1501,6 +1566,10 @@ export function reruns(u: Transaction): unknown {
+ 
+ /** The landing: the held frame becomes the frame. */
+ function land(u: Transaction): void {
++  if ((globalThis as any).__3p)
++    (globalThis as any).__3p.push(
++      `    LAND ${(globalThis as any).__lid(u)} nodes=${u._nodes.map((n: any) => (n._name ?? "?") + (n._statusFlags & STATUS_PENDING ? "!" : "") + (n._x?._inFlight ? "f" : "")).join(",")}`
++    );
+   // Attribution hook: judged complete — its held writes commit next
+   // (`_nodes` still lists them).
+   if (__OBSERVE__ && attrHooks !== null) attrHooks.transitionSettled(u);
+@@ -1511,6 +1580,17 @@ function land(u: Transaction): void {
+   // (a guess written over the staged truth) is the lane's to land.
+   for (let i = 0; i < u._nodes.length; i++) {
+     const n = u._nodes[i];
++    // EXP3: a lane member's hold answer lands with its hold; the lane's
++    // unrevealed answer stays in its own place.
++    if (EXP3 && n._x!._hold && resolveTx(n._x!._hold) === u) {
++      n._x!._hold = null;
++      // A demoted base is what hold work read: with no answer of its own, the
++      // hold lands on it (the lane's shown answer was the display's only).
++      n._x!._revert = false;
++      if (n._pendingValue !== NOT_PENDING) commitPendingNode(n);
++      n._config &= ~(CONFIG_HELD | CONFIG_HELD_FRAME);
++      continue;
++    }
+     if (n._x!._transaction === null || txOf(n) !== u) continue;
+     n._x!._transaction = null;
+     commitPendingNode(n);
+@@ -1592,6 +1672,21 @@ export function bumpNotifyEpoch(): void {
+   notifyEpoch++;
+ }
+ 
++/** EXP3: `node`'s committing answer is its hold's, and `sub` has its own
++ * answer in that hold: the hold's pass of `sub` read it already. */
++function landingOf(node: any, sub: any, l?: any): boolean {
++  if (abl("value")) return false;
++  const k = sub._x?._hold ?? sub._x?._transaction;
++  return (
++    !!k &&
++    !k._lane &&
++    sub._pendingValue !== NOT_PENDING &&
++    !sub._x._revert &&
++    !!l &&
++    "_hv" in l &&
++    l._hv === (node._pendingValue !== NOT_PENDING ? node._pendingValue : node._value)
++  );
++}
+ export function insertSubs(node: Signal<any> | Computed<any>): void {
+   // §12d: stamp before walking — setSignal's staged-rewrite fast path skips
+   // the next walk for this node while the epoch holds (marking is idempotent).
+@@ -1629,6 +1724,25 @@ export function insertSubs(node: Signal<any> | Computed<any>): void {
+       sub._flags |= REACTIVE_SNAPSHOT_STALE;
+       continue;
+     }
++    if ((globalThis as any).__3p && (node as any)._name === "busy")
++      (globalThis as any).__3p.push(`      notify busy->${(sub as any)._name} pl=${(s as any)._pl} prov=${provisional.has(sub) ? 1 : 0} landing=${landingOf(node, sub, s)} hv=${JSON.stringify((s as any)._hv)} h=${(globalThis as any).__lid((node as any)._x?._hold ?? (node as any)._x?._transaction)} k=${(globalThis as any).__lid((sub as any)._x?._hold ?? (sub as any)._x?._transaction)} pv=${JSON.stringify((sub as any)._pendingValue)} rv=${(sub as any)._x?._revert}`);
++    if (EXP3 && !provisional.has(sub) && (((s as any)._pl & PL_LANDED && !abl("value")) || ((s as any)._pl & PL_H && landingOf(node, sub, s))))
++      continue;
++    // EXP3: the places this change dirties in `sub`: the source's changed
++    // place, through the link's membership (a place with no membership of
++    // its own reads the committed one).
++    if (EXP3) {
++      const nt = (node as any)._x?._transaction;
++      const ch =
++        changePlace === PL_H ||
++        (node._pendingValue !== NOT_PENDING &&
++          !(node as any)._x?._revert &&
++          (node._config & CONFIG_HELD || (node as any)._x?._hold || (nt && !nt._lane)))
++          ? PL_H
++          : PL_C | PL_H | PL_L;
++      const m = (s as any)._pl || PL_C;
++      (sub as any)._dpl |= abl("dirty") ? 7 : ch & (m & PL_H ? m : m | (m & PL_C ? PL_H : 0));
++    }
+     enqueueSub(sub);
+     if (sub._flags & REACTIVE_OWNER_READS) markNode(sub._parent as Computed<any>, REACTIVE_CHECK);
+   }
+@@ -1669,6 +1783,30 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
+   insertSubs(node);
+   for (let s = node._subs; s !== null; s = s._nextSub) {
+     const c = s._sub;
++    // EXP3 (upstream-only): a memo a lane's change dirties is the lane's work,
++    // seated by that change; its hold membership is kept beside it.
++    // (A render effect a hold holds stays that hold's observer: one execution
++    // per effect, its deps the hold's — see the report.)
++    // EXP3: a render effect a hold holds is that hold's observer (one
++    // execution, one dependency list): a lane's change does not run it now;
++    // the hold's landing does.
++    if (EXP3 && !(globalThis as any).__noHeldFx && (c as any)._type && c._x?._transaction && !c._x._transaction._lane) {
++      deleteFromHeap(c, dirtyQueue);
++      c._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK);
++      const h = resolveTx(c._x._transaction);
++      if (h._reruns.indexOf(c) === -1) h._reruns.push(c);
++      continue;
++    }
++    // EXP3: a lane's change reaches the display place only: a link only the
++    // hold's pass reads (a held mount, a held-only branch) is not dirtied.
++    if (EXP3 && (s as any)._pl === PL_H) continue;
++    if (EXP3 && !(c._config & CONFIG_GUESS)) {
++      const x = ext(c);
++      if (x._transaction && !x._transaction._lane) x._hold = x._transaction;
++      if (!x._transaction?._lane) ((x._transaction = null), list(c, l));
++      c._flags |= REACTIVE_LANE_DIRTY;
++      continue;
++    }
+     let t = c._x?._transaction,
+       render = (c as any)._type === EFFECT_RENDER;
+     // A reader waiting only on re-asks follows the guess, as the lane's
+@@ -1795,7 +1933,9 @@ export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>):
+   // pass or by the node's own landing (whose pass was clean), so a set
+   // `_error` means the last pass threw, kept its full list, and `_depsTail`
+   // marks where it stopped.
+-  if (n._x?._error == null) trimStaleDeps(n as Computed<unknown>);
++  if (EXP3 && (n as any)._fn)
++    placeShift(n as Computed<any>, revealing ? PL_L : PL_H, !!revealing?.demote);
++  else if (n._x?._error == null) trimStaleDeps(n as Computed<unknown>);
+   if (!(n._statusFlags! & STATUS_PENDING)) n._statusFlags! &= ~STATUS_UNINITIALIZED;
+   // L2: the children this commit publishes are the frame's now — the frame
+   // they replace, parked by the pass (`recompute`), goes.
+diff --git a/packages/signals/src/core/three.ts b/packages/signals/src/core/three.ts
+new file mode 100644
+index 00000000..3bfe00e3
+--- /dev/null
++++ b/packages/signals/src/core/three.ts
+@@ -0,0 +1,61 @@
++// EXPERIMENT (three-place prototype, not for merge): the unrevealed lane
++// answer is a node's third value, for a written guess and for a lane
++// derivation alike (`covers`). `_value` is the screen, `_pendingValue` the
++// hold's answer only. A pass's place comes from the change that dirtied it.
++export const EXP3 = true;
++/** Ablation switch (acceptance harness, ABL=...): one mechanism shared again. */
++export const abl = (k: string): boolean => (globalThis as any).__abl === k;
++
++// Experimental semantics: S-60 reversed (a branch the hold opens holds it for
++// its own async) and provisional requests (a hold pass that read an
++// observation its landing may change does not hold the hold).
++export const EXP_S60R = true;
++
++/** The node whose next pass runs as hold work whatever lane it is a member of
++ * (its second execution, after its lane pass). */
++export let forceHold: object | null = null;
++export function setForceHold(n: object | null): void {
++  forceHold = n;
++}
++/** EXP3: a lane place's flight answered (lanes.ts). */
++export let laneAnswerHook: ((el: any, v: any) => void) | null = null;
++export function setLaneAnswerHook(f: (el: any, v: any) => void): void {
++  laneAnswerHook = f;
++}
++/** EXP3 + EXP_S60R: passes that observed another open hold's pending as
++ * hold work (directly, or through a provisional input or owner). Their
++ * flights do not hold their hold; its landing re-runs them. */
++export const provisional = new WeakSet<object>();
++export function markProvisional(c: object | null): void {
++  if (c) provisional.add(c);
++}
++/** EXP3: passes a probe link reached that owe a display execution next. */
++export const toLane = new Map<object, any>();
++
++// EXP3 places on links (per-place membership in one shared list).
++export const PL_C = 1,
++  PL_H = 2,
++  PL_L = 4;
++/** Set around `commitPendingNode` when a lane reveal publishes (from L);
++ * `demote` moves the old committed membership into the hold's place. */
++export let revealing: { demote: boolean } | null = null;
++export function setRevealing(r: { demote: boolean } | null): void {
++  revealing = r;
++}
++
++/** EXP3: committed links that came from a hold's pass at its landing: that
++ * pass read the hold's verdicts as landed, so the landing frame's verdict
++ * flip is no change to it (the hold's answer is the landing frame's answer).
++ * Cleared when the flush ends. */
++export const PL_LANDED = 8;
++export const landedLinks: any[] = [];
++export function clearLanded(): void {
++  for (const l of landedLinks) l._pl &= ~PL_LANDED;
++  landedLinks.length = 0;
++}
++
++/** EXP3: the place whose answer changed, set by the pass that notifies. */
++export let changePlace = 0;
++export function setChangePlace(p: number): void {
++  changePlace = p;
++}
+diff --git a/packages/signals/src/core/truth.ts b/packages/signals/src/core/truth.ts
+index 19203f30..ad7f79c4 100644
+--- a/packages/signals/src/core/truth.ts
++++ b/packages/signals/src/core/truth.ts
+@@ -24,7 +24,11 @@ export const covers: WeakMap<Signal<any>, unknown> = /* @__PURE__ */ new WeakMap
+  * else the one on screen. A derivation: its staging under the lane, else
+  * what the screen shows; NOT_PENDING for a node with neither (D-22). */
+ export function latestOf(el: Signal<any> | Computed<any>): unknown {
+-  if (el._config & CONFIG_GUESS) return covers.has(el) ? covers.get(el) : el._value;
++  if (el._config & CONFIG_GUESS || covers.has(el))
++    return covers.has(el) ? covers.get(el) : el._value;
++  // EXP3: a revealed lane derivation's shown value is its latest; its
++  // `_pendingValue` is the hold's base, not newer.
++  if (el._x?._revert) return el._value;
+   return el._pendingValue !== NOT_PENDING
+     ? el._pendingValue
+     : (el as Computed<any>)._statusFlags & STATUS_UNINITIALIZED
+diff --git a/packages/signals/src/core/types.ts b/packages/signals/src/core/types.ts
+index ff5fa730..a070de24 100644
+--- a/packages/signals/src/core/types.ts
++++ b/packages/signals/src/core/types.ts
+@@ -96,6 +96,11 @@ export interface NodeExtension {
+   /** A shown guess nothing has answered yet: `_pendingValue` is the value
+    * it reverts to, staged at its reveal (lanes.ts `reveal`, F-11). */
+   _revert?: boolean;
++  /** EXP3: the hold whose answer `_pendingValue` is while the node is a
++   * lane's member (`_transaction` is the lane). */
++  _hold?: any;
++  /** EXP3: the lane place's own flight (beside `_inFlight`, the hold/committed place's). */
++  _laneFlight?: any;
+   /** The hold, or flush clock, under which a window read this staging
+    * (`holdStaging`, D-25, #4544). Never cleared; stale once that hold ends. */
+   _askedIn?: Transaction | number;
+diff --git a/packages/signals/src/core/verdict.ts b/packages/signals/src/core/verdict.ts
+index e3d33922..a59c36aa 100644
+--- a/packages/signals/src/core/verdict.ts
++++ b/packages/signals/src/core/verdict.ts
+@@ -2,6 +2,7 @@
+ // D-22, D-23, D-25). A verdict reader runs in its holder's verdict lane:
+ // shown now, re-derived at the landing.
+ 
++import { EXP3, EXP_S60R, forceHold, markProvisional, toLane } from "./three.js";
+ import {
+   CONFIG_CHILDREN_FORBIDDEN,
+   CONFIG_GUESS,
+@@ -136,7 +137,18 @@ function watchVerdict(c: Computed<any>, unanswered = false): void {
+ /** Seat the pass in the holder's verdict lane, unless it is already lane
+  * work or the hold's own work (D-25: a pass the hold built reads plainly). */
+ function route(c: Computed<any>, t: Transaction): void {
++  // EXP3 (upstream-only): a pass's place comes from what dirtied it, never
++  // from what it reads: no read-time seating.
++  if (EXP3 && probing && probeHold && resolveTx(t) !== probeHold) probeOther = true;
++  // EXP3: a plain pass probing a hold's write in that hold's flush was dirtied
++  // through a probe link: the verdict's change reaches it as display work of
++  // the holder's verdict lane too (its own execution, after this one).
++  if (EXP3 && probing && !passLane && !(c as any)._type && forceHold !== c && flushTransaction)
++    // (Already a lane's — another hold's verdict lane — the one display place
++    // takes this verdict too: it re-runs there.)
++    toLane.set(c, c._x?._transaction?._lane ? c._x._transaction : verdictLane(resolveTx(t)));
+   if (
++    !EXP3 &&
+     !passLane &&
+     !(c._flags & (REACTIVE_JOINED | REACTIVE_STAGED_READ)) &&
+     !(c._config & CONFIG_HELD_FRAME && bornInto(c, resolveTx(t)))
+@@ -354,9 +366,30 @@ export function isPending(fn: () => any): boolean {
+   const prevVerdict = verdict;
+   probing = !plain;
+   probeFound = false;
++  // EXP3: hold work of hold H reads H's verdicts as landed (S-51: the landed
++  // world's for the frame); another open hold's pending reads as now, and
++  // marks the pass provisional (its landing may change it).
++  const prevHold = probeHold,
++    prevOther = probeOther;
++  probeHold =
++    EXP3 && !plain && passLane === null && context
++      ? forceHold === context &&
++        ((context as Computed<any>)._x?._hold || (context as Computed<any>)._x?._transaction?._lane)
++        ? resolveTx(
++            (context as Computed<any>)._x!._hold || (context as Computed<any>)._x!._transaction!._parent!
++          )
++        : flushTransaction
++          ? resolveTx(flushTransaction)
++          : null
++      : null;
++  probeOther = false;
+   if (!plain) setVerdict(verdictValue);
+   try {
+     fn();
++    if (probeHold) {
++      if (probeOther && EXP_S60R) markProvisional(context as Computed<any>);
++      return probeOther;
++    }
+     return probeFound;
+   } catch (e) {
+     // A node with no answer suspends when owned and reads false unowned; a
+@@ -368,9 +401,15 @@ export function isPending(fn: () => any): boolean {
+   } finally {
+     probing = prevProbing;
+     probeFound = prevFound;
++    probeHold = prevHold;
++    probeOther = prevOther;
+     setVerdict(prevVerdict);
+   }
+ }
++/** EXP3: the hold whose work the current probe runs in, and whether it found
++ * another hold's pending. */
++let probeHold: Transaction | null = null;
++let probeOther = false;
+ 
+ /** A staged error throws (D-41). */
+ function staged(el: Signal<any> | Computed<any>): unknown {
