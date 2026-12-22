@@ -10,11 +10,14 @@ import {
   CONFIG_OVERRIDE,
   CONFIG_SLOT_NODE,
   NOT_PENDING,
+  REACTIVE_CHECK,
+  REACTIVE_OWNER_READS,
   REACTIVE_ZOMBIE
 } from "./constants.js";
 import { attrHooks } from "./attribution-hooks.js";
 import { ext } from "./core.js";
 import { devWarnOptimisticWhileLoading } from "./dev.js";
+import { enqueueSub, markNode } from "./heap.js";
 import { covers, latestOf, underOf } from "./truth.js";
 import {
   armGuessing,
@@ -158,6 +161,19 @@ const applyGuessesAt = (parent: Transaction | null): void => {
   readGuesses.length = k;
 };
 
+/** `n`'s guess was corrected: its readers re-derive. A pass `latest` served
+ * the shown guess keeps it until the commit (D-34) and re-runs at the landing
+ * (`endLanes`): now, it would ask an answered question again (F-9). */
+function corrected(n: Signal<any> | Computed<any>): void {
+  if (!marked.has(n)) return insertSubs(n);
+  for (let s = n._subs; s; s = s._nextSub)
+    if (s._keptGen !== s._sub._depGen) {
+      enqueueSub(s._sub);
+      if (s._sub._flags & REACTIVE_OWNER_READS)
+        markNode(s._sub._parent as Computed<any>, REACTIVE_CHECK);
+    }
+}
+
 /** A guess's truth arrived: a different one corrects, an equal one confirms
  * (F-11, D-34). The truth is held by the guess's hold, not by the tick that
  * carried it, so one landing answering two actions' guesses does not
@@ -184,7 +200,7 @@ export function supersede(n: Signal<any> | Computed<any>, value: unknown, change
     // it, or it keeps showing the guess (#5077).
     for (let s = n._subs; s; s = s._nextSub)
       if (s._sub._flags & REACTIVE_ZOMBIE) staleReader(s._sub, parent);
-    if (n._subs !== null) insertSubs(n);
+    corrected(n);
   } else {
     landBeneath(n, value);
     GlobalQueue._confirmed?.(l);
@@ -263,7 +279,7 @@ function answered(el: Computed<any>): number {
   return q;
 }
 
-installGuessLayer(guessWrite);
+installGuessLayer(guessWrite, corrected);
 installGuessHooks(
   laneOutcome,
   j => {

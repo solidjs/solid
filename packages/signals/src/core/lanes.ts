@@ -109,7 +109,7 @@ import {
   reasks
 } from "./scheduler.js";
 import { SLOT_C, SLOT_DV, SLOT_LV, SLOT_P, SLOT_T, shadowActual } from "./seat.js";
-import type { Computed, Owner, Signal } from "./types.js";
+import type { Computed, Link, Owner, Signal } from "./types.js";
 
 export { latestOf };
 
@@ -184,8 +184,14 @@ export function armGuessed(): void {
 // (`laneWrite`). The site is behind CONFIG_GUESS, which nothing but the
 // layer sets: a bundle without it folds the site.
 export let guessWriteHook: ((el: Signal<any> | Computed<any>, v: unknown) => void) | null = null;
-export function installGuessLayer(write: NonNullable<typeof guessWriteHook>): void {
+/** Its readers re-derive at a guess's correction (guesses.ts `corrected`). */
+let corrected: ((n: Signal<any> | Computed<any>) => void) | null = null;
+export function installGuessLayer(
+  write: NonNullable<typeof guessWriteHook>,
+  correct: NonNullable<typeof corrected>
+): void {
   guessWriteHook = write;
+  corrected = correct;
 }
 /** Shown guesses a correction re-homed into their hold (guesses.ts
  * `supersede`, `dissolveLane`): the slot's value for the screen and untracked
@@ -200,14 +206,15 @@ export const marked = /* @__PURE__ */ new WeakSet<Signal<any>>();
 export function keptGuess(n: Signal<any> | Computed<any>): boolean {
   return guessed && marked.has(n);
 }
-/** `c`'s pass was served `n`'s kept guess as `latest` (verdict.ts, D-34):
- * its link to `n` records the pass, for the hold's landing (`endLanes`).
+/** `c`'s link to `n`, just read: its `_keptGen` records the pass `latest`
+ * served `n`'s guess (D-34), for `corrected` and `endLanes`; 0, a memo's pass
+ * read the guess plainly too (`laneRead`): corrected, it is the hold's work.
  * Nothing linked into `c` since `link(n, c)` (a pull of `n` links into `n`):
  * the edge is `c`'s dep tail, or `n`'s sub tail where `link` kept a
  * non-consecutive re-read. */
-export function keptEdge(n: Signal<any> | Computed<any>, c: Computed<any>): void {
+export function keptEdge(n: Signal<any> | Computed<any>, c: Computed<any>): Link {
   const d = c._depsTail;
-  (d?._dep === n ? d : n._subsTail!)._keptGen = c._depGen;
+  return d?._dep === n ? d : n._subsTail!;
 }
 /** `n`'s readers are stale readers of `t` (re-derived at its landing). */
 export function rerun(n: Signal<any>, t: Transaction): void {
@@ -590,7 +597,7 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
       if (guess) n._pendingValue = truth;
       if (l._shown && guessed) marked.add(n);
       holdNode(n, into);
-      insertSubs(n);
+      if (guessed) corrected!(n);
     } else {
       // A correction: the lane's derivations are void. Shown, what the
       // screen showed stays the screen (committed, inputs published — every
@@ -816,6 +823,8 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
   // A boundary's tree (CONFIG_FRAME, not an effect) flattens what its insert
   // effects would show: a shown member reads as it shows, the lane's guesses
   // on the screen (D-33, #4999).
+  // A memo that reads the guess plainly re-derives at its correction (D-34).
+  if (guessed && tracking && !(c as any)._type) keptEdge(el, c)._keptGen = 0;
   enterLane(l, c);
   if (__TEST__ && !pending) shadowActual(SLOT_LV);
   return pending &&
@@ -1137,18 +1146,25 @@ function landing(u: Transaction): void {
 }
 /** Read before the lanes end: a lane's runs are its reveal's (F-6). */
 function walk(u: Transaction): void {
+  // A reader served a kept guess re-derives after this landing (`endLanes`).
+  const kept = guessed && u._nodes.some(n => marked.has(n));
   // As `reruns` judges it: a stale-reader memo re-derives onto a question of
   // its own, and the landing's held runs wait for a re-derivation.
   if (
-    !u._reruns.some(r => !(r as any)._type && r._flags & REACTIVE_FRAME_READ) ||
-    !u._reruns.some(
-      r =>
-        (r._flags & REACTIVE_FRAME_READ || r._config & CONFIG_VERDICT) &&
-        ((r as any)._type || r._config & CONFIG_HELD)
-    )
+    !kept &&
+    (!u._reruns.some(r => !(r as any)._type && r._flags & REACTIVE_FRAME_READ) ||
+      !u._reruns.some(
+        r =>
+          (r._flags & REACTIVE_FRAME_READ || r._config & CONFIG_VERDICT) &&
+          ((r as any)._type || r._config & CONFIG_HELD)
+      ))
   )
     return;
   if (!waiting) ((waiting = new Set()), globalQueue._queues[1].push(() => (waiting = null)));
+  // The hold's own effects wait with its held runs, or a landing answer shows
+  // beside content the hold still keeps back (F-1, F-2).
+  if (kept)
+    for (const n of u._nodes) if ((n as any)._type && !n._x!._transaction?._lane) waiting.add(n);
   const q: any[] = u._nodes.filter(n => !(n._config & CONFIG_VERDICT));
   for (let n; (n = q.pop()); )
     for (let s = n._subs; s; s = s._nextSub) {
