@@ -57,7 +57,6 @@ import {
   REACTIVE_JOINED,
   REACTIVE_LANE_DIRTY,
   REACTIVE_LANE_READ,
-  REACTIVE_OWNER_READS,
   REACTIVE_PROBE_UNANSWERED,
   REACTIVE_RECOMPUTING_DEPS,
   REACTIVE_SCREEN_READ,
@@ -71,7 +70,7 @@ import { bornInto, creatorPass, creatorReads, ext, stagedRead, tracking } from "
 import { NotReadyError, type StatusError } from "./error.js";
 import { removePendingSource, settlePendingSource } from "./async.js";
 import { covers, latestOf, underOf } from "./truth.js";
-import { enqueueSub, markNode } from "./heap.js";
+import { enqueueSub } from "./heap.js";
 import {
   actionDepth,
   laneReadHook,
@@ -185,8 +184,14 @@ export function armGuessed(): void {
 // (`laneWrite`). The site is behind CONFIG_GUESS, which nothing but the
 // layer sets: a bundle without it folds the site.
 export let guessWriteHook: ((el: Signal<any> | Computed<any>, v: unknown) => void) | null = null;
-export function installGuessLayer(write: NonNullable<typeof guessWriteHook>): void {
+/** Its readers re-derive at a guess's correction (guesses.ts `corrected`). */
+let corrected: ((n: Signal<any> | Computed<any>) => void) | null = null;
+export function installGuessLayer(
+  write: NonNullable<typeof guessWriteHook>,
+  correct: NonNullable<typeof corrected>
+): void {
   guessWriteHook = write;
+  corrected = correct;
 }
 /** Shown guesses a correction re-homed into their hold (guesses.ts
  * `supersede`, `dissolveLane`): the slot's value for the screen and untracked
@@ -210,18 +215,6 @@ export function keptGuess(n: Signal<any> | Computed<any>): boolean {
 export function keptEdge(n: Signal<any> | Computed<any>, c: Computed<any>): Link {
   const d = c._depsTail;
   return d?._dep === n ? d : n._subsTail!;
-}
-/** `n`'s guess was corrected: its readers re-derive. A pass `latest` served
- * the shown guess keeps it until the commit (D-34) and re-runs at the landing
- * (`endLanes`): now, it would ask an answered question again (F-9). */
-export function corrected(n: Signal<any> | Computed<any>): void {
-  if (!marked.has(n)) return insertSubs(n);
-  for (let s = n._subs; s; s = s._nextSub)
-    if (s._keptGen !== s._sub._depGen) {
-      enqueueSub(s._sub);
-      if (s._sub._flags & REACTIVE_OWNER_READS)
-        markNode(s._sub._parent as Computed<any>, REACTIVE_CHECK);
-    }
 }
 /** `n`'s readers are stale readers of `t` (re-derived at its landing). */
 export function rerun(n: Signal<any>, t: Transaction): void {
@@ -604,7 +597,7 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
       if (guess) n._pendingValue = truth;
       if (l._shown && guessed) marked.add(n);
       holdNode(n, into);
-      if (guessed) corrected(n);
+      if (guessed) corrected!(n);
     } else {
       // A correction: the lane's derivations are void. Shown, what the
       // screen showed stays the screen (committed, inputs published — every
