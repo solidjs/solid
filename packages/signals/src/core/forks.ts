@@ -83,7 +83,8 @@ const PENDING = 1,
   LATEST = 2,
   SAID = 4,
   FLIGHT = 8,
-  SAID_FLIGHT = 16;
+  SAID_FLIGHT = 16,
+  PLAIN = 32;
 
 const forks = new Set<Fork>();
 /** Every live node whose last pass opened a window. */
@@ -132,6 +133,10 @@ function pendingNow(el: Node, flight?: unknown): boolean {
 
 /** core.ts `read`: display work and the outside read the fork. */
 function redirect(el: any, c: Node | null): any {
+  if (c !== null && c._config & CONFIG_PROBES && tracking) {
+    const p = probesOf(c);
+    if (p?.has(el)) p.set(el, p.get(el)! | PLAIN);
+  }
   if (c === null || isDisplay(c)) {
     const f = forkOf(el);
     if (f) return f;
@@ -158,10 +163,29 @@ const says = (k: number, el: Node): unknown =>
 function wants(c: Node): boolean {
   const p = probesOf(c);
   if (p !== null) for (const [el, k] of p) if (says(k, el)) return true;
-  return false;
+  return p !== null && mixed(c, p);
+}
+/** Work the screen does not show yet, that `latest` would. */
+const ahead = (n: any): boolean =>
+  !published.has(n) &&
+  !isDisplay(n) &&
+  !!(n._config & CONFIG_HELD) &&
+  (n._pendingValue !== NOT_PENDING || !!(n._statusFlags & STATUS_PENDING && n._fn));
+/** `latest` of one held value beside a plain read of one: on screen the plain
+ * read is the committed value (F-6). */
+function mixed(c: Node, p: Probes | null): boolean {
+  let window = false,
+    plain = false;
+  for (let d = c._deps; d !== null && d._gen === c._depGen; d = d._nextDep)
+    if (ahead(d._dep)) {
+      const k = p?.get(d._dep as Node);
+      if (k && k & LATEST) window = true;
+      if (!k || k & PLAIN) plain = true;
+    } else if ((d._dep as any)._fn && from(d._dep as Node, null, new Set())) window = true;
+  return window && plain;
 }
 
-function note(c: Node, el: Node, kind: number): void {
+function note(c: Node, el: Node, kind: number, plain: boolean): void {
   let p = probesOf(c);
   if (p === null) {
     p = new Map() as Probes;
@@ -169,7 +193,13 @@ function note(c: Node, el: Node, kind: number): void {
     probers.set(c, p);
     c._config |= CONFIG_PROBES;
   }
-  p.set(el, (p.get(el) || 0) | kind);
+  p.set(el, (p.has(el) ? p.get(el)! : plain ? PLAIN : 0) | kind);
+}
+/** Whether `c`'s running pass already reads `el`. */
+function linked(c: Node, el: Node): boolean {
+  for (let d = c._deps; d !== null && d._gen === c._depGen; d = d._nextDep)
+    if (d._dep === el) return true;
+  return false;
 }
 /** The windows `c`'s last pass opened, by the node read. */
 function probesOf(c: Node): Probes | null {
@@ -188,6 +218,7 @@ function windowed(el: any, c: Node | null): unknown {
   try {
     if ((el as any)._fn) prepareComputed(el, false);
     if (c !== null && tracking) {
+      const plain = linked(c, el);
       link(el, c);
       if ((el as any)._fn) pullComputed(el, c);
       if (tracked)
@@ -197,7 +228,8 @@ function windowed(el: any, c: Node | null): unknown {
           wasProbing
             ? (wasLatest ? FLIGHT : PENDING) *
                 (display && pendingNow(el, wasLatest) ? (wasLatest ? 3 : 5) : 1)
-            : LATEST
+            : LATEST,
+          plain
         );
     }
     const f = display ? forkOf(el) : null;
@@ -387,6 +419,7 @@ function reads(c: Node, seen: Set<Node>): boolean {
     const n = d._dep as any;
     if (n._base ? forks.has(n) && needed(n, seen) : p && says(p.get(n)!, n)) return true;
   }
+  if (mixed(c, p)) return true;
   for (let o: any = c._firstChild; o; o = o._nextSibling)
     if (o._deps && reads(o, seen)) return true;
   return false;
@@ -428,7 +461,7 @@ function defer(el: Node): boolean {
 
 /** Whether a window read of `el` answers alike in the base graph and on screen. */
 const sameAhead = (kind: number | undefined, el: Node): boolean =>
-  !!kind && !(kind & PENDING) && !(kind & FLIGHT && pendingNow(el, 1));
+  !!kind && !(kind & (PENDING | PLAIN)) && !(kind & FLIGHT && pendingNow(el, 1));
 
 /** A pass that read only what the screen shows is not the hold's (D-25). */
 function onlySeen(n: Node): boolean {
@@ -480,17 +513,20 @@ function answered(n: Node): void {
 
 /** Before the frame's verdict: display work is not the frame's. */
 function opening(t: Transaction | null): void {
-  let k = 0;
-  for (let i = 0; i < pendingNodes.length; i++) {
-    const n = pendingNodes[i] as Node;
-    if (n._config & CONFIG_GUESS) answered(n);
-    if (isDisplay(n) || published.has(n)) staged.push(n);
-    else if (t && (n as any)._fn && !(n._config & CONFIG_HELD) && onlySeen(n)) {
-      published.add(n);
-      staged.push(n);
-    } else pendingNodes[k++] = n;
-  }
-  pendingNodes.length = k;
+  let k: number;
+  for (const n of pendingNodes as Node[]) n._config & CONFIG_GUESS && answered(n);
+  // Published work can make its readers' passes published ones.
+  do {
+    k = 0;
+    const before = published.size;
+    for (const n of pendingNodes as Node[]) {
+      if (t && (n as any)._fn && !isDisplay(n) && !(n._config & CONFIG_HELD) && onlySeen(n))
+        published.add(n);
+      if (isDisplay(n) || published.has(n)) staged.push(n);
+      else pendingNodes[k++] = n;
+    }
+    if (pendingNodes.length === (pendingNodes.length = k) || before === published.size) break;
+  } while (true);
   if (t)
     for (const q of globalQueue._queues) {
       k = 0;
@@ -604,8 +640,8 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
           k = p?.get(el);
         // `latest` of display work follows it alone; `latest` of a held node is
         // one proposal for everything on screen that shows it.
-        if (!k) all.has(el) && nodes.add(el);
-        else if (k & LATEST && !all.has(el))
+        if (!k || k & PLAIN) all.has(el) && nodes.add(el);
+        else if (k! & LATEST && !all.has(el))
           for (let s = el._subs; s !== null; s = s._nextSub)
             if (all.has(s._sub) && probesOf(s._sub)?.get(el)! & LATEST) nodes.add(s._sub);
       }
@@ -630,21 +666,30 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
 
 /** F-6: a hold waits for what the screen derives ahead from it. */
 function blocksHold(t: Transaction): boolean {
-  return waiting.some(w => {
-    for (const n of w.nodes)
-      if (!(n._flags & REACTIVE_DISPOSED) && from(n, t, new Set())) return true;
-    return false;
-  });
+  const seen = new Set<Node>(),
+    on = (n: Node) => !(n._flags & REACTIVE_DISPOSED) && from(n, t, seen);
+  return (
+    waiting.some(w => [...w.nodes].some(on)) ||
+    // Published this flush, not settled yet.
+    staged.some(
+      n =>
+        (n as any)._type === EFFECT_RENDER &&
+        n._statusFlags & STATUS_PENDING &&
+        !hiddenHook?.(n) &&
+        on(n)
+    )
+  );
 }
-function from(n: Node, t: Transaction, seen: Set<Node>): boolean {
+/** Whether `n` derives, through a window, from work a hold keeps (`t`, or any). */
+function from(n: Node, t: Transaction | null, seen: Set<Node>): boolean {
   if (seen.has(n)) return false;
   seen.add(n);
   const p = probesOf(n);
-  for (let d = n._deps; d !== null; d = d._nextDep) {
+  for (let d = n._deps; d !== null && d._gen === n._depGen; d = d._nextDep) {
     const el = d._dep as Node;
-    if (d._gen !== n._depGen) break;
-    if (p?.has(el) && el._config & CONFIG_HELD && txOf(el) === t) return true;
-    if ((isDisplay(el) || published.has(el)) && (el as any)._fn && from(el, t, seen)) return true;
+    if (el._config & CONFIG_HELD) {
+      if (p?.has(el) && (t === null || txOf(el) === t)) return true;
+    } else if ((el as any)._fn && from(el, t, seen)) return true;
   }
   return false;
 }
