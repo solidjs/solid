@@ -667,6 +667,10 @@ function keepReaders(el: Computed<any>): void {
     r._config &= ~CONFIG_HELD;
     queuePendingNode(r);
     insertSubs(r);
+    // Nor a memo past `r` that opened one (`<Show>`): its re-pass is still the
+    // hold's work, and joins it (#5092).
+    for (let q = r._subs; q !== null; q = q._nextSub)
+      if (heldMountUnder(q._sub, null)) q._sub._config &= ~CONFIG_VERDICT;
   }
 }
 
