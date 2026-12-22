@@ -83,4 +83,80 @@ describe("shared child reachable via two parents", () => {
     const snap = snapshot(s.root);
     expect(snap.self).toBe(snap);
   });
+  it("snapshot preserves a child's back-reference through an unwritten parent", () => {
+    type Parent = { child: { count: number; parent?: Parent }; untouched: { label: string } };
+    const raw: Parent = { child: { count: 1 }, untouched: { label: "unchanged" } };
+    raw.child.parent = raw;
+    const [s, setS] = createStore(raw);
+
+    expect(snapshot(s)).toBe(raw);
+    setS(d => {
+      d.child.count = 2;
+    });
+    flush();
+
+    const snap = snapshot(s);
+    expect(snap.child.count).toBe(2);
+    expect(snap.child.parent).toBe(snap);
+    expect(snap.child.parent!.child.count).toBe(2);
+    expect(snap.untouched).toBe(raw.untouched);
+    expect(raw.child.count).toBe(1);
+    expect(raw.child.parent).toBe(raw);
+  });
+
+  it("snapshot keeps an earlier unchanged branch of a copied cycle coherent", () => {
+    type Parent = { back: { parent?: Parent }; changed: { count: number } };
+    const raw: Parent = { back: {}, changed: { count: 1 } };
+    raw.back.parent = raw;
+    const [s, setS] = createStore(raw);
+    // Register the back-reference before writing the later child.
+    expect(s.back.parent).toBe(s);
+    expect(snapshot(s)).toBe(raw);
+    setS(d => {
+      d.changed.count = 2;
+    });
+    flush();
+
+    const snap = snapshot(s);
+    expect(snap.back.parent).toBe(snap);
+    expect(snap.back).not.toBe(raw.back);
+    expect(snap.changed.count).toBe(2);
+    expect(raw.back.parent).toBe(raw);
+  });
+  it("snapshot preserves cycles through an unwritten array", () => {
+    type Row = { count: number; rows?: Row[] };
+    const raw: Row[] = [{ count: 1 }];
+    raw[0].rows = raw;
+    const [s, setS] = createStore(raw);
+    expect(snapshot(s)).toBe(raw);
+    setS(d => {
+      d[0].count = 2;
+    });
+    flush();
+
+    const snap = snapshot(s);
+    expect(snap).toHaveLength(1);
+    expect(snap[0].rows).toBe(snap);
+    expect(snap[0].count).toBe(2);
+    expect(raw[0].count).toBe(1);
+  });
+
+  it("snapshot preserves a non-enumerable back-reference on an unwritten object", () => {
+    type Parent = { readonly child: { count: number; parent?: Parent } };
+    const raw: Parent = { child: { count: 1 } };
+    Object.defineProperty(raw, "child", { enumerable: false });
+    raw.child.parent = raw;
+    const [s, setS] = createStore(raw);
+    expect(snapshot(s)).toBe(raw);
+    setS(d => {
+      d.child.count = 2;
+    });
+    flush();
+
+    const snap = snapshot(s);
+    expect(snap.child.parent).toBe(snap);
+    expect(snap.child.count).toBe(2);
+    expect(Object.getOwnPropertyDescriptor(snap, "child")!.enumerable).toBe(false);
+    expect(raw.child.count).toBe(1);
+  });
 });
