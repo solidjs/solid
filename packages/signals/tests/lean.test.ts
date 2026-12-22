@@ -1,7 +1,7 @@
 // Bug repros from the author of the reactive core (2026-11-15), run against
 // `next` after rc.22. Each test's trailing comment gives the result `next`
-// had before the fix. `it.fails` pins what is still open: E2 and K2 (a first
-// load's frame), T3 (S-44, ruled-not-built) and S5 (the #3469 trade-off: an
+// had before the fix. `it.fails` pins what is still open: E2 (a first load's
+// frame), T3 (S-44, ruled-not-built) and S5 (the #3469 trade-off: an
 // unchanged pass keeps its stale tail until the flush's verdict).
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -339,25 +339,22 @@ describe("async", () => {
     expect(pend(s, S)).toEqual([true, true]); // [true, false]
   });
 
-  it.fails(
-    "K2 a write during a first load is held alike for a direct read and a read through a memo (F-1, F-2)",
-    async () => {
-      const run = async (viaMemo: boolean) => {
-        const w = world();
-        const setS = await w.mount(() => {
-          const [s, setS] = createSignal(0);
-          const A = w.fetcher("A", s);
-          const M = viaMemo ? createMemo(() => A()) : A;
-          w.show("s", s);
-          w.show("A", M);
-          return setS;
-        });
-        await w.write(setS, 1);
-        return w.shown.s;
-      };
-      expect(await run(true)).toBe(await run(false)); // 1 through the memo, 0 direct
-    }
-  );
+  it("K2 a write during a first load is held alike for a direct read and a read through a memo (F-1, F-2)", async () => {
+    const run = async (viaMemo: boolean) => {
+      const w = world();
+      const setS = await w.mount(() => {
+        const [s, setS] = createSignal(0);
+        const A = w.fetcher("A", s);
+        const M = viaMemo ? createMemo(() => A()) : A;
+        w.show("s", s);
+        w.show("A", M);
+        return setS;
+      });
+      await w.write(setS, 1);
+      return w.shown.s;
+    };
+    expect(await run(true)).toBe(await run(false));
+  });
 
   /** A = fetch(s) shown through an error boundary; `s` shown outside it; error fallback up; then s := 5. */
   const errorShown = async (wrap: "E" | "L>E", firstLoadFails: boolean) => {

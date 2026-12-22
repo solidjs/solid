@@ -1208,11 +1208,12 @@ export class GlobalQueue implements IQueue {
           // a write that reaches it later overlaps nothing (#2937: the
           // stale stamp was the bridge that entangled unrelated updates
           // with a never-resolving flight). Its observers are held and
-          // wait on its flight (`blocked`).
+          // wait on its flight (`blocked`); a user effect waits without
+          // blocking (D-6, D-25, #5330).
           if (
             n._pendingValue === NOT_PENDING &&
             (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED &&
-            (n as any)._type !== EFFECT_RENDER
+            !(n as any)._type
           )
             continue;
           // A34 (2): a tick whose writes net to the committed value made no
