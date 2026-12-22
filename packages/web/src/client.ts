@@ -1648,14 +1648,21 @@ export function installHydrationRuntime() {
     // loose text positionally — elements recover through the registry, text
     // only has position. The region is `parent`'s children, or for
     // marker-bounded holes the nodes back to the matching `<!--$-->` start.
-    // A sole primitive (text the claim kept raw: a `<Loading>`'s string or
-    // number fallback, `0` included; only a markerless hole holds one)
-    // tracks no node, so it cannot tell a swap happened: the region is
-    // re-claimed (#4374).
+    // A sole primitive tracks no node (#4374). An empty fallback can also
+    // leave no tracked nodes, or just the empty text placeholder that insert
+    // puts after the stream's range. That placeholder survives the swap, so
+    // its being connected doesn't mean the region is still current.
     reclaimRegion(current, parent, marker) {
       if (!sharedConfig.hydrating || current == null || !parent.isConnected) return current;
       // A swap can take a middle node of the region, past a live head (#4807).
-      if (Array.isArray(current) ? current.every(n => !n || n.isConnected) : current.isConnected)
+      if (
+        Array.isArray(current)
+          ? current.length > 0 &&
+            !(current.length === 1 && current[0]?.nodeType === 3 && current[0].nodeValue === "") &&
+            !(current.length === 1 && !current[0]) &&
+            current.every(n => !n || n.isConnected)
+          : current && current.isConnected
+      )
         return current;
       let nodes;
       if (marker) {
