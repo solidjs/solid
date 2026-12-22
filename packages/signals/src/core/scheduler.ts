@@ -622,7 +622,7 @@ function ownMemoSource(n: Computed<any>, t: Transaction): boolean {
 /** A source the pending node waits on that is `t`'s (held by it, or by no
  * one) — not another transaction's or lane's work. Itself, when it is the
  * source. */
-function ownSource(n: Computed<any>, t: Transaction): boolean {
+export function ownSource(n: Computed<any>, t: Transaction): boolean {
   const sources = n._x?._pendingSources;
   if (sources === undefined) return true;
   for (const s of sources) {
