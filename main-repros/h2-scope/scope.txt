@@ -1,0 +1,118 @@
+5461 orders per row, each run once normally and once with A's first requests never answering. Percent of orders.
+
+== one request per hold
+string
+  rerun              wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.6  runs 6.6  live 0
+  request            wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.6  runs 4.6  live 2
+  branch             wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.6  runs 4.6  live 2
+  hold               wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.6  runs 4.6  live 2
+  hold, shared deps  wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.6  runs 4.6  live 2
+withdraws
+  rerun              wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.8  runs 6.8  live 0
+  request            wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.8  runs 4.8  live 2
+  branch             wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.8  runs 4.8  live 2
+  hold               wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.8  runs 4.8  live 2
+  hold, shared deps  wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.8  runs 5.7  live 2
+prev string
+  rerun              wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 3.0  runs 5.0  live 0
+  request            wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 3.0  runs 3.0  live 2
+  branch             wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 3.0  runs 3.0  live 2
+  hold               wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 3.0  runs 3.0  live 2
+  hold, shared deps  wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 3.0  runs 4.0  live 2
+  hold, noprev       wrong  49%  same question asked again   0%  never lands   0%  stuck on obsolete 100%  child built twice   0%  asks 2.5  runs 2.5  live 2
+object
+  rerun              wrong   0%  same question asked again 100%  never lands 100%  stuck on obsolete   0%  child built twice   0%  asks 17.7  runs 17.7  live 0
+  request            wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.6  runs 4.6  live 2
+  branch             wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.6  runs 4.6  live 2
+  hold               wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.6  runs 4.6  live 2
+  hold, shared deps  wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.6  runs 4.6  live 2
+withdraws, object
+  rerun              wrong   0%  same question asked again 100%  never lands 100%  stuck on obsolete   0%  child built twice   0%  asks 19.1  runs 19.1  live 0
+  request            wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.8  runs 4.8  live 2
+  branch             wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.8  runs 4.8  live 2
+  hold               wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.8  runs 4.8  live 2
+  hold, shared deps  wrong   0%  same question asked again  55%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 5.7  runs 5.7  live 2
+owns a child
+  rerun              wrong   0%  same question asked again 100%  never lands 100%  stuck on obsolete   0%  child built twice 100%  asks 17.7  runs 17.7  live 0
+  request            wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.6  runs 4.6  live 2
+  branch             wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.6  runs 4.6  live 2
+  hold               wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.6  runs 4.6  live 2
+  hold, shared deps  wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 4.6  runs 4.6  live 2
+
+== two requests, one branch per hold
+string
+  rerun              wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 11.2  live 0
+  request            wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 9.2  live 4
+  branch             wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 4.6  live 2
+  hold               wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 4.6  live 2
+  hold, shared deps  wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 4.6  live 2
+withdraws
+  rerun              wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.7  runs 11.7  live 0
+  request            wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.7  runs 9.7  live 4
+  branch             wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.7  runs 4.8  live 2
+  hold               wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.7  runs 4.8  live 2
+  hold, shared deps  wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.7  runs 5.7  live 2
+prev string
+  rerun              wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 6.0  runs 8.0  live 0
+  request            wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 6.0  runs 6.0  live 4
+  branch             wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 6.0  runs 3.0  live 2
+  hold               wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 6.0  runs 3.0  live 2
+  hold, shared deps  wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 6.0  runs 4.0  live 2
+  hold, noprev       wrong  49%  same question asked again   0%  never lands   0%  stuck on obsolete 100%  child built twice   0%  asks 5.0  runs 2.5  live 2
+object
+  rerun              wrong   0%  same question asked again 100%  never lands 100%  stuck on obsolete   0%  child built twice   0%  asks 35.3  runs 21.3  live 0
+  request            wrong   0%  same question asked again 100%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 12.9  runs 9.6  live 4
+  branch             wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 4.6  live 2
+  hold               wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 4.6  live 2
+  hold, shared deps  wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 4.6  live 2
+withdraws, object
+  rerun              wrong   0%  same question asked again 100%  never lands 100%  stuck on obsolete   0%  child built twice   0%  asks 38.2  runs 23.5  live 0
+  request            wrong   0%  same question asked again 100%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 14.5  runs 10.9  live 4
+  branch             wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.7  runs 4.8  live 2
+  hold               wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.7  runs 4.8  live 2
+  hold, shared deps  wrong   0%  same question asked again  55%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 11.4  runs 5.7  live 2
+owns a child
+  rerun              wrong   0%  same question asked again 100%  never lands 100%  stuck on obsolete   0%  child built twice 100%  asks 35.3  runs 21.3  live 0
+  request            wrong   0%  same question asked again 100%  never lands   0%  stuck on obsolete   0%  child built twice 100%  asks 12.9  runs 9.6  live 4
+  branch             wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 4.6  live 2
+  hold               wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 4.6  live 2
+  hold, shared deps  wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 4.6  live 2
+
+== two branches per hold
+string
+  rerun              wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 11.2  live 0
+  request            wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 9.2  live 4
+  branch             wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 9.2  live 4
+  hold               wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 4.6  live 2
+  hold, shared deps  wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 4.6  live 2
+withdraws
+  rerun              wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.7  runs 11.7  live 0
+  request            wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.7  runs 9.7  live 4
+  branch             wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.7  runs 9.7  live 4
+  hold               wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.7  runs 4.8  live 2
+  hold, shared deps  wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.7  runs 5.7  live 2
+prev string
+  rerun              wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 6.0  runs 8.0  live 0
+  request            wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 6.0  runs 6.0  live 4
+  branch             wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 6.0  runs 6.0  live 4
+  hold               wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 6.0  runs 3.0  live 2
+  hold, shared deps  wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 6.0  runs 4.0  live 2
+  hold, noprev       wrong  49%  same question asked again   0%  never lands   0%  stuck on obsolete 100%  child built twice   0%  asks 5.0  runs 2.5  live 2
+object
+  rerun              wrong   0%  same question asked again 100%  never lands 100%  stuck on obsolete   0%  child built twice   0%  asks 35.3  runs 21.3  live 0
+  request            wrong   0%  same question asked again 100%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 12.9  runs 9.6  live 4
+  branch             wrong   0%  same question asked again 100%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 12.9  runs 9.6  live 4
+  hold               wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 4.6  live 2
+  hold, shared deps  wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 4.6  live 2
+withdraws, object
+  rerun              wrong   0%  same question asked again 100%  never lands 100%  stuck on obsolete   0%  child built twice   0%  asks 38.2  runs 23.5  live 0
+  request            wrong   0%  same question asked again 100%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 14.5  runs 10.9  live 4
+  branch             wrong   0%  same question asked again 100%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 14.5  runs 10.9  live 4
+  hold               wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.7  runs 4.8  live 2
+  hold, shared deps  wrong   0%  same question asked again  55%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 11.4  runs 5.7  live 2
+owns a child
+  rerun              wrong   0%  same question asked again 100%  never lands 100%  stuck on obsolete   0%  child built twice 100%  asks 35.3  runs 21.3  live 0
+  request            wrong   0%  same question asked again 100%  never lands   0%  stuck on obsolete   0%  child built twice 100%  asks 12.9  runs 9.6  live 4
+  branch             wrong   0%  same question asked again 100%  never lands   0%  stuck on obsolete   0%  child built twice 100%  asks 12.9  runs 9.6  live 4
+  hold               wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 4.6  live 2
+  hold, shared deps  wrong   0%  same question asked again   0%  never lands   0%  stuck on obsolete   0%  child built twice   0%  asks 9.2  runs 4.6  live 2
