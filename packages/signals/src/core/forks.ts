@@ -696,6 +696,7 @@ function display(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | n
     globalQueue._queues = queues;
     setFlushTransaction(outer);
   }
+  own = [];
   return out;
 }
 
