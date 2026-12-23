@@ -43,6 +43,7 @@ import {
   resolveTx,
   schedule,
   staleReader,
+  transactions,
   txOf,
   type Transaction
 } from "./scheduler.js";
@@ -288,7 +289,7 @@ installGuessHooks(
     // The run of one another hold built, kept out of a guess's lane, is that
     // hold's: here it would wait with this one while that lands (F-7, #5543),
     // or, with no hold here, show at once (#5577).
-    if (!j?._lane)
+    if (j ? !j._lane : transactions.length)
       for (let i = 0; i < 2; i++)
         globalQueue._queues[i] = globalQueue._queues[i].filter(e => {
           const c = e as Computed<any>;
