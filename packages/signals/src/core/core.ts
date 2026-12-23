@@ -427,10 +427,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     } else {
       // A projection self-registers its flight; its undefined return is not an answer.
       const prevInFlight = el._x?._inFlight;
-      const fnResult =
-        ahead !== null && el._config & (CONFIG_FORKED | CONFIG_DISPLAY)
-          ? ahead.run(el, value)
-          : el._fn(value);
+      const fnResult = ahead !== null ? ahead.run(el, value) : el._fn(value);
       const isAsyncResult = typeof fnResult === "object" && fnResult !== null;
       const selfRegistered = el._x?._inFlight !== prevInFlight;
       // Dev: a body that returned after a read threw into it caught the throw,

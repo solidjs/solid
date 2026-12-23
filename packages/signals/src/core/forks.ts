@@ -568,10 +568,26 @@ function lands(el: Node, c: Node): boolean {
   if (!heldPlain(el)) return false;
   const b = (c as Fork)._base ?? c,
     was = before.get(b);
-  if (was ? was.has(el) : !(b._statusFlags & STATUS_UNINITIALIZED || b._config & CONFIG_HELD_FRAME))
-    return false;
+  // An effect that has not run yet, but was not mounted by the hold, reads the screen.
+  const first =
+    b._config & CONFIG_HELD_FRAME ||
+    (b._statusFlags & STATUS_UNINITIALIZED && (!(b as any)._type || isDisplay(b)));
+  if (was ? was.has(el) : !first) return false;
   for (let o: Node | null = c; o; o = creator(o)) if (from(o, null, new Set())) return true;
   return false;
+}
+/** Whether the execution on screen, which a hold replaces, still stands there:
+ * nothing it read changed, and its next one reads nothing ahead. */
+function kept(n: Node): boolean {
+  if ((n._config & (CONFIG_HELD | CONFIG_HELD_FRAME)) !== CONFIG_HELD) return false;
+  if (n._statusFlags & STATUS_UNINITIALIZED) return false;
+  const p = probesOf(n);
+  for (let d = n._deps; d !== null && d._gen === n._depGen; d = d._nextDep) {
+    const el = d._dep as Node;
+    if (forkOf(el) || (p?.has(el) && (el._config & CONFIG_HELD || says(p.get(el)!, el))))
+      return false;
+  }
+  return true;
 }
 /** Whether `n`'s pass is the screen's too. */
 function agrees(n: Node): boolean {
@@ -670,7 +686,8 @@ function look(n: Node, changed: boolean): void {
     publish(n);
     if ((n as any)._arms?._asked && !((n as any)._arms._asked = false))
       (swaps.add((n as any)._arms._output), due.set((n as any)._arms._output, true));
-  } else if (forkable(n) && (f === null || (changed && !(f._seen && stands(f, null)))))
+  } else if (f === null && !parted && !changed && kept(n)) return;
+  else if (forkable(n) && (f === null || (changed && !(f._seen && stands(f, null)))))
     recompute(f ?? fork(n));
 }
 
@@ -731,9 +748,15 @@ function run(el: any, prev: any): any {
   gone.delete(el);
   const f: any = forkOf(el);
   if (probers.size && !(el._config & (CONFIG_HELD | CONFIG_STAGED))) {
-    const deps = new Set<unknown>();
-    for (let d = el._deps; d !== null; d = d._nextDep) deps.add(d._dep);
-    el._statusFlags & STATUS_UNINITIALIZED ? before.delete(el) : before.set(el, deps);
+    // Only what derives from a window can open on a hold's proposal.
+    let opened = el._config & CONFIG_PROBES || before.has(el);
+    for (let d = el._deps; d !== null && !opened; d = d._nextDep)
+      opened = d._dep._config & CONFIG_PROBES || before.has(d._dep);
+    if (opened) {
+      const deps = new Set<unknown>();
+      for (let d = el._deps; d !== null; d = d._nextDep) deps.add(d._dep);
+      el._statusFlags & STATUS_UNINITIALIZED ? before.delete(el) : before.set(el, deps);
+    }
   }
   return f !== null && adoptable(el, f, prev) ? adopt(el, f) : el._fn(prev);
 }
