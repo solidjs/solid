@@ -80,6 +80,7 @@ import {
   commitPendingNode,
   flushTransaction,
   GlobalQueue,
+  heldUnder,
   holdNode,
   insertSubs,
   joinFuture,
@@ -243,6 +244,19 @@ function heldCreator(c: Computed<any>, h: Transaction): unknown {
   )
     if (p._config & CONFIG_HELD && txOf(p) !== h) return 1;
 }
+/** The hold that holds `c` built content from it that waits off screen: a guess
+ * `c` also reads is that content's too, and re-run as the guess's, `c` would
+ * drop it and what it waits on (F-7, #5581). */
+function builds(c: Computed<any>): unknown {
+  let found: unknown;
+  const fed = new Set([c]);
+  for (const n of fed)
+    for (let s = n._subs; s; s = s._nextSub) {
+      fed.add(s._sub);
+      heldUnder(s._sub, null, h => (found ||= h._config & CONFIG_HELD_FRAME));
+    }
+  return found;
+}
 /** The running pass read lane `l`'s work as a derivation: it is `l`'s — or,
  * already another lane's, the frame it computes derives from both guesses
  * and cannot show one without the other (#3335, A15 for lanes): the two
@@ -252,8 +266,7 @@ function heldCreator(c: Computed<any>, h: Transaction): unknown {
  * lane is never the flush's transaction, D-37, so no guess is parented to
  * one.) */
 export function enterLane(l: Transaction, c: Computed<any>): void {
-  const first = !(c._flags & REACTIVE_LANE_READ),
-    f = (c._flags |= REACTIVE_LANE_READ),
+  const f = (c._flags |= REACTIVE_LANE_READ),
     p = passLane;
   if (p === null) {
     const verdict = isVerdict(l);
@@ -289,7 +302,8 @@ export function enterLane(l: Transaction, c: Computed<any>): void {
             (CONFIG_HELD | CONFIG_VERDICT | CONFIG_FRAME | CONFIG_LAGS | CONFIG_OVERRIDE)) ===
             CONFIG_HELD && txOf(c) !== hold) ||
           (c._config & CONFIG_HELD_FRAME && bornInto(c, hold!))
-        : heldCreator(c, resolveTx(l._parent!)) || (guessed && feedsHeldAsk(c)))
+        : heldCreator(c, (hold = resolveTx(l._parent!))) ||
+          (guessed && !c._value && c._config & CONFIG_HELD && txOf(c) !== hold && builds(c)))
     ) {
       setPassLane(l);
       // The pass read a held write before its first lane read (it joined the
@@ -307,42 +321,6 @@ export function enterLane(l: Transaction, c: Computed<any>): void {
     linkLanes(p, l);
     setPassLane(l);
   }
-  if (guessed && first && passLane === l && !isVerdict(l)) keepWaits(l, c);
-}
-/** A frame a hold built from `c` asked a question of its own: re-run as a
- * lane's, `c` would drop that frame and its flight with it. It stays the
- * hold's work, as a mount the hold built does (F-7, #5531). */
-function feedsHeldAsk(c: Computed<any>): unknown {
-  if (!(c._config & CONFIG_HELD)) return;
-  const fed = new Set<any>([c]);
-  for (const n of fed) for (let s = n._subs; s; s = s._nextSub) fed.add(s._sub);
-  return txOf(c)._nodes.some((n: any) => {
-    if (n._x._inFlight) while ((n = n._parent)) if (fed.has(n)) return 1;
-  });
-}
-/** A guess shows now, on the screen's side of a held write the pass reads
- * (F-6). That hold's frame hung from this node's last pass, which this one
- * replaces: the hold still waits on what the frame asked (F-2, #5581). */
-function keepWaits(l: Transaction, c: Computed<any>): void {
-  for (let d = c._deps; d; d = d._nextDep) {
-    const h = stagedIn(d._dep);
-    if (!h || h._lane || h === resolveTx(l._parent!)) continue;
-    const kept = (h.kept ??= []);
-    const keep = (n: any) =>
-      n._statusFlags & STATUS_PENDING &&
-      !reasks(n) &&
-      n._x._pendingSources?.forEach((s: any) => kept.push([c, s]));
-    h._nodes.forEach(keep);
-    for (let o = c._deps; o; o = o._nextDep) keep(o._dep);
-    // A memo this pass created read the write (a compiled condition).
-    if (d._gen === c._depGen && (d._dep as any)._parent === c && !(c._flags & REACTIVE_STAGED_READ))
-      stagedRead(c);
-  }
-}
-/** The hold that changes what `n` shows, if any. */
-function stagedIn(n: Signal<any>): Transaction | null | undefined | false {
-  const t = n._x?._transaction;
-  return t && n._pendingValue !== NOT_PENDING && n._pendingValue !== n._value && liveTx(t);
 }
 /** Is `l` a verdict lane (its parent's `_verdict`)? False for none. */
 export function isVerdict(l: Transaction | null | undefined): boolean {
@@ -996,11 +974,6 @@ function endLanes(u: Transaction): void {
  * parent, not the lane (A17, `linkBlocked`). */
 function lanesBlocked(t: Transaction): boolean {
   if (guessed && !t._lane && t._nodes.some(n => marked.has(n) && inFlight(n))) return true;
-  // Not once the write the node read is written back.
-  if (guessed && t.kept)
-    for (const [c, n] of t.kept)
-      if (n._statusFlags & STATUS_PENDING)
-        for (let d = c._deps; d; d = d._nextDep) if (stagedIn(d._dep) === t) return true;
   // A lane flight one of the frame's own passes asked (`laneWait`, S-57):
   // the frame holds on it and reveals with the lane. Kept on the lane, and
   // the frame found through `over`, so a frame merged since still waits.

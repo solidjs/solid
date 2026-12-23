@@ -212,4 +212,71 @@ describe("a guess read by a condition whose held change waits on its content (#5
       expect(t.el.textContent).toBe("open [own]");
       t.dispose();
     });
+
+  // Content already on screen shows the guess at once, beside the held switch.
+  for (const [name, body] of Object.entries({
+    "keyed <Show>": (key: () => number, busy: () => boolean, data: () => string) => (
+      <Show keyed when={{ key: key(), busy: busy() }}>
+        {v => (
+          <>
+            {v.key}
+            {v.busy ? "*" : ""} [{data()}]
+          </>
+        )}
+      </Show>
+    ),
+    "<Show> with a function child": (
+      key: () => number,
+      busy: () => boolean,
+      data: () => string
+    ) => (
+      <Show when={{ key: key(), busy: busy() }}>
+        {v => (
+          <>
+            {v().key}
+            {v().busy ? "*" : ""} [{data()}]
+          </>
+        )}
+      </Show>
+    )
+  }))
+    test(`${name}, open and switching`, async () => {
+      const lands: (() => void)[] = [];
+      let setKey!: (k: number) => void;
+      let save!: () => void;
+      let endSave!: () => void;
+      const el = document.createElement("div");
+      const dispose = render(() => {
+        const [key, set] = createSignal(1);
+        const [busy, setBusy] = createOptimistic(false);
+        const data = createMemo(() => {
+          const k = key();
+          return new Promise<string>(r => lands.push(() => r(`d${k}`)));
+        });
+        setKey = set;
+        save = action(function* () {
+          setBusy(true);
+          yield new Promise<void>(r => (endSave = r));
+        });
+        return body(key, busy, data);
+      }, el);
+      const land = async () => {
+        for (const l of lands.splice(0)) l();
+        await tick();
+      };
+      await tick();
+      await land();
+      setKey(2);
+      await tick();
+      expect(el.textContent).toBe("1 [d1]");
+      save();
+      await tick();
+      expect(el.textContent).toBe("1* [d1]");
+      await land();
+      expect(el.textContent).toBe("2* [d2]");
+      endSave();
+      await tick();
+      expect(el.textContent).toBe("2 [d2]");
+      dispose();
+    });
 });
