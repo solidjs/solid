@@ -80,6 +80,11 @@ import type { Computed, Signal } from "./types.js";
  */
 type Node = Computed<any>;
 type Probes = Map<Node, number> & { gen: number; got: Map<Node, unknown> };
+interface Survey {
+  holds: Set<Transaction>;
+  open: number;
+  guessed: Map<Transaction, Node[]>;
+}
 type Fork = Node & {
   _base: Node;
   _hold?: Transaction | null;
@@ -848,6 +853,7 @@ function defer(el: Node): boolean {
 
 /** Before the frame's verdict: display work is not the frame's. */
 function opening(): void {
+  survey = null;
   const mine = (n: any): boolean => isDisplay(n) || published.has(n);
   let k = 0;
   for (const n of pendingNodes as Node[]) {
@@ -923,6 +929,7 @@ function display(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | n
     setFlushTransaction(outer);
   }
   own = [];
+  survey = null;
   return out;
 }
 
@@ -1424,30 +1431,38 @@ function derive(n: Node, out: Set<Node>): void {
         out.add(r._base ?? r);
     }
 }
-/** Whether something beside `w` differs on screen: another hold's guess, or a
- * verdict on what another hold keeps. */
-function beside(w: Transaction): boolean {
-  for (const f of forks)
-    if (f._config & CONFIG_GUESS && !(f._base._flags & REACTIVE_DISPOSED)) {
-      const h = guessHold(f);
-      if (h && h !== w) return true;
-    }
-  if (transactions.length > 1 || (transactions.length === 1 && transactions[0] !== w))
-    for (const [c, p] of probers)
-      if (p.gen === c._depGen && !(c._flags & REACTIVE_DISPOSED) && !worldOf(c))
-        for (const [el, k] of p)
-          if (k & (PENDING | FLIGHT) && heldBy(el) && heldBy(el) !== w) return true;
-  return false;
-}
-/** Computes `w`'s landing where it differs from the screen and from every hold
- * landed; true while it waits on an answer. */
-function landingBlocks(w: Transaction): boolean {
+/** What differs on screen from the state every hold landed, for all the holds the
+ * seam judges: the nodes each hold guesses, and the holds (at most two) with a
+ * guess or with something a verdict asks about. */
+function surveyed(): Survey {
   settleLandings();
   for (const n of owing)
     if (n._flags & REACTIVE_DISPOSED || !(n._statusFlags & STATUS_PENDING) || !forkOf(n))
       owing.delete(n);
+  const holds = new Set<Transaction>(),
+    guessed: Survey["guessed"] = new Map();
+  for (const f of forks) {
+    const h = f._config & CONFIG_GUESS && !(f._base._flags & REACTIVE_DISPOSED) && guessHold(f);
+    if (!h) continue;
+    holds.add(h);
+    guessed.has(h) ? guessed.get(h)!.push(f._base) : guessed.set(h, [f._base]);
+  }
+  if (transactions.length)
+    for (const [c, p] of probers) {
+      if (holds.size > 1) break;
+      if (p.gen === c._depGen && !(c._flags & REACTIVE_DISPOSED) && !worldOf(c))
+        for (const [el, k] of p) if (k & (PENDING | FLIGHT) && heldBy(el)) holds.add(heldBy(el)!);
+    }
+  return { holds, guessed, open: transactions.length };
+}
+let survey: Survey | null = null;
+/** Computes `w`'s landing where it differs from the screen and from every hold
+ * landed; true while it waits on an answer. */
+function landingBlocks(w: Transaction): boolean {
   let l = landings.get(w);
-  if (!owing.size && !beside(w)) {
+  if (survey?.open !== transactions.length) survey = surveyed();
+  const all = survey!;
+  if (!owing.size && ![...all.holds].some(h => h !== w)) {
     if (l) discard(w, l);
     return false;
   }
@@ -1457,7 +1472,7 @@ function landingBlocks(w: Transaction): boolean {
   // Only what derives from this hold can land otherwise than it stands.
   const mine = new Set<Node>();
   for (const n of w._nodes as Node[]) mine.add(((n as Fork)._base ?? n) as Node);
-  for (const f of forks) if (guessHold(f) === w) mine.add(f._base);
+  for (const n of all.guessed.get(w) ?? []) mine.add(n);
   for (const n of mine) derive(n, mine);
   for (const n of mine)
     for (const x of [n, forkOf(n)]) {
@@ -1529,6 +1544,7 @@ const planned = (n: Node, t: Transaction | null): boolean => {
 };
 /** `w` lands: its executions are the screen's. */
 function landed(w: Transaction): void {
+  survey = null;
   const l = landings.get(w);
   if (!l) return;
   landings.delete(w);
