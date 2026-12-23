@@ -130,8 +130,6 @@ const PENDING = 1,
   PLAIN = 32;
 
 const forks = new Set<Fork>();
-/** Boundary outputs whose `on` shows ahead of its hold. */
-const swaps = new Set<Node>();
 /** Every live node whose last pass opened a window. */
 const probers = new Map<Node, Probes>();
 /** What the display phase owes a look, by base node: true when what it reads on
@@ -604,11 +602,11 @@ function publish(n: Node): void {
   if (type)
     for (const qs of t ? [t._queues, own] : [own])
       if (remove(qs[type - 1], n)) shows = !!globalQueue._queues[type - 1].push(n);
-  // The boundary it told of its error waits on this execution (boundaries.ts).
+  // The boundary it told of its error, or to swap, waits on this execution (boundaries.ts).
   const told = (n as any)._tells;
   if (told) {
-    due.has(told._output) || due.set(told._output, false);
-    if (told._error._config & CONFIG_HELD) due.set(told._error, true);
+    due.set(told._output, told._armed || !!due.get(told._output));
+    if (told._error && told._error._config & CONFIG_HELD) due.set(told._error, true);
     if (!(n._statusFlags & (STATUS_ERROR | STATUS_PENDING))) (n as any)._tells = null;
   }
   // An error is published by the pass itself: its readers have not been looked at.
@@ -675,8 +673,6 @@ function look(n: Node, changed: boolean): void {
   const parted = left(n, changed);
   if (!parted && f === null && gone.has(n)) return;
   let same = !parted && (!(n as any)._fn || agrees(n));
-  // The swap `on` asked for is shown with it (D-17).
-  if (swaps.delete(n)) same = true;
   if (!same && published.delete(n)) {
     for (let d = n._deps; d !== null; d = d._nextDep)
       if (d._dep._config & CONFIG_HELD) holdNode(n, txOf(d._dep));
@@ -686,8 +682,6 @@ function look(n: Node, changed: boolean): void {
   if (same) {
     if (f !== null) drop(f);
     publish(n);
-    if ((n as any)._arms?._asked && !((n as any)._arms._asked = false))
-      (swaps.add((n as any)._arms._output), due.set((n as any)._arms._output, true));
   } else if (f === null && !parted && !changed && kept(n)) return;
   else if (forkable(n) && (f === null || (changed && !(f._seen && stands(f, null)))))
     recompute(f ?? fork(n));
@@ -1203,7 +1197,10 @@ function shares(x: Node, w: Transaction | null): boolean {
   const p = probesOf(x),
     screen = isDisplay(x),
     mine = subtree(x),
-    held: any = !screen && forkOf(x);
+    held: any = !screen && forkOf(x),
+    b = (x as any)._bounds;
+  // A swap stands with the execution that asked for it (D-17).
+  if (b?._armed && b._asked) return !(b._asked._config & CONFIG_HELD) || shares(b._asked, w);
   // What a boundary's output waits on: its readers, as this execution has them.
   if (held?._bounds)
     for (const r of held._bounds._readers.keys())

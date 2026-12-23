@@ -124,7 +124,7 @@ interface Boundary {
    * shows their error (D-41). */
   _left?: Map<Computed<any>, Computed<any>>;
   /** `on` armed it and the display has not looked yet. */
-  _asked?: boolean;
+  _asked?: Computed<any>;
   /** The base graph's state, on the state of another execution of the output. */
   _of?: Boundary;
   /** Whether the screen shows the fallback while a pass of the output is held. */
@@ -740,7 +740,8 @@ function arm(b: Boundary, now: boolean): void {
 
     return;
   }
-  b._armed = b._asked = true;
+  b._armed = true;
+  if (!b._of) ((b._asked = getOwner() as Computed<any>) as any)._tells = b;
   // The swap is the change's work: the output joins it (D-12, #3540).
   b._output!._config &= ~CONFIG_FRAME;
   // A verdict read in `on` (`isPending`, or a memo of one — #3528's
