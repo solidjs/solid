@@ -99,6 +99,8 @@ interface Wait {
   gens: Map<Node, number>;
   /** By node: its value in the waiting frame, and the one on screen. */
   back: Map<Node, [ahead: unknown, shown: unknown]>;
+  /** The nodes its members read through `latest`. */
+  latest: Set<Node>;
   outside: Set<Node>;
   open?: boolean;
 }
@@ -175,10 +177,10 @@ function pendingNow(el: Node, flight?: unknown): boolean {
 /** What `n` gives now: itself while it has no answer. */
 const answer = (n: Node): unknown => (n._statusFlags & STATUS_PENDING ? n : newest(n));
 /** The value on screen of `n` where its new one waits in a frame `c` is not in. */
-function shown(n: Node, c: Node): [unknown, unknown] | undefined {
+function shown(n: Node, c: Node, latest?: unknown): [unknown, unknown] | undefined {
   for (const w of waiting) {
     const b = w.back.get(n);
-    if (!b || w.open || b[0] !== answer(n)) continue;
+    if (!b || w.open || b[0] !== answer(n) || (latest && !w.latest.has(n))) continue;
     let o: Node | null = c;
     for (; o; o = creator(o)) {
       const m = forkOf(o) ?? o,
@@ -297,7 +299,12 @@ function windowed(el: any, c: Node | null): unknown {
   try {
     follow(el);
     const f = display ? forkOf(el) : null,
-      b = display && c && waiting.length && (wasLatest || !wasProbing) && shown(f ?? el, c);
+      b =
+        display &&
+        c &&
+        waiting.length &&
+        (wasLatest || !wasProbing) &&
+        shown(f ?? el, c, wasLatest);
     if (b) {
       if (f) follow(f);
       if (wasProbing) found ||= pendingNow(el, wasLatest);
@@ -533,7 +540,7 @@ function agrees(n: Node): 0 | 1 | 2 {
       f = forkOf(el);
     if (k && says(k, el)) return 0;
     if (k && !(k & (PLAIN | LATEST))) continue;
-    const b = waiting.length ? shown(f ?? el, n) : undefined;
+    const b = waiting.length ? shown(f ?? el, n, k && !(k & PLAIN)) : undefined;
     if (b) {
       behind(n, f ?? el);
       if (el._statusFlags & (STATUS_PENDING | STATUS_ERROR) || !isSame(el, b[1], newest(el)))
@@ -618,9 +625,12 @@ function look(n: Node, changed: boolean): void {
     return;
   }
   const same = (n as any)._fn ? agrees(n) : 1;
-  if (same !== 1 && published.delete(n))
+  if (same !== 1 && published.delete(n)) {
     for (let d = n._deps; d !== null; d = d._nextDep)
       if (d._dep._config & CONFIG_HELD) holdNode(n, txOf(d._dep));
+    // Its run is the landing's (`drop`).
+    if ((n as any)._type) while (remove(globalQueue._queues[(n as any)._type - 1], n));
+  }
   if (same) {
     if (f !== null) drop(f);
     if (same === 1) publish(n);
@@ -820,7 +830,7 @@ function display(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | n
         for (const w of waiting)
           if (!w.open && ![...w.nodes].some(waits)) {
             w.open = true;
-            for (const o of w.outside) due.set(o, true);
+            for (const o of w.outside) if (isLate(o) || isLate(forkOf(o))) due.set(o, true);
           }
     }
     // A pending display effect opened a transaction; its wait is `waiting`'s.
@@ -882,6 +892,7 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
     if (taken.has(seed) || !waits(seed)) continue;
     const nodes = new Set<Node>([seed]),
       back: Wait["back"] = new Map(),
+      latest = new Set<Node>(),
       keep = (n: Node, v: unknown): void => {
         for (const w of was) if (w.back.has(n)) v = w.back.get(n)![1];
         if (!(n as any)._type && !(n._statusFlags & STATUS_UNINITIALIZED))
@@ -895,6 +906,7 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
         const el = d._dep as Node,
           k = p?.get(el);
         if (isBehind(n, el)) continue;
+        if (k! & LATEST) latest.add(el);
         // `latest` of display work follows it alone; `latest` of a held node is
         // one proposal for everything on screen that shows it.
         if (!k || k & PLAIN) all.has(el) && nodes.add(el);
@@ -928,6 +940,7 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
       runs: queued.filter(n => nodes.has(n)),
       gens: new Map([...nodes].map(n => [n, n._depGen])),
       back,
+      latest,
       outside: new Set(was.flatMap(w => [...w.outside]).filter(o => isLate(o) || isLate(forkOf(o))))
     });
   }
@@ -1039,7 +1052,7 @@ function cell(w: Transaction | null, el: Node): Node {
 function view(w: Transaction | null, el: Node, k: number, c?: Node): unknown {
   const n = cell(w, el),
     h = n === el && !isDisplay(el) ? heldBy(el) : null,
-    b = c && k & (PLAIN | LATEST) && waiting.length && h !== w && shown(n, c);
+    b = c && k & (PLAIN | LATEST) && waiting.length && h !== w && shown(n, c, k & LATEST);
   if (b) return b[1];
   if (k & (PENDING | FLIGHT)) {
     if (w === null || n === forkOf(el)) return pendingNow(el, k & FLIGHT);
