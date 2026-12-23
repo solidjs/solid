@@ -411,22 +411,18 @@ export function laneStage(
   // A verdict reader that mounted content still waiting on its async is the
   // hold's: the fallback stays until the landing, and the lane's other readers
   // show now (D-25, F-2, S-46, #5092).
-  const h = resolveTx(l._parent!),
-    gate = !create && !errored && h._verdict === l && mountsPending(el, h);
-  if (gate) joinFuture(h);
   // A render effect a mainline pass mounts from the flush's staging has no
   // screen of its own: it shows with that staging, not at the reveal (F-7, #5577).
-  const born =
-    create &&
-    !errored &&
-    (el as any)._type === EFFECT_RENDER &&
-    creatorReads(el, 0) &&
-    !(creatorPass(el._parent)!._flags & REACTIVE_LANE_READ);
-  if (
-    born ||
-    gate ||
-    !(create || errored || el._flags & REACTIVE_LANE_READ || el._config & CONFIG_GUESS)
-  ) {
+  const h = resolveTx(l._parent!),
+    gate =
+      !errored &&
+      (create
+        ? (el as any)._type === EFFECT_RENDER &&
+          creatorReads(el, 0) &&
+          !(creatorPass(el._parent)!._flags & REACTIVE_LANE_READ)
+        : h._verdict === l && mountsPending(el, h));
+  if (gate && !create) joinFuture(h);
+  if (gate || !(create || errored || el._flags & REACTIVE_LANE_READ || el._config & CONFIG_GUESS)) {
     const x = el._x;
     if (x !== null) {
       const tx = x._transaction;

@@ -296,7 +296,7 @@ installGuessHooks(
           if (!c._fn) return true;
           if (
             c._config & CONFIG_HELD &&
-            (c._flags & REACTIVE_LANE_READ || (!j && c._config & CONFIG_HELD_FRAME))
+            (c._flags & REACTIVE_LANE_READ || c._config & CONFIG_HELD_FRAME)
           )
             return void txOf(c)._queues[i].push(e);
           if (!j) return true;
