@@ -891,11 +891,11 @@ function createBoundary<T>(
       // fallback. Linked, so its
       // recovery re-derives this pass. A swap to the fallback staged in a hold
       // leaves the content on screen: a lane pass derives it with its guesses
-      // (D-17, D-33, F-1, #4999).
+      // (D-17, D-33, F-1, #4999), an error's too (D-41, #5580).
       const shown =
         laneStageHook &&
-        !b._initialized &&
-        self._config & CONFIG_HELD &&
+        b._fallback &&
+        (b._error || self._config & CONFIG_HELD) &&
         self._value !== b._fb?._value;
       const status = tree._statusFlags & (STATUS_PENDING | STATUS_ERROR);
       if (status !== 0) {
@@ -916,7 +916,7 @@ function createBoundary<T>(
         // when the loading boundary above has not shown content (fresh, or
         // behind an error fallback, #4627): this fallback was never on
         // screen, and that boundary catches the pending (F-4, #4926).
-        if (type === STATUS_ERROR && b._fallback && !freshAbove(b)) return fallback(b);
+        if (type === STATUS_ERROR && b._fallback && !shown && !freshAbove(b)) return fallback(b);
         // A pending passes an error boundary by (D-38); an error, a loading one; a
         // loading boundary showing content forwards its pending.
         throw tree._x!._error;
