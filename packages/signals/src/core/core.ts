@@ -168,6 +168,7 @@ import {
   schedule,
   setPassLane,
   txOf,
+  liveTx,
   resolveTx,
   inEffectCallback,
   effectCallbackEvent,
@@ -2110,13 +2111,15 @@ export function read<T>(el: any): T {
 
 /** A first pass a guess lane's re-run creates stands where the memo it
  * replaces stood, so lane work's read of a parent's flight is the screen's
- * for it too (#4824). A boundary's structure (F-7, #3835) and a mount a
+ * for it too (#4824). Not in a lane that reveals with another hold: that hold
+ * waits on the flight (S-57). A boundary's structure (F-7, #3835) and a mount a
  * display-ahead read opens (S-58, D-25) still see the flight. */
 function bornOfLaneRerun(c: Computed<any>): unknown {
   const p = c._parent as Computed<any> | null;
   return (
     passLane!._parent?._verdict !== passLane &&
     p?._fn &&
+    !(guessing && passLane!.over && liveTx(passLane!.over)) &&
     !((p._statusFlags & STATUS_UNINITIALIZED) | (p._config & CONFIG_FRAME))
   );
 }

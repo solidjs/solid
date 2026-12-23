@@ -291,6 +291,22 @@ export function enterLane(l: Transaction, c: Computed<any>): void {
         : heldCreator(c, resolveTx(l._parent!)))
     ) {
       setPassLane(l);
+      // The memo's staged value is another hold's, and that hold waits on a new
+      // question. Run on the screen alone, the pass would drop what asked it
+      // and the hold would land without it: the two reveal together (S-57,
+      // F-2). Not a guess standing in for its own flight (D-34).
+      const h =
+        guessed && !verdict && !(c as any)._type && c._x?._transaction && liveTx(c._x._transaction);
+      if (
+        h &&
+        !h._lane &&
+        h !== resolveTx(l._parent!) &&
+        !guessFlights(l) &&
+        h._nodes.some((n: any) => n._statusFlags & STATUS_PENDING && !reasks(n))
+      )
+        for (let d = c._deps; d; d = d._nextDep)
+          if (d._dep._pendingValue !== NOT_PENDING && d._dep._x?._transaction && txOf(d._dep) === h)
+            l.over ??= h;
       // The pass read a held write before its first lane read (it joined the
       // frame's future as mainline would): lane work sees the screen — the
       // seam re-derives it on the committed world next round (`stagedReaders`,
@@ -959,17 +975,17 @@ function endLanes(u: Transaction): void {
  * parent, not the lane (A17, `linkBlocked`). */
 function lanesBlocked(t: Transaction): boolean {
   if (guessed && !t._lane && t._nodes.some(n => marked.has(n) && inFlight(n))) return true;
-  // A lane flight one of the frame's own passes asked (`laneWait`, S-57):
-  // the frame holds on it and reveals with the lane. Kept on the lane, and
-  // the frame found through `over`, so a frame merged since still waits.
+  // A lane flight one of the frame's own passes asked (`laneWait`,
+  // `enterLane`; S-57): the frame holds on it and reveals with the lane. Kept
+  // on the lane, and the frame found through `over`, so a frame merged since
+  // still waits.
   if (!t._lane)
     for (let i = 0; i < lanes.length; i++) {
       const l = lanes[i];
       if (
-        l.waits !== undefined &&
         l.over !== undefined &&
         liveTx(l.over) === t &&
-        l.waits.some(n => n._statusFlags & STATUS_PENDING)
+        ((guessed && blocked(l)) || l.waits?.some(n => n._statusFlags & STATUS_PENDING))
       )
         return true;
     }
