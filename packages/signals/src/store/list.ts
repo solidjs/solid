@@ -34,6 +34,7 @@ import {
   placed,
   stageRow,
   subChain,
+  rowChains,
   chainStore,
   storeChild as child,
   storeEcho as echo,
@@ -315,47 +316,80 @@ function made(t: Target, byKey: Map<any, any>, keyOf: (row: any) => any): Set<an
     }
   return out;
 }
+/** The rows the list shows and those a guess is written on, by key; one map
+ * for a whole landing. */
+let landing: Map<any, any> | null = null;
+function shownKeys(t: Target, kf: (row: any) => any): Map<any, any> | null {
+  const rows = screen(t) ?? [];
+  const map: any = t._fam!.map;
+  const byKey = new Map();
+  const add = (g: any) => {
+    const k = isObj(g) && !isStoreProxy(g) ? keyOf(map, kf, g) : undefined;
+    if (k !== undefined && !byKey.has(k)) byKey.set(k, g);
+  };
+  rows.forEach(add);
+  // A row's own guess keeps the row, as an ordinary derive's landing does.
+  for (const n of (t._fam as any).g ?? []) if (carries(n) && n._host.u === t) add(n._host.v);
+  return byKey.size ? byKey : null;
+}
 /** A chained list's source row answers the row a guess made of its key:
  * the guessed row becomes the source row's view, keeping its proxy and
  * readers (D-34). A reader of a key the chain leaves unchanged is not
  * re-run, so it hears the source's key from here on. */
-function pair(t: Target, row: any, rows: WeakMap<object, Target>): Target | undefined {
+function pair(
+  t: Target,
+  row: any,
+  rows: WeakMap<object, Target>,
+  views?: boolean
+): Target | undefined {
   const fam = t._fam!;
   const kf = fam.key;
-  const shown = kf ? screen(t) : null;
-  if (shown === null) return;
-  const k = untrack(() => kf!(row));
-  if (k === undefined) return;
-  const raw = unwrapStore(row);
-  for (const g of shown) {
-    if (!isObj(g) || isStoreProxy(g) || chainRaws.has(g) || protoOf(g) !== protoOf(raw)) continue;
-    if (keyOf(fam.map as any, kf!, g) !== k) continue;
-    const e: Target = wrap(g, fam, t)[$STORE];
-    if (e.c !== null || e._fam !== fam) continue;
-    chainRaws.add(g);
-    rows.set(row, e);
-    // A key the source says the same of reads through the chain unheard;
-    // its readers hear the source's key from here on.
-    const n = e.n;
-    if (n !== null)
-      for (const key of Reflect.ownKeys(n)) {
-        const c = n[key as any];
-        const sv = untrack(() => row[key]);
-        if (
-          c._pendingValue !== NOT_PENDING ||
-          c._config & (CONFIG_GUESS | CONFIG_HELD) ||
-          !Object.is(c._value, isStoreProxy(sv) ? unwrapStore(sv) : sv)
-        )
-          continue;
-        c._value = DELEGATE;
-        c._equals = chainEq(e, key);
-        for (let s = c._subs; s !== null; s = s._nextSub)
-          if (!(s._sub._flags & REACTIVE_RECOMPUTING_DEPS))
-            for (let p = row; isStoreProxy(p); p = p[$STORE].c)
-              link(nodeOf(p[$STORE], key), s._sub);
-      }
-    chainStore(e.p, row);
-    return e;
+  const byKey = kf ? (landing ?? shownKeys(t, kf)) : null;
+  if (byKey === null) return;
+  const g = byKey.get(untrack(() => kf!(row)));
+  if (g === undefined) return;
+  const e: Target = wrap(g, fam, t)[$STORE];
+  if (e._fam !== fam) return;
+  // A view of a source row that was replaced reads the one that replaced it.
+  if (e.c !== null) return e.u === t ? (rows.set(row, e), chainStore(e.p, row), e) : undefined;
+  if (views || protoOf(g) !== protoOf(unwrapStore(row))) return;
+  chainRaws.add(g);
+  rows.set(row, e);
+  // A key the source says the same of reads through the chain unheard;
+  // its readers hear the source's key from here on.
+  const n = e.n;
+  if (n !== null)
+    for (const key of Reflect.ownKeys(n)) {
+      const c = n[key as any];
+      const sv = untrack(() => row[key]);
+      if (
+        c._pendingValue !== NOT_PENDING ||
+        c._config & (CONFIG_GUESS | CONFIG_HELD) ||
+        !Object.is(c._value, isStoreProxy(sv) ? unwrapStore(sv) : sv)
+      )
+        continue;
+      c._value = DELEGATE;
+      c._equals = chainEq(e, key);
+      for (let s = c._subs; s !== null; s = s._nextSub)
+        if (!(s._sub._flags & REACTIVE_RECOMPUTING_DEPS))
+          for (let p = row; isStoreProxy(p); p = p[$STORE].c) link(nodeOf(p[$STORE], key), s._sub);
+    }
+  chainStore(e.p, row);
+  return e;
+}
+/** The source's rows, landing beneath a guess on the list. Without `all`,
+ * only those that replaced a row the list shows: the rest wait with it. */
+export function land(t: Target, all: boolean): any {
+  const rows = rowChains.get(t);
+  landing = shownKeys(t, t._fam!.key!);
+  try {
+    if (all) return allRows(t, CHAINED);
+    untrack(() => {
+      for (const r of t.c) if (isStoreProxy(r) && rows?.has(r) === false) pair(t, r, rows, true);
+    });
+    return true;
+  } finally {
+    landing = null;
   }
 }
 const hold = (t: Target): any => resolveTx(txOf(t.k!)._parent ?? txOf(t.k!));
