@@ -1415,53 +1415,60 @@ function shownIn(w: Transaction, e: Node): boolean {
   return true;
 }
 
-/** Adds what derives from `n` (`only`: through a window) to `reach`. */
-function derive(n: Node, only: boolean): void {
+/** Adds what derives from `n` to `out`. */
+function derive(n: Node, out: Set<Node>): void {
   for (const o of [n, forkOf(n)])
     for (let s = o ? o._subs : null; s !== null; s = s._nextSub) {
       const r = s._sub as Fork;
-      if (
-        (s._gen === r._depGen || r._statusFlags & STATUS_PENDING) &&
-        !worldOf(r) &&
-        (!only || probesOf(r)?.has(o as Node))
-      )
-        reach.add(r._base ?? r);
+      if ((s._gen === r._depGen || r._statusFlags & STATUS_PENDING) && !worldOf(r))
+        out.add(r._base ?? r);
     }
 }
-/** Computes `w`'s landing where it differs from the screen and from every hold
- * landed; true while it waits on an answer. */
-function landingBlocks(w: Transaction): boolean {
-  settleLandings();
-  let others = false;
-  const seeds = new Set<Node>(),
-    probed = new Set<Node>();
+/** Whether something beside `w` differs on screen: another hold's guess, or a
+ * verdict on what another hold keeps. */
+function beside(w: Transaction): boolean {
   for (const f of forks)
     if (f._config & CONFIG_GUESS && !(f._base._flags & REACTIVE_DISPOSED)) {
-      seeds.add(f._base);
       const h = guessHold(f);
-      if (h && h !== w) others = true;
+      if (h && h !== w) return true;
     }
   if (transactions.length > 1 || (transactions.length === 1 && transactions[0] !== w))
     for (const [c, p] of probers)
       if (p.gen === c._depGen && !(c._flags & REACTIVE_DISPOSED) && !worldOf(c))
         for (const [el, k] of p)
-          if (k & (PENDING | FLIGHT) && heldBy(el)) {
-            probed.add(el);
-            if (heldBy(el) !== w) others = true;
-          }
+          if (k & (PENDING | FLIGHT) && heldBy(el) && heldBy(el) !== w) return true;
+  return false;
+}
+/** Computes `w`'s landing where it differs from the screen and from every hold
+ * landed; true while it waits on an answer. */
+function landingBlocks(w: Transaction): boolean {
+  settleLandings();
   for (const n of owing)
     if (n._flags & REACTIVE_DISPOSED || !(n._statusFlags & STATUS_PENDING) || !forkOf(n))
       owing.delete(n);
   let l = landings.get(w);
-  if (!others && !owing.size) {
+  if (!owing.size && !beside(w)) {
     if (l) discard(w, l);
     return false;
   }
   if (!l) landings.set(w, (l = { plans: new Map(), now: new Map(), runs: [] }));
   l.now = new Map();
   reach = new Set(owing);
-  for (const n of [...probed, ...seeds]) derive(n, !seeds.has(n));
-  for (const n of reach) derive(n, false);
+  // Only what derives from this hold can land otherwise than it stands.
+  const mine = new Set<Node>();
+  for (const n of w._nodes as Node[]) mine.add(((n as Fork)._base ?? n) as Node);
+  for (const f of forks) if (guessHold(f) === w) mine.add(f._base);
+  for (const n of mine) derive(n, mine);
+  for (const n of mine)
+    for (const x of [n, forkOf(n)]) {
+      const p = x && probesOf(x);
+      for (let d = x && x._deps; d && !reach.has(n); d = d._nextDep) {
+        const el = ((d._dep as Fork)._base ?? d._dep) as Node;
+        if (forkOf(el) || (p && p.get(d._dep as Node)! & (PENDING | FLIGHT) && heldBy(el)))
+          reach.add(n);
+      }
+    }
+  for (const n of reach) derive(n, reach);
   let blocks = false;
   const effects = [...reach].filter(e => (e as any)._type === EFFECT_RENDER);
   effects.sort((a, b) => a._height - b._height);
