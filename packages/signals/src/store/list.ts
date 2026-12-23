@@ -81,7 +81,10 @@ function rowAt(t: Target, r: any[], i: number): any {
   if (r === CHAINED && t.c !== null) {
     if (i < 0) return inner(t, () => t.c.length);
     const iv = inner(t, () => (i in t.c ? t.c[i] : ABSENT));
-    return isStoreProxy(iv) && iv[$STORE]._fam !== t._fam ? unwrapStore(subChain(t, i, iv)) : iv;
+    if (!isStoreProxy(iv) || iv[$STORE]._fam === t._fam) return iv;
+    const row = subChain(t, i, iv);
+    row[$STORE].at = i;
+    return unwrapStore(row);
   }
   if (i < 0) return r.length;
   const v = r[i];
@@ -358,12 +361,34 @@ function pair(t: Target, row: any, rows: WeakMap<object, Target>): Target | unde
     return e;
   }
 }
+/** The source row that `t`, a chained list's row, reads. While a guess on the
+ * list stands, a row the source replaced is the source's row of its key
+ * (F-6, D-33, #5575). */
+function source(t: Target): any {
+  const list = t.u;
+  const kf = t._fam?.key;
+  if (!kf || !list?.l || list.c === null || !((list.k?._config as number) & CONFIG_GUESS))
+    return t.c;
+  return untrack(() => {
+    const k = kf(t.c);
+    const at = t.at!;
+    // Outward from where the row was: a source row moves little.
+    if (k !== undefined)
+      for (let d = 0, n = at + list.c.length; d < n; d++)
+        for (const i of [at - d, at + d]) {
+          const r = list.c[i];
+          if (isObj(r) && kf(r) === k) return ((t.at = i), r);
+        }
+    return t.c;
+  });
+}
 const hold = (t: Target): any => resolveTx(txOf(t.k!)._parent ?? txOf(t.k!));
 
 export const listEngine: ListEngine = {
   ix,
   eq,
   unchain,
+  source,
   root,
   made,
   hold,

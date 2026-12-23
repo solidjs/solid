@@ -209,6 +209,8 @@ interface Target {
   c: any;
   /** chain version: bumped when the chain switches */
   cv: Signal<number> | null;
+  /** a chained list's row: its index in the chain when last read */
+  at?: number;
   /** the proxy handler (swapped for the chain's) */
   hd: ProxyHandler<any> | null;
   /** written: a node may differ from the raw */
@@ -643,6 +645,7 @@ export interface ListEngine {
   ix(key: PropertyKey): number;
   eq(t: Target): (a: any[], b: any[]) => boolean;
   unchain(t: Target, keys: PropertyKey[], own: (key: PropertyKey) => any): void;
+  source(t: Target): any;
   root(t: Target): void;
   made(t: Target, byKey: Map<any, any>, keyOf: (row: any) => any): Set<any> | null;
   hold(t: Target): any;
@@ -1415,16 +1418,17 @@ function chainGet(t: Target, key: PropertyKey, receiver: any): any {
   }
   let node = t.n?.[key];
   // A prototype member (an array method) is the chained store's.
-  const it: Target = t.c[$STORE];
+  const c = L === null ? t.c : L.source(t);
+  const it: Target = c[$STORE];
   if (node === undefined && !hasOwn.call(it.v, key) && it.n?.[key] === undefined && key in it.v)
-    return t.c[key];
+    return c[key];
   if (node === undefined && tr) node = nodeOf(t, key);
   const v = node === undefined ? DELEGATE : tr ? read(node) : peek(node, t);
   // A guess over the chain: its reader also hears the chain, so a guess
   // that ends silently (equal through the chain, A17) leaves it listening.
-  if (tr && v !== DELEGATE && node!._config & CONFIG_GUESS) inner(t, () => t.c[key]);
+  if (tr && v !== DELEGATE && node!._config & CONFIG_GUESS) inner(t, () => c[key]);
   if (v === DELEGATE) {
-    const iv = inner(t, () => t.c[key]);
+    const iv = inner(t, () => c[key]);
     return t._fam !== null && isStoreProxy(iv) && iv[$STORE]._fam !== t._fam
       ? subChain(t, key, iv)
       : iv;
