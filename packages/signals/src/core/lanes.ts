@@ -992,14 +992,7 @@ function lanesBlocked(t: Transaction): boolean {
       if (
         !isVerdict(l) &&
         l._nodes.some(
-          (n: any) =>
-            n._statusFlags & STATUS_PENDING &&
-            !(n._type || n._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) &&
-            n._x._pendingSources &&
-            n._x._transaction === l &&
-            ownSource(n, t) &&
-            !reasks(n) &&
-            shownBy(n)
+          (n: any) => n._statusFlags & STATUS_PENDING && ownSource(n, t) && !reasks(n) && shownBy(n)
         )
       )
         return true;

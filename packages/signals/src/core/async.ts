@@ -849,11 +849,7 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
       if (laneStageHook && passLane !== null) laneStageHook(sub, passLane, true, el);
       else {
         queuePendingNode(sub);
-        if (
-          laneStageHook &&
-          status === STATUS_PENDING &&
-          (sub._config & (CONFIG_OVERRIDE | CONFIG_GUESS)) === CONFIG_OVERRIDE
-        )
+        if (laneStageHook && (sub._config & (CONFIG_OVERRIDE | CONFIG_GUESS)) === CONFIG_OVERRIDE)
           // The frame has a flight to hold on (lanes.ts `lanesBlocked`).
           joinFuture(null);
         // Pending enters a held memo's hold without re-running it, so the write that
