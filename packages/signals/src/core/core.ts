@@ -713,7 +713,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     const tx = flushTransaction ?? passTx;
     const valueChanged =
       (unstaged && hadNoValue && !isEffect) ||
-      !!el._x?._shownError ||
+      (unstaged && !!el._x?._shownError) ||
       // In a flush that joined a hold, a recovery to the last good value is a
       // change of answer (D-41, S-53).
       !!(outgoingError && tx) ||
