@@ -1452,7 +1452,7 @@ const CHAIN: ProxyHandler<any> = {
  * proxy, chained to the inner child: a write through it stays in this store
  * (#2932, each level its own proxies). */
 const subChains = new WeakMap<Target, Map<PropertyKey, Target>>();
-const rowChains = new WeakMap<Target, WeakMap<object, Target>>();
+export const rowChains = new WeakMap<Target, WeakMap<object, Target>>();
 /** The raws a chain reads through: no data of their own (an echo compares
  * them by identity, optimistic.ts). */
 export const chainRaws = new WeakSet<object>();
