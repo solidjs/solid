@@ -80,6 +80,7 @@ import {
   commitPendingNode,
   flushTransaction,
   GlobalQueue,
+  heldUnder,
   holdNode,
   insertSubs,
   joinFuture,
@@ -243,6 +244,19 @@ function heldCreator(c: Computed<any>, h: Transaction): unknown {
   )
     if (p._config & CONFIG_HELD && txOf(p) !== h) return 1;
 }
+/** The hold that holds `c` built content from it that waits off screen: a guess
+ * `c` also reads is that content's too, and re-run as the guess's, `c` would
+ * drop it and what it waits on (F-7, #5581). */
+function builds(c: Computed<any>): unknown {
+  let found: unknown;
+  const fed = new Set([c]);
+  for (const n of fed)
+    for (let s = n._subs; s; s = s._nextSub) {
+      fed.add(s._sub);
+      heldUnder(s._sub, null, h => (found ||= h._config & CONFIG_HELD_FRAME));
+    }
+  return found;
+}
 /** The running pass read lane `l`'s work as a derivation: it is `l`'s — or,
  * already another lane's, the frame it computes derives from both guesses
  * and cannot show one without the other (#3335, A15 for lanes): the two
@@ -288,7 +302,8 @@ export function enterLane(l: Transaction, c: Computed<any>): void {
             (CONFIG_HELD | CONFIG_VERDICT | CONFIG_FRAME | CONFIG_LAGS | CONFIG_OVERRIDE)) ===
             CONFIG_HELD && txOf(c) !== hold) ||
           (c._config & CONFIG_HELD_FRAME && bornInto(c, hold!))
-        : heldCreator(c, resolveTx(l._parent!)))
+        : heldCreator(c, (hold = resolveTx(l._parent!))) ||
+          (guessed && !c._value && c._config & CONFIG_HELD && txOf(c) !== hold && builds(c)))
     ) {
       setPassLane(l);
       // The pass read a held write before its first lane read (it joined the

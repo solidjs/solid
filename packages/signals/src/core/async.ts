@@ -801,8 +801,8 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
   forEachDependent(el, (sub, link) => {
     sub._time = clock;
     // Re-derive instead of marking when:
-    // - a pending mark arrives on a kept-tail link: it is a question for the next
-    //   pass, not this one (#3494);
+    // - the mark arrives on a kept-tail link: it is a question for the next pass,
+    //   not this one (#3494), or the error of a frame this pass replaced (D-41, #5579);
     // - the subscriber is a verdict reader or a boundary's output: its pass
     //   decides what the change means (D-23, D-25);
     // - it carries a staged error: the source asks again (#4109).
@@ -813,7 +813,7 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
       (holdWorkHook &&
         (sub._config & CONFIG_VERDICT || (pendingSource && sub._config & CONFIG_STAGED_ERROR)) &&
         !(pendingSource && holdWorkHook(sub, el))) ||
-      (status === STATUS_PENDING && link._gen !== sub._depGen)
+      link._gen !== sub._depGen
     ) {
       // A re-derived subscriber no longer waits on a settled source: retire the
       // entry there and on its dependents, or the subscriber stays pending on a
