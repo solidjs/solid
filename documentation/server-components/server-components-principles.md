@@ -535,9 +535,10 @@ shipped, against the design above:
   serializes nothing — the HTML is the data) reach it through a `ctx.commit`
   hook the frame render installs and the reactive core pokes at its settle
   sites. Sweeps coalesce per microtask, bump the epoch once per batch, and
-  are reference-equality gated per binding. Refs MINTED by sweeps are
-  excluded from the funnel, so a getter returning fresh identities re-emits
-  at most once per real commit instead of looping the response.
+  are gated per binding: a plain value by its contents, anything else by
+  reference. Refs MINTED by sweeps are excluded from the funnel, so a getter
+  returning a fresh class instance re-emits at most once per real commit
+  instead of looping the response.
 - *Server memos cache per epoch*, as designed, with one precision the design
   glossed: epoch recompute applies to **sync-valued** computes only (the
   sync memo path and full memos whose last result was plain). Async memo
@@ -562,8 +563,9 @@ shipped, against the design above:
   live-props path applies them, and the value-tier async wrap already reads
   a re-shipped pending ref as suspend-with-latest — settled → not-ready
   re-enters pending-with-previous exactly as specified. The end-of-response
-  latch runs one final synchronous sweep before `complete`, so a commit in
-  the last flush still ships.
+  latch runs one final synchronous sweep once every write has settled and
+  while the serializer still takes more, so a commit in the last flush still
+  ships, its objects included.
 - *Two lifecycle edges intentionally deferred:* a superseded region does not
   yet close its bindings mid-response (the enclosing response's sweeps just
   find them equality-stable), and a never-successful binding HOLDS
