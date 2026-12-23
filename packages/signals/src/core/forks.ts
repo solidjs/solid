@@ -577,15 +577,25 @@ function lands(el: Node, c: Node): boolean {
 /** Whether the execution on screen, which a hold replaces, still stands there:
  * nothing it read changed, and its next one reads nothing ahead. */
 function kept(n: Node): boolean {
-  if ((n._config & (CONFIG_HELD | CONFIG_HELD_FRAME)) !== CONFIG_HELD) return false;
-  if (n._statusFlags & STATUS_UNINITIALIZED) return false;
-  const p = probesOf(n);
+  // One the hold removed has no next execution: its last is the screen's.
+  const last = gone.has(n);
+  if (!last) {
+    if ((n._config & (CONFIG_HELD | CONFIG_HELD_FRAME)) !== CONFIG_HELD) return false;
+    if (n._statusFlags & STATUS_UNINITIALIZED) return false;
+  }
+  const p: any = probesOf(n);
   for (let d = n._deps; d !== null; d = d._nextDep) {
     // A pass that stopped at a request keeps the links it did not reach.
     if (d._gen !== n._depGen && !(n._statusFlags & STATUS_PENDING)) break;
     const el = d._dep as Node;
-    if (forkOf(el) || (p?.has(el) && (el._config & CONFIG_HELD || says(p.get(el)!, el))))
-      return false;
+    if (forkOf(el)) return false;
+    if (p?.has(el))
+      if (
+        last
+          ? p.get(el) & LATEST && !Object.is(p.got.get(el), newest(el))
+          : el._config & CONFIG_HELD || says(p.get(el), el)
+      )
+        return false;
   }
   return true;
 }
@@ -636,16 +646,6 @@ const live = (f: Fork): boolean =>
 
 /** Nodes on screen until a hold removes them, whose next pass went with it. */
 const gone = new Set<Node>();
-/** Whether what such a node read changed on screen. */
-const left = (n: Node, changed: boolean): boolean =>
-  gone.has(n) &&
-  !!(n._flags & REACTIVE_ZOMBIE) &&
-  (changed ||
-    !!forkOf(n) ||
-    [...(probesOf(n) ?? [])].some(
-      ([el, k]) => k & LATEST && !Object.is(probesOf(n)!.got.get(el), newest(el))
-    ));
-
 /** Decides what the screen shows of `n`: its own pass, or its fork's. */
 function look(n: Node, changed: boolean): void {
   let f = forkOf(n);
@@ -670,9 +670,7 @@ function look(n: Node, changed: boolean): void {
     if (!isDisplay(c) && !due.has(c) && agrees(c)) due.set(c, false);
     return;
   }
-  const parted = left(n, changed);
-  if (!parted && f === null && gone.has(n)) return;
-  let same = !parted && (!(n as any)._fn || agrees(n));
+  const same = !gone.has(n) && (!(n as any)._fn || agrees(n));
   if (!same && published.delete(n)) {
     for (let d = n._deps; d !== null; d = d._nextDep)
       if (d._dep._config & CONFIG_HELD) holdNode(n, txOf(d._dep));
@@ -682,7 +680,7 @@ function look(n: Node, changed: boolean): void {
   if (same) {
     if (f !== null) drop(f);
     publish(n);
-  } else if (f === null && !parted && !changed && kept(n)) return;
+  } else if (f === null && !changed && kept(n)) return;
   else if (forkable(n) && (f === null || (changed && !(f._seen && stands(f, null)))))
     recompute(f ?? fork(n));
 }
