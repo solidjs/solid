@@ -1,5 +1,19 @@
 # @solidjs/babel-plugin
 
+## 2.0.5
+
+### Patch Changes
+
+- a20f92a: Preserve zero, NaN, and false in hydratable SSR textContent bindings while keeping a text node for empty values.
+- 8abf58a: Preserve literal `defaultValue`, `defaultChecked`, and `defaultSelected` beside JSX spreads so form edits survive unrelated updates and form reset restores the authored defaults.
+- 93470ef: An attribute or class toggle that is the only dynamic binding in its template no longer writes to the DOM when its expression re-runs with an equal value. Templates with two or more dynamic bindings already skipped the write. Properties, style properties, `open`, `hidden` and `multiple` are still written on every run.
+
+## 2.0.4
+
+### Patch Changes
+
+- 625b7ab: Preserve an explicit `children` prop when a component's JSX body contains only comments or indentation.
+
 ## 2.0.3
 
 ### Patch Changes

@@ -197,6 +197,8 @@ describe("live(): the loop from the consumer's side", () => {
     expect(calls[0].address).toBe("/_server/live/loop%2Fstream");
     // live implies GET
     expect(calls[0].init.method).toBe("GET");
+    // Never cached, and never held behind another tab's open response (#5335).
+    expect(calls[0].init.cache).toBe("no-store");
     expect(states).toEqual(["connected", "closed"]);
   });
 

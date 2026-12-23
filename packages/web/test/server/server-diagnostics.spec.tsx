@@ -24,6 +24,7 @@
 // prod inline `Page({})`; the labels here come from ordinary JSX.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { Writable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   Errored,
@@ -257,7 +258,9 @@ describe("SSR_STREAM_ABANDONED (wiring)", () => {
     const [event, ...rest] = byCode("SSR_STREAM_ABANDONED");
     expect(rest).toHaveLength(0);
     expect(event.kind).toBe("ssr");
-    expect(event.severity).toBe("warn");
+    // A client leaving is not an app fault: recorded, not printed.
+    expect(event.severity).toBe("info");
+    expect(warn).not.toHaveBeenCalled();
     expect(event.data!.reason).toBe("sink");
     expect(event.data!.pendingFragments).toBe(1);
     expect(event.message).toContain("(sink)");
@@ -310,6 +313,61 @@ describe("SSR_STREAM_ABANDONED (wiring)", () => {
     expect(writes).toBe(before);
     expect(ended).toBe(1);
     expect(error).not.toHaveBeenCalled();
+  });
+
+  test("a Node writable that closes mid-stream tears the render down without throwing on write", async () => {
+    const never = new Promise<string>(() => {});
+    let pulls = 0;
+    function Slow() {
+      const stuck = createMemo(async () => (pulls++, never));
+      return <p>{stuck()}</p>;
+    }
+    const chunks: string[] = [];
+    const sink = new Writable({
+      write(chunk, _enc, cb) {
+        chunks.push(String(chunk));
+        cb();
+      }
+    });
+    renderToStream(() => (
+      <html>
+        <body>
+          <Loading fallback={<i>loading</i>}>
+            <Slow />
+          </Loading>
+        </body>
+      </html>
+    )).pipe(sink);
+    await delay(10);
+    expect(chunks.length).toBeGreaterThan(0);
+    const before = chunks.length;
+
+    // The socket goes away: a destroyed writable's write() does not throw.
+    sink.destroy();
+    await delay(10);
+    const [event, ...rest] = byCode("SSR_STREAM_ABANDONED");
+    expect(rest).toHaveLength(0);
+    expect(event.data!.reason).toBe("sink");
+    expect(event.data!.pendingFragments).toBe(1);
+    expect(chunks.length).toBe(before);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  test("a Node writable's close after a finished render records nothing", async () => {
+    const sink = new Writable({
+      write(_chunk, _enc, cb) {
+        cb();
+      }
+    });
+    const finished = new Promise(r => sink.once("close", r));
+    renderToStream(() => (
+      <div>
+        <p>done</p>
+      </div>
+    )).pipe(sink);
+    await finished;
+    await delay(10);
+    expect(byCode("SSR_STREAM_ABANDONED")).toHaveLength(0);
   });
 
   test("a render failure winds down silently — it is the render error's finding, not a disconnect", async () => {

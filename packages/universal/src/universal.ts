@@ -228,10 +228,11 @@ export function createRenderer({
   function normalize(value, multi, doNotUnwrap) {
     value = flatten(value, { skipNonRendered: true, doNotUnwrap });
     if (doNotUnwrap && typeof value === "function") return value;
-    if (multi && !Array.isArray(value)) value = [value != null ? value : ""];
-    // An empty region keeps a sentinel: with a `null` marker it is the only
-    // thing holding the region's slot among its siblings (#4274).
-    else if (multi && !value.length) value = [createSentinel()];
+    // An empty region keeps its slot among siblings (#4274). A host sentinel
+    // is already a node, even when its handle is a number or a string.
+    if (multi && (value == null || (Array.isArray(value) && !value.length)))
+      return [createSentinel()];
+    if (multi && !Array.isArray(value)) value = [value];
     if (Array.isArray(value)) {
       for (let i = 0, len = value.length; i < len; i++) {
         const item = value[i],
@@ -398,7 +399,7 @@ export function createRenderer({
   // reactive spread needs no merge and no memo. An ARRAY of sources is the
   // union of their keys, later sources winning per key — only the winning
   // source's value is read, so a shadowed getter never runs — with function
-  // sources called inline, once per run. Nullish sources are empty.
+  // sources called inline, once per run. Falsy sources are empty.
   //
   // A caller-supplied name is shared by the child insertion and the props
   // effect (#3063); without one, each gets its own stable dev fallback.
@@ -427,7 +428,7 @@ export function createRenderer({
           () => {
             for (let i = props.length - 1; i >= 0; i--) {
               const s = resolveSource(props[i]);
-              if (s != null && entryHas(s, "children")) return entryGet(s, "children");
+              if (s && entryHas(s, "children")) return entryGet(s, "children");
             }
           },
           undefined,
@@ -442,7 +443,7 @@ export function createRenderer({
       return prevProps;
     }
     if (!skipChildren) {
-      if (typeof props !== "function" && props != null && hasStaticKeys(props)) {
+      if (typeof props !== "function" && props && hasStaticKeys(props)) {
         // A plain object's key set can't change reactively — nor can a
         // merge/omit view's over plain objects, and its descriptor trap
         // tells the truth about the owning leaf: no `children` key means
@@ -459,7 +460,7 @@ export function createRenderer({
           node,
           () => {
             const s = resolveSource(props);
-            return s != null ? entryGet(s, "children") : undefined;
+            return s ? entryGet(s, "children") : undefined;
           },
           undefined,
           undefined,
@@ -482,7 +483,7 @@ export function createRenderer({
           }
           return newProps;
         }
-        if (s != null) {
+        if (s) {
           const view = viewOf(s);
           if (view instanceof OmitView) collectProps(newProps, view, SOURCE_OMIT);
           else if (view !== undefined) collectSources(newProps, view.sources, view.kinds);
@@ -500,7 +501,7 @@ export function createRenderer({
     return typeof s === "function" ? s() : s;
   }
 
-  // `key in s` / `s[key]` for one resolved, non-null spread source: an
+  // `key in s` / `s[key]` for one resolved, truthy spread source: an
   // omit() proxy answers from its view record, anything else as itself.
   function entryHas(s, key) {
     const view = viewOf(s);
@@ -536,7 +537,7 @@ export function createRenderer({
       return;
     }
     s = resolveSource(s);
-    if (s == null) return;
+    if (!s) return;
     const view = viewOf(s);
     if (view instanceof OmitView) {
       resolved.push(view);

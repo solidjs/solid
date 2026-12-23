@@ -1,5 +1,40 @@
 # @solidjs/universal
 
+## 2.0.6
+
+### Patch Changes
+
+- 4116ee7: Treat a falsy JSX spread, such as `{...(cond() && props)}`, as empty in custom renderers, matching `@solidjs/web`. A lone static or reactive spread and a layered spread no longer throw when the condition is false, and turning it false restores the props from earlier spreads.
+- c1d8299: Use the renderer's `createSentinel()` when a child beside a sibling renders nothing. Hosts without text nodes can now mount and close a `<Show>` without creating an empty text node.
+- Updated dependencies [011d6ee]
+- Updated dependencies [0e792f7]
+- Updated dependencies [378d72d]
+- Updated dependencies [1fe82f3]
+- Updated dependencies [58d1888]
+- Updated dependencies [7b670a1]
+- Updated dependencies [29691e3]
+- Updated dependencies [efa85a1]
+- Updated dependencies [be3ef37]
+- Updated dependencies [f0e4738]
+  - solid-js@2.0.6
+
+## 2.0.5
+
+### Patch Changes
+
+- Updated dependencies [a3df43a]
+- Updated dependencies [91260dc]
+- Updated dependencies [00fba00]
+- Updated dependencies [7898398]
+- Updated dependencies [a50909b]
+- Updated dependencies [185a5c2]
+- Updated dependencies [0b703b4]
+- Updated dependencies [14f48f4]
+- Updated dependencies [a50909b]
+- Updated dependencies [be566af]
+- Updated dependencies [1465dfd]
+  - solid-js@2.0.5
+
 ## 2.0.4
 
 ### Patch Changes

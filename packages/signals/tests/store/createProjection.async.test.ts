@@ -33,7 +33,7 @@ describe("Projection async behavior", () => {
   // F-10 (ruled 2026-11-13): a continuation's write shows at the flush that
   // carries it — the landing, one hop after the write. The deep engine serves
   // its pending backing to an untracked read before that (a known deviation,
-  // as #3576); the thin engine (spike) follows F-10.
+  // as #3576); the store engine follows F-10.
   it("resolves async draft and transforms into new value", async () => {
     const [$x, setX] = createSignal(1);
 
@@ -132,7 +132,7 @@ describe("Projection async behavior", () => {
   // F-10 (ruled 2026-11-13): a continuation's write shows at the flush that
   // carries it — the landing, one hop after the write. The deep engine serves
   // its pending backing to an untracked read before that (a known deviation,
-  // as #3576); the thin engine (spike) follows F-10.
+  // as #3576); the store engine follows F-10.
   it("async projection preserves identity only for unchanged paths", async () => {
     const [$x, setX] = createSignal({ a: 1, b: 2 });
 
@@ -175,7 +175,7 @@ describe("Projection async behavior", () => {
   // F-10 (ruled 2026-11-13): a continuation's write shows at the flush that
   // carries it — the landing, one hop after the write. The deep engine serves
   // its pending backing to an untracked read before that (a known deviation,
-  // as #3576); the thin engine (spike) follows F-10.
+  // as #3576); the store engine follows F-10.
   it("async iterable projection yields multiple transformed snapshots", async () => {
     let proj;
 
@@ -1135,8 +1135,7 @@ describe("errored derive follows memo rules", () => {
     expect(runs).toBe(1);
 
     // A late subscriber must not silently read the seed: its tracked read
-    // throws the derive's error into the boundary. A first read is not a
-    // re-read, so it asks nothing (#5002).
+    // throws the derive's error into the boundary, and asks nothing (#5002).
     const views: unknown[] = [];
     const lateDispose = createRoot(d => {
       const view = createErrorBoundary(
@@ -1154,7 +1153,7 @@ describe("errored derive follows memo rules", () => {
     flush();
     await settle();
     expect(views).toEqual(["caught:boom"]);
-    expect(runs).toBe(1); // a first read does not retry the derive
+    expect(runs).toBe(1); // a read does not retry the derive
     expect(views).not.toContain("value:0");
     lateDispose();
     dispose();
@@ -1191,7 +1190,7 @@ describe("errored derive follows memo rules", () => {
     dispose();
   });
 
-  it("a successful retry recovers and serves the fresh value", async () => {
+  it("a re-read keeps the error; a successful refresh recovers and serves the fresh value", async () => {
     let attempts = 0;
     let store!: any;
     const dispose = createRoot(d => {
@@ -1209,8 +1208,8 @@ describe("errored derive follows memo rules", () => {
     await settle();
     expect(() => untrack(() => store.v)).toThrow("first-boom");
 
-    // A tracked re-read on a later cycle retries; this attempt succeeds.
-    // (A reader's first read sees the error and asks nothing, #5002.)
+    // A read, first or repeated, sees the error and asks nothing (D-41,
+    // #5566); `refresh` asks again, and this attempt succeeds.
     const views: unknown[] = [];
     const [bump, setBump] = createSignal(0);
     const lateDispose = createRoot(d => {
@@ -1236,7 +1235,12 @@ describe("errored derive follows memo rules", () => {
     setBump(1);
     flush();
     await settle();
-    expect(views).toContain("recovered");
+    expect(views).toEqual(["caught"]);
+    expect(attempts).toBe(1);
+    refresh(store);
+    flush();
+    await settle();
+    expect(views).toEqual(["caught", "recovered"]);
     expect(attempts).toBe(2);
     lateDispose();
     dispose();
@@ -1329,7 +1333,7 @@ describe("errored derive follows memo rules", () => {
     await drain();
     expect(reads).toBe(3);
 
-    // Retry is an explicit re-read and starts one more fetch.
+    // A reset asks again: one more fetch.
     retry();
     flush();
     await drain();
@@ -1338,9 +1342,9 @@ describe("errored derive follows memo rules", () => {
   });
 
   // The landing's re-derive is not a re-read: an errored reader's display is
-  // its error (D-39), so it is not re-run (#3945). A re-run its own inputs
-  // cause is a genuine reactive re-read and retries, as for a memo.
-  it("an errored row re-run by its own input retries the derived store (#3945)", async () => {
+  // its error (D-41), so it is not re-run (#3945). A re-run its own inputs
+  // cause sees the same error; only the store's own input asks again (#5566).
+  it("an errored row re-run by its own input does not refetch the derived store (#3945, #5566)", async () => {
     let reads = 0;
     let screen: unknown = "init";
     const inflight: PromiseWithResolvers<{ items: { id: number }[] }>[] = [];
@@ -1403,7 +1407,15 @@ describe("errored derive follows memo rules", () => {
     setTick(1);
     flush();
     await drain();
+    expect(screen).toBe("retry");
+    expect(reads).toBe(2);
+    setPage(3);
+    flush();
+    await drain();
     expect(reads).toBe(3);
+    inflight[2].resolve({ items: [{ id: 1 }] });
+    await drain();
+    expect(screen).toEqual([1]);
     dispose();
   });
 });

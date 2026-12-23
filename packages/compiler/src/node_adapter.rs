@@ -4,15 +4,12 @@ use oxc_allocator::Allocator;
 use oxc_parser::{ParseOptions, Parser};
 
 use crate::compiler::{DEFAULT_MODULE_NAME, default_built_ins};
-pub use crate::config::{TransformOptions, TransformResult};
-pub use crate::directives::{
-    DirectiveImportOption, ServerFunctionMeta, TransformDirectivesOptions,
-    TransformDirectivesResult,
+pub use crate::config::TransformOptions;
+use crate::{
+    CompileError, CompileOptions, Generate, Renderer, SourceNames, Syntax,
+    TransformDirectivesOptions, TransformDirectivesResult, TransformLazyOptions,
+    TransformRefreshOptions, TransformResult, TransformSourceNamesOptions, Wrapper,
 };
-pub use crate::lazy::TransformLazyOptions;
-pub use crate::refresh::TransformRefreshOptions;
-pub use crate::source_names::TransformSourceNamesOptions;
-use crate::{CompileOptions, Generate, Renderer, SourceNames, Syntax, Wrapper};
 
 const UNSUPPORTED_GENERATE: &str =
     "The @solidjs/compiler backend implements DOM, SSR, universal, and dynamic modes only";
@@ -171,12 +168,12 @@ fn utf16_offsets(source: &str, byte_offsets: &[u32]) -> Result<Vec<u32>> {
 /// The `"use server"` directive pass — a second, independent transform over
 /// the same parse infrastructure as the JSX pass. Applies to plain
 /// `.js`/`.ts` modules as well as JSX/TSX.
-#[napi]
-pub fn transform_directives(
+#[napi(js_name = "transformDirectives")]
+pub fn node_transform_directives(
     code: String,
     options: Option<TransformDirectivesOptions>,
 ) -> Result<TransformDirectivesResult> {
-    crate::directives::transform_directives(code, options)
+    crate::directives::transform_directives(code, options).map_err(napi_error)
 }
 
 /// The `lazy()` / `lazyModule()` module-URL pass — injects
@@ -184,23 +181,23 @@ pub fn transform_directives(
 /// `lazy(() => import("..."))` and `lazyModule(() => import("..."))` calls
 /// for the bundler plugin to resolve. Ported from vite-plugin-solid's
 /// `lazy-module-url` Babel plugin.
-#[napi]
-pub fn transform_lazy(
+#[napi(js_name = "transformLazy")]
+pub fn node_transform_lazy(
     code: String,
     options: Option<TransformLazyOptions>,
 ) -> Result<TransformResult> {
-    crate::lazy::transform_lazy(code, options)
+    crate::lazy::transform_lazy(code, options).map_err(napi_error)
 }
 
 /// The solid-refresh HMR pass — wraps components in `$$component(...)`
 /// registrations targeting the frozen solid-refresh runtime ABI. Ported from
 /// the `solid-refresh` Babel plugin (jsx: false mode).
-#[napi]
-pub fn transform_refresh(
+#[napi(js_name = "transformRefresh")]
+pub fn node_transform_refresh(
     code: String,
     options: Option<TransformRefreshOptions>,
 ) -> Result<TransformResult> {
-    crate::refresh::transform_refresh(code, options)
+    crate::refresh::transform_refresh(code, options).map_err(napi_error)
 }
 
 /// The `sourceNames.primitives` pass — names `createSignal`/`createMemo`/
@@ -208,12 +205,18 @@ pub fn transform_refresh(
 /// (`createSignal(0, { name: "count" })`), prefixed with the enclosing
 /// non-component function (`createCounter.count`). Plain JavaScript, so it
 /// applies to `.js`/`.ts` modules as well as JSX/TSX.
-#[napi]
-pub fn transform_source_names(
+#[napi(js_name = "transformSourceNames")]
+pub fn node_transform_source_names(
     code: String,
     options: Option<TransformSourceNamesOptions>,
 ) -> Result<TransformResult> {
-    crate::source_names::transform_source_names(code, options)
+    crate::source_names::transform_source_names(code, options).map_err(napi_error)
+}
+
+/// The secondary passes fail with the host-independent [`CompileError`]; Node
+/// sees its message.
+fn napi_error(error: CompileError) -> Error {
+    Error::from_reason(error.to_string())
 }
 
 #[napi]
@@ -228,8 +231,7 @@ pub fn transform(code: String, options: Option<TransformOptions>) -> Result<Tran
         return legacy_preflight(&code, &options, validation_error);
     }
     let options = core_options(options)?;
-    let output = crate::compiler::compile_for_node_adapter(&code, &options)
-        .map_err(|error| Error::from_reason(error.to_string()))?;
+    let output = crate::compiler::compile_for_node_adapter(&code, &options).map_err(napi_error)?;
     Ok(TransformResult {
         code: output.code,
         map: output.source_map,

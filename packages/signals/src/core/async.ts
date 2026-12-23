@@ -10,6 +10,7 @@ import {
   CONFIG_STAGED_ERROR,
   CONFIG_SYNC,
   CONFIG_VERDICT,
+  EFFECT_RENDER,
   EFFECT_USER,
   NOT_PENDING,
   REACTIVE_DIRTY,
@@ -771,9 +772,17 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
 
   // A guess is verdict-inert: its own flight is the hold's to wait on, not its
   // readers' (F-9, F-11). An input changed outside the guess's hold asks a
-  // new question, held with that hold (D-34, #4336); a `refresh()` does not.
+  // new question, held with that hold (D-34, #4336); a `refresh()` opens no
+  // hold of its own, and joins a running hold at the seam (D-31, D-33).
   if (guessing && status === STATUS_PENDING && el._config & CONFIG_GUESS) {
-    if (passLane === null) joinFuture(el._flags & REACTIVE_REASK ? null : txOf(el)._parent);
+    if (passLane === null && !(el._flags & REACTIVE_REASK)) {
+      joinFuture(txOf(el)._parent);
+      // A new question: its own probes (`isPending` readers) learn of it now
+      // (F-9, D-23, S-44); its other readers stay with the guess (#5255).
+      forEachDependent(el, (sub, l) => {
+        if (l._probeGen === sub._depGen) (enqueueSub(sub), schedule());
+      });
+    }
     return;
   }
 
@@ -792,8 +801,8 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
   forEachDependent(el, (sub, link) => {
     sub._time = clock;
     // Re-derive instead of marking when:
-    // - a pending mark arrives on a kept-tail link: it is a question for the next
-    //   pass, not this one (#3494);
+    // - the mark arrives on a kept-tail link: it is a question for the next pass,
+    //   not this one (#3494), or the error of a frame this pass replaced (D-41, #5579);
     // - the subscriber is a verdict reader or a boundary's output: its pass
     //   decides what the change means (D-23, D-25);
     // - it carries a staged error: the source asks again (#4109).
@@ -804,7 +813,7 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
       (holdWorkHook &&
         (sub._config & CONFIG_VERDICT || (pendingSource && sub._config & CONFIG_STAGED_ERROR)) &&
         !(pendingSource && holdWorkHook(sub, el))) ||
-      (status === STATUS_PENDING && link._gen !== sub._depGen)
+      link._gen !== sub._depGen
     ) {
       // A re-derived subscriber no longer waits on a settled source: retire the
       // entry there and on its dependents, or the subscriber stays pending on a
@@ -815,8 +824,14 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
       return;
     }
     // Already pending on this source: nothing re-notifies, but the re-asking
-    // write is held with the flight the observer waits on (D-9).
-    if (pendingSource && sub._x?._pendingSources?.has(pendingSource)) {
+    // write is held with the flight the observer waits on (D-9). One still on
+    // its first load is queued again: the hold the re-ask joins is its too, and
+    // its own readers' (D-25, #5330).
+    if (
+      pendingSource &&
+      sub._x?._pendingSources?.has(pendingSource) &&
+      ((sub as any)._type === EFFECT_RENDER || !(sub._statusFlags & STATUS_UNINITIALIZED))
+    ) {
       if (
         passLane === null &&
         (sub._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD &&

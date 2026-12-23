@@ -1,7 +1,7 @@
 // Bug repros from the author of the reactive core (2026-11-15), run against
 // `next` after rc.22. Each test's trailing comment gives the result `next`
-// had before the fix. `it.fails` pins what is still open: E2 and K2 (a first
-// load's frame), T3 (S-44, ruled-not-built) and S5 (the #3469 trade-off: an
+// had before the fix. `it.fails` pins what is still open: E2 (a first load's
+// frame), T3 (S-44, ruled-not-built) and S5 (the #3469 trade-off: an
 // unchanged pass keeps its stale tail until the flush's verdict).
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -339,25 +339,22 @@ describe("async", () => {
     expect(pend(s, S)).toEqual([true, true]); // [true, false]
   });
 
-  it.fails(
-    "K2 a write during a first load is held alike for a direct read and a read through a memo (F-1, F-2)",
-    async () => {
-      const run = async (viaMemo: boolean) => {
-        const w = world();
-        const setS = await w.mount(() => {
-          const [s, setS] = createSignal(0);
-          const A = w.fetcher("A", s);
-          const M = viaMemo ? createMemo(() => A()) : A;
-          w.show("s", s);
-          w.show("A", M);
-          return setS;
-        });
-        await w.write(setS, 1);
-        return w.shown.s;
-      };
-      expect(await run(true)).toBe(await run(false)); // 1 through the memo, 0 direct
-    }
-  );
+  it("K2 a write during a first load is held alike for a direct read and a read through a memo (F-1, F-2)", async () => {
+    const run = async (viaMemo: boolean) => {
+      const w = world();
+      const setS = await w.mount(() => {
+        const [s, setS] = createSignal(0);
+        const A = w.fetcher("A", s);
+        const M = viaMemo ? createMemo(() => A()) : A;
+        w.show("s", s);
+        w.show("A", M);
+        return setS;
+      });
+      await w.write(setS, 1);
+      return w.shown.s;
+    };
+    expect(await run(true)).toBe(await run(false));
+  });
 
   /** A = fetch(s) shown through an error boundary; `s` shown outside it; error fallback up; then s := 5. */
   const errorShown = async (wrap: "E" | "L>E", firstLoadFails: boolean) => {
@@ -552,34 +549,53 @@ describe("transitions", () => {
     await settle();
   });
 
-  it.fails(
-    "T3 two mainline writes to a guessed node's sync source are held alike (D-34, S-44)",
-    async () => {
-      const ra: number[] = [];
-      const [a, setA] = createSignal(0);
-      const setO = root(() => {
-        const [o, setO] = createOptimistic(() => a()) as any;
-        createRenderEffect(
-          () => a(),
-          v => void ra.push(v)
-        );
-        createRenderEffect(() => o(), noop);
-        return setO as (v: number) => void;
-      });
-      flush();
-      const h = hold(() => setO(1));
-      cleanup.unshift(h.release);
-      const state = () => ({ shown: ra.at(-1), latest: latest(a), pending: isPending(a) });
-      setA(3);
-      flush();
-      const first = state();
-      setA(4);
-      flush();
-      const second = state();
-      expect([first, second]).toEqual([
-        { shown: 0, latest: 3, pending: true }, // { shown: 3, latest: 3, pending: false }: escapes the hold
-        { shown: 0, latest: 4, pending: true } // { shown: 3, latest: 4, pending: true }: joins it
-      ]);
-    }
-  );
+  it("T3 two mainline writes to a guessed node's sync source are held alike (D-34, S-44)", async () => {
+    const ra: number[] = [];
+    const [a, setA] = createSignal(0);
+    const setO = root(() => {
+      const [o, setO] = createOptimistic(() => a()) as any;
+      createRenderEffect(
+        () => a(),
+        v => void ra.push(v)
+      );
+      createRenderEffect(() => o(), noop);
+      return setO as (v: number) => void;
+    });
+    flush();
+    const h = hold(() => setO(1));
+    cleanup.unshift(h.release);
+    const state = () => ({ shown: ra.at(-1), latest: latest(a), pending: isPending(a) });
+    setA(3);
+    flush();
+    const first = state();
+    setA(4);
+    flush();
+    const second = state();
+    expect([first, second]).toEqual([
+      { shown: 0, latest: 3, pending: true }, // { shown: 3, latest: 3, pending: false }: escapes the hold
+      { shown: 0, latest: 4, pending: true } // { shown: 3, latest: 4, pending: true }: joins it
+    ]);
+  });
+
+  it("T3 a refresh() of a guessed sync memo holds nothing new (D-34)", () => {
+    const rb: number[] = [];
+    const [a] = createSignal(0);
+    const [b, setB] = createSignal(0);
+    const o = root(() => {
+      const [o, setO] = createOptimistic(() => a()) as any;
+      createRenderEffect(
+        () => b(),
+        v => void rb.push(v)
+      );
+      createRenderEffect(() => o(), noop);
+      return { o, setO };
+    });
+    flush();
+    const h = hold(() => o.setO(1));
+    cleanup.unshift(h.release);
+    refresh(o.o);
+    setB(5);
+    flush();
+    expect(rb.at(-1)).toBe(5);
+  });
 });

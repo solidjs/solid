@@ -1,4 +1,7 @@
 import { setStrictRead } from "./core/core.js";
+import { CONFIG_HELD, EFFECT_RENDER, STATUS_UNINITIALIZED } from "./core/constants.js";
+import { disposeChildren } from "./core/owner.js";
+import { laneStageHook, passLane } from "./core/scheduler.js";
 import {
   computed,
   CONFIG_AUTO_DISPOSE,
@@ -8,6 +11,7 @@ import {
   runWithOwner,
   setSignal,
   signal,
+  type Owner,
   type Root,
   type Signal
 } from "./core/index.js";
@@ -405,10 +409,55 @@ function updateKeyedMap<Item, MappedItem>(this: MapData<Item, MappedItem>): any[
   let newItems = this._list() || [];
   (newItems as any)[$TRACK]; // top level tracking (a store array's container node)
   const newLen = newItems.length;
-
+  laneRows(this);
   runWithOwner(this._owner, (updateKeyedRows<Item, MappedItem>).bind(this, newItems, newLen));
 
   return this._mappings;
+}
+
+/** 1: a binding born held that never ran; 2: a binding that ran (the row has
+ * shown). */
+function bindings(o: Owner, s: number): number {
+  for (let c: any = o._firstChild; c !== null; c = c._nextSibling)
+    s = bindings(
+      c,
+      c._type !== EFFECT_RENDER
+        ? s
+        : c._statusFlags & STATUS_UNINITIALIZED
+          ? s | (c._config & CONFIG_HELD && 1)
+          : s | 2
+    );
+  return s;
+}
+
+/** A row a held pass mounted is that hold's: its bindings are born held and
+ * run at its commit (F-7). A row that has shown is never dropped, whatever a
+ * hold mounted inside it since. A lane pass's rows are the lane's (F-6), so the
+ * lane mounts its own in that row's place rather than show one whose
+ * bindings never ran (F-1, #5192). Held rows are new ones, so in the
+ * positional modes they sit at the window's ends and every other row keeps
+ * its index. Lanes only: a build without them folds the body away. */
+function laneRows(d: any): void {
+  if (!laneStageHook || passLane === null || !(d._owner._parentComputed._config & CONFIG_HELD))
+    return;
+  let k = 0,
+    all: any[] | undefined;
+  for (let i = 0; i < d._len; i++) {
+    if (bindings(d._nodes[i], 0) === 1) {
+      // Never shown: it dies now, no zombie.
+      disposeChildren(d._nodes[i], true);
+      // `_mappings` is the value the list's readers hold: never edited in place.
+      all ||= [d._items, d._rows, d._indexes, d._nodes, (d._mappings = d._mappings.slice())];
+      k || (d._offset >= 0 && d._offset++);
+    } else {
+      if (all) for (const a of all) a && (a[k] = a[i]);
+      k++;
+    }
+  }
+  if (all) {
+    for (const a of all) a && (a.length = k);
+    d._len = k;
+  }
 }
 
 // Not a per-call closure: V8 drops a dead closure's optimized code at each major GC.
@@ -457,7 +506,7 @@ function updateKeyedRows<Item, MappedItem>(
   // fast path for empty arrays
   if (newLen === 0) {
     if (this._len !== 0) {
-      this._owner.dispose(false);
+      for (const n of this._nodes) n.dispose();
       this._nodes = [];
       this._items = [];
       this._mappings = [];
@@ -467,8 +516,8 @@ function updateKeyedRows<Item, MappedItem>(
     }
     if (this._fallback && !this._mappings.length) {
       // an aborted fallback attempt leaves an owner without a mapping;
-      // dispose it before re-creating
-      this._nodes[0]?.dispose();
+      // dispose it before re-creating (never shown: it dies now, no zombie)
+      this._nodes[0] && disposeChildren(this._nodes[0], true);
       this._mappings[0] = runWithOwner<MappedItem>(
         (this._nodes[0] = createOwner()),
         this._fallback
@@ -488,7 +537,7 @@ function updateKeyedRows<Item, MappedItem>(
         mappings[j] = runWithOwner<MappedItem>((nodes[j] = createOwner()), mapper)!;
       }
     } catch (err) {
-      for (i = 0; i <= j!; i++) nodes[i]?.dispose();
+      for (i = 0; i <= j!; i++) nodes[i] && disposeChildren(nodes[i], true);
       throw err;
     }
 
@@ -668,7 +717,7 @@ function updateKeyedRows<Item, MappedItem>(
           temp[j] = runWithOwner<MappedItem>(tempNodes[j - start], mapper)!;
         }
       } catch (err) {
-        if (created) for (i = 0; i < created.length; i++) created[i].dispose();
+        if (created) for (i = 0; i < created.length; i++) disposeChildren(created[i], true);
         throw err;
       }
     }
@@ -763,6 +812,7 @@ function updateRepeat<MappedItem>(this: RepeatData<MappedItem>): any[] {
   (this._owner as Root)._parentComputed = getOwner() as Root["_parentComputed"];
   const newLen = this._count();
   const from = this._from?.() || 0;
+  laneRows(this);
   runWithOwner(this._owner, (updateRepeatRows<MappedItem>).bind(this, newLen, from));
   return this._mappings;
 }
@@ -773,9 +823,9 @@ function updateRepeatRows<MappedItem>(
   newLen: number,
   from: number
 ): void {
-  if (!newLen) {
+  if (!(newLen > 0)) {
     if (this._len !== 0) {
-      this._owner.dispose(false);
+      for (const n of this._nodes) n.dispose();
       this._nodes = [];
       this._mappings = [];
       this._len = 0;
@@ -784,8 +834,8 @@ function updateRepeatRows<MappedItem>(
     }
     if (this._fallback && !this._mappings.length) {
       // an aborted fallback attempt leaves an owner without a mapping;
-      // dispose it before re-creating
-      this._nodes[0]?.dispose();
+      // dispose it before re-creating (never shown: it dies now, no zombie)
+      this._nodes[0] && disposeChildren(this._nodes[0], true);
       this._mappings[0] = runWithOwner<MappedItem>(
         (this._nodes[0] = createOwner()),
         this._fallback
@@ -815,7 +865,8 @@ function updateRepeatRows<MappedItem>(
     }
   } catch (err) {
     for (let i = from; i < to; i++)
-      if ((i < keepStart || i >= keepEnd) && nodes[i - from]) nodes[i - from].dispose();
+      if ((i < keepStart || i >= keepEnd) && nodes[i - from])
+        disposeChildren(nodes[i - from], true);
     throw err;
   }
 

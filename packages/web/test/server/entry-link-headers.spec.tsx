@@ -37,10 +37,6 @@ const manifest = {
   "src/Lazy.tsx": { file: "assets/lazy.js", isDynamicEntry: true }
 };
 
-const ENTRY_LINKS =
-  "</assets/entry.css>; rel=preload; as=style, </assets/shared.css>; rel=preload; as=style, " +
-  "</assets/entry-client.js>; rel=preload; as=script; crossorigin, </assets/shared.js>; rel=preload; as=script; crossorigin";
-
 function App() {
   return (
     <html>
@@ -58,15 +54,20 @@ function makeEvent() {
   return createRequestEvent(new Request("http://localhost/")) as HttpEvent;
 }
 
+// #5417: the entry `Link: rel=preload` header (#5230) is gone. It only paid
+// off where a CDN builds 103 Early Hints from response headers (Cloudflare,
+// which honors only preload/preconnect), and `as=script` made Chrome compile
+// the entry on the main thread on every load elsewhere. A Link value the app
+// or the host sets still reaches the response.
 describe("entry Link headers", () => {
-  test("a string render adds the entry's scripts and stylesheets to the response", () => {
+  test("a string render adds no Link header", () => {
     const event = makeEvent();
     const html = storage.run(event, () => renderToString(() => <App />, { manifest }));
-    expect(event.response.headers.get("link")).toBe(ENTRY_LINKS);
-    expect(createSSRResponse(html, event).headers.get("link")).toBe(ENTRY_LINKS);
+    expect(event.response.headers.get("link")).toBe(null);
+    expect(createSSRResponse(html, event).headers.get("link")).toBe(null);
   });
 
-  test("a streamed render sends them with the shell", async () => {
+  test("a streamed render adds no Link header", async () => {
     const event = makeEvent();
     const response = await storage.run(event, async () =>
       createSSRResponse(
@@ -74,72 +75,23 @@ describe("entry Link headers", () => {
         event
       )
     );
-    expect(response.headers.get("link")).toBe(ENTRY_LINKS);
+    expect(response.headers.get("link")).toBe(null);
     await response.text();
   });
 
-  test("keeps a Link value the host passes as the base response head", () => {
+  test("keeps the Link values the app and the host set", () => {
     const event = makeEvent();
+    event.response.headers.set("link", "</assets/entry.css>; rel=preload; as=style");
     const html = storage.run(event, () => renderToString(() => <App />, { manifest }));
     const response = createSSRResponse(html, event, {
       responseInit: { headers: { Link: '</feed.xml>; rel="alternate"' } }
     });
-    expect(response.headers.get("link")).toBe(`</feed.xml>; rel="alternate", ${ENTRY_LINKS}`);
-  });
-
-  test("leaves out lazy chunks", () => {
-    const event = makeEvent();
-    storage.run(event, () => renderToString(() => <App />, { manifest }));
-    expect(event.response.headers.get("link")).not.toContain("lazy.js");
-  });
-
-  test("keeps a Link value the app set and does not repeat its target", () => {
-    const event = makeEvent();
-    event.response.headers.set("link", "</assets/entry.css>; rel=preload; as=style");
-    storage.run(event, () => renderToString(() => <App />, { manifest }));
-    expect(event.response.headers.get("link")).toBe(
-      "</assets/entry.css>; rel=preload; as=style, " +
-        "</assets/shared.css>; rel=preload; as=style, " +
-        "</assets/entry-client.js>; rel=preload; as=script; crossorigin, </assets/shared.js>; rel=preload; as=script; crossorigin"
+    expect(response.headers.get("link")).toBe(
+      '</feed.xml>; rel="alternate", </assets/entry.css>; rel=preload; as=style'
     );
   });
 
-  test("hints only stylesheets when the page has no scripts", () => {
-    const event = makeEvent();
-    storage.run(event, () => renderToString(() => <App />, { manifest, noScripts: true }));
-    expect(event.response.headers.get("link")).toBe(
-      "</assets/entry.css>; rel=preload; as=style, </assets/shared.css>; rel=preload; as=style"
-    );
-  });
-
-  test("encodes characters a header value cannot carry", () => {
-    const event = makeEvent();
-    storage.run(event, () =>
-      renderToString(() => <App />, {
-        manifest: { "src/entry.tsx": { file: "assets/é>😀.js", isEntry: true } }
-      })
-    );
-    expect(event.response.headers.get("link")).toBe(
-      "</assets/%C3%A9%3E%F0%9F%98%80.js>; rel=preload; as=script; crossorigin"
-    );
-  });
-
-  test("does not write to a committed response head", () => {
-    const event = makeEvent();
-    event.response.committed = true;
-    storage.run(event, () => renderToString(() => <App />, { manifest }));
-    expect(event.response.headers.get("link")).toBe(null);
-  });
-
-  test("renders without a request event", () => {
+  test("still renders the entry's assets in the document", () => {
     expect(renderToString(() => <App />, { manifest })).toContain("/assets/entry.css");
-  });
-
-  test("adds nothing for a resolver manifest", () => {
-    const event = makeEvent();
-    storage.run(event, () =>
-      renderToString(() => <App />, { manifest: () => ({ js: [], css: [] }) })
-    );
-    expect(event.response.headers.get("link")).toBe(null);
   });
 });

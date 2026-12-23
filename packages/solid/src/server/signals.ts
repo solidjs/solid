@@ -995,7 +995,8 @@ type ServerMemoOptions<T> = MemoOptions<T> & {
    */
   serialize?: false;
 };
-type ServerSignalOptions<T> = SignalOptions<T> & Pick<MemoOptions<T>, "lazy">;
+type ServerSignalOptions<T> = SignalOptions<T> &
+  Pick<MemoOptions<T>, "lazy" | "id" | "transparent">;
 type NoArray<T> = Extract<T, readonly unknown[]> extends never ? unknown : never;
 
 /**
@@ -1381,11 +1382,18 @@ export function createSignal<T>(
   if (typeof first === "function") {
     const hasLoadingValue = second != null && "loadingValue" in (second as any);
     const opts =
-      second?.lazy || second?.deferStream || second?.ssrSource || hasLoadingValue
+      second?.lazy ||
+      second?.deferStream ||
+      second?.ssrSource ||
+      second?.id != null ||
+      second?.transparent ||
+      hasLoadingValue
         ? {
             lazy: second?.lazy,
             deferStream: second?.deferStream,
             ssrSource: second?.ssrSource,
+            id: second?.id,
+            transparent: second?.transparent,
             ...(hasLoadingValue ? { loadingValue: (second as any).loadingValue } : {})
           }
         : undefined;
@@ -1826,7 +1834,7 @@ export function createDeepProxy<T extends object>(
             const len = obj.length;
             const s = start < 0 ? Math.max(len + start, 0) : Math.min(start, len);
             const d =
-              deleteCount === undefined ? len - s : Math.min(Math.max(deleteCount, 0), len - s);
+              arguments.length === 1 ? len - s : Math.min(Math.max(deleteCount ?? 0, 0), len - s);
             const removed = Array.prototype.splice.apply(obj, [s, d, ...items]);
             childProxies.clear();
             for (let i = 0; i < d; i++) patches.push([[...basePath, s]]);
@@ -1838,7 +1846,7 @@ export function createDeepProxy<T extends object>(
       }
 
       const value = Reflect.get(obj, key, receiver);
-      if (!shallow && value !== null && typeof value === "object" && typeof key !== "symbol") {
+      if (!shallow && typeof key !== "symbol" && isWrappable(value)) {
         if (!childProxies.has(key)) {
           childProxies.set(key, createDeepProxy(value, patches, [...basePath, key]));
         }
@@ -1965,7 +1973,23 @@ function processResult<T>(
   // Async-iterable takes precedence over thenable, mirroring the client
   // runtime's detection order (`handleAsync` in @solidjs/signals core/async.ts).
   if (typeof (result as any)?.[Symbol.asyncIterator] !== "function" && isThenable<T>(result)) {
-    if ((result as any).s === 1) {
+    const slot: SlotRecord | undefined = id && ctx ? (ctx as any)[SLOTS]?.[id] : undefined;
+    const serializes = !!(ctx?.async && ctx.serialize && id && !noHydrate);
+    const status = (result as any).s;
+    // A cached promise can outlive the render that stamped it. Each new
+    // hydration slot still needs its own record, even on a synchronous read.
+    if (!slot && (status === 1 || status === 2)) {
+      const value = (result as any).v;
+      if (serializes && status === 1) refuseRenderedLanding(value, owner);
+      recordSlot(status, value);
+      if (serializes) {
+        const settled = createDeferredPromise<T>();
+        if (status === 1) settled.resolve(value);
+        else settled.reject(value);
+        ctx.serialize(id, settled.promise, deferStream);
+      }
+    }
+    if (status === 1) {
       // Sync-resolved: the window (if any) closes at birth — no loading value
       // ever becomes visible, so normal semantics apply.
       comp.value = (result as any).v;
@@ -1973,12 +1997,12 @@ function processResult<T>(
       comp.errored = false;
       return;
     }
-    if ((result as any).s === 2) {
+    if (status === 2) {
       comp.error = (result as any).v;
       comp.errored = true;
       return;
     }
-    if ((result as any).s === 3) {
+    if (status === 3) {
       // A flattened stream is already consuming this promise's resolution
       // (see the flattening block below): join its deferred. Re-attaching
       // through settleServerAsync would open a SECOND iterator on the same
@@ -2010,7 +2034,6 @@ function processResult<T>(
     // and hold the response open forever). Post-settle re-asks don't exist
     // for async thenable slots on the server (epoch recomputes are
     // sync-memo-only), so a recorded answer is final for the render.
-    const slot: SlotRecord | undefined = id && ctx ? (ctx as any)[SLOTS]?.[id] : undefined;
     if (slot && slot.s) {
       // The just-created flight is abandoned — its answer is already known.
       // Observe its rejection so a rejecting duplicate doesn't surface as an
@@ -2020,7 +2043,6 @@ function processResult<T>(
       return;
     }
     const deferred: DeferredPromise<T> = slot ? slot.d! : createDeferredPromise<T>();
-    const serializes = !!(ctx?.async && ctx.serialize && id && !noHydrate);
     if (!slot) {
       if (IS_DEV) {
         // The boundary waits on the deferred, not on `result`: carry over the
@@ -2570,6 +2592,15 @@ function serverEffect<T>(
       comp.disposed = true;
     });
   }
+  function apply(value: T) {
+    const cleanup = effectFn?.(value, undefined);
+    if (typeof cleanup !== "function") return;
+    if (comp.disposed) return cleanup();
+    const node = owner as unknown as SSROwner;
+    const disposal = node._disposal;
+    if (Array.isArray(disposal)) disposal.unshift(cleanup);
+    else node._disposal = disposal ? [cleanup, disposal] : cleanup;
+  }
   try {
     const result = runWithOwner(owner, () =>
       runWithObserver(comp, () => (compute as ComputeFunction<any, T>)(undefined))
@@ -2580,8 +2611,7 @@ function serverEffect<T>(
     // `defer: true` skips the initial side-effect run (client parity — the
     // compute still runs for tracking); on the server a "next change" never
     // comes, so the effect function simply never fires (#2811).
-    if (!options?.defer)
-      effectFn?.((ssrSource ? (comp.value ?? result) : result) as any, undefined);
+    if (effectFn && !options?.defer) apply((ssrSource ? (comp.value ?? result) : result) as T);
   } catch (err) {
     if (err instanceof NotReadyError) {
       // A pending read must never throw through the middle of the render —
@@ -2612,7 +2642,7 @@ function serverEffect<T>(
             const result = runWithOwner(owner, () =>
               runWithObserver(comp, () => (compute as ComputeFunction<any, T>)(undefined))
             );
-            if (!options?.defer) effectFn(result as any, undefined);
+            if (!options?.defer) apply(result as T);
           } catch (retryErr) {
             if (retryErr instanceof NotReadyError) {
               const next = (retryErr as NotReadyError).source as Promise<any>;
@@ -2669,11 +2699,10 @@ export function createTrackedEffect(
   compute: () => void | (() => void),
   options?: { name?: string }
 ): void {
-  // No-op on server, but allocate computation ID. Its reads are the
+  // No-op on the server, and no id: the client's tracked effect is
+  // transparent (a leaf that serializes nothing). Its reads are the
   // client's only, so a slot fill running one has edges the server misses.
   if (edgeHooks !== null) edgeHooks.untracked();
-  const o = getOwner();
-  if (o?.id != null) getNextChildId(o);
 }
 
 export function createReaction(
@@ -3444,9 +3473,13 @@ export function createProjection<T extends object = {}>(
   return state;
 }
 
-export function reconcile<T extends U, U extends object>(value: T): (state: U) => T {
+/**
+ * Server `reconcile`: writes `value`'s keys into the given state in place and
+ * returns nothing, like the client transform (#5379).
+ */
+export function reconcile<T extends U, U extends object>(value: T): (state: U) => void {
   return state => {
-    if (!isWrappable(state) || !isWrappable(value)) return value;
+    if (!isWrappable(state) || !isWrappable(value)) return;
     const targetKeys = Object.keys(value) as (keyof T)[];
     const previousKeys = Object.keys(state) as (keyof T)[];
     for (let i = 0, len = targetKeys.length; i < len; i++) {
@@ -3456,7 +3489,7 @@ export function reconcile<T extends U, U extends object>(value: T): (state: U) =
     for (let i = 0, len = previousKeys.length; i < len; i++) {
       if (value[previousKeys[i]] === undefined) setProperty(state, previousKeys[i], undefined);
     }
-    return state as T;
+    if (Array.isArray(state) && Array.isArray(value)) setProperty(state, "length", value.length);
   };
 }
 
@@ -3614,9 +3647,7 @@ export function mapArray<T, U>(
               rowOwner._childCount = 0;
               s.push(
                 options.keyed === false
-                  ? indexes
-                    ? (mapFn as (v: Accessor<T>, i: number) => U)(() => items[i], i)
-                    : (mapFn as (v: Accessor<T>) => U)(() => items[i])
+                  ? (mapFn as (v: Accessor<T>, i: number) => U)(() => items[i], i)
                   : typeof options.keyed === "function"
                     ? indexes
                       ? (mapFn as (v: Accessor<T>, i: Accessor<number>) => U)(
@@ -3696,7 +3727,7 @@ export function repeat<T>(
       const offset = options.from?.() || 0;
       rowOwner._childCount = 0;
       if (edgeHooks !== null) edgeHooks.reset(rowOwner);
-      if (!len) {
+      if (!(len > 0)) {
         if (!options.fallback) return [];
         const fo = runWithOwner(rowOwner as unknown as Owner, () => createOwner());
         return [runWithOwner(fo, () => options.fallback!()) as T];
@@ -4298,6 +4329,13 @@ export function createErrorBoundary<T, U>(
       // A slot retry can drop this aggregate; the boundary still handles the rejection.
       all.catch(() => {});
       if (pending.p.some(p => (p as any).$clientHole)) all.$clientHole = true;
+      if (IS_DEV) {
+        // #5428: preserve the latest input start through the aggregate.
+        const origins = pending.p.map(p => flightOrigin(p));
+        if (origins.every((origin): origin is number => origin !== undefined)) {
+          markFlight(all, Math.max(...origins));
+        }
+      }
       throw new NotReadyError(all);
     }
     return resolved;
@@ -4369,7 +4407,7 @@ export function createErrorBoundary<T, U>(
   // `defer`: the outcome path serializes only once it has finished markup to
   // send (`deferredWire`) — a record with no fallback behind it would have
   // the client claim nodes that are not there.
-  let deferredWire: any;
+  let deferredWire: { wire: any } | undefined;
   const handleError = (err: any, defer?: boolean) => {
     if (fallbackSettled) return fallbackResult;
     reportContained(err);
@@ -4381,7 +4419,7 @@ export function createErrorBoundary<T, U>(
       ctx && ctx._errorScope
     );
     if (ctx && ctx.contained) ctx.contained(err, wire);
-    if (defer) deferredWire = wire;
+    if (defer) deferredWire = { wire };
     else serializeError(wire);
     fallbackResult = renderFallback(wire);
     fallbackSettled = true;
@@ -4621,7 +4659,7 @@ export function createErrorBoundary<T, U>(
     const inCtxHere = (run: () => any) => inCtx(run, e => (failed = { e }));
     const finish = (resolved: any) => {
       if (!resolved || (resolved.h && resolved.h.length)) return;
-      if (deferredWire) (serializeError(deferredWire), (deferredWire = undefined));
+      if (deferredWire) (serializeError(deferredWire.wire), (deferredWire = undefined));
       const t = resolved.t;
       return Array.isArray(t) ? t[0] : t;
     };
@@ -4968,11 +5006,9 @@ export function action<T extends (...args: any[]) => any>(fn: T): T {
   return fn;
 }
 
-export function onSettled(callback: () => void | (() => void)): void {
-  // No-op on server, but allocate computation ID for hydration tree alignment
-  // (on the client, onSettled calls createTrackedEffect which allocates an ID)
-  const o = getOwner();
-  if (o?.id != null) getNextChildId(o);
+export function onSettled(_callback: () => void | (() => void)): void {
+  // No-op on the server, and no id: on the client it is a transparent
+  // tracked effect, which takes none.
 }
 
 /** No-op on the server: there is no client flush to run after. */

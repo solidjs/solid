@@ -232,6 +232,14 @@ type SharedConfig = {
    */
   holdBoundary?: (id: string) => () => void;
   /**
+   * Hold hydration open with no boundary or owner: one pending registration
+   * until the returned release runs (call it once). `hydrate()` takes one while
+   * a root waits on its module preload. Assigned by `enableHydration()`.
+   *
+   * @internal
+   */
+  holdHydration?: () => () => void;
+  /**
    * Run `fn` as a CLAIM of server-rendered DOM under `id`'s keys — the
    * re-entry a streamed `<Loading>` resume takes, for an integration that
    * owns server markup wholesale (the frames client's adopted occurrences):
@@ -413,9 +421,9 @@ export function isHydratable(): boolean {
  *   preload fails, hydration is abandoned with the server markup left in
  *   place and not interactive, and the callback still runs. A non-document
  *   root whose preload fails runs it before falling back to a client render.
- * - **It is not page-wide completion with several hydration roots.** A root
- *   whose render waits on its module preload is not counted, so another
- *   root finishing can end the phase before that root has claimed anything.
+ * - **It waits for every hydration root started so far.** A root whose
+ *   render waits on its module preload holds the phase open until it has
+ *   rendered, or until its preload fails.
  *
  * @example
  * ```ts
@@ -446,6 +454,9 @@ function drainHydrationCallbacks() {
   _hydrationEndCallbacks = null;
   if (cbs) for (const cb of cbs) cb();
   setTimeout(() => {
+    // A root that started since (in this tick, or from a callback above)
+    // reopened the phase; its own end cleans up (preload-hold.spec.tsx).
+    if (!_hydrationDone) return;
     if (IS_DEV && sharedConfig.verifyHydration) sharedConfig.verifyHydration();
     if ((globalThis as any)._$HY) (globalThis as any)._$HY.done = true;
     sharedConfig.registry?.clear();
@@ -1244,7 +1255,9 @@ function hydrateSignalFromAsyncIterable(coreFn: Function, compute: any, options:
 // hydrateSignalLike's hybrid branch.)
 /** @internal — shared with the store adapter module (store-hydration.ts). */
 export function withHydrationGate(create: (hydrated: () => boolean) => any) {
-  const [hydrated, setHydrated] = coreSignal(false, { ownedWrite: true });
+  // No owner: the server never creates this signal, so it must take no
+  // plain-signal identity (deferred hydration names signals by position).
+  const [hydrated, setHydrated] = runWithOwner(null, () => coreSignal(false, { ownedWrite: true }));
   const result = create(hydrated);
   setHydrated(true);
   return result;
@@ -1397,7 +1410,6 @@ function hydratedCreateErrorBoundary<T, U>(
   if (sharedConfig.hydrating && !noHydrationId()) {
     markTopLevelSnapshotScope();
     const expectedId = peekNextChildId(getOwner()!);
-    let err: unknown;
     // The server drew the fallback; the client's own run decides. The
     // content runs now with its data adopted by id but claiming no DOM —
     // the markup is the fallback's — so what it throws is the client's
@@ -1405,7 +1417,8 @@ function hydratedCreateErrorBoundary<T, U>(
     // the server's fallback up behind a hold: a render effect in the content
     // throwing the server's error until reset(), disposed with the content
     // when it re-runs (#4273).
-    if (sharedConfig.has!(expectedId) && (err = sharedConfig.load!(expectedId)) !== undefined) {
+    if (sharedConfig.has!(expectedId)) {
+      const err = sharedConfig.load!(expectedId);
       // The content's owner, until a fallback is built.
       let o: any;
       const read = coreErrorBoundary(
@@ -1585,6 +1598,13 @@ export function enableHydration() {
   _createEffect = hydratedCreateEffect;
   _createLoadingBoundary = hydratedCreateLoadingBoundary;
   _lazyHydrationLookup = lazyHydrationLookup;
+  sharedConfig.holdHydration = () => {
+    _pendingBoundaries++;
+    return () => {
+      _pendingBoundaries--;
+      checkHydrationComplete();
+    };
+  };
   sharedConfig.getNextContextId = hydrationGetNextContextId;
   if (IS_DEV) sharedConfig.devPeekNextContextId = hydrationDevPeekNextContextId;
   // Installed here rather than in the sharedConfig literal so CSR bundles
@@ -3062,9 +3082,10 @@ function hydratedCreateLoadingBoundary<T, U>(
 
       if (s === 1 || s === 2) {
         if (s === 2) {
-          // Rejected stream fragments swap to an empty template (or, under a
-          // hydrated `<Errored>`, the fallback it claims — above); any outer
-          // error fallback here is created as fresh client DOM.
+          // Rejected stream fragments with no server outcome swap nothing
+          // in: the fallback stays (#5223) (under a hydrated `<Errored>`,
+          // the fallback it claims — above); any outer error fallback here
+          // is created as fresh client DOM.
           // Observe: the fresh render is a "recovery" record; prod folds the
           // branch and `recover` with it.
           waitAndResume(

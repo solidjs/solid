@@ -34,8 +34,8 @@ var _el$11 = _el$10.nextSibling;
 _$setAttribute(_el$8, "onclick", code);
 _$setAttribute(_el$10, "onclick", () => console.log("not a handler"));
 _$spread(_el$11, [rest, { onclick: code }], true);
-_$effect(() => state.code, (_v$) => {
-	_$setAttribute(_el$9, "onmouseover", _v$);
+_$effect(() => state.code, (_v$, _$p) => {
+	_v$ !== _$p && _$setAttribute(_el$9, "onmouseover", _v$);
 });
 _$runHydrationEvents();
 const lowercaseAttributes = _el$6;

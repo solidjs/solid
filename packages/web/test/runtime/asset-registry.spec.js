@@ -81,6 +81,59 @@ describe("acquireAsset ref-counted assets", () => {
     expect(document.querySelectorAll("link").length).toBe(1);
   });
 
+  it("adopts the first exact rel and raw href match in document order", () => {
+    document.head.innerHTML =
+      '<link rel="preload" as="style" href="/x.css">' +
+      '<link rel="stylesheet" href="https://example.com/x.css">';
+    document.body.innerHTML =
+      '<link id="first" rel="stylesheet" href="/x.css">' +
+      '<link id="second" rel="stylesheet" href="/x.css">';
+    const release = acquireAsset({ type: "style", href: "/x.css" });
+    expect(document.querySelectorAll("link").length).toBe(4);
+    release();
+    vi.runAllTimers();
+    expect(document.getElementById("first")).toBe(null);
+    expect(document.getElementById("second")).not.toBe(null);
+    expect(document.querySelectorAll("link").length).toBe(3);
+  });
+
+  it("adopts a head link before a body duplicate", () => {
+    document.head.innerHTML = '<link id="head" rel="stylesheet" href="/y.css">';
+    document.body.innerHTML = '<link id="body" rel="stylesheet" href="/y.css">';
+    const release = acquireAsset({ type: "style", href: "/y.css" });
+    release();
+    vi.runAllTimers();
+    expect(document.getElementById("head")).toBe(null);
+    expect(document.getElementById("body")).not.toBe(null);
+  });
+
+  it("adopts a link appended directly to <html>", () => {
+    const link = document.createElement("link");
+    link.id = "root-child";
+    link.setAttribute("rel", "stylesheet");
+    link.setAttribute("href", "/z.css");
+    document.documentElement.appendChild(link);
+    const release = acquireAsset({ type: "style", href: "/z.css" });
+    expect(document.querySelectorAll('link[href="/z.css"]').length).toBe(1);
+    release();
+    vi.runAllTimers();
+    expect(document.getElementById("root-child")).toBe(null);
+  });
+
+  it("adopts hrefs and ids that would need selector escaping", () => {
+    const href = '/a "b"\\c].css?x=1&y=[2]';
+    const link = document.createElement("link");
+    link.setAttribute("rel", "stylesheet");
+    link.setAttribute("href", href);
+    const style = document.createElement("style");
+    style.setAttribute("data-asset", 'i"d]');
+    document.head.append(link, style);
+    acquireAsset({ type: "style", href });
+    acquireAsset({ type: "inline-style", id: 'i"d]' });
+    expect(document.querySelectorAll("link").length).toBe(1);
+    expect(document.querySelectorAll("style").length).toBe(1);
+  });
+
   it("releasing twice does not double-decrement", () => {
     const r1 = acquireAsset({ type: "style", href: "/double.css" });
     const r2 = acquireAsset({ type: "style", href: "/double.css" });

@@ -1405,8 +1405,16 @@ function countDynamicSlots(children: JSXChildPath[]): number {
   return count;
 }
 
+function dropsLeadingLineBreak(tagName: string): boolean {
+  return tagName === "pre" || tagName === "listing";
+}
+
+function parsedText(html: string): string {
+  return decode(html.replace(/\r\n?/g, "\n"));
+}
+
 function leadingLineBreakChildren(tagName: string, children: JSXChildPath[]): number {
-  if (tagName !== "pre" && tagName !== "listing") return 0;
+  if (!dropsLeadingLineBreak(tagName)) return 0;
   let html = "",
     count = 0;
   for (const child of children) {
@@ -1419,7 +1427,7 @@ function leadingLineBreakChildren(tagName: string, children: JSXChildPath[]): nu
     }
     count++;
   }
-  return decode(html.replace(/\r\n?/g, "\n")) === "\n" ? count : 0;
+  return parsedText(html) === "\n" ? count : 0;
 }
 
 function findLastElement(children: JSXChildPath[], hydratable?: boolean): number {
@@ -1509,6 +1517,7 @@ function transformChildren(
   // destroy a node that migrated to its neighbor (solidjs/solid#2830).
   const dynamicSlots = childNodes.reduce((n, c) => (c && !c.id && c.exprs.length ? n + 1 : n), 0);
 
+  const startTag = results.template;
   if (droppedLineBreak) {
     results.template += "\n";
     results.templateWithClosingTags += "\n";
@@ -1519,6 +1528,18 @@ function transformChildren(
     if (child.tagName && child.renderer !== "dom") {
       throw new Error(`<${child.tagName}> is not supported in <${tagName}>.
       Wrap the usage with a component that would render this element, eg. Canvas`);
+    }
+
+    if (
+      index > 0 &&
+      child.text &&
+      results.template === startTag &&
+      dropsLeadingLineBreak(tagName) &&
+      parsedText(child.template as string).startsWith("\n")
+    ) {
+      // The parser drops this one, so the walk finds the authored text node.
+      results.template += "\n";
+      results.templateWithClosingTags += "\n";
     }
 
     results.template += child.template as string;

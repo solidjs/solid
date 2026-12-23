@@ -52,6 +52,17 @@ describe("setState with reconcile", () => {
     expect(state.data.user.lastName).toBeUndefined();
   });
 
+  test("reconcile callback returns undefined and mutates the draft (#5379)", () => {
+    const [state, setState] = createStore({ item: { name: "before" } });
+    let result: unknown;
+    setState(draft => {
+      result = reconcile({ name: "after" }, null)(draft.item);
+    });
+    flush();
+    expect(result).toBeUndefined();
+    expect(state.item.name).toBe("after");
+  });
+
   test("Reconcile reorder a keyed array", () => {
     const JOHN = { id: 1, firstName: "John", lastName: "Snow" },
       NED = { id: 2, firstName: "Ned", lastName: "Stark" },
@@ -240,6 +251,44 @@ describe("setState with reconcile", () => {
     setState(reconcile([5], "id"));
     flush();
     expect(snapshot(state)).toEqual([5]);
+  });
+
+  test("Keyed reconcile clears an observed row with null", ({ onTestFinished }) => {
+    const [state, setState] = createStore<Array<{ id: number } | null>>([{ id: 1 }]);
+    const seen: Array<number | null> = [];
+    const dispose = createRoot(dispose => {
+      createEffect(
+        () => state[0]?.id ?? null,
+        id => {
+          seen.push(id);
+        }
+      );
+      return dispose;
+    });
+    onTestFinished(dispose);
+    flush();
+
+    setState(reconcile([null], "id"));
+    flush();
+
+    expect(seen).toEqual([1, null]);
+    expect(state[0]).toBeNull();
+  });
+
+  test("Keyed reconcile clears an unread row with undefined", () => {
+    const [state, setState] = createStore<Array<{ id: number } | undefined>>([{ id: 1 }]);
+    setState(reconcile([undefined], "id"));
+    flush();
+
+    expect(state[0]).toBeUndefined();
+  });
+
+  test("Keyed reconcile preserves an empty array slot", () => {
+    const [state, setState] = createStore(new Array<{ id: number }>(1));
+    setState(reconcile(new Array<{ id: number }>(1), "id"));
+    flush();
+
+    expect(0 in state).toBe(false);
   });
 
   test("Reconcile keyed array shrink notifies tracked index reads and clears stale values", () => {

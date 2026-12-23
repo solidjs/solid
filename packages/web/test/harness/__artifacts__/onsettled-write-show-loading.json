@@ -1,5 +1,5 @@
 {
   "name": "onsettled-write-show-loading",
-  "shell": "<main _hk=30001>Hello</main>",
+  "shell": "<main _hk=30000>Hello</main>",
   "rest": ""
 }

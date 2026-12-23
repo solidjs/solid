@@ -17,7 +17,7 @@
  *
  * Imported by `affects()`, which installs it on its first store target
  * (#3891, after #3912): a program with stores that never declares a mark
- * carries none of it. It never imports the engine (thin.ts), so a program
+ * carries none of it. It never imports the engine (store.ts), so a program
  * declaring marks without stores carries this module alone: the store's
  * nodes and records come through `GlobalQueue._storeEngine`, and node birth and the
  * untracked traps reach back through `affectsHooks` (hooks.ts).
@@ -26,7 +26,7 @@ import { GlobalQueue, releaseMarksHook } from "../core/scheduler.js";
 import type { Computed, Signal } from "../core/types.js";
 import { installAffectsHooks, type AffectsHooks } from "./hooks.js";
 import type { StoreTarget } from "./target.js";
-import { $THIN } from "./types.js";
+import { $STORE } from "./types.js";
 
 type Marked = Signal<any> | Computed<any>;
 
@@ -110,10 +110,10 @@ function covering(t: StoreTarget, key: PropertyKey | undefined, skip?: Marked): 
     if (entry._scope.has(t.v)) return carrier;
     // A chained target is covered through the store it reads.
     const c = (t as any).c;
-    if (c && entry._scope.has(c[$THIN].v)) return carrier;
+    if (c && entry._scope.has(c[$STORE].v)) return carrier;
     // A view of another store born in the window is covered through the
     // row it was read from.
-    for (let p: any = t; (p.c || p.v[$THIN]) && (p = p.u) !== null; )
+    for (let p: any = t; (p.c || p.v[$STORE]) && (p = p.u) !== null; )
       if (entry._scope.has(p.v)) return carrier;
   }
   return null;

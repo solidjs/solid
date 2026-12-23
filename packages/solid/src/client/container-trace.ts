@@ -173,7 +173,8 @@ export function materializeContainerTrace(
     // a version signal owned by that reader would be disposed by its
     // re-render while the memoized store lives on.
     return detachedRoot(() => {
-      const [version, setVersion] = coreSignal(0);
+      // A boundary's cleanup can end hydration, and bump this (dev: `ownedWrite`).
+      const [version, setVersion] = coreSignal(0, { ownedWrite: true });
       // Subscribe before creating the projection: the buffered replay runs
       // synchronously inside on(), filling the queue the first compute
       // drains. Replayed values must NOT bump the version — the replay can

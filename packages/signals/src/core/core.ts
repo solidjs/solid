@@ -78,6 +78,7 @@ import {
   STATUS_ERROR,
   STATUS_NONE,
   STATUS_PENDING,
+  STATUS_NO_VALUE,
   STATUS_UNINITIALIZED,
   EVENT_HANDLER_READ,
   type Refreshable,
@@ -154,6 +155,7 @@ import {
   deferZombie,
   dirtyQueue,
   flushTransaction,
+  zombieState,
   adopted,
   globalQueue,
   GlobalQueue,
@@ -212,6 +214,7 @@ import type {
 // queue: routing through the heap orders the run after the commit whatever
 // phase the write came from (#3291).
 GlobalQueue._update = el => {
+  let s: number;
   if ((el as any)._type === EFFECT_TRACKED) {
     deleteFromHeap(el, dirtyQueue);
     (el as any)._modified = true;
@@ -220,28 +223,21 @@ GlobalQueue._update = el => {
   // A zombie's fate is the seam's; it runs now only for its lane's re-staging,
   // which shows ahead of any park (#3463).
   else if (el._flags & REACTIVE_ZOMBIE && !(el._flags & REACTIVE_LANE_DIRTY)) deferZombie(el);
-  // A lane frame member follows mainline writes only: the lane's dirty is
-  // cancelled (#3698, #4137).
-  else if (el._flags & REACTIVE_ZOMBIE && laneStageHook && laneFrameMember(el)) {
-    deleteFromHeap(el, dirtyQueue);
-    el._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK | REACTIVE_LANE_DIRTY);
+  // Under the lane engine, cancel a lane-frame zombie's lane dirty
+  // (#3698, #4137) or defer one whose mainline owner is closing unheld
+  // (#5160).
+  else if (el._flags & REACTIVE_ZOMBIE && laneStageHook && (s = zombieState(el))) {
+    if (s > 1) deferZombie(el);
+    else {
+      deleteFromHeap(el, dirtyQueue);
+      el._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK | REACTIVE_LANE_DIRTY);
+    }
   }
   // A reader the landing re-derives whose frame flight the seam parked
   // adopts it at its turn (verdict.ts `adoptParked`, D-25, F-9).
   else if (!(el._x !== null && laneAdoptHook && el._x._parked && laneAdoptHook(el, 1)))
     recompute(el);
 };
-/** The nearest non-zombie owner carries a lane's value or, an effect, is
- * listed in a lane. */
-function laneFrameMember(el: Computed<any>): boolean {
-  let o: any = el._parent;
-  while (o._flags & REACTIVE_ZOMBIE) o = o._parent;
-  return (
-    (o._config & (CONFIG_OVERRIDE | CONFIG_GUESS)) === CONFIG_OVERRIDE ||
-    (o._type && o._x?._transaction?._lane)
-  );
-}
-GlobalQueue._dispose = disposeChildren;
 
 export const PRIMITIVE_IN_FORBIDDEN_SCOPE_MESSAGE =
   "[PRIMITIVE_IN_FORBIDDEN_SCOPE] Cannot create reactive primitives inside createTrackedEffect or owner-backed onSettled";
@@ -398,6 +394,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   const prevMount = laneRoot;
   let mount: Transaction | null | false | undefined;
   let rooted = false;
+  let tail: Link | null = null;
   // One load covers the pass's lane setup: every engine installs the lane engine.
   const lanes = laneStageHook !== null;
   if (lanes) {
@@ -405,17 +402,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       mount = laneRoot = create && (prevLane || prevMount);
       rooted = true;
     }
-    // The seam's re-derive runs with its parked flight current; a later pass
-    // asks its own question (D-25, verdict.ts `reask`).
-    if (!create && el._x !== null && laneAdoptHook) {
-      const p = el._x._parked;
-      if (
-        p
-          ? p !== el._x._inFlight && ((el._x._parked = undefined), 1)
-          : el._config & CONFIG_OVERRIDE && !(el._flags & REACTIVE_LANE_DIRTY)
-      )
-        laneAdoptHook(el, 2);
-    }
+    // The pass beside a parked flight links after that flight's reads; a later
+    // pass asks its own question (D-25, verdict.ts `asked`).
+    if (!create && el._x !== null && laneAdoptHook) tail = laneAdoptHook(el, 2) as Link | null;
   }
   // Shadow seat: the node's own lane.
   const shadowOwnLane = __TEST__
@@ -427,10 +416,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     : null;
   if (
     lanes &&
-    (create ||
-      prevLane !== null ||
-      el._flags & REACTIVE_LANE_DIRTY ||
-      el._config & CONFIG_OVERRIDE)
+    (create || prevLane !== null || el._flags & REACTIVE_LANE_DIRTY || el._config & CONFIG_OVERRIDE)
   )
     seatLane(el, create, prevLane);
   // Observe: fired while `_deps` still holds the previous run's links.
@@ -518,7 +504,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     if (__DEV__) clearSignals(el);
   }
 
-  const wasUninitialized = el._statusFlags & STATUS_UNINITIALIZED;
+  const hadNoValue = el._statusFlags & (STATUS_UNINITIALIZED | STATUS_NO_VALUE);
   // Capture error and pending before the compute clears them: a dropped source
   // can leave blocked dependents outside its settle walk.
   const outgoingError = el._statusFlags & STATUS_ERROR && el._x?._error;
@@ -555,11 +541,13 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     );
   const oldcontext = context;
   context = el;
-  el._depsTail = null;
+  el._depsTail = tail;
   el._depGen++;
   // REACTIVE_ZOMBIE is position (on its owner's parked frame), so every per-pass
   // wipe keeps it (#3543). A release found while queued is this pass's tail's (#4474).
   const releaseAfter = el._flags & REACTIVE_RELEASE_AFTER;
+  // Read before the end-of-pass wipe clears it: the guess layer's outcome needs it.
+  const refreshed = el._flags & REACTIVE_REASK;
   el._flags = REACTIVE_RECOMPUTING_DEPS | (el._flags & (REACTIVE_ZOMBIE | REACTIVE_REASK));
   el._time = clock;
   // The previous value: the staging, else the committed value.
@@ -707,7 +695,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       reask = !!passHook(el, 1);
       pending = el._statusFlags & STATUS_PENDING;
     }
-    if (el._x !== null) el._x._reask = reask && pending !== 0;
+    if (el._x !== null) el._x._reask = reask && (pending !== 0 || el._pendingValue !== NOT_PENDING);
   }
 
   // A node that died during its own pass is void: unlink the reads made after
@@ -749,12 +737,11 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // re-pass equal to a first value staged this frame changes nothing (#4540).
     const tx = flushTransaction ?? passTx;
     const valueChanged =
-      (unstaged && wasUninitialized && !isEffect) ||
-      !!el._x?._shownError ||
+      (unstaged && ((hadNoValue && !isEffect) || el._x?._shownError)) ||
       // In a flush that joined a hold, a recovery to the last good value is a
       // change of answer (D-41, S-53).
-      !!(outgoingError && tx) ||
-      !!replaced ||
+      (outgoingError && tx) ||
+      replaced ||
       // Lane work on a node a held pass created has no screen: its value is a
       // change (F-11, #3835).
       (lane !== null && (el._parent as Computed<any> | null)?._config! & CONFIG_HELD) ||
@@ -778,14 +765,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       unstaged
     ) {
       (el as any)._modified = !el._x?._error;
-      // One bound runner per effect. Lane work's run is the lane's; a first pass's
-      // run is `effect()`'s to queue (#4557).
-      if (!create)
-        globalQueue.enqueue(
-          isEffect,
-          ((el as any)._boundRunEffect ??= GlobalQueue._runEffect.bind(null, el)),
-          lane
-        );
+      // Lane work's run is the lane's; a first pass's run is `effect()`'s to
+      // queue (#4557).
+      if (!create) globalQueue.enqueue(isEffect, el, lane);
     }
 
     // A guess's own pass from the frame is its truth: staged under the lane's
@@ -795,7 +777,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       laneOutcomeHook &&
       !create &&
       lane === null &&
-      laneOutcomeHook(el, value, errored)
+      laneOutcomeHook(el, value, errored, refreshed)
     ) {
     } else if (errored) {
       // Comparator threw: the error's propagation owns notification.
@@ -826,6 +808,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
         el._value = value;
       } else {
         el._pendingValue = value;
+        // A quiet re-ask that answers synchronously stays verdict-quiet while staged in a hold (F-9, D-31).
+        if (reask) ext(el)._reask = true;
         // A staged recovery keeps the error on display until it commits (D-41).
         if (outgoingError) el._x!._shownError = outgoingError;
         // Born held: a read of it this tick is a read of the hold's world.
@@ -938,9 +922,15 @@ function updateIfNecessary(el: Computed<unknown>): void {
     }
   }
 
+  // A guess stands in for its own flight (F-11, D-33): an unrelated check must
+  // not re-run its truth pass and entangle its hold through a shared reader.
   if (
     el._flags & REACTIVE_DIRTY ||
-    (el._statusFlags & STATUS_PENDING && el._x?._error && el._time < clock && !el._x?._inFlight)
+    (el._statusFlags & STATUS_PENDING &&
+      el._x?._error &&
+      !(guessing && el._config & CONFIG_GUESS) &&
+      el._time < clock &&
+      !el._x?._inFlight)
   ) {
     recompute(el);
   }
@@ -1154,7 +1144,14 @@ function frameRead(c: Computed<any>, el: Signal<any> | Computed<any>): boolean {
         (c._statusFlags & STATUS_UNINITIALIZED &&
           (el as Computed<any>)._statusFlags & STATUS_PENDING)) &&
       !verdict &&
-      (!(c._config & (EFFECT_RENDER << 23)) || el._config & CONFIG_INPUTS_PUBLISHED)
+      // A memo born in a lane's render effect pass reads as that effect: the
+      // compiled condition memo of `a() ? x : y` must not change what the
+      // effect sees (D-25, #5509).
+      (!(
+        c._config & (EFFECT_RENDER << 23) ||
+        (lane && (c._parent as any)?._type === EFFECT_RENDER)
+      ) ||
+        el._config & CONFIG_INPUTS_PUBLISHED)
     )
   ) {
     const t = txOf(el);
@@ -1349,9 +1346,7 @@ const lazyOptions = { lazy: true } as const;
 
 function setupComputedNode<T>(self: Computed<T>, options: NodeOptions<T> | undefined): void {
   self._prevHeap = self;
-  const parent = (context as Root)?._root
-    ? (context as Root)._parentComputed
-    : (context as Computed<any> | null);
+  const parent = creatorPass(context);
   if (__DEV__ && context && context._config & CONFIG_CHILDREN_FORBIDDEN) {
     emitDiagnostic({
       code: "PRIMITIVE_IN_FORBIDDEN_SCOPE",
@@ -1879,8 +1874,7 @@ export function read<T>(el: any): T {
   if (__TEST__ && !shadowConsumeBypass()) return shadowRead(el);
   if (__DEV__) devRead(el);
 
-  let c = context;
-  if ((c as Root)?._root) c = (c as Root)._parentComputed;
+  let c: Owner | null = creatorPass(context);
 
   // The verdict windows' read (verdict.ts), off this path. It wakes a lazy or
   // dormant memo outside the window (#4366).
@@ -1897,7 +1891,16 @@ export function read<T>(el: any): T {
     return verdict(el, c as Computed<any> | null) as T;
   }
 
-  if (typeof el._fn === "function") prepareComputed(el as Computed<unknown>, false);
+  // Dev: a read that wakes a settled dormant memo has a committed value to serve (#5307).
+  let woke = false;
+  if (typeof el._fn === "function") {
+    if (__DEV__)
+      woke =
+        (el._flags & REACTIVE_DISPOSED) !== 0 &&
+        (el._config & CONFIG_AUTO_DISPOSE) !== 0 &&
+        !(el._statusFlags & STATUS_UNINITIALIZED);
+    prepareComputed(el as Computed<unknown>, false);
+  }
 
   if (
     !el._fn &&
@@ -1951,6 +1954,7 @@ export function read<T>(el: any): T {
   if (
     __DEV__ &&
     el._statusFlags & STATUS_PENDING &&
+    !woke &&
     ((strictReadActive() && strictRead) || (strictPending && el._parent === context))
   )
     throwPendingUntrackedRead(((strictReadActive() && strictRead) || strictPending) as string, {
@@ -1961,14 +1965,12 @@ export function read<T>(el: any): T {
 
   // Decided after the pull below: a pull can join (D-25).
   let committed = false;
-  // Only a re-read retries an errored source (F-9).
-  let reread: unknown;
   if (c) {
     if (c._config & CONFIG_VERDICT) {
       if (laneStageHook) fresh = tracking && readsFresh(c as Computed<any>, el);
     } else if (fresh && laneStageHook) fresh = false;
     if (tracking) {
-      reread = link(el, c as Computed<any>);
+      link(el, c as Computed<any>);
       if ((el as Computed<unknown>)._fn) {
         pullComputed(el, c as Computed<any>);
         // A memo over a verdict reader's value reads ahead as if it probed inline
@@ -2110,20 +2112,8 @@ export function read<T>(el: any): T {
       throw el._x?._error;
     }
   }
-  // An errored derive throws for every reader, memo parity (D-41, #2897).
+  // An error is the source's answer: a read throws it and never asks again (D-41).
   if ((el as Computed<any>)._fn && (el as Computed<any>)._statusFlags & STATUS_ERROR) {
-    // Only a re-read retries an errored source (F-9): tracked, by a pass whose
-    // last pass read it (#5002), on a later cycle, and not by a zombie, whose
-    // retry livelocked the live frame's readers (S-58, #4405).
-    if (
-      reread &&
-      (el as Computed<any>)._time < clock &&
-      !((el as Computed<any>)._flags & REACTIVE_ZOMBIE)
-    ) {
-      recompute(el as Computed<unknown>);
-      if (__TEST__) shadowActual(SLOT_E);
-      return read(el);
-    }
     // A staged error is this flush's answer (D-41): a reader served the staging
     // throws it and stages its own; one served the screen throws the shown one
     // (#4404).

@@ -142,6 +142,46 @@ describe("Tagged JSX Integration Tests", () => {
         dispose();
       }));
 
+    const falsySpreads = [undefined, null, false, 0, ""];
+
+    it.each(falsySpreads)("preserves native attributes around an empty spread of %j", props => {
+      const [label, setLabel] = createSignal("Help");
+      let link!: HTMLAnchorElement;
+      const dispose = createRoot(d => {
+        link = html`<a
+          aria-label=${label}
+          title=${() => "first"}
+          ...${props}
+          title="last"
+        />` as HTMLAnchorElement;
+        return d;
+      });
+
+      expect(link.title).toBe("last");
+      expect(link.getAttribute("aria-label")).toBe("Help");
+      setLabel("Guide");
+      flush();
+      expect(link.getAttribute("aria-label")).toBe("Guide");
+      expect(link.title).toBe("last");
+      dispose();
+    });
+
+    it.each(falsySpreads)("preserves component props around an empty spread of %j", spreadProps =>
+      createRoot(dispose => {
+        const Link = (props: { href: string; title: string }) =>
+          html`<a href=${() => props.href} title=${() => props.title}>Help</a>`;
+        const link = html`<${Link}
+          href="/help"
+          ...${spreadProps}
+          title="Guide"
+        />` as HTMLAnchorElement;
+
+        expect(link.getAttribute("href")).toBe("/help");
+        expect(link.title).toBe("Guide");
+        dispose();
+      })
+    );
+
     it("renders spread children when native elements have no template children", () => {
       const [child, setChild] = createSignal("first");
       const props = {
@@ -245,6 +285,19 @@ describe("Tagged JSX Integration Tests", () => {
       expect(input.value).toBe("updated");
       dispose();
     });
+
+    it("sets a valueless prop: attribute to true, as JSX does (#4180)", () =>
+      createRoot(dispose => {
+        const box = html`<input type="checkbox" prop:checked />` as HTMLInputElement;
+        const el = html`<div><x-term prop:active ...${{ title: "t" }} /></div>` as HTMLDivElement;
+        const term = el.firstChild as HTMLElement & { active?: boolean };
+
+        expect(box.checked).toBe(true);
+        expect(box.hasAttribute("prop:checked")).toBe(false);
+        expect(term.active).toBe(true);
+        expect(term.getAttributeNames()).toEqual(["title"]);
+        dispose();
+      }));
 
     it("handles mixed static and dynamic attribute parts", () =>
       createRoot(dispose => {
@@ -794,6 +847,24 @@ describe("Tagged JSX Integration Tests", () => {
         expect(svg.querySelector("title")!.namespaceURI).toBe("http://www.w3.org/2000/svg");
         expect(svgLink.namespaceURI).toBe("http://www.w3.org/2000/svg");
         expect(htmlLink.namespaceURI).toBe("http://www.w3.org/1999/xhtml");
+        dispose();
+      }));
+
+    it("puts static xlink: and xml: attributes in their namespaces", () =>
+      createRoot(dispose => {
+        const svg = html`<svg xml:lang="en">
+          <use xlink:href="#icon" />
+          <use xlink:href="#before" ...${{ width: "10" }} />
+        </svg>` as SVGSVGElement;
+        const [use, before] = Array.from(svg.querySelectorAll("use"));
+
+        expect(svg.getAttributeNS("http://www.w3.org/XML/1998/namespace", "lang")).toBe("en");
+        expect(use.getAttributeNS("http://www.w3.org/1999/xlink", "href")).toBe("#icon");
+        expect(before.getAttributeNS("http://www.w3.org/1999/xlink", "href")).toBe("#before");
+        expect(before.getAttribute("width")).toBe("10");
+
+        const div = html`<div xml:lang="en"></div>` as HTMLDivElement;
+        expect(div.attributes[0].namespaceURI).toBeNull();
         dispose();
       }));
 

@@ -264,7 +264,8 @@ export interface ServerFunctionCSRFOptions {
    * or a matcher `(origin, request) => boolean` (async allowed; anything
    * but a literal `true` refuses, #3169) for multi-tenant hosts. Defaults
    * to the incoming request URL's origin, which admits same-origin callers
-   * only.
+   * only (and an `https` Origin against an `http` request URL on the same
+   * host — TLS-terminating proxy, #5196).
    *
    * Listing an origin OTHER than the deployment's own is the opt-in for a
    * cross-origin client — a static build in a WebView
@@ -1551,7 +1552,9 @@ export function createServerReference({ id, fn, name }) {
   // the reference names this binding (see `GET`)
   REFERENCE_BINDINGS.set(proxy, fn);
   return proxy;
-} /**
+}
+
+/**
  * Declares a server function callable over HTTP GET. The server half is
  * identity-flavored — SSR calls stay in-process — but it brands the
  * declaration on the reference's metadata channel
@@ -1585,6 +1588,8 @@ export function createServerReference({ id, fn, name }) {
  *   return db.users.find(id);
  * });
  * ```
+ *
+ * @see https://docs.solidjs.com/reference/solid-web/server-functions/get/
  */
 export function GET<A extends readonly any[], R>(
   fn: (...args: A) => R
@@ -1710,7 +1715,9 @@ function guardDeclaredMethod(metadata, id) {
       declared = next;
     }
   });
-} /**
+}
+
+/**
  * Declares a value-shaped live source: a server function returning an async
  * iterable whose yields are successive VALUES of one logical query, with
  * the contract that the source re-yields current state on every invocation.
@@ -1720,6 +1727,8 @@ function guardDeclaredMethod(metadata, id) {
  * client takeover). Dispatch is untouched — over-the-wire calls stream the
  * raw registered function's result. Implies `GET` (a live source is a
  * read), so the same safe-read rules apply.
+ *
+ * @see https://docs.solidjs.com/reference/solid-web/server-functions/live/
  */
 export function live<A extends readonly any[], R>(
   fn: (...args: A) => R
@@ -1780,6 +1789,8 @@ export function live(fn) {
  * data source (see sharedSourceResponse). The outer body still runs per
  * call — a gate (auth, redirects) — but what it returns is the shared
  * answer's to render.
+ *
+ * @see https://docs.solidjs.com/reference/solid-web/server-functions/broadcast/
  */
 export function broadcast<A extends readonly any[], R>(
   fn: (...args: A) => R
@@ -4137,8 +4148,27 @@ export function parseServerFunctionActionUrl(url) {
   return parsed && parsed.id;
 }
 
+/**
+ * Default same-origin compare for the CSRF gate. Exact origin match, or the
+ * TLS-terminating proxy case (#5196): the browser's `Origin` is `https://…`
+ * while the entry's `request.url` is still `http://…` (plain HTTP behind
+ * nginx/CDN). Only that direction is admitted — an `http` Origin against an
+ * `https` request stays refused (scheme/casing/port are otherwise compared
+ * byte-for-byte). Host must match.
+ */
+function sameOriginOrProxyScheme(origin, requestOrigin) {
+  if (origin === requestOrigin) return true;
+  try {
+    const a = new URL(origin);
+    const b = new URL(requestOrigin);
+    return a.host === b.host && a.protocol === "https:" && b.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 async function matchesOrigin(origin, request, matcher) {
-  if (matcher === undefined) return origin === new URL(request.url).origin;
+  if (matcher === undefined) return sameOriginOrProxyScheme(origin, new URL(request.url).origin);
   // Strict `=== true`: this is a security gate, so anything else fails
   // CLOSED. A truthy non-boolean (`"no"`, a verdict object) is the shape a
   // matcher that explains its decision most naturally returns — coercion
@@ -4182,9 +4212,9 @@ async function allowsServerFunctionRequest(request, options) {
     // other than the request's own is a cross-origin caller by Origin's
     // definition, and it needs the CORS answer as much as one that says
     // so in `Sec-Fetch-Site`. (A same-origin browser behind a proxy that
-    // rewrites the host lands here too; the extra `Allow-Origin` is inert
-    // on a same-origin response.)
-    return origin === new URL(request.url).origin ? true : origin;
+    // rewrites the host — or only the scheme, #5196 — lands here too; the
+    // extra `Allow-Origin` is inert on a same-origin response.)
+    return sameOriginOrProxyScheme(origin, new URL(request.url).origin) ? true : origin;
   }
 
   const referer = request.headers.get("Referer");

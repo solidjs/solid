@@ -21,8 +21,8 @@ var _el$7 = _tmpl$5(),
   _el$8 = _el$7.firstChild;
 _$effect(
   () => id(),
-  _v$ => {
-    _$setAttribute(_el$8, "data-id", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _$setAttribute(_el$8, "data-id", _v$);
   }
 );
 const template7 = _el$7;

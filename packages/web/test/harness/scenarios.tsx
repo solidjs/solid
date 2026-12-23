@@ -1587,9 +1587,10 @@ function PostflushRejectionAsyncFallback() {
 
 // The same failure with markup between the Errored and the Loading: the
 // Loading's position is not the Errored's, and after the shell the
-// Errored's markup is already out, so the server draws nothing there (the
-// client twin's fallback replaces the whole <section>) and the client
-// renders the failure fresh, then recovers. (Before the shell it draws a
+// Errored's markup is already out, so the server swaps nothing in there:
+// the Loading fallback stays (#5223) until the client renders the failure
+// fresh (the client twin's fallback replaces the whole <section>), then
+// recovers. (Before the shell it draws a
 // fallback ready as it renders in the shell: `preflushNested` below.)
 let setNestedKey!: (v: string) => void;
 function PostflushRejectionNested() {

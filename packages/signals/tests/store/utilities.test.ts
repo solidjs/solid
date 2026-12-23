@@ -31,7 +31,7 @@ import {
   snapshot,
   type Store
 } from "../../src/index.js";
-import { $THIN } from "../../src/store/types.js";
+import { $STORE } from "../../src/store/types.js";
 
 type SimplePropTypes = {
   a?: string | null;
@@ -888,7 +888,7 @@ describe("view descriptors", () => {
       get(_, key, receiver) {
         if (key === $PROXY) return receiver;
         if (key === $TARGET) return target;
-        if (key === $RECORD || key === $THIN) return undefined;
+        if (key === $RECORD || key === $STORE) return undefined;
         log.push(`get ${String(key)}`);
         return data[key as string];
       },
@@ -1045,6 +1045,46 @@ describe("view descriptors", () => {
     );
     expect(wrapper[$TARGET as any]).toBe(store[$TARGET]);
     expect(sourceKeys(wrapper, SOURCE_PROXY)).toEqual(["b"]);
+    expect(Reflect.ownKeys(omit(wrapper))).toEqual(["b"]);
+    const owners: any[] = [];
+    const keys: (string | symbol)[] = [];
+    sourceOwners(wrapper, keys, owners);
+    expect(keys).toEqual(["b"]);
+    expect(owners[0]).toBe(wrapper);
+  });
+  test("enumerating an omit view tracks store key changes and keeps symbols", () => {
+    const sym = Symbol("key");
+    const [store, setStore] = createStore<Record<PropertyKey, number>>({ a: 1, b: 2, [sym]: 3 });
+    const rest = omit(store, "a");
+    const seen: (string | symbol)[][] = [];
+    const dispose = createRoot(d => {
+      createEffect(
+        () => Reflect.ownKeys(rest),
+        keys => {
+          seen.push(keys);
+        }
+      );
+      return d;
+    });
+    try {
+      flush();
+      expect(seen).toEqual([["b", sym]]);
+      setStore(s => {
+        delete s.b;
+        s.c = 4;
+      });
+      flush();
+      expect(seen).toHaveLength(2);
+      expect(seen[1]).toEqual(Reflect.ownKeys(store).filter(key => key !== "a"));
+      expect(Object.keys(rest)).toEqual(["c"]);
+    } finally {
+      dispose();
+    }
+  });
+  test("omit keeps non-enumerable keys but an omit over a merge lists enumerable keys only", () => {
+    const [list] = createStore([1, 2]);
+    expect(Reflect.ownKeys(omit(list))).toEqual(["0", "1", "length"]);
+    expect(Reflect.ownKeys(omit(merge({}, list)))).toEqual(["0", "1"]);
   });
   test("merge and omit record what each source is, once", () => {
     const store = createStore({ s: 1 })[0];

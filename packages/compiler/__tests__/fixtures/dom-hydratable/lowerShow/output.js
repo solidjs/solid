@@ -73,8 +73,8 @@ const Callback = () => _$memo(() => {
 		_$insert(_el$9, _$scope(() => {
 			return user().name;
 		}));
-		_$effect(() => user().id, (_v$) => {
-			_$setAttribute(_el$9, "title", _v$);
+		_$effect(() => user().id, (_v$, _$p) => {
+			_v$ !== _$p && _$setAttribute(_el$9, "title", _v$);
 		});
 		return _el$9;
 	})() : void 0;

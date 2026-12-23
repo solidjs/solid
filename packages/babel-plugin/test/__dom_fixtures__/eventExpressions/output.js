@@ -61,8 +61,8 @@ _$spread(
 );
 _$effect(
   () => state.code,
-  _v$ => {
-    _$setAttribute(_el$13, "onmouseover", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _$setAttribute(_el$13, "onmouseover", _v$);
   }
 );
 const lowercaseAttributes = _el$10;

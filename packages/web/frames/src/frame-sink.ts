@@ -595,7 +595,19 @@ export function createFrameSink(write, frame, have, hooks) {
       swept = null;
     }
   };
+  // The end-of-response latch: one final synchronous sweep so a commit that
+  // landed in the last flush still ships before `complete` (the scheduled
+  // microtask would lose that race). The renderer runs it while its
+  // serializer still takes writes; `end` runs it when nothing did.
+  let latched = false;
+  const latch = () => {
+    if (closed || latched || swept || !bindings.size) return;
+    sweep();
+    // After the sweep: what it wrote itself is no commit to sweep for.
+    latched = true;
+  };
   const scheduleSweep = () => {
+    latched = false;
     if (closed || sweepScheduled || !bindings.size) return;
     sweepScheduled = true;
     queueMicrotask(() => {
@@ -706,7 +718,7 @@ export function createFrameSink(write, frame, have, hooks) {
         scheduleSweep();
         // An errored re-render stands behind the content the client keeps;
         // the failure still surfaces as the keyed diagnostic it always was.
-        if (meta.error) {
+        if (meta.failed) {
           putError(fid, key, {
             message: String((meta.error && meta.error.message) || meta.error)
           });
@@ -742,7 +754,7 @@ export function createFrameSink(write, frame, have, hooks) {
       // A fragment that ERRORED still reveals (its html is the fallback /
       // error template), but the failure is surfaced as a keyed error record
       // — the frame protocol has no `<key>_fr` rejection to ride.
-      if (meta.error)
+      if (meta.failed)
         r[`seg:${key}:error`] = {
           message: String((meta.error && meta.error.message) || meta.error)
         };
@@ -799,12 +811,9 @@ export function createFrameSink(write, frame, have, hooks) {
      */
     end(bound) {
       if (closed) return;
-      // The end-of-response latch: one final synchronous sweep so a commit
-      // that landed in the last flush still ships before `complete` (the
-      // scheduled microtask would lose that race). Completion latches every
-      // binding's last value as final. A cut taken from inside a sweep's
-      // yield hook has just swept; nothing is owed.
-      if (bindings.size && !swept) sweep();
+      // Completion latches every binding's last value as final. A cut taken
+      // from inside a sweep's yield hook has just swept; nothing is owed.
+      latch();
       closed = true;
       put(id, bound ? { ":complete": true, ":bound": bound } : { ":complete": true });
       flush();
@@ -924,6 +933,8 @@ export function createFrameSink(write, frame, have, hooks) {
     },
     /** An out-of-band commit signal (a pending arg's retry settling). */
     commit: scheduleSweep,
+    /** The last sweep, once every write settled (see `latch`). */
+    latch,
     /** The current commit epoch (see the ledger comment above). */
     get epoch() {
       return epoch;
@@ -1072,6 +1083,11 @@ const DISCONNECTED = Symbol("solid.frames.disconnected");
 // into the response head, which it builds right after the pass. Module-
 // private — the `pipe` writable's public shape is `write`/`end`.
 const ANNOUNCE = Symbol("solid.frames.announce");
+// A pipe writable's hook for the shell: the root's html has gone into the
+// stream (or, on a resume the client already shows, its differing holes).
+// `serverComponentResponse` sends its head here, as `createSSRResponse` does
+// for a document (#5283). Module-private, like `ANNOUNCE`.
+const SHELL = Symbol("solid.frames.shell");
 
 function frameStream(makeCode, options) {
   const { id = "", version = 1 } = options.frame || {};
@@ -1163,6 +1179,16 @@ function frameStream(makeCode, options) {
     if (upstream && upstream.aborted) return finish();
     if (upstream) upstream.addEventListener("abort", onSignal, { once: true });
     const code = makeCode(sink, frame);
+    // A render failure that escaped every boundary (an async rejection with
+    // no server `<Errored>`, #5283). `end()` below is how the render's
+    // wind-down completes this stream, success or not: this tells them apart.
+    let failed;
+    sink.failed = err => (failed = [err]);
+    const shell = sink.shell;
+    sink.shell = (source, meta) => {
+      shell(source, meta);
+      if (w[SHELL]) w[SHELL]();
+    };
     try {
       // Frames default to the keyed JSON codec for data records (eval-free
       // nodes; decode with createJSONDataTable). `options.serializer` can
@@ -1182,8 +1208,14 @@ function frameStream(makeCode, options) {
         write() {},
         end() {
           if (ended) return;
+          // The same `:error` a synchronous throw answers (catch below).
+          if (failed) {
+            const wire = ssrSanitizeError(failed[0], null);
+            sink.error("", wire instanceof Error ? wire.message : String(wire));
+          }
           sink.end();
-          observation && observation.settle("complete");
+          observation &&
+            (failed ? observation.settle("error", failed[0]) : observation.settle("complete"));
           finish();
         }
       });
@@ -1309,54 +1341,51 @@ function keyedId(prop, raw) {
 }
 
 /**
- * A plain value's structure as a string (`undefined` when it has none to
- * read: a class instance, a cycle, an accessor), the `$key` of the top
- * object left out.
+ * A plain value's structure as a string, as the serializer would tell it
+ * apart (`undefined` when it has none to read: a class instance, an
+ * accessor, a symbol key, a sparse array, a frozen object, a container).
  */
 function structuralArgsKey(raw) {
   let out = "";
-  let ancestors;
+  const seen = new Map();
   // Length-prefixed strings and keys keep the encoding injective.
-  const walk = (v, top) => {
+  const walk = v => {
     if (v === null) out += "N";
     else if (typeof v === "string") out += "s" + v.length + ":" + v;
     else if (typeof v === "boolean") out += v ? "T" : "F";
     else if (typeof v === "undefined") out += "U";
-    else if (typeof v === "number") out += "n" + v + ";";
+    else if (typeof v === "number") out += "n" + (Object.is(v, -0) ? "-0" : v) + ";";
     else if (typeof v === "bigint") out += "b" + v + ";";
     else if (typeof v !== "object") return false;
+    else if (seen.has(v)) out += "r" + seen.get(v) + ";";
+    else if (isContainerTraced(v)) return false;
     else {
-      const isArray = Array.isArray(v);
-      if (!isArray) {
-        const proto = Object.getPrototypeOf(v);
-        if (proto !== Object.prototype && proto !== null) return false;
+      if (Object.getOwnPropertySymbols(v).length || !Object.isExtensible(v)) return false;
+      seen.set(v, seen.size);
+      if (Array.isArray(v)) {
+        out += "[";
+        for (let i = 0; i < v.length; i++) if (!(i in v) || !walk(v[i])) return false;
+        out += "]";
+        return true;
       }
-      if (ancestors === undefined) ancestors = new Set();
-      else if (ancestors.has(v)) return false;
-      ancestors.add(v);
-      try {
-        if (isArray) {
-          out += "[";
-          for (const item of v) if (!walk(item)) return false;
-          out += "]";
-        } else {
-          out += "{";
-          for (const k of Object.keys(v).sort()) {
-            if (top && k === "$key") continue;
-            const desc = Object.getOwnPropertyDescriptor(v, k);
-            if (desc.get || desc.set) return false;
-            out += "k" + k.length + ":" + k;
-            if (!walk(desc.value)) return false;
-          }
-          out += "}";
-        }
-      } finally {
-        ancestors.delete(v);
+      const proto = Object.getPrototypeOf(v);
+      if (proto === Date.prototype) {
+        out += "d" + v.getTime() + ";";
+        return true;
       }
+      if (proto !== Object.prototype && proto !== null) return false;
+      out += proto ? "{" : "o{";
+      for (const k of Object.keys(v)) {
+        const desc = Object.getOwnPropertyDescriptor(v, k);
+        if (desc.get || desc.set) return false;
+        out += "k" + k.length + ":" + k;
+        if (!walk(desc.value)) return false;
+      }
+      out += "}";
     }
     return true;
   };
-  return walk(raw, true) ? out : undefined;
+  return walk(raw) ? out : undefined;
 }
 
 /**
@@ -1367,8 +1396,9 @@ function structuralArgsKey(raw) {
  */
 function argDigest(value) {
   // A primitive is its own digest (NaN, which equals nothing, takes the
-  // structural path).
+  // structural path), a string tagged so none spells a structure.
   const t = typeof value;
+  if (t === "string") return "s" + value;
   if (value == null || (t !== "object" && t !== "function" && value === value)) return value;
   if (isContainerTraced(value)) return value;
   try {
@@ -1377,6 +1407,38 @@ function argDigest(value) {
   } catch (_) {
     return value;
   }
+}
+/**
+ * Whether a watched arg's re-read `value` has the contents it `last` sent, as
+ * the serializer would tell them apart. `again` is a second read: an object
+ * both reads return is the app's, which may have edited the sent one since,
+ * so it compares by reference.
+ */
+function sameArg(last, value, again?, seen = new Map()) {
+  if (Object.is(last, value)) return true;
+  if (value === again || !last || !value) return false;
+  if (typeof last !== "object" || typeof value !== "object") return false;
+  if (seen.has(last) || seen.has(value)) return seen.get(last) === value;
+  seen.set(last, value).set(value, last);
+  if (isContainerTraced(last) || isContainerTraced(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.getPrototypeOf(last)) return false;
+  if (proto === Date.prototype) return Object.is(last.getTime(), value.getTime());
+  if (proto !== Object.prototype && proto !== Array.prototype && proto !== null) return false;
+  if (!Object.isExtensible(last) || !Object.isExtensible(value)) return false;
+  // An array's own keys name its holes and its length too.
+  const keys = Reflect.ownKeys(value);
+  const sent = Reflect.ownKeys(last);
+  if (keys.length !== sent.length) return false;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (k !== sent[i] || typeof k === "symbol") return false;
+    const a = Object.getOwnPropertyDescriptor(last, k);
+    const b = Object.getOwnPropertyDescriptor(value, k);
+    if (a.get || a.set || b.get || b.set) return false;
+    if (!sameArg(a.value, b.value, again?.[k], seen)) return false;
+  }
+  return true;
 }
 /** A pending arg's digest: still pending is unchanged. */
 const PENDING_ARG = {};
@@ -1792,7 +1854,7 @@ export function createDocumentSlotProps(clientProps, frameId) {
                   nested.clear();
                   const blocked = ssrHandleError && ssrHandleError(err);
                   if (!blocked) throw err;
-                  const state = (states[key] = { settled: false, last: undefined });
+                  const state = (states[key] = { settled: false });
                   value = retryArgUntilSettled(evaluate, blocked, key, occurrence, v => {
                     state.settled = true;
                     state.last = v;
@@ -2067,8 +2129,10 @@ function frameElementOpen(id, args?) {
 // hydration-key owner. Sharing one scope makes the second claim walk the
 // first site's nodes (the registry is first-key-wins) and the second button
 // never becomes live. The first site keeps the bare function id, so a page
-// with one mount is byte-identical. Keyed by owner: a re-render of the same
-// mount reuses the scope it already minted.
+// with one mount is byte-identical. Keyed by hydration position (owner, scope
+// slot, child count): a re-render or retry of the same mount reuses the scope
+// it already minted, and siblings that share an owner (production components
+// make none, #5281) still get their own.
 const DOCUMENT_SITES = Symbol();
 function contextSites(ctx) {
   if (ctx[DOCUMENT_SITES]) return ctx[DOCUMENT_SITES];
@@ -2094,10 +2158,11 @@ function documentSiteId(fnId) {
   if (!owner) return mintSiteId(sites, fnId);
   let byFn = sites.byOwner.get(owner);
   if (!byFn) sites.byOwner.set(owner, (byFn = new Map()));
-  const prev = byFn.get(fnId);
+  const key = fnId + "\0" + owner.id + "\0" + owner._scopeSlot + "\0" + owner._childCount;
+  const prev = byFn.get(key);
   if (prev) return prev;
   const siteId = mintSiteId(sites, fnId);
-  byFn.set(fnId, siteId);
+  byFn.set(key, siteId);
   return siteId;
 }
 const FRAME_ELEMENT_CLOSE = `</${FRAME_TAG}>`;
@@ -2548,8 +2613,8 @@ function retryArgUntilSettled(evaluate, blocked, key, occurrence, onSettle) {
  * A watched-arg binding (DR-2 case 1): the ledger entry for one re-runnable
  * slot arg, shared by BOTH faces. Opened after the occurrence's record
  * emits; the sink sweeps it at every commit until the response completes. A
- * sweep re-evaluates the arg under its render owner and, reference-equality
- * gated, re-emits the occurrence's record through `emit` — the per-face
+ * sweep re-evaluates the arg under its render owner and, when its value
+ * changed (`sameArg`), re-emits the occurrence's record through `emit` — the per-face
  * transport strategy:
  *
  *   - stream face: scalars ride the record literally; objects mint a
@@ -2624,6 +2689,13 @@ function openArgBinding(sink, ledgerKey, occurrence, key, evaluate, state, emit)
         return;
       }
       if (value === state.last) return;
+      // Read again only for equal contents: a getter that starts work (a
+      // request) at each read never gets here.
+      if (
+        sameArg(state.last, value) &&
+        sameArg(state.last, value, owner ? runWithOwner(owner, evaluate) : evaluate())
+      )
+        return;
       state.last = value;
       if (isServerContent(value)) {
         sink.closeBinding(ledgerKey);
@@ -2809,7 +2881,7 @@ export function createSlotProps(sink, frame) {
                 // consumption read, not here.
                 const blocked = ssrHandleError && ssrHandleError(err);
                 if (!blocked) throw err;
-                state = { settled: false, last: undefined };
+                state = { settled: false };
                 pending = true;
                 const pendingState = state;
                 value = retryArgUntilSettled(evaluate, blocked, key, occurrence, v => {
@@ -2975,7 +3047,7 @@ export function serverComponentResponse(
   component: (props: Record<string, any>) => unknown,
   options?: FrameStreamOptions,
   init?: { headers?: HeadersInit; status?: number }
-): Response;
+): Promise<Response>;
 
 export function serverComponentResponse(component, options = {}, init = {}) {
   const { id = "", version = 1 } = options.frame || {};
@@ -3019,12 +3091,27 @@ export function serverComponentResponse(component, options = {}, init = {}) {
   // every road the body ends by.
   let stopLive = null;
   // The frame itself failed as one value (an unkeyed `error` record; a keyed
-  // one is a fragment's diagnostic). Seen during the sync pass, it decides
-  // the head below.
+  // one is a fragment's diagnostic). Seen before the shell, it decides the
+  // head below.
   let failed = false;
-  const body = new ReadableStream({
+  // The head leaves at the shell, as a document's does (`createSSRResponse`,
+  // #5283): a failure before it (a sync throw, or async read at the root
+  // with no `<Loading>` rejecting) is known when the head is built. After
+  // the shell everything streams, and a failure is a boundary's or rides
+  // in-band. The stream's end (a failure, a teardown) sends it too.
+  let body;
+  let shelled = false;
+  let sendHead;
+  const head = new Promise<Response>(resolve => (sendHead = resolve));
+  const shellReached = () => {
+    if (shelled) return;
+    shelled = true;
+    if (body) respondNow();
+  };
+  body = new ReadableStream({
     start(controller) {
       const end = () => {
+        shellReached();
         if (closed) return;
         closed = true;
         disarm();
@@ -3059,14 +3146,13 @@ export function serverComponentResponse(component, options = {}, init = {}) {
         },
         end,
         // The tiers the sync render pass minted, into the response head
-        // (`X-Frame-Tiers`; frames savings pass §2). `start` runs
-        // synchronously inside the `ReadableStream` constructor, so this
-        // fires before the `Response` below is built — the head carries
-        // what the render knew at its first flush; anything later rides
-        // in-band on a chunk. Omitted when the pass minted nothing.
+        // (`X-Frame-Tiers`; frames savings pass §2). The pass ends before
+        // the shell, so this lands before the head is built; anything later
+        // rides in-band on a chunk. Omitted when the pass minted nothing.
         [ANNOUNCE](tiers) {
           if (tiers.length) headers.set(FRAME_TIERS_HEADER, tiers.join(","));
-        }
+        },
+        [SHELL]: shellReached
       });
     },
     cancel() {
@@ -3079,20 +3165,25 @@ export function serverComponentResponse(component, options = {}, init = {}) {
     }
   });
   // The author's cache headers arrived with the head (`respond()`) and
-  // describe a success. A sync render failure is a 200 whose body is the
-  // `:error` record, seen above before this head exists: declare it
+  // describe a success. A failure before the shell is a 200 whose body is
+  // the `:error` record, seen above before this head exists: declare it
   // uncacheable, for every cache. A CDN-targeted field (`CDN-Cache-Control`,
   // `<CDN>-CDN-Cache-Control`, RFC 9213) or `Surrogate-Control` overrides
   // `Cache-Control` at the CDN, so those go too. Status stays 200: the client
   // reads the frame stream, and a 4xx/5xx without the body-format header is
   // a transport failure instead of the component's error. A failure after
-  // this, once a suspended shell has to leave, can no longer change the head.
-  if (failed) {
-    headers.set("Cache-Control", "no-store");
-    for (const name of [...headers.keys()])
-      if (name === "surrogate-control" || name.endsWith("cdn-cache-control")) headers.delete(name);
+  // the shell can no longer change the head.
+  function respondNow() {
+    if (failed) {
+      headers.set("Cache-Control", "no-store");
+      for (const name of [...headers.keys()])
+        if (name === "surrogate-control" || name.endsWith("cdn-cache-control"))
+          headers.delete(name);
+    }
+    sendHead(new Response(body, { status: init.status || 200, headers }));
   }
-  return new Response(body, { status: init.status || 200, headers });
+  if (shelled) respondNow();
+  return head;
 }
 
 /**

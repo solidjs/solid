@@ -7,6 +7,7 @@ import {
   defaultContext,
   REACTIVE_DISPOSED,
   REACTIVE_FRAME_READ,
+  REACTIVE_RECOMPUTING_DEPS,
   REACTIVE_ZOMBIE,
   STATUS_PENDING,
   REACTIVE_NONE
@@ -14,8 +15,10 @@ import {
 import {
   assertNotInEffectCallback,
   context,
+  creatorPass,
   enterDisposal,
   exitDisposal,
+  ext,
   PRIMITIVE_IN_FORBIDDEN_SCOPE_MESSAGE,
   runWithOwner,
   tracking
@@ -91,6 +94,24 @@ export function rethrowCleanupError(drop?: boolean): void {
   const error = cleanupError;
   cleanupError = undefined;
   if (error && !drop) throw error[0];
+}
+
+function unlink(node: Owner): void {
+  const prev = node._prevSibling;
+  const next = node._nextSibling;
+  // A node with no predecessor must be the chain's head; otherwise the
+  // write below would clobber the head with a stale `_nextSibling`,
+  // orphaning every live child ahead of it (#3543).
+  if (__DEV__)
+    assertInvariant(
+      prev !== null || node._parent!._firstChild === node,
+      "owner-chain-head",
+      "head node is not parent._firstChild — a node was spliced while flagged live but not in the chain (see #3543)"
+    );
+  if (prev !== null) prev._nextSibling = next;
+  else node._parent!._firstChild = next;
+  if (next !== null) next._prevSibling = prev;
+  node._prevSibling = null;
 }
 
 export function disposeChildren(node: Owner, self: boolean = false, zombie?: boolean): void {
@@ -174,21 +195,7 @@ export function disposeChildren(node: Owner, self: boolean = false, zombie?: boo
     node._parent !== null &&
     !((node._parent as any)._flags & REACTIVE_DISPOSED)
   ) {
-    const prev = node._prevSibling;
-    const next = node._nextSibling;
-    // A node with no predecessor must be the chain's head; otherwise the
-    // write below would clobber the head with a stale `_nextSibling`,
-    // orphaning every live child ahead of it (#3543).
-    if (__DEV__)
-      assertInvariant(
-        prev !== null || node._parent._firstChild === node,
-        "owner-chain-head",
-        "head node is not parent._firstChild — a node was spliced while flagged live but not in the chain (see #3543)"
-      );
-    if (prev !== null) prev._nextSibling = next;
-    else node._parent._firstChild = next;
-    if (next !== null) next._prevSibling = prev;
-    node._prevSibling = null;
+    unlink(node);
   }
   runDisposal(node, zombie);
   // Final effect-returned cleanup fires at true disposal, after `_disposal`
@@ -401,7 +408,27 @@ export function isDisposed(node: Owner): boolean {
   return !!((node as any)._flags & REACTIVE_DISPOSED);
 }
 
+/** Park a root its parent computed's running pass disposes (a `mapArray`
+ * row, a `repeat` index): that pass replaces it as a re-pass replaces its
+ * frame, so it parks the same way, a zombie until the pass commits (#5459).
+ * Torn down now, its cleanups ran while a held pass still showed it. */
+function park(r: Root): unknown {
+  const c = r._parentComputed,
+    x = c?._flags! & REACTIVE_RECOMPUTING_DEPS && !(r._flags & REACTIVE_DISPOSED) && ext(c!);
+  if (x) {
+    unlink(r);
+    r._flags |= REACTIVE_ZOMBIE;
+    // Its owner is now the pass's frame: zombie walks (`zombieState`,
+    // `removalStagedBy`) reach the computed holding it.
+    r._parent = c;
+    markDisposal(r);
+    r._nextSibling = x._pendingFirstChild;
+    return (x._pendingFirstChild = r);
+  }
+}
+
 function disposeRootSelf(this: Root, self: boolean = true): void {
+  if (self && park(this)) return;
   disposeChildren(this, self);
   // Outside a flush the dispose call rethrows; inside one, the flush does.
   // Kept out of `disposeChildren`, whose hot path it slows.
@@ -434,7 +461,7 @@ export function createOwner(options?: { id?: string; transparent?: boolean }) {
         // was 12 KB and most of disposal's time.
         _flags: REACTIVE_NONE,
         _root: true,
-        _parentComputed: (parent as Root)?._root ? (parent as Root)._parentComputed : parent,
+        _parentComputed: creatorPass(parent),
         _firstChild: null,
         _nextSibling: null,
         _prevSibling: null,
@@ -456,7 +483,7 @@ export function createOwner(options?: { id?: string; transparent?: boolean }) {
         // was 12 KB and most of disposal's time.
         _flags: REACTIVE_NONE,
         _root: true,
-        _parentComputed: (parent as Root)?._root ? (parent as Root)._parentComputed : parent,
+        _parentComputed: creatorPass(parent),
         _firstChild: null,
         _nextSibling: null,
         _prevSibling: null,
