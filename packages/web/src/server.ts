@@ -5517,7 +5517,7 @@ export function ssrElement(tag, props, children, needsId, skip, attrs) {
       }
       if (info.textarea && (prop === "value" || prop === "defaultValue")) {
         const value = props[prop];
-        if (value !== null) children = escape(value);
+        if (value != null) children = escape(value);
         continue;
       }
       if (ChildProperties.has(prop)) {
