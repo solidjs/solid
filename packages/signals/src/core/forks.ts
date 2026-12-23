@@ -497,6 +497,8 @@ function clone(n: Node): Fork {
     _modified: false,
     _cleanup: undefined,
     _x: null,
+    _bounds: undefined,
+    _ends: undefined,
     _flags: 0,
     _statusFlags: (n._statusFlags || 0) & STATUS_UNINITIALIZED,
     _config:
@@ -642,7 +644,7 @@ function look(n: Node, changed: boolean): void {
   if (b) {
     // The swap `on` asked for is shown with it (D-17).
     if (swaps.delete(n)) same = 1;
-    else if (b._at?.has(null) && !b._at.get(null)._settled) same = 0;
+    else if ((f as any)?._bounds && same) same = splits(b, (f as any)._bounds) ? 0 : same;
   }
   if (same !== 1 && published.delete(n)) {
     for (let d = n._deps; d !== null; d = d._nextDep)
@@ -661,6 +663,10 @@ function look(n: Node, changed: boolean): void {
     recompute(f ?? fork(n));
 }
 
+/** Whether the screen's boundary state is not the base graph's. */
+const splits = (b: any, s: any): boolean =>
+  b._fallback !== s._fallback ||
+  [...s._readers.keys()].some(r => isDisplay(r) && !(r._flags & REACTIVE_DISPOSED));
 /** `f` is not needed any more: its readers read its base. */
 function drop(f: Fork): void {
   const n = f._base as any,
@@ -1099,8 +1105,9 @@ function within<T>(w: Transaction | null, fn: () => T): T {
     setWindowRead(prev);
   }
 }
-const guessHold = (f: Fork): Transaction | null => f._hold && liveTx(f._hold);
-const heldBy = (n: Node): Transaction | null => (n._config & CONFIG_HELD ? txOf(n) : null);
+const guessHold = (f: Fork): Transaction | null => (f._hold && liveTx(f._hold)) || null;
+const heldBy = (n: Node): Transaction | null =>
+  n._config & CONFIG_HELD ? (txOf(n) ?? null) : null;
 
 /** The execution of `el` that `w`'s landing shows (null: the screen now). */
 function cell(w: Transaction | null, el: Node): Node {
@@ -1128,7 +1135,7 @@ function view(w: Transaction | null, el: Node, k: number, c?: Node): unknown {
   return newest(n);
 }
 const alike = (el: Node, a: unknown, b: unknown): boolean =>
-  a === b || (!(a as any)?._subs && !(b as any)?._subs && isSame(el, a, b));
+  a === b || (!(a as any)?._subs && !(b as any)?._subs && !!isSame(el, a, b));
 
 /** Whether what a landing's pass read is what `w` (null: the screen) gives. */
 function stands(p: Fork, w: Transaction | null): boolean {
@@ -1468,15 +1475,27 @@ function unready(owner: any, fn: (n: Node) => void): void {
 const hooks: AheadHooks & { shown?: unknown } = {
   planned,
   landed,
-  place: n => (isDisplay(n) ? worldOf(n) : undefined),
+  beside: isDisplay,
   shared: n => !forkOf(n),
-  execution(n, w, drop) {
-    const f = fork(n);
-    f._ends = drop;
+  screen: n => forkOf(n) ?? n,
+  execution(n, by, make) {
+    const w = worldOf(by);
+    if (by._base === n) return by;
+    if (w !== null) return landings.get(w)?.now.get(n) ?? forkOf(n) ?? n;
+    const f = forkOf(n);
+    if (f || !make) return f ?? n;
     due.set(n, true);
-    return f;
+    return fork(n);
   },
-  cell: (n, w) => cell(w, n),
+  cell: (n, by) => cell(worldOf(by), n),
+  take(o) {
+    const s = !isDisplay(o) && (forkOf(o) as any)?._bounds,
+      n = s && s._fallback && s._fb;
+    if (!n || agrees(n) !== 1) return null;
+    for (const c of subtree(n)) c._config &= ~CONFIG_DISPLAY;
+    n._base = undefined;
+    return n;
+  },
   adopt(n, by) {
     n._config |= CONFIG_DISPLAY;
     (n as Fork)._base = n;

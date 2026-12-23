@@ -139,13 +139,17 @@ export interface AheadHooks {
   parked(n: any): boolean;
   planned(n: Computed<any>, t: Transaction | null): boolean;
   landed(t: Transaction): void;
-  /** Whose execution `n` is: undefined the base graph's, null the screen's. */
-  place(n: any): Transaction | null | undefined;
+  /** `n` is an execution beside the base graph's. */
+  beside(n: any): boolean;
   /** The base graph's `n` is the screen's too. */
   shared(n: any): boolean;
-  /** `n`'s execution for `w`, made if missing; `drop` when it ends. */
-  execution(n: Computed<any>, w: Transaction | null, drop: () => void): Computed<any>;
-  cell(n: Computed<any>, w: Transaction | null): Computed<any>;
+  /** The screen's execution of `n`. */
+  screen(n: Computed<any>): Computed<any>;
+  /** `n`'s execution where `by`'s is; `make` one if there is none. */
+  execution(n: Computed<any>, by: any, make: boolean): Computed<any>;
+  cell(n: Computed<any>, by: any): Computed<any>;
+  /** The fallback the screen's execution of `output` built, for the base graph. */
+  take(output: Computed<any>): Computed<any> | null;
   adopt(n: Computed<any>, by: Computed<any>): void;
   pending(owner: Owner, fn: (n: Computed<any>) => void): void;
 }
