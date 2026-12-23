@@ -191,7 +191,8 @@ function shown(n: Node, c: Node, latest?: unknown): [unknown, unknown] | undefin
     if (!b || w.open || b[0] !== answer(n) || (latest && !w.latest.has(n))) continue;
     let o: Node | null = c;
     for (; o; o = creator(o)) {
-      const m = forkOf(o) ?? o,
+      // A landing's execution is in the frame its node is in.
+      const m = forkOf((o as Fork)._world ? (o as Fork)._base : o) ?? o,
         g = w.gens.get(m);
       if (moved.has((o as Fork)._base ?? o)) break;
       if (g !== undefined && (g === m._depGen || m._statusFlags & STATUS_PENDING)) break;
@@ -983,14 +984,14 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
         const el = d._dep as Node,
           k = p?.get(el);
         if (isBehind(n, el)) continue;
-        // `latest` of display work follows it alone; `latest` of a held node is
-        // one proposal for everything on screen that shows it.
-        if (!k || k & PLAIN) {
-          for (const o of [el, forkOf(el)]) if (o && all.has(o)) nodes.add(o);
-        } else if (k! & LATEST && !all.has(el)) {
-          if (!isDisplay(el) && el._config & CONFIG_HELD) keep(el, el._value);
+        // A window on display work follows it alone; one on a held node is one
+        // proposal, or one verdict, for everything on screen that shows it.
+        const ahead = k! & (LATEST | PENDING | FLIGHT);
+        if (!k || k & PLAIN) for (const o of [el, forkOf(el)]) if (o && all.has(o)) nodes.add(o);
+        if (ahead && !all.has(el)) {
+          if (k & LATEST && !isDisplay(el) && el._config & CONFIG_HELD) keep(el, el._value);
           for (let s = el._subs; s !== null; s = s._nextSub)
-            if (all.has(s._sub) && probesOf(s._sub)?.get(el)! & LATEST && !isBehind(s._sub, el))
+            if (all.has(s._sub) && probesOf(s._sub)?.get(el)! & ahead && !isBehind(s._sub, el))
               nodes.add(s._sub);
         }
       }
