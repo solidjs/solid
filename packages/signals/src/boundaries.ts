@@ -296,6 +296,8 @@ function caught(b: Boundary, node: Computed<any>, error?: unknown, source = node
 
     if (b._of && ahead!.landing(b._output!)) b._error!._value = caught;
     else setSignal(b._error!, caught);
+    // Its swap and its error show with the execution that threw.
+    if (ahead !== null && !b._of) (node as any)._tells = b;
     reportClientError(caught, b._owner, source);
   }
   // A loading boundary that catches has not shown content: fresh until it

@@ -586,6 +586,13 @@ function publish(n: Node): void {
   if (type)
     for (const qs of t ? [t._queues, own] : [own])
       if (remove(qs[type - 1], n)) shows = !!globalQueue._queues[type - 1].push(n);
+  // The boundary it told of its error waits on this execution (boundaries.ts).
+  const told = (n as any)._tells;
+  if (told) {
+    due.has(told._output) || due.set(told._output, false);
+    if (told._error._config & CONFIG_HELD) due.set(told._error, true);
+    if (!(n._statusFlags & (STATUS_ERROR | STATUS_PENDING))) (n as any)._tells = null;
+  }
   // An error is published by the pass itself: its readers have not been looked at.
   if (!shows) return void (n._statusFlags & STATUS_ERROR && differs(n));
   if (t !== null) {
@@ -887,10 +894,6 @@ function owed(first: boolean): boolean {
   if (first) {
     for (const f of forks) due.set(f._base, !!due.get(f._base));
     for (const n of published) due.set(n, !!due.get(n));
-    for (const t of transactions)
-      for (const n of t._nodes as any[])
-        if (n._bounds?._error && !due.has(n) && (n._bounds._fallback || n._bounds._was))
-          due.set(n, false);
   }
   for (const n of gone) if (n._flags & REACTIVE_DISPOSED) gone.delete(n);
   for (const [c, p] of probers) {
