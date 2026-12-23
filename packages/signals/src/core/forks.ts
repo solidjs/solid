@@ -1106,7 +1106,8 @@ function withheld(node: any, type: number): boolean {
   if (n && !node._ran) {
     node._ran = true;
     node._cleanup = n._cleanup;
-    node._prevValue = n._prevValue;
+    // What the screen has already is not applied again.
+    if ((node._prevValue = n._prevValue) !== undefined) handed.add(node);
     n._cleanup = undefined;
   }
   if (!type && (node._config & CONFIG_PROBES || due.has(node)) && !forkOf(node)) {
@@ -1187,7 +1188,8 @@ function view(w: Transaction | null, el: Node, k: number, c?: Node): unknown {
   return newest(n);
 }
 const alike = (el: Node, a: unknown, b: unknown): boolean =>
-  a === b || (!(a as any)?._subs && !(b as any)?._subs && !!isSame(el, a, b));
+  a === b ||
+  !((a as any)?._subs !== undefined || (b as any)?._subs !== undefined || !isSame(el, b, a));
 
 /** Whether what a landing's pass read is what `w` (null: the screen) gives. */
 function stands(p: Fork, w: Transaction | null): boolean {
