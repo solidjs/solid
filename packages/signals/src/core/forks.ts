@@ -589,13 +589,13 @@ function agrees(n: Node): 0 | 1 | 2 {
   return 1;
 }
 /** Whether what `n` created reads a value of the hold that the screen lacks. */
-function readsHeld(c: Node, mine: Node[]): boolean {
+function readsHeld(c: Node, mine: Node[]): Node | null {
   for (let d = c._deps; d !== null && d._gen === c._depGen; d = d._nextDep) {
     const el = d._dep as Node,
       k = probesOf(c)?.get(el);
-    if (!mine.includes(el) && !forkOf(el) && (!k || k & PLAIN) && heldPlain(el)) return true;
+    if (!mine.includes(el) && !forkOf(el) && (!k || k & PLAIN) && heldPlain(el)) return el;
   }
-  return false;
+  return null;
 }
 /** Whether only loading boundaries of the same mount show what `c` reads: their
  * fallback is the screen (S-31). */
@@ -626,12 +626,14 @@ function publish(n: Node): void {
   differs(n);
   if (mountHook && t) {
     const mine = subtree(n);
-    for (const c of mine)
-      if (c !== n && readsHeld(c, mine))
+    for (const c of mine) {
+      const el = c === n ? null : readsHeld(c, mine);
+      if (el)
         for (const r of mountHook(c) ? [c] : readers(c)) {
-          const o = mountHook(r, r);
+          const o = mountHook(r, el);
           if (o) (publish(o), recompute(o));
         }
+    }
   }
   for (const o of subtree(n)) if (o !== n && !due.has(o)) due.set(o, false);
 }
