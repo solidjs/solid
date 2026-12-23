@@ -119,6 +119,9 @@ interface Boundary {
   /** Held writes a first load waits on only while a render effect outside
    * shows the frame before them (`shownOutside`): re-checked each seam. */
   _outside?: Set<Computed<any>>;
+  /** Error boundary: the readers whose recovery a hold keeps; the screen still
+   * shows their error (D-41). */
+  _left?: Map<Computed<any>, Computed<any>>;
   /** `on` armed it and the display has not looked yet. */
   _asked?: boolean;
   /** The base graph's state, on the state of another execution of the output. */
@@ -175,6 +178,9 @@ function at(b: Boundary, node: any, make?: boolean): Boundary {
   const f = ahead.execution(o, node, make || !!(o._config & (CONFIG_HELD | CONFIG_STAGED))) as any;
   return f === o ? b : (f._bounds ??= state(b, f));
 }
+/** Whether the hold that answers what `r` failed on is still to land. */
+const recovers = (r: Computed<any>, s: Computed<any>): boolean =>
+  !(r._flags & REACTIVE_DISPOSED) && (!!(r._config & CONFIG_HELD) || !!s._x?._shownError);
 function state(b: Boundary, output: Computed<any>): Boundary {
   const shows = showsFallback(b);
   const s: Boundary = {
@@ -191,10 +197,12 @@ function state(b: Boundary, output: Computed<any>): Boundary {
     _runs: null,
     _reveal: null,
     _fb: shows ? b._fb : null,
-    _outside: undefined
+    _outside: undefined,
+    _left: undefined
   };
   for (const [r, x] of b._readers)
     if (!(r._config & CONFIG_HELD) && ahead!.shared(r)) record(s, r, x);
+  if (shows && b._left) for (const [r, x] of b._left) if (recovers(r, x)) record(s, r, x);
   (output as any)._ends = () => {
     collecting.delete(s);
     if (s._fb !== null && s._fb !== b._fb) dispose(s._fb);
@@ -519,6 +527,10 @@ export function prune(b: Boundary, pass?: boolean | 0): number {
       )
     ) {
       const k = keeps(b, r);
+      if (b._of && b._error && b._of._left?.has(r) && recovers(r, s)) {
+        if (pass === 0) break;
+        continue;
+      }
       // An error staged on its source is not settled: it publishes with the
       // commit (D-41, #4364). Nor a verdict reader queued to re-derive: its pass,
       // not its source's settling, is its answer (F-9, #4568).
@@ -552,6 +564,7 @@ export function prune(b: Boundary, pass?: boolean | 0): number {
       }
     }
     b._readers.delete(r);
+    if (ahead !== null && b._error && !b._of && recovers(r, s)) (b._left ??= new Map()).set(r, s);
   }
   return b._readers.size;
 }

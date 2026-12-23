@@ -79,7 +79,7 @@ import type { Computed, Signal } from "./types.js";
  * fork is dropped when nothing it read differs any more.
  */
 type Node = Computed<any>;
-type Probes = Map<Node, number> & { gen: number };
+type Probes = Map<Node, number> & { gen: number; got: Map<Node, unknown> };
 type Fork = Node & {
   _base: Node;
   _hold?: Transaction | null;
@@ -267,9 +267,11 @@ function note(c: Node, el: Node, kind: number, plain: boolean): void {
   if (p === null) {
     p = new Map() as Probes;
     p.gen = c._depGen;
+    p.got = new Map();
     probers.set(c, p);
     c._config |= CONFIG_PROBES;
   }
+  p.got.set(el, newest(el));
   p.set(el, (p.has(el) ? p.get(el)! : plain ? PLAIN : 0) | kind);
 }
 /** Whether `c`'s running pass already reads `el`. */
@@ -678,6 +680,18 @@ const live = (f: Fork): boolean =>
   (!!(f._hold && liveTx(f._hold)) ||
     !!(f._base._statusFlags & STATUS_PENDING || f._base._config & CONFIG_HELD));
 
+/** Nodes on screen until a hold removes them, whose next pass went with it. */
+const gone = new Set<Node>();
+/** Whether what such a node read changed on screen. */
+const left = (n: Node, changed: boolean): boolean =>
+  gone.has(n) &&
+  !!(n._flags & REACTIVE_ZOMBIE) &&
+  (changed ||
+    !!forkOf(n) ||
+    [...(probesOf(n) ?? [])].some(
+      ([el, k]) => k & LATEST && !Object.is(probesOf(n)!.got.get(el), newest(el))
+    ));
+
 /** Decides what the screen shows of `n`: its own pass, or its fork's. */
 function look(n: Node, changed: boolean): void {
   let f = forkOf(n);
@@ -702,8 +716,9 @@ function look(n: Node, changed: boolean): void {
     if (!isDisplay(c) && !due.has(c) && agrees(c) === 1) due.set(c, false);
     return;
   }
-  // A branch its hold removes is on screen until the landing: its own passes are over.
-  let same = n._flags & REACTIVE_ZOMBIE ? 0 : (n as any)._fn ? agrees(n) : 1;
+  const parted = left(n, changed);
+  if (!parted && f === null && gone.has(n)) return;
+  let same = parted ? 0 : (n as any)._fn ? agrees(n) : 1;
   const b = (n as any)._bounds;
   if (b) {
     // The swap `on` asked for is shown with it (D-17).
@@ -785,6 +800,7 @@ function run(el: any, prev: any): any {
     el._adopts = null;
     return adopt(el, p);
   }
+  gone.delete(el);
   const f: any = forkOf(el);
   if (probers.size && !(el._config & (CONFIG_HELD | CONFIG_STAGED))) {
     const deps = new Set<unknown>();
@@ -951,8 +967,11 @@ function owed(first: boolean): boolean {
     for (const f of forks) due.set(f._base, !!due.get(f._base));
     for (const n of published) due.set(n, !!due.get(n));
     for (const t of transactions)
-      for (const n of t._nodes as any[]) if (n._bounds?._error && !due.has(n)) due.set(n, false);
+      for (const n of t._nodes as any[])
+        if (n._bounds?._error && !due.has(n) && (n._bounds._fallback || n._bounds._was))
+          due.set(n, false);
   }
+  for (const n of gone) if (n._flags & REACTIVE_DISPOSED) gone.delete(n);
   for (const [c, p] of probers) {
     if (c._flags & REACTIVE_DISPOSED) probers.delete(c);
     else if (!probesOf(c) || due.has(c) || worldOf(c)) continue;
@@ -1573,6 +1592,10 @@ const hooks: AheadHooks & { shown?: unknown } = {
     (n as Fork)._world = worldOf(by);
   },
   pending: unready,
+  gone(n) {
+    gone.add(n);
+    due.has(n) || due.set(n, false);
+  },
   redirect,
   defer,
   opening,

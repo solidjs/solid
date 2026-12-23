@@ -156,6 +156,8 @@ export interface AheadHooks {
   /** The fallback the screen's execution of `output` built, for the base graph. */
   take(output: Computed<any>): Computed<any> | null;
   adopt(n: Computed<any>, by: Computed<any>): void;
+  /** A node a hold removes missed a pass that the hold keeps. */
+  gone(n: Computed<any>): void;
   pending(owner: Owner, fn: (n: Computed<any>) => void): void;
 }
 export let ahead: AheadHooks | null = null;
@@ -973,6 +975,7 @@ export class GlobalQueue implements IQueue {
       // holder's verdict lane's work — before the lane seams, which reveal
       // it (nothing commits this seam that could dispose it).
       // (Verdict readers exist only with the verdict engine installed.)
+      if (ahead !== null) deferredZombies.forEach(ahead.gone);
       deferredZombies.length = 0;
       // A zombie only its own owner reads is not on screen: the owner's pass
       // replaced it (a lowered `<Show>`'s condition memo, #5327). Re-running
