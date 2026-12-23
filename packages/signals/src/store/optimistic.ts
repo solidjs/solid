@@ -305,10 +305,15 @@ const standsOf = (t: any): boolean | 2 | 3 => {
     (a === clock + 1 &&
       (passLane === null
         ? !has()
-        : !live(f).some(n => n._config & CONFIG_OVERRIDE && sameAction(txOf(n), passLane!)) ||
-          // A mount shows no old answer for a guess below the root to stand over (F-2, F-4).
-          (t.rt === t && (context as any)?._statusFlags & STATUS_UNINITIALIZED && !has()))) ||
-    a === ~clock
+        : !live(f).some(n => n._config & CONFIG_OVERRIDE && sameAction(txOf(n), passLane!)))) ||
+    a === ~clock ||
+    // A mount shows no old answer for a guess below the root to stand over,
+    // however long the new question has been out (F-2, F-4).
+    (t.rt === t &&
+      (context as any)?._statusFlags & STATUS_UNINITIALIZED &&
+      f.node._statusFlags & STATUS_PENDING &&
+      !reasked(f.node) &&
+      !has())
   )
     return false;
   const c: any = context;

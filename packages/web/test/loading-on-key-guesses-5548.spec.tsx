@@ -48,6 +48,7 @@ for (const reader of ["binding", "memo", "unread memo"])
         key: "id"
       });
       const [sel, setSel] = createSignal(0);
+      const [open, setOpen] = createSignal(true);
       const [items, setItems] = createOptimisticStore<Item[]>(
         () => (sel() === 0 ? [] : ask("list:" + sel())),
         [],
@@ -69,11 +70,11 @@ for (const reader of ["binding", "memo", "unread memo"])
         setTodo(rs => [...rs, { id: 3, title: "Review PR" }]);
         yield ask("move");
       });
-      api = { swap, toggle, move, setSel };
+      api = { swap, toggle, move, setSel, setOpen };
       const card = () => todo.find(c => c.id === sel()) ?? doing.find(c => c.id === sel()) ?? null;
       return (
         <section id="detail">
-          <Show when={sel()} fallback={<p>select a card</p>}>
+          <Show when={open() && sel()} fallback={<p>select a card</p>}>
             <Show when={card() !== null} fallback={<p>none</p>}>
               <h2>
                 #{card()?.id} {card()?.title}
@@ -111,6 +112,12 @@ for (const reader of ["binding", "memo", "unread memo"])
       await tick();
       expect(detail()).toBe("select a card");
       api.setSel(2);
+      await tick();
+      expect(detail()).toBe(pending);
+      // Mounted again in a later flush, the list still unanswered.
+      api.setOpen(false);
+      await tick();
+      api.setOpen(true);
       await tick();
       expect(detail()).toBe(pending);
       await land("list:2", [
