@@ -575,16 +575,8 @@ function lands(el: Node, c: Node): boolean {
 }
 /** Whether `n`'s pass is the screen's too. */
 function agrees(n: Node): boolean {
-  if (caughtAhead((n as any)._bounds)) return true;
   return shares(n, null);
 }
-
-/** An error boundary caught what readers no hold keeps threw: its swap is theirs. */
-const caughtAhead = (b: any): boolean =>
-  !!b?._error &&
-  b._fallback &&
-  !!b._readers.size &&
-  ![...b._readers.keys()].some((r: any) => isDisplay(r) || r._config & CONFIG_HELD);
 
 /** `n`'s pass is the display's too: it leaves its hold and shows now (D-25). */
 function publish(n: Node): void {
@@ -604,8 +596,6 @@ function publish(n: Node): void {
   }
   published.add(n);
   differs(n);
-  const b = (n as any)._bounds;
-  if (caughtAhead(b)) for (const x of [b._error, b._fb]) if (x?._config & CONFIG_HELD) publish(x);
   for (const o of subtree(n)) if (o !== n && !due.has(o)) due.set(o, false);
 }
 function remove(list: any[], n: Node): boolean {
