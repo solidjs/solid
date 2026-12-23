@@ -255,17 +255,28 @@ let writing = 0;
 let guess: ((n: Signal<any>, v: any) => void) | null = null;
 let guessed: ((n: Signal<any>) => any) | null = null;
 let under: ((n: Signal<any>) => any) | null = null;
-let echo: ((a: any, b: any) => boolean) | null = null;
+let echo: ((a: any, b: any, fam?: StoreFamily | null) => boolean) | null = null;
 export function installGuesses(
   w: typeof guess,
   g: typeof guessed,
   u: typeof under,
-  e: typeof echo
-): void {
-  echo = e;
+  e: NonNullable<typeof echo>
+): NonNullable<typeof echo> {
   guess = w;
   guessed = g;
   under = u;
+  return (echo = (a, b, fam) => {
+    // Reads in here see the truth beneath the setter's own guesses.
+    const prev = userWrite;
+    userWrite = false;
+    try {
+      return e(a, b, fam);
+    } catch {
+      return false; // a cycle is not plain data
+    } finally {
+      userWrite = prev;
+    }
+  });
 }
 /** The open setter is a user's (not the derive's draft or landing). */
 let userWrite = false;
@@ -744,7 +755,7 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
   // its end compares against the truth's live value, not a copy's identity.
   if (echo !== null && userWrite && t._fam?.opt && isWrappable(v)) {
     const u = node._config & CONFIG_GUESS ? under!(node) : node._value;
-    if (u !== v && echo(u, v)) v = u;
+    if (u !== v && echo(u, v, t._fam)) v = u;
   }
   // A derive's landing on a guess is its truth even when the truth beneath
   // was already this (A18): the guess is judged with the rest of the
