@@ -48,7 +48,6 @@ import {
   globalQueue,
   GlobalQueue,
   hiddenHook,
-  mountHook,
   holdNode,
   unhold,
   installAheadHooks,
@@ -110,6 +109,8 @@ interface Wait {
   /** Requests it waits on whose reader shows the screen meanwhile. */
   asks: Node[];
   open?: boolean;
+  /** It waits for a hold to land. */
+  lands?: boolean;
 }
 type Seen = Map<Node, Map<number, unknown>> & { gen: number };
 /** A hold's landing executions, where its landing differs from both the screen
@@ -237,6 +238,10 @@ function redirect(el: any, c: Node | null): any {
   }
   const f = forkOf(el);
   if (c === null || isDisplay(c)) {
+    if (c && !f && lands(el, c)) {
+      if (tracking) link(el, c);
+      throw new NotReadyError(el);
+    }
     const b = c && waiting.length && shown(f ?? el, c);
     if (b) {
       if (tracking) link(f ?? el, c);
@@ -555,71 +560,23 @@ const heldPlain = (el: Node): boolean =>
   (!!(el._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) ||
     (el._pendingValue !== NOT_PENDING && !isSame(el, el._value, el._pendingValue)));
 
-/** Whether `n`'s pass read what the screen shows, so it is the display's own
- * too: 1. 2: it did, but it opened on `latest` and what it created reads a held
- * value: it shows with the hold (S-46). */
-function agrees(n: Node): 0 | 1 | 2 {
-  const p = probesOf(n),
-    mine = subtree(n);
-  if (caughtAhead((n as any)._bounds)) return 1;
-  for (let d = n._deps; d !== null && d._gen === n._depGen; d = d._nextDep) {
-    const el = d._dep as Node,
-      k = p?.get(el),
-      f = forkOf(el);
-    if (k && says(k, el)) return 0;
-    if (k && !(k & (PLAIN | LATEST))) continue;
-    const b = waiting.length ? shown(f ?? el, n, k && !(k & PLAIN)) : undefined;
-    if (b) {
-      behind(n, f ?? el);
-      if (el._statusFlags & (STATUS_PENDING | STATUS_ERROR) || !isSame(el, b[1], newest(el)))
-        return 0;
-      continue;
-    }
-    // The screen shows this fallback, or will with the mount: its content's holds
-    // are behind it.
-    if (
-      f === null &&
-      (n as any)._bounds?._fallback &&
-      (!(n._config & CONFIG_HELD) || n._config & CONFIG_HELD_FRAME)
-    )
-      continue;
-    if (mine.includes(el)) {
-      if (agrees(el) !== 1) return 0;
-    } else if (f !== null) {
-      if (
-        (f._statusFlags | el._statusFlags) & (STATUS_PENDING | STATUS_ERROR) ||
-        !isSame(el, newest(f), newest(el))
-      )
-        return 0;
-    } else if ((!k || k & PLAIN) && heldPlain(el)) return opens(n, el) ? 2 : 0;
-  }
-  if (n._config & CONFIG_HELD && mine.length > 1 && from(n, null, new Set()))
-    for (const c of mine) if (c !== n && readsHeld(c, mine) && !sheltered(c)) return 2;
-  return 1;
-}
 /** What each node read on screen, while its next pass is not there yet. */
 const before = new WeakMap<Node, Set<unknown>>();
-/** `n` reads `el` for the first time under `latest`: content it opens, a mount
- * like any other (S-46), not a value it keeps. */
-const opens = (n: Node, el: Node): boolean =>
-  before.has(n) && !before.get(n)!.has(el) && from(n, null, new Set());
-/** Whether what `n` created reads a value of the hold that the screen lacks. */
-function readsHeld(c: Node, mine: Node[]): Node | null {
-  for (let d = c._deps; d !== null && d._gen === c._depGen; d = d._nextDep) {
-    const el = d._dep as Node,
-      k = probesOf(c)?.get(el);
-    if (!mine.includes(el) && !forkOf(el) && (!k || k & PLAIN) && heldPlain(el)) return el;
-  }
-  return null;
+/** Readiness: `c` shows the hold's plain `el` for the first time, opened by what
+ * the hold proposes. It has no answer on screen until that hold lands. */
+function lands(el: Node, c: Node): boolean {
+  if (!heldPlain(el)) return false;
+  const b = (c as Fork)._base ?? c,
+    was = before.get(b);
+  if (was ? was.has(el) : !(b._statusFlags & STATUS_UNINITIALIZED || b._config & CONFIG_HELD_FRAME))
+    return false;
+  for (let o: Node | null = c; o; o = creator(o)) if (from(o, null, new Set())) return true;
+  return false;
 }
-/** Whether only loading boundaries of the same mount show what `c` reads: their
- * fallback is the screen (S-31). */
-function sheltered(c: Node): boolean {
-  if (mountHook?.(c)) return true;
-  let s = (c as any)._type ? null : c._subs;
-  if (s === null) return false;
-  for (; s !== null; s = s._nextSub) if (!sheltered(s._sub)) return false;
-  return true;
+/** Whether `n`'s pass is the screen's too. */
+function agrees(n: Node): boolean {
+  if (caughtAhead((n as any)._bounds)) return true;
+  return shares(n, null);
 }
 
 /** An error boundary caught what readers no hold keeps threw: its swap is theirs. */
@@ -649,23 +606,7 @@ function publish(n: Node): void {
   differs(n);
   const b = (n as any)._bounds;
   if (caughtAhead(b)) for (const x of [b._error, b._fb]) if (x?._config & CONFIG_HELD) publish(x);
-  if (mountHook && t) {
-    const mine = subtree(n);
-    for (const c of mine) {
-      const el = c === n ? null : readsHeld(c, mine);
-      if (el)
-        for (const r of mountHook(c) ? [c] : readers(c)) {
-          const o = mountHook(r, el);
-          if (o) (publish(o), recompute(o));
-        }
-    }
-  }
   for (const o of subtree(n)) if (o !== n && !due.has(o)) due.set(o, false);
-}
-function readers(c: Node): Node[] {
-  const out: Node[] = [];
-  for (let s = c._subs; s !== null; s = s._nextSub) out.push(s._sub);
-  return out;
 }
 function remove(list: any[], n: Node): boolean {
   const i = list.indexOf(n);
@@ -713,19 +654,19 @@ function look(n: Node, changed: boolean): void {
   // A mount is decided with the pass that created it.
   if (mounting(n)) {
     const c = creator(n)!;
-    if (!isDisplay(c) && !due.has(c) && agrees(c) === 1) due.set(c, false);
+    if (!isDisplay(c) && !due.has(c) && agrees(c)) due.set(c, false);
     return;
   }
   const parted = left(n, changed);
   if (!parted && f === null && gone.has(n)) return;
-  let same = parted ? 0 : (n as any)._fn ? agrees(n) : 1;
+  let same = !parted && (!(n as any)._fn || agrees(n));
   const b = (n as any)._bounds;
   if (b) {
     // The swap `on` asked for is shown with it (D-17).
-    if (swaps.delete(n)) same = 1;
-    else if ((f as any)?._bounds && same) same = splits((f as any)._bounds) ? 0 : same;
+    if (swaps.delete(n)) same = true;
+    else if ((f as any)?._bounds && same) same = !splits((f as any)._bounds);
   }
-  if (same !== 1 && published.delete(n)) {
+  if (!same && published.delete(n)) {
     for (let d = n._deps; d !== null; d = d._nextDep)
       if (d._dep._config & CONFIG_HELD) holdNode(n, txOf(d._dep));
     // Its run is the landing's (`drop`).
@@ -733,11 +674,9 @@ function look(n: Node, changed: boolean): void {
   }
   if (same) {
     if (f !== null) drop(f);
-    if (same === 1) {
-      publish(n);
-      if ((n as any)._arms?._asked && !((n as any)._arms._asked = false))
-        (swaps.add((n as any)._arms._output), due.set((n as any)._arms._output, true));
-    }
+    publish(n);
+    if ((n as any)._arms?._asked && !((n as any)._arms._asked = false))
+      (swaps.add((n as any)._arms._output), due.set((n as any)._arms._output, true));
   } else if (forkable(n) && (f === null || (changed && !(f._seen && stands(f, null)))))
     recompute(f ?? fork(n));
 }
@@ -996,6 +935,11 @@ function owed(first: boolean): boolean {
 
 const asking = (n: Node): boolean =>
   !!(n._statusFlags & STATUS_PENDING) && !(n._flags & REACTIVE_DISPOSED);
+/** Whether `n` waits for a hold to land. */
+const awaitsHold = (n: Node): boolean =>
+  [...(n._x?._pendingSources ?? [])].some(
+    s => !(s._statusFlags & STATUS_PENDING) && !!(s._config & CONFIG_HELD)
+  );
 /** Whether the frame `n` is in waits on it. */
 const waits = (n: Node): boolean =>
   (n as any)._type === EFFECT_RENDER &&
@@ -1074,6 +1018,7 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
       gens: new Map([...nodes].map(n => [n, n._depGen])),
       back,
       latest,
+      lands: [...nodes].some(n => waits(n) && awaitsHold(n)),
       asks: asked.filter(n => nodes.has(n) && asking(n)),
       outside: new Set(was.flatMap(w => [...w.outside]).filter(o => isLate(o) || isLate(forkOf(o))))
     });
@@ -1122,7 +1067,7 @@ function blocksHold(t: Transaction): boolean {
   const seen = new Set<Node>(),
     on = (n: Node) => !(n._flags & REACTIVE_DISPOSED) && from(n, t, seen);
   return (
-    waiting.some(w => [...w.nodes].some(on)) ||
+    waiting.some(w => !w.lands && [...w.nodes].some(on)) ||
     // Published this flush, not settled yet.
     staged.some(
       n =>
@@ -1218,7 +1163,11 @@ function view(w: Transaction | null, el: Node, k: number, c?: Node): unknown {
   const n = cell(w, el),
     h = n === el && !isDisplay(el) ? heldBy(el) : null,
     b = c && k & (PLAIN | LATEST) && waiting.length && h !== w && shown(n, c, k & LATEST);
-  if (b) return b[1];
+  if (b) {
+    if (w === null && !isDisplay(c!)) behind(c, n);
+    return b[1];
+  }
+  if (w === null && k === PLAIN && c && n === el && lands(el, c)) return el;
   if (k & (PENDING | FLIGHT)) {
     if (w === null || n === forkOf(el)) return pendingNow(el, k & FLIGHT);
     return n === el && !forkOf(el) && h !== w && pendingNow(el, k & FLIGHT);
@@ -1240,7 +1189,7 @@ function stands(p: Fork, w: Transaction | null): boolean {
   return true;
 }
 /** Whether `x`, the screen's or the base graph's execution, is `w`'s too. */
-function shares(x: Node, w: Transaction): boolean {
+function shares(x: Node, w: Transaction | null): boolean {
   const p = probesOf(x),
     screen = isDisplay(x),
     mine = subtree(x);
@@ -1257,7 +1206,7 @@ function shares(x: Node, w: Transaction): boolean {
           ? view(null, el, k, x)
           : k & (PENDING | FLIGHT)
             ? false
-            : (x as any)._type && k === PLAIN && heldBy(el) && heldBy(el) !== heldBy(x)
+            : k === PLAIN && heldBy(el)?._reruns.includes(x)
               ? el._value
               : el._statusFlags & STATUS_ERROR
                 ? el._x!._error
@@ -1598,8 +1547,7 @@ const hooks: AheadHooks & { shown?: unknown } = {
   take(o) {
     const s = !isDisplay(o) && (forkOf(o) as any)?._bounds,
       n = s && s._fallback && s._fb;
-    if (!n || agrees(n) !== 1 || (s._error && newest(s._error) !== newest(s._of._error)))
-      return null;
+    if (!n || !agrees(n) || (s._error && newest(s._error) !== newest(s._of._error))) return null;
     for (const c of subtree(n)) c._config &= ~CONFIG_DISPLAY;
     n._base = undefined;
     return n;
