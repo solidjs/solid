@@ -889,7 +889,8 @@ function createBoundary<T>(
       // (D-17, D-33, F-1, #4999), an error's too (D-41, #5580).
       const shown =
         laneStageHook &&
-        (b._error ? b._fallback : !b._initialized && self._config & CONFIG_HELD) &&
+        b._fallback &&
+        (b._error || self._config & CONFIG_HELD) &&
         self._value !== b._fb?._value;
       const status = tree._statusFlags & (STATUS_PENDING | STATUS_ERROR);
       if (status !== 0) {
