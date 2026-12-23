@@ -454,7 +454,7 @@ function creator(n: any): Node | null {
   return n ?? null;
 }
 /** Whether `n` was created by a pass its hold still keeps. */
-const mounting = (n: Node): boolean =>
+const mounting = (n: any): boolean =>
   !!(n._config & CONFIG_HELD_FRAME && creator(n)?._config! & CONFIG_HELD);
 
 const forkable = (n: Node): boolean =>
@@ -562,6 +562,14 @@ function agrees(n: Node): 0 | 1 | 2 {
         return 0;
       continue;
     }
+    // The screen shows this fallback, or will with the mount: its content's holds
+    // are behind it.
+    if (
+      f === null &&
+      (n as any)._bounds?._fallback &&
+      (!(n._config & CONFIG_HELD) || n._config & CONFIG_HELD_FRAME)
+    )
+      continue;
     if (mine.includes(el)) {
       if (agrees(el) !== 1) return 0;
     } else if (f !== null) {
@@ -656,7 +664,7 @@ function look(n: Node, changed: boolean): void {
     if (f !== null) drop(f);
     if (same === 1) {
       publish(n);
-      if ((n as any)._arms && changed)
+      if ((n as any)._arms?._asked && !((n as any)._arms._asked = false))
         (swaps.add((n as any)._arms._output), due.set((n as any)._arms._output, true));
     }
   } else if (forkable(n) && (f === null || (changed && !(f._seen && stands(f, null)))))

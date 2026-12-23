@@ -30,6 +30,7 @@ import {
   CONFIG_STAGED_ERROR,
   CONFIG_FRAME,
   CONFIG_HELD,
+  CONFIG_PROBES,
   CONFIG_STAGED,
   EFFECT_RENDER,
   EFFECT_TRACKED,
@@ -118,6 +119,8 @@ interface Boundary {
   /** Held writes a first load waits on only while a render effect outside
    * shows the frame before them (`shownOutside`): re-checked each seam. */
   _outside?: Set<Computed<any>>;
+  /** `on` armed it and the display has not looked yet. */
+  _asked?: boolean;
   /** The base graph's state, on the state of another execution of the output. */
   _of?: Boundary;
   /** Whether the screen shows the fallback while a pass of the output is held. */
@@ -698,7 +701,7 @@ function reportOutsideHold(b: Boundary): void {
 
 /** `on` changed after the mount: fresh again if anything under it is
  * pending now; collecting for the rest of the flush either way. */
-function arm(b: Boundary): void {
+function arm(b: Boundary, now: boolean): void {
   if (!b._initialized) {
     // Already re-armed and on its fallback, as the frame's work — and the
     // `on` pass arms again as lane work: its verdict was provisional (a
@@ -709,7 +712,7 @@ function arm(b: Boundary): void {
 
     return;
   }
-  b._armed = true;
+  b._armed = b._asked = true;
   // The swap is the change's work: the output joins it (D-12, #3540).
   b._output!._config &= ~CONFIG_FRAME;
   // A verdict read in `on` (`isPending`, or a memo of one — #3528's
@@ -718,7 +721,7 @@ function arm(b: Boundary): void {
   // at this very seam if nothing holds it), and the swap is its verdict
   // lane's work, shown ahead of the frame's own runs (#3528).
 
-  if (__DEV__) b._ahead = false;
+  if (__DEV__) b._ahead = now;
   collecting.add(b);
   const n = b._readers.size;
   if (b._of)
@@ -845,8 +848,10 @@ function createBoundary<T>(
             return;
           }
         }
-        if (mounted) arm(at(b, getOwner(), true));
-        else mounted = true;
+        if (mounted) {
+          const s = at(b, getOwner(), true);
+          arm(s, !!((getOwner() as Computed<any>)._config & CONFIG_PROBES));
+        } else mounted = true;
       })
     );
     on._config |= CONFIG_REDERIVE;
