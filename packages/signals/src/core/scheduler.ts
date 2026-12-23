@@ -1704,8 +1704,8 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
       list(c, (t = l));
     if (render && node._config & CONFIG_VERDICT)
       ((c._config |= CONFIG_VERDICT), (c._flags &= ~REACTIVE_LANE_DIRTY));
-    // A reader in another lane whose removal is staged is still on screen (D-9).
-    if (t?._lane ? sameLane(t, l) || c._flags & REACTIVE_ZOMBIE : (c as any)._type)
+    // A reader whose removal is staged is still on screen (D-9, F-1, #5576).
+    if (c._flags & REACTIVE_ZOMBIE || (t?._lane ? sameLane(t, l) : (c as any)._type))
       c._flags |= REACTIVE_LANE_DIRTY;
   }
 }
