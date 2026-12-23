@@ -30,6 +30,7 @@ import {
   CONFIG_STAGED_ERROR,
   CONFIG_FRAME,
   CONFIG_HELD,
+  CONFIG_HELD_FRAME,
   CONFIG_OVERRIDE,
   CONFIG_VERDICT,
   EFFECT_RENDER,
@@ -311,13 +312,13 @@ function catchStatus(
         if (
           // A reader whose first run is still held has nothing on screen yet:
           // the fallback stays until that run commits (F-4, F-7, #5519). One that
-          // reads ahead in a boundary on screen shows at its answer (D-25, #5588).
+          // reads ahead outside a held frame shows at its answer (D-25, #5588).
           !(
             ((s = b._readers.get(node))?._statusFlags as number) &
             (keeps(b, node) |
-              (node._config & CONFIG_VERDICT && !(b._tree?._config & CONFIG_HELD)
-                ? 0
-                : STATUS_UNINITIALIZED))
+              ((node._config & (CONFIG_VERDICT | CONFIG_HELD_FRAME)) !== CONFIG_VERDICT
+                ? STATUS_UNINITIALIZED
+                : 0))
           ) &&
           // A reader that recovers by reading an answer while its source still
           // shows the error keeps the fallback until that commit (D-41, #5517).
