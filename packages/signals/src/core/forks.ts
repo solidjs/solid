@@ -17,6 +17,7 @@ import {
   REACTIVE_DIRTY,
   REACTIVE_DISPOSED,
   REACTIVE_IN_HEAP,
+  REACTIVE_RECOMPUTING_DEPS,
   STATUS_ERROR,
   STATUS_PENDING,
   STATUS_UNINITIALIZED
@@ -102,6 +103,8 @@ interface Wait {
   /** The nodes its members read through `latest`. */
   latest: Set<Node>;
   outside: Set<Node>;
+  /** Requests it waits on whose reader shows the screen meanwhile. */
+  asks: Node[];
   open?: boolean;
 }
 type Seen = Map<Node, Map<number, unknown>> & { gen: number };
@@ -270,7 +273,12 @@ function linked(c: Node, el: Node): boolean {
 /** The windows `c`'s last pass opened, by the node read. */
 function probesOf(c: Node): Probes | null {
   const p = c._config & CONFIG_PROBES ? probers.get(c) : undefined;
-  return p && p.gen === c._depGen ? p : null;
+  // A pass that stopped at a request keeps the windows it did not reach.
+  return p &&
+    (p.gen === c._depGen ||
+      (c._statusFlags & STATUS_PENDING && !(c._flags & REACTIVE_RECOMPUTING_DEPS)))
+    ? p
+    : null;
 }
 
 function windowed(el: any, c: Node | null): unknown {
@@ -828,7 +836,7 @@ function display(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | n
       // A frame with its answers shows: what read the screen beside it catches up.
       if (!due.size)
         for (const w of waiting)
-          if (!w.open && ![...w.nodes].some(waits)) {
+          if (!w.open && ![...w.nodes].some(waits) && !w.asks.some(asking)) {
             w.open = true;
             for (const o of w.outside) if (isLate(o) || isLate(forkOf(o))) due.set(o, true);
           }
@@ -854,7 +862,7 @@ function owed(first: boolean): boolean {
   }
   for (const [c, p] of probers) {
     if (c._flags & REACTIVE_DISPOSED) probers.delete(c);
-    else if (p.gen !== c._depGen || due.has(c) || worldOf(c)) continue;
+    else if (!probesOf(c) || due.has(c) || worldOf(c)) continue;
     else if (isDisplay(c)) {
       for (const [el, k] of p)
         if (
@@ -869,6 +877,8 @@ function owed(first: boolean): boolean {
   return !!(due.size || guesses.length || staged.length || runs.length);
 }
 
+const asking = (n: Node): boolean =>
+  !!(n._statusFlags & STATUS_PENDING) && !(n._flags & REACTIVE_DISPOSED);
 /** Whether the frame `n` is in waits on it. */
 const waits = (n: Node): boolean =>
   (n as any)._type === EFFECT_RENDER &&
@@ -888,8 +898,9 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
   // Until here a probe answered by the last round's wait.
   const was = waiting;
   waiting = [];
+  const asked = was.flatMap(w => w.asks);
   for (const seed of all) {
-    if (taken.has(seed) || !waits(seed)) continue;
+    if (taken.has(seed) || !(waits(seed) || (asked.includes(seed) && asking(seed)))) continue;
     const nodes = new Set<Node>([seed]),
       back: Wait["back"] = new Map(),
       latest = new Set<Node>(),
@@ -906,7 +917,6 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
         const el = d._dep as Node,
           k = p?.get(el);
         if (isBehind(n, el)) continue;
-        if (k! & LATEST) latest.add(el);
         // `latest` of display work follows it alone; `latest` of a held node is
         // one proposal for everything on screen that shows it.
         if (!k || k & PLAIN) all.has(el) && nodes.add(el);
@@ -931,6 +941,12 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
       for (const o of subtree(n)) if (all.has(o)) nodes.add(o);
     }
     for (const n of nodes) (taken.add(n), keep(n, n._value));
+    // What the requests themselves read through `latest`.
+    const asks = new Set([...nodes].filter(n => n._x?._pendingSources?.has(n)));
+    for (const n of asks)
+      for (let d = n._deps; d !== null && d._gen === n._depGen; d = d._nextDep)
+        if (probesOf(n)?.get(d._dep as Node)! & LATEST) latest.add(d._dep as Node);
+        else if (nodes.has(d._dep as Node)) asks.add(d._dep as Node);
     // Reads from outside see the newest; the screen shows it with the rest.
     for (const n of nodes)
       if (isDisplay(n) && !(n as any)._type && n._pendingValue !== NOT_PENDING)
@@ -941,9 +957,20 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
       gens: new Map([...nodes].map(n => [n, n._depGen])),
       back,
       latest,
+      asks: asked.filter(n => nodes.has(n) && asking(n)),
       outside: new Set(was.flatMap(w => [...w.outside]).filter(o => isLate(o) || isLate(forkOf(o))))
     });
   }
+  // A reader that waits beside an input that shows now shows that one, over what
+  // the screen has of the rest.
+  for (const w of waiting)
+    for (const e of w.nodes)
+      if (isDisplay(e) && waits(e) && !(e._statusFlags & STATUS_UNINITIALIZED) && early(e, w)) {
+        w.asks.push(...[...(e._x!._pendingSources ?? [])].filter(n => w.nodes.has(n)));
+        for (const s of [w.nodes, w.gens, taken]) s.delete(e);
+        remove(w.runs, e);
+        recompute(e);
+      }
   for (const n of all) if (!taken.has(n)) commitPendingNode(n);
   for (const q of out) {
     const keep = q.filter(n => !taken.has(n as any));
@@ -952,6 +979,26 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
   }
 }
 
+/** Whether `e` reads something that changes on screen now, beside `w`. */
+function early(e: Node, w: Wait): boolean {
+  // A pass stops at the first request it waits on: its other reads are the base's.
+  for (const x of [e, (e as Fork)._base]) {
+    const p = x && probers.get(x);
+    for (let d = x ? x._deps : null; d !== null; d = d._nextDep) {
+      const b = ((d._dep as Fork)._base ?? d._dep) as Node,
+        n = forkOf(b) ?? b;
+      if (w.nodes.has(n)) {
+        if ((p?.get(b) ?? 0) & LATEST && !w.latest.has(n) && !(n as any)._type) return true;
+      } else if (
+        n._pendingValue !== NOT_PENDING &&
+        !heldBy(n) &&
+        !waiting.some(w => w.nodes.has(n))
+      )
+        return true;
+    }
+  }
+  return false;
+}
 /** F-6: a hold waits for what the screen derives ahead from it. */
 function blocksHold(t: Transaction): boolean {
   if (landingBlocks(t)) return true;
