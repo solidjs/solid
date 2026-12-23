@@ -125,7 +125,9 @@ export function installMarkHooks(
 /** Display executions (forks.ts), installed with `isPending`, `latest` or
  * `createOptimistic`; a build without them folds every call away. */
 export interface AheadHooks {
+  /** The node to read; itself: `shown` is the value. */
   redirect(el: any, c: Computed<any> | null): any;
+  shown?: unknown;
   defer(el: Computed<any>): boolean;
   opening(): void;
   display(t: Transaction | null, own: QueueItem[][]): QueueItem[][] | null;

@@ -60,6 +60,7 @@ import {
   transactions,
   txOf,
   liveTx,
+  type AheadHooks,
   type QueueItem,
   type Transaction
 } from "./scheduler.js";
@@ -89,6 +90,18 @@ type Fork = Node & {
   /** What a landing's pass read: by node, one answer per kind of read. */
   _seen?: Seen;
 };
+/** Display work waiting as one frame. The screen keeps what it showed: a reader
+ * outside it gets that until the frame shows, and runs again then. */
+interface Wait {
+  nodes: Set<Node>;
+  runs: Node[];
+  /** Each member's pass. */
+  gens: Map<Node, number>;
+  /** By node: its value in the waiting frame, and the one on screen. */
+  back: Map<Node, [ahead: unknown, shown: unknown]>;
+  outside: Set<Node>;
+  open?: boolean;
+}
 type Seen = Map<Node, Map<number, unknown>> & { gen: number };
 /** A hold's landing executions, where its landing differs from both the screen
  * and the base graph (every hold landed). */
@@ -113,7 +126,7 @@ const probers = new Map<Node, Probes>();
  * screen changed. */
 const due = new Map<Node, boolean>();
 /** Display work waiting on a request: staged or pending nodes and effect runs. */
-let waiting: { nodes: Set<Node>; runs: Node[] }[] = [];
+let waiting: Wait[] = [];
 /** Effects whose last run was their fork's: the same value again is no change. */
 const handed = new WeakSet<Node>();
 /** Base nodes that show ahead of their hold and still wait on a request. */
@@ -159,6 +172,48 @@ function pendingNow(el: Node, flight?: unknown): boolean {
   );
 }
 
+/** What `n` gives now: itself while it has no answer. */
+const answer = (n: Node): unknown => (n._statusFlags & STATUS_PENDING ? n : newest(n));
+/** The value on screen of `n` where its new one waits in a frame `c` is not in. */
+function shown(n: Node, c: Node): [unknown, unknown] | undefined {
+  for (const w of waiting) {
+    const b = w.back.get(n);
+    if (!b || w.open || b[0] !== answer(n)) continue;
+    let o: Node | null = c;
+    for (; o; o = creator(o)) {
+      const m = forkOf(o) ?? o,
+        g = w.gens.get(m);
+      if (moved.has((o as Fork)._base ?? o)) break;
+      if (g !== undefined && (g === m._depGen || m._statusFlags & STATUS_PENDING)) break;
+    }
+    if (o) continue;
+    w.outside.add((c as Fork)._base ?? c);
+    return b;
+  }
+}
+/** Nodes run again this round for a new guess or proposal: all they read is ahead. */
+const moved = new Set<Node>();
+function follows(x: Node): boolean {
+  const p = probesOf(x);
+  for (let d = x._deps; d !== null; d = d._nextDep) {
+    const el = d._dep as Node,
+      b = (el as Fork)._base ?? el;
+    if (moved.has(b)) return true;
+    if (p && p.get(el)! & LATEST && heldBy(b)) {
+      const w = waiting.find(w => w.back.has(b));
+      if (!w || w.back.get(b)![0] !== answer(b)) return true;
+    }
+  }
+  return false;
+}
+/** `c`'s pass read what the screen shows of `n`, not its new value. */
+function behind(c: any, n: Node): void {
+  if (c._behind?.gen !== c._depGen) (c._behind = new Set() as any).gen = c._depGen;
+  c._behind.add(n);
+}
+const isLate = (c: any): boolean => c?._behind && c._behind.gen === c._depGen;
+const isBehind = (c: any, n: Node): boolean => c._behind?.gen === c._depGen && c._behind.has(n);
+
 // ---- reads ---------------------------------------------------------------
 
 /** core.ts `read`: display work and the outside read the fork. */
@@ -169,6 +224,13 @@ function redirect(el: any, c: Node | null): any {
   }
   const f = forkOf(el);
   if (c === null || isDisplay(c)) {
+    const b = c && waiting.length && shown(f ?? el, c);
+    if (b) {
+      if (tracking) link(f ?? el, c);
+      behind(c, f ?? el);
+      hooks.shown = b[1];
+      return hooks;
+    }
     if (f) return f;
     if (c === null && (el._config & CONFIG_PROBES || due.has(el))) return demand(el) ?? el;
   } else if (f && tracking) due.has(c) || due.set(c, false);
@@ -234,7 +296,14 @@ function windowed(el: any, c: Node | null): unknown {
   };
   try {
     follow(el);
-    const f = display ? forkOf(el) : null;
+    const f = display ? forkOf(el) : null,
+      b = display && c && waiting.length && (wasLatest || !wasProbing) && shown(f ?? el, c);
+    if (b) {
+      if (f) follow(f);
+      if (wasProbing) found ||= pendingNow(el, wasLatest);
+      behind(c, f ?? el);
+      return b[1];
+    }
     if (f !== null) {
       follow(f);
       if (wasProbing) found ||= pendingNow(el, wasLatest);
@@ -330,8 +399,9 @@ function applyGuesses(t: Transaction | null): void {
     n._config |= CONFIG_GUESS;
     if (isSame(n, newest(f), v)) continue;
     // The guess is the slot's value at once; its readers may still wait.
-    f._value = v;
+    f._pendingValue = v;
     f._statusFlags = 0;
+    moved.add(n);
     pendingNodes.push(f);
     differs(f);
     for (let s = f._subs; s !== null; s = s._nextSub) enqueueSub(s._sub);
@@ -463,6 +533,13 @@ function agrees(n: Node): 0 | 1 | 2 {
       f = forkOf(el);
     if (k && says(k, el)) return 0;
     if (k && !(k & (PLAIN | LATEST))) continue;
+    const b = waiting.length ? shown(f ?? el, n) : undefined;
+    if (b) {
+      behind(n, f ?? el);
+      if (el._statusFlags & (STATUS_PENDING | STATUS_ERROR) || !isSame(el, b[1], newest(el)))
+        return 0;
+      continue;
+    }
     if (mine.includes(el)) {
       if (agrees(el) !== 1) return 0;
     } else if (f !== null) {
@@ -520,7 +597,11 @@ const live = (f: Fork): boolean =>
 function look(n: Node, changed: boolean): void {
   let f = forkOf(n);
   if (n._flags & REACTIVE_DISPOSED) return void (f && drop(f));
-  if (isDisplay(n)) return void (changed && recompute(n));
+  if (isDisplay(n)) {
+    if (!changed) return;
+    if (waiting.length && follows(n)) moved.add(n);
+    return void recompute(n);
+  }
   if (f !== null && f._config & CONFIG_GUESS) {
     if (!live(f)) drop(f);
     else {
@@ -529,6 +610,7 @@ function look(n: Node, changed: boolean): void {
     }
     f = null;
   }
+  if (changed && waiting.length && (follows(n) || (f && follows(f)))) moved.add(n);
   // A mount is decided with the pass that created it.
   if (mounting(n)) {
     const c = creator(n)!;
@@ -722,6 +804,7 @@ function display(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | n
     staged = [];
     for (const n of runs) out[(n as any)._type - 1].push(n);
     runs = [];
+    moved.clear();
     applyGuesses(t);
     // Sources before readers, forks and bases alike.
     for (;;) {
@@ -732,6 +815,13 @@ function display(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | n
       const changed = due.get(next)!;
       due.delete(next);
       look(next, changed);
+      // A frame with its answers shows: what read the screen beside it catches up.
+      if (!due.size)
+        for (const w of waiting)
+          if (!w.open && ![...w.nodes].some(waits)) {
+            w.open = true;
+            for (const o of w.outside) due.set(o, true);
+          }
     }
     // A pending display effect opened a transaction; its wait is `waiting`'s.
     const opened = flushTransaction;
@@ -769,6 +859,12 @@ function owed(first: boolean): boolean {
   return !!(due.size || guesses.length || staged.length || runs.length);
 }
 
+/** Whether the frame `n` is in waits on it. */
+const waits = (n: Node): boolean =>
+  (n as any)._type === EFFECT_RENDER &&
+  !!(n._statusFlags & STATUS_PENDING) &&
+  !(n._flags & REACTIVE_DISPOSED) &&
+  !hiddenHook?.(n);
 /** Display work connected to an unanswered request waits for it as one frame
  * (F-1); the rest shows now. */
 function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
@@ -780,16 +876,17 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
   for (const n of all) if (n._config & CONFIG_HELD) all.delete(n);
   const taken = new Set<Node>();
   // Until here a probe answered by the last round's wait.
+  const was = waiting;
   waiting = [];
   for (const seed of all) {
-    if (
-      taken.has(seed) ||
-      (seed as any)._type !== EFFECT_RENDER ||
-      !(seed._statusFlags & STATUS_PENDING) ||
-      hiddenHook?.(seed)
-    )
-      continue;
-    const nodes = new Set<Node>([seed]);
+    if (taken.has(seed) || !waits(seed)) continue;
+    const nodes = new Set<Node>([seed]),
+      back: Wait["back"] = new Map(),
+      keep = (n: Node, v: unknown): void => {
+        for (const w of was) if (w.back.has(n)) v = w.back.get(n)![1];
+        if (!(n as any)._type && !(n._statusFlags & STATUS_UNINITIALIZED))
+          back.set(n, [answer(n), v]);
+      };
     for (const n of nodes) {
       const p = probesOf(n);
       // A pass that threw at a request kept the links it did not reach.
@@ -797,17 +894,22 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
         if (d._gen !== n._depGen && !(n._statusFlags & STATUS_PENDING)) break;
         const el = d._dep as Node,
           k = p?.get(el);
+        if (isBehind(n, el)) continue;
         // `latest` of display work follows it alone; `latest` of a held node is
         // one proposal for everything on screen that shows it.
         if (!k || k & PLAIN) all.has(el) && nodes.add(el);
-        else if (k! & LATEST && !all.has(el))
+        else if (k! & LATEST && !all.has(el)) {
+          if (!isDisplay(el) && el._config & CONFIG_HELD) keep(el, el._value);
           for (let s = el._subs; s !== null; s = s._nextSub)
-            if (all.has(s._sub) && probesOf(s._sub)?.get(el)! & LATEST) nodes.add(s._sub);
+            if (all.has(s._sub) && probesOf(s._sub)?.get(el)! & LATEST && !isBehind(s._sub, el))
+              nodes.add(s._sub);
+        }
       }
       for (let s = n._subs; s !== null; s = s._nextSub)
         if (
           (s._gen === s._sub._depGen || s._sub._statusFlags & STATUS_PENDING) &&
           all.has(s._sub) &&
+          !isBehind(s._sub, n) &&
           !probesOf(s._sub)?.has(n)
         )
           nodes.add(s._sub);
@@ -816,12 +918,18 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
       if (c !== null) for (const o of [c, forkOf(c)]) if (o && all.has(o)) nodes.add(o);
       for (const o of subtree(n)) if (all.has(o)) nodes.add(o);
     }
-    for (const n of nodes) taken.add(n);
+    for (const n of nodes) (taken.add(n), keep(n, n._value));
     // Reads from outside see the newest; the screen shows it with the rest.
     for (const n of nodes)
       if (isDisplay(n) && !(n as any)._type && n._pendingValue !== NOT_PENDING)
         n._value = n._pendingValue;
-    waiting.push({ nodes, runs: queued.filter(n => nodes.has(n)) });
+    waiting.push({
+      nodes,
+      runs: queued.filter(n => nodes.has(n)),
+      gens: new Map([...nodes].map(n => [n, n._depGen])),
+      back,
+      outside: new Set(was.flatMap(w => [...w.outside]).filter(o => isLate(o) || isLate(forkOf(o))))
+    });
   }
   for (const n of all) if (!taken.has(n)) commitPendingNode(n);
   for (const q of out) {
@@ -928,9 +1036,11 @@ function cell(w: Transaction | null, el: Node): Node {
   return (el as any)._fn && (f || reach.has(el)) ? exec(w, el) : el;
 }
 /** What a read of kind `k` of `el` gives there. A node: it has no answer yet. */
-function view(w: Transaction | null, el: Node, k: number): unknown {
+function view(w: Transaction | null, el: Node, k: number, c?: Node): unknown {
   const n = cell(w, el),
-    h = n === el && !isDisplay(el) ? heldBy(el) : null;
+    h = n === el && !isDisplay(el) ? heldBy(el) : null,
+    b = c && k & (PLAIN | LATEST) && waiting.length && h !== w && shown(n, c);
+  if (b) return b[1];
   if (k & (PENDING | FLIGHT)) {
     if (w === null || n === forkOf(el)) return pendingNow(el, k & FLIGHT);
     return n === el && !forkOf(el) && h !== w && pendingNow(el, k & FLIGHT);
@@ -948,13 +1058,13 @@ const alike = (el: Node, a: unknown, b: unknown): boolean =>
 function stands(p: Fork, w: Transaction | null): boolean {
   if (p._seen!.gen !== p._depGen) return false;
   for (const [el, kinds] of p._seen!)
-    for (const [k, v] of kinds) if (!alike(el, view(w, el, k), v)) return false;
+    for (const [k, v] of kinds) if (!alike(el, view(w, el, k, p), v)) return false;
   return true;
 }
 /** Whether `x`, the screen's or the base graph's execution, is `w`'s too. */
 function shares(x: Node, w: Transaction): boolean {
   const p = probesOf(x),
-    shown = isDisplay(x),
+    screen = isDisplay(x),
     mine = subtree(x);
   for (let d = x._deps; d !== null && d._gen === x._depGen; d = d._nextDep) {
     const el = ((d._dep as Fork)._base ?? d._dep) as Node,
@@ -965,8 +1075,8 @@ function shares(x: Node, w: Transaction): boolean {
     }
     for (const k of [PENDING, FLIGHT, LATEST, PLAIN])
       if (kinds & k) {
-        const then = shown
-          ? view(null, el, k)
+        const then = screen
+          ? view(null, el, k, x)
           : k & (PENDING | FLIGHT)
             ? false
             : (x as any)._type && k === PLAIN && heldBy(el) && heldBy(el) !== heldBy(x)
@@ -976,7 +1086,7 @@ function shares(x: Node, w: Transaction): boolean {
                 : el._statusFlags & STATUS_PENDING
                   ? el
                   : newest(el);
-        if (!alike(el, view(w, el, k), then)) return false;
+        if (!alike(el, view(w, el, k, screen ? x : undefined), then)) return false;
       }
   }
   return true;
@@ -1061,7 +1171,7 @@ function landingRead(el: any, c: Node | null): unknown {
     else if (el._fn) within(w, () => prepareComputed(el, false));
     if (el._base) el = el._base;
     n = cell(w, el);
-    v = view(w, el, value);
+    v = view(w, el, value, c ?? undefined);
   });
   if (c !== null) {
     let seen = (c as Fork)._seen;
@@ -1266,7 +1376,7 @@ function move(a: any, b: any): void {
   a._subs = a._subsTail = null;
 }
 
-installAheadHooks({
+const hooks: AheadHooks & { shown?: unknown } = {
   planned,
   landed,
   redirect,
@@ -1288,4 +1398,5 @@ installAheadHooks({
   run,
   differs,
   parked: n => isDisplay(n) || staged.includes(n) || waiting.some(w => w.nodes.has(n))
-});
+};
+installAheadHooks(hooks);

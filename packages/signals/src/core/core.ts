@@ -1534,7 +1534,8 @@ export function read<T>(el: any): T {
   let c: Owner | null = creatorPass(context);
   // The windows (`isPending`, `latest`), then a display pass's own graph (forks.ts).
   if (windowRead !== null) return windowRead(el, c as Computed<any> | null) as T;
-  if (ahead !== null) el = ahead.redirect(el, c as Computed<any> | null);
+  if (ahead !== null && (el = ahead.redirect(el, c as Computed<any> | null)) === ahead)
+    return ahead.shown as T;
 
   // The verdict windows' read (verdict.ts), off this path. It wakes a lazy or
   // dormant memo outside the window (#4366).
