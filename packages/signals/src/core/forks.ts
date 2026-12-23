@@ -40,7 +40,7 @@ import { deleteFromHeap, enqueueSub, runHeap } from "./heap.js";
 import { NotReadyError } from "./error.js";
 import { isThenable } from "./async.js";
 import { link } from "./graph.js";
-import { dispose, linkChild } from "./owner.js";
+import { dispose } from "./owner.js";
 import {
   commitPendingNode,
   dirtyQueue,
@@ -522,7 +522,12 @@ function clone(n: Node): Fork {
       CONFIG_DISPLAY
   } as any as Fork;
   f._prevHeap = f;
-  if ((n as any)._fn && n._parent) linkChild(n._parent, f);
+  if ((n as any)._fn && n._parent) {
+    // Beside `n`: it lives as long, in the frame that owns `n`.
+    f._prevSibling = n;
+    if ((f._nextSibling = n._nextSibling)) n._nextSibling!._prevSibling = f;
+    n._nextSibling = f;
+  }
   return f;
 }
 
@@ -630,7 +635,8 @@ function publish(n: Node): void {
   if (type)
     for (const qs of t ? [t._queues, own] : [own])
       if (remove(qs[type - 1], n)) shows = !!globalQueue._queues[type - 1].push(n);
-  if (!shows) return;
+  // An error is published by the pass itself: its readers have not been looked at.
+  if (!shows) return void (n._statusFlags & STATUS_ERROR && differs(n));
   if (t !== null) {
     remove(t._nodes, n);
     unhold(n);
