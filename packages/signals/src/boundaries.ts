@@ -316,7 +316,7 @@ function catchStatus(
           !(
             ((s = b._readers.get(node))?._statusFlags as number) &
             (keeps(b, node) |
-              ((node._config & (CONFIG_VERDICT | CONFIG_HELD_FRAME)) !== CONFIG_VERDICT
+              ((node._config & (CONFIG_VERDICT | CONFIG_HELD_FRAME)) ^ CONFIG_VERDICT
                 ? STATUS_UNINITIALIZED
                 : 0))
           ) &&
