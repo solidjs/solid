@@ -59,6 +59,7 @@ export default defineConfig({
       "@solidjs/web/serialization": resolve(rootDir, "serialization/src/serializer.ts"),
       // The frames client's tiers (lazy, through the packaged specifiers) —
       // to the source, for the same single-instance reason.
+      "@solidjs/web/frames/client": resolve(rootDir, "frames/src/client.ts"),
       "@solidjs/web/frames/trace": resolve(rootDir, "frames/src/trace-tier.ts"),
       "@solidjs/web/frames/regions": resolve(rootDir, "frames/src/regions-tier.ts"),
       "@solidjs/web/frames/assets": resolve(rootDir, "frames/src/assets-tier.ts"),

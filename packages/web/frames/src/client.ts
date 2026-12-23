@@ -2002,4 +2002,5 @@ export function installServerComponents(host: any = getFrameHost(), options?: In
   for (const address in records) showing(address, records[address]);
   g._$SC.reg = showing;
   configureServerFunctionsClient({ responseHandler: handler });
+  return handler;
 }

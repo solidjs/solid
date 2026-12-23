@@ -5092,6 +5092,20 @@ module.exports = [
     external: framesExternal
   },
   {
+    // The on-demand installer (#5528, `@solidjs/web/frames/on-demand`): what a
+    // client entry loads eagerly in place of the frames client, which it then
+    // imports only on a page that shows a server component. The frames client
+    // and the server-function client it configures are external: this is the
+    // stub's own cost on every page of a `components: true` app. Recorded
+    // 2026-12-23 at 479 B brotli / 934 B minified (measured locally, linux).
+    // Cap at measured + 10 B rounded up to 0.01 KB; recorded minified = measured.
+    name: "frames: on-demand installer (the stub; frames client imported on demand)",
+    path: "../../packages/web/frames/dist/on-demand.js",
+    limit: "0.49 KB",
+    capMinified: 934,
+    external: ["solid-js", "@solidjs/web/server-functions/client", "@solidjs/web/frames/client"]
+  },
+  {
     name: "page: base server components (hydrating + dynamic + frames + sf reference)",
     // Size-reduction audit baseline (2026-09-26, next @ 3af4696fb): the
     // whole eager graph of a server-component page with no client stores.

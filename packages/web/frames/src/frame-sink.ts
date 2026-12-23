@@ -2379,7 +2379,10 @@ export function frameTransformDirectResult<T>(
      * `sc:tiers` record it writes either way; absent, the record alone
      * announces the name and the client's `installServerComponents` starts
      * the import from it. Document-wide: the first call's map is the
-     * render's.
+     * render's. The `client` key names the frames client chunk itself: the
+     * document emits a `modulepreload` for it with its first server
+     * component, for a client entry that installs it on demand
+     * (`installServerComponentsOnDemand`).
      */
     tierUrls?: Record<string, string>;
   }
@@ -2415,6 +2418,9 @@ export function frameTransformDirectResult(value, { id, args, tierUrls }) {
         // documentNeeds) — on the shared slot, so every component's mint
         // reads them.
         if (tierUrls && page && page.live && !page.live.tierUrls) page.live.tierUrls = tierUrls;
+        // The frames client chunk, for a client that installs on demand.
+        const client = page && page.live && page.live.tierUrls && page.live.tierUrls.client;
+        if (client && page.registerAsset) page.registerAsset("module", client);
         // This subtree renders on a context DERIVED from the page's
         // (prototype: every shared field and method reads through, as a
         // Loading boundary's buffered context does).

@@ -511,6 +511,19 @@ export default [
     plugins: [externalizeFramesClient].concat(plugins)
   },
   {
+    // The on-demand installer (`@solidjs/web/frames/on-demand`,
+    // frames/src/on-demand.ts): a few hundred bytes the client entry loads
+    // eagerly in place of the frames client, which it imports only when the
+    // page needs it. The frames client and the server-function client are
+    // external by instance (the client it installs must be the one the app's
+    // references call through). No `_SOLID_DEV_` gates, so one build serves
+    // every condition.
+    input: "frames/src/on-demand.ts",
+    output: { file: "frames/dist/on-demand.js", format: "es" },
+    external: ["solid-js", "@solidjs/web/server-functions/client", "@solidjs/web/frames/client"],
+    plugins
+  },
+  {
     // The assets tier (`@solidjs/web/frames/assets`, frames/src/assets-tier.ts):
     // the head mirror a segment's assets record drives — the stylesheet
     // gate, module / typed preloads, inline styles — as a lazy chunk the
