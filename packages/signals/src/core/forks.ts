@@ -585,8 +585,7 @@ function kept(n: Node): boolean {
   }
   const p: any = probesOf(n);
   for (let d = n._deps; d !== null; d = d._nextDep) {
-    // A pass that stopped at a request keeps the links it did not reach.
-    if (d._gen !== n._depGen && !(n._statusFlags & STATUS_PENDING)) break;
+    // A held pass keeps the links of the one on screen (scheduler.ts `trimStaleDeps`).
     const el = d._dep as Node;
     if (forkOf(el)) return false;
     if (p?.has(el))
