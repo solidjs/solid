@@ -526,6 +526,17 @@ export function joinFuture(t: Transaction | null): void {
   } else if (l) merge(l, f);
   if (!globalQueue._running) schedule();
 }
+/** An action started inside a flush whose slice staged nothing is its own
+ * frame: the writes of this flush's effects and of the next tick do not join it
+ * (D-4, D-9, #5251). Its guesses are judged over its own hold, void if it held
+ * nothing (D-33, #5239). */
+export function endSlice(): void {
+  if (pendingNodes.length === 0) {
+    applyGuessesHook?.(flushTransaction && liveTx(flushTransaction));
+    flushTransaction = null;
+    schedule();
+  }
+}
 /** `t` merges into `f`: the work that touched both entangles them (A15).
  * A lane never merges: it is a sub-frame, not a peer — its work is routed
  * per pass (`passLane`). */
@@ -611,7 +622,7 @@ function ownMemoSource(n: Computed<any>, t: Transaction): boolean {
 /** A source the pending node waits on that is `t`'s (held by it, or by no
  * one) — not another transaction's or lane's work. Itself, when it is the
  * source. */
-function ownSource(n: Computed<any>, t: Transaction): boolean {
+export function ownSource(n: Computed<any>, t: Transaction): boolean {
   const sources = n._x?._pendingSources;
   if (sources === undefined) return true;
   for (const s of sources) {
@@ -1197,11 +1208,12 @@ export class GlobalQueue implements IQueue {
           // a write that reaches it later overlaps nothing (#2937: the
           // stale stamp was the bridge that entangled unrelated updates
           // with a never-resolving flight). Its observers are held and
-          // wait on its flight (`blocked`).
+          // wait on its flight (`blocked`); a user effect waits without
+          // blocking (D-6, D-25, #5330).
           if (
             n._pendingValue === NOT_PENDING &&
             (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED &&
-            (n as any)._type !== EFFECT_RENDER
+            !(n as any)._type
           )
             continue;
           // A34 (2): a tick whose writes net to the committed value made no
@@ -1761,13 +1773,10 @@ export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>): 
         CONFIG_STAGED_ERROR
       );
   // D-41: the staged answer is an error — published now, when a value would
-  // show, through the ordinary error path (`stageError`). Its readers first
-  // see it in the cycle after this seam: a tracked re-read there is not a
-  // retry (`read`), or a boundary re-derived by it would retry it forever.
+  // show, through the ordinary error path (`stageError`).
   if (err) {
     const e = n._pendingValue;
     n._pendingValue = NOT_PENDING;
-    n._time = clock + 1;
     notifyStatus(n as Computed<unknown>, STATUS_ERROR, e);
   } else if (applyStaged(n)) {
     // A node born staged (recompute) initializes at this commit.

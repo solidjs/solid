@@ -90,6 +90,7 @@ import {
   merge,
   newTransaction,
   ownFlights,
+  ownSource,
   passLane,
   queuePendingNode,
   releaseQueues,
@@ -109,7 +110,7 @@ import {
   reasks
 } from "./scheduler.js";
 import { SLOT_C, SLOT_DV, SLOT_LV, SLOT_P, SLOT_T, shadowActual } from "./seat.js";
-import type { Computed, Owner, Signal } from "./types.js";
+import type { Computed, Link, Owner, Signal } from "./types.js";
 
 export { latestOf };
 
@@ -184,8 +185,14 @@ export function armGuessed(): void {
 // (`laneWrite`). The site is behind CONFIG_GUESS, which nothing but the
 // layer sets: a bundle without it folds the site.
 export let guessWriteHook: ((el: Signal<any> | Computed<any>, v: unknown) => void) | null = null;
-export function installGuessLayer(write: NonNullable<typeof guessWriteHook>): void {
+/** Its readers re-derive at a guess's correction (guesses.ts `corrected`). */
+let corrected: ((n: Signal<any> | Computed<any>) => void) | null = null;
+export function installGuessLayer(
+  write: NonNullable<typeof guessWriteHook>,
+  correct: NonNullable<typeof corrected>
+): void {
   guessWriteHook = write;
+  corrected = correct;
 }
 /** Shown guesses a correction re-homed into their hold (guesses.ts
  * `supersede`, `dissolveLane`): the slot's value for the screen and untracked
@@ -200,14 +207,15 @@ export const marked = /* @__PURE__ */ new WeakSet<Signal<any>>();
 export function keptGuess(n: Signal<any> | Computed<any>): boolean {
   return guessed && marked.has(n);
 }
-/** `c`'s pass was served `n`'s kept guess as `latest` (verdict.ts, D-34):
- * its link to `n` records the pass, for the hold's landing (`endLanes`).
+/** `c`'s link to `n`, just read: its `_keptGen` records the pass `latest`
+ * served `n`'s guess (D-34), for `corrected` and `endLanes`; 0, a memo's pass
+ * read the guess plainly too (`laneRead`): corrected, it is the hold's work.
  * Nothing linked into `c` since `link(n, c)` (a pull of `n` links into `n`):
  * the edge is `c`'s dep tail, or `n`'s sub tail where `link` kept a
  * non-consecutive re-read. */
-export function keptEdge(n: Signal<any> | Computed<any>, c: Computed<any>): void {
+export function keptEdge(n: Signal<any> | Computed<any>, c: Computed<any>): Link {
   const d = c._depsTail;
-  (d?._dep === n ? d : n._subsTail!)._keptGen = c._depGen;
+  return d?._dep === n ? d : n._subsTail!;
 }
 /** `n`'s readers are stale readers of `t` (re-derived at its landing). */
 export function rerun(n: Signal<any>, t: Transaction): void {
@@ -322,13 +330,7 @@ function linkLanes(a: Transaction, b: Transaction): void {
  * blocks `k`'s parent, not `k` — nor, through the link, `l`: the guess
  * shows, A17.) */
 function linkBlocked(l: Transaction): boolean {
-  const g = l._links;
-  if (g !== null)
-    for (let i = 0; i < g.length; i++) {
-      const k = g[i];
-      if (k !== l && (k._open !== 0 || ownFlights(k) || nestedBlocked(k))) return true;
-    }
-  return false;
+  return l._links !== null && l._links.some(k => k !== l && (k._open !== 0 || ownFlights(k)));
 }
 function unlink(l: Transaction): void {
   const g = l._links;
@@ -384,7 +386,13 @@ export function laneStage(
     if (!(el._flags & REACTIVE_LANE_READ) && !(el._config & CONFIG_ASYNC)) errored = false;
     else laneWait(el, l);
   }
-  if (!(create || errored || el._flags & REACTIVE_LANE_READ || el._config & CONFIG_GUESS)) {
+  // A verdict reader that mounted content still waiting on its async is the
+  // hold's: the fallback stays until the landing, and the lane's other readers
+  // show now (D-25, F-2, S-46, #5092).
+  const h = resolveTx(l._parent!),
+    gate = !create && !errored && h._verdict === l && mountsPending(el, h);
+  if (gate) joinFuture(h);
+  if (gate || !(create || errored || el._flags & REACTIVE_LANE_READ || el._config & CONFIG_GUESS)) {
     const x = el._x;
     if (x !== null) {
       const tx = x._transaction;
@@ -596,7 +604,7 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
       if (guess) n._pendingValue = truth;
       if (l._shown && guessed) marked.add(n);
       holdNode(n, into);
-      insertSubs(n);
+      if (guessed) corrected!(n);
     } else {
       // A correction: the lane's derivations are void. Shown, what the
       // screen showed stays the screen (committed, inputs published — every
@@ -720,12 +728,13 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
     if (c !== null && tracking && !(c._config & CONFIG_CHILDREN_FORBIDDEN)) enterLane(l, c);
     return NOT_PENDING;
   }
+  // #4788 (D-33): an action's imperative read of a guess — its body, a
+  // setter — that a guess it writes next may derive from. A cleanup's action
+  // has the owner being disposed as `c` (#5239).
+  // A store's node is its own key (store/store.ts), noted like any other.
+  if (guess && actionDepth && !tracking) readGuesses.push(l, question);
   if (c === null) {
     if (__TEST__) shadowActual(SLOT_LV);
-    // #4788 (D-33): an action's imperative read of a guess — its body, a
-    // setter — that a guess it writes next may derive from.
-    // A store's node is its own key (store/store.ts), noted like any other.
-    if (guess && actionDepth) readGuesses.push(l, question);
     return latestOf(el);
   }
   const pending = !guess && status & STATUS_PENDING;
@@ -822,6 +831,8 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
   // A boundary's tree (CONFIG_FRAME, not an effect) flattens what its insert
   // effects would show: a shown member reads as it shows, the lane's guesses
   // on the screen (D-33, #4999).
+  // A memo that reads the guess plainly re-derives at its correction (D-34).
+  if (guessed && tracking && !(c as any)._type) keptEdge(el, c)._keptGen = 0;
   enterLane(l, c);
   if (__TEST__ && !pending) shadowActual(SLOT_LV);
   return pending &&
@@ -975,7 +986,8 @@ function lanesBlocked(t: Transaction): boolean {
   // A frame flight the seam parked beside its reader's lane pass (R5) is the
   // hold's question still: the hold waits on it (`park`).
   if (!t._lane && r5Hook && r5Hook(null, t)) return true;
-  return (t._lane && linkBlocked(t)) || nestedBlocked(t);
+  // Lanes do not nest: a lane has a link group, a hold has lanes.
+  return t._lane ? linkBlocked(t) : nestedBlocked(t);
 }
 /** Mounts a probing pass opened and a hold holds (CONFIG_MOUNT_AHEAD,
  * born held render effects): collected from the live transactions' node
@@ -1006,6 +1018,19 @@ function replacedIn(r: Computed<any>, l: Transaction): boolean {
   while (o._flags & REACTIVE_ZOMBIE) o = o._parent;
   const t = o._x?._transaction;
   return t === l || (!!t && !!l._links && l._links.indexOf(t) !== -1);
+}
+/** Whether `o`'s pass mounted content that waits on its own async, on screen
+ * once attached (F-2, S-46): not behind a fallback of its own (S-31). */
+function mountsPending(o: Owner, t: Transaction): unknown {
+  for (let c: any = o._firstChild; c !== null; c = c._nextSibling)
+    if (
+      (c._statusFlags & STATUS_UNINITIALIZED &&
+        c._statusFlags & STATUS_PENDING &&
+        (c._type ? !hiddenHook?.(c) : shownBy(c)) &&
+        ownSource(c, t)) ||
+      mountsPending(c, t)
+    )
+      return 1;
 }
 function shownBy(r: Computed<any>): unknown {
   for (let s = r._subs; s !== null; s = s._nextSub)
@@ -1089,7 +1114,7 @@ function laneWait(el: Computed<any>, l: Transaction): void {
  * a round later — after those readers have shown the lane's answer — even
  * when nothing else holds it (#4393). */
 const revealing: Transaction[] = [];
-/** The lanes under `t` (its own; a link group's are each other's). */
+/** The lanes under hold `t`. */
 function nestedBlocked(t: Transaction): boolean {
   if (revealing.indexOf(t) !== -1) return true;
   for (let i = 0; i < lanes.length; i++) {
@@ -1142,18 +1167,25 @@ function landing(u: Transaction): void {
 }
 /** Read before the lanes end: a lane's runs are its reveal's (F-6). */
 function walk(u: Transaction): void {
+  // A reader served a kept guess re-derives after this landing (`endLanes`).
+  const kept = guessed && u._nodes.some(n => marked.has(n));
   // As `reruns` judges it: a stale-reader memo re-derives onto a question of
   // its own, and the landing's held runs wait for a re-derivation.
   if (
-    !u._reruns.some(r => !(r as any)._type && r._flags & REACTIVE_FRAME_READ) ||
-    !u._reruns.some(
-      r =>
-        (r._flags & REACTIVE_FRAME_READ || r._config & CONFIG_VERDICT) &&
-        ((r as any)._type || r._config & CONFIG_HELD)
-    )
+    !kept &&
+    (!u._reruns.some(r => !(r as any)._type && r._flags & REACTIVE_FRAME_READ) ||
+      !u._reruns.some(
+        r =>
+          (r._flags & REACTIVE_FRAME_READ || r._config & CONFIG_VERDICT) &&
+          ((r as any)._type || r._config & CONFIG_HELD)
+      ))
   )
     return;
   if (!waiting) ((waiting = new Set()), globalQueue._queues[1].push(() => (waiting = null)));
+  // The hold's own effects wait with its held runs, or a landing answer shows
+  // beside content the hold still keeps back (F-1, F-2).
+  if (kept)
+    for (const n of u._nodes) if ((n as any)._type && !n._x!._transaction?._lane) waiting.add(n);
   const q: any[] = u._nodes.filter(n => !(n._config & CONFIG_VERDICT));
   for (let n; (n = q.pop()); )
     for (let s = n._subs; s; s = s._nextSub) {
