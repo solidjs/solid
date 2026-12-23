@@ -881,9 +881,9 @@ function createBoundary<T>(
           return fallback(b);
         }
       }
-      // A tree carrying a status is not read: an errored memo's re-read retries
-      // it (F-9), and a pending one read as lane work would serve its committed
-      // value (D-25) where the swap must still be the fallback. Linked, so its
+      // A tree carrying a status is not read: a pending one read as lane work
+      // would serve its committed value (D-25) where the swap must still be the
+      // fallback. Linked, so its
       // recovery re-derives this pass. A swap to the fallback staged in a hold
       // leaves the content on screen: a lane pass derives it with its guesses
       // (D-17, D-33, F-1, #4999).
