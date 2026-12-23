@@ -1101,7 +1101,11 @@ function laneWait(el: Computed<any>, l: Transaction): void {
   // A flight that is only a re-ask holds nothing new (D-34 ¶3): the frame
   // does not take it as its question, so the lane does not wait on it.
   if (el._x!._pendingSources && reasks(el)) return;
+  // A flight the frame's own work asked is the frame's to wait for: the pass
+  // is its stale reader, re-derived on the screen, and the guess shows (F-6).
+  const own = !(el._config & CONFIG_ASYNC) && ownSource(el, t!);
   joinFuture(null);
+  if (own) return staleReader(el, flushTransaction!);
   l.over = flushTransaction!;
   (l.waits ??= []).push(el);
   // Not a staged reader to re-derive on the committed world at this seam:
