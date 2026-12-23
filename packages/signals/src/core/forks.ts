@@ -202,12 +202,14 @@ function follows(x: Node): boolean {
   const p = probesOf(x);
   for (let d = x._deps; d !== null; d = d._nextDep) {
     const el = d._dep as Node,
-      b = (el as Fork)._base ?? el;
-    if (moved.has(b)) return true;
-    if (p && p.get(el)! & LATEST && heldBy(b)) {
-      const w = waiting.find(w => w.back.has(b));
-      if (!w || w.back.get(b)![0] !== answer(b)) return true;
-    }
+      b = (el as Fork)._base ?? el,
+      n = forkOf(b) ?? b,
+      w = waiting.find(w => w.back.has(n));
+    if (
+      moved.has(b) ||
+      (w ? w.back.get(n)![0] !== answer(n) : p && p.get(el)! & LATEST && heldBy(b))
+    )
+      return true;
   }
   return false;
 }
@@ -274,9 +276,7 @@ function linked(c: Node, el: Node): boolean {
 function probesOf(c: Node): Probes | null {
   const p = c._config & CONFIG_PROBES ? probers.get(c) : undefined;
   // A pass that stopped at a request keeps the windows it did not reach.
-  return p &&
-    (p.gen === c._depGen ||
-      (c._statusFlags & STATUS_PENDING && !(c._flags & REACTIVE_RECOMPUTING_DEPS)))
+  return p && (p.gen === c._depGen || (c._x?._blocked && !(c._flags & REACTIVE_RECOMPUTING_DEPS)))
     ? p
     : null;
 }
