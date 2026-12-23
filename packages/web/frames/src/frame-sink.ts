@@ -1408,12 +1408,37 @@ function argDigest(value) {
     return value;
   }
 }
-/** Record the value a watched arg sent, digested before the app can edit it. */
-function settleArg(state, value) {
-  state.settled = true;
-  state.last = value;
-  state.digest = argDigest(value);
-  return state;
+/**
+ * Whether a watched arg's re-read `value` has the contents it `last` sent, as
+ * the serializer would tell them apart. `again` is a second read: an object
+ * both reads return is the app's, which may have edited the sent one since,
+ * so it compares by reference.
+ */
+function sameArg(last, value, again?, seen = new Map()) {
+  if (Object.is(last, value)) return true;
+  if (value === again || !last || !value) return false;
+  if (typeof last !== "object" || typeof value !== "object") return false;
+  if (seen.has(last) || seen.has(value)) return seen.get(last) === value;
+  seen.set(last, value).set(value, last);
+  if (isContainerTraced(last) || isContainerTraced(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.getPrototypeOf(last)) return false;
+  if (proto === Date.prototype) return Object.is(last.getTime(), value.getTime());
+  if (proto !== Object.prototype && proto !== Array.prototype && proto !== null) return false;
+  if (!Object.isExtensible(last) || !Object.isExtensible(value)) return false;
+  // An array's own keys name its holes and its length too.
+  const keys = Reflect.ownKeys(value);
+  const sent = Reflect.ownKeys(last);
+  if (keys.length !== sent.length) return false;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (k !== sent[i] || typeof k === "symbol") return false;
+    const a = Object.getOwnPropertyDescriptor(last, k);
+    const b = Object.getOwnPropertyDescriptor(value, k);
+    if (a.get || a.set || b.get || b.set) return false;
+    if (!sameArg(a.value, b.value, again?.[k], seen)) return false;
+  }
+  return true;
 }
 /** A pending arg's digest: still pending is unchanged. */
 const PENDING_ARG = {};
@@ -1820,7 +1845,7 @@ export function createDocumentSlotProps(clientProps, frameId) {
                 const nested = (nestedOf[key] = parked = new Map());
                 try {
                   value = evaluate();
-                  states[key] = settleArg({}, value);
+                  states[key] = { settled: true, last: value };
                 } catch (err) {
                   // The attempt's markup is gone; its parked fills' records
                   // are declared all the same.
@@ -1831,7 +1856,8 @@ export function createDocumentSlotProps(clientProps, frameId) {
                   if (!blocked) throw err;
                   const state = (states[key] = { settled: false });
                   value = retryArgUntilSettled(evaluate, blocked, key, occurrence, v => {
-                    settleArg(state, v);
+                    state.settled = true;
+                    state.last = v;
                     // The settle is a commit: other bindings may read the
                     // same source. (This binding's own re-emission stays
                     // gated on inequality with the value just recorded.)
@@ -2588,7 +2614,7 @@ function retryArgUntilSettled(evaluate, blocked, key, occurrence, onSettle) {
  * slot arg, shared by BOTH faces. Opened after the occurrence's record
  * emits; the sink sweeps it at every commit until the response completes. A
  * sweep re-evaluates the arg under its render owner and, when its value
- * changed (`argDigest`), re-emits the occurrence's record through `emit` — the per-face
+ * changed (`sameArg`), re-emits the occurrence's record through `emit` — the per-face
  * transport strategy:
  *
  *   - stream face: scalars ride the record literally; objects mint a
@@ -2647,7 +2673,8 @@ function openArgBinding(sink, ledgerKey, occurrence, key, evaluate, state, emit)
         state.settled = false;
         emit(
           retryArgUntilSettled(evaluate, blocked, key, occurrence, v => {
-            settleArg(state, v);
+            state.settled = true;
+            state.last = v;
             sink.commit();
           })
         );
@@ -2661,8 +2688,15 @@ function openArgBinding(sink, ledgerKey, occurrence, key, evaluate, state, emit)
         sink.closeBinding(ledgerKey);
         return;
       }
-      if (value === state.last || argDigest(value) === state.digest) return;
-      settleArg(state, value);
+      if (value === state.last) return;
+      // Read again only for equal contents: a getter that starts work (a
+      // request) at each read never gets here.
+      if (
+        sameArg(state.last, value) &&
+        sameArg(state.last, value, owner ? runWithOwner(owner, evaluate) : evaluate())
+      )
+        return;
+      state.last = value;
       if (isServerContent(value)) {
         sink.closeBinding(ledgerKey);
         emit(Promise.reject(contentArgError(key, occurrence)));
@@ -2851,7 +2885,8 @@ export function createSlotProps(sink, frame) {
                 pending = true;
                 const pendingState = state;
                 value = retryArgUntilSettled(evaluate, blocked, key, occurrence, v => {
-                  settleArg(pendingState, v);
+                  pendingState.settled = true;
+                  pendingState.last = v;
                   // The settle is a commit: other watched args may read the
                   // same source. (This binding's own re-emission stays gated
                   // on inequality with the value just recorded.)
@@ -2866,7 +2901,7 @@ export function createSlotProps(sink, frame) {
               if (value == null || t === "string" || t === "number" || t === "boolean") {
                 args[key] = value;
                 vals[key] = digest(value);
-                if (evaluate) state = settleArg({}, value);
+                if (evaluate) state = { settled: true, last: value };
               } else if (!isContainerTraced(value) && isServerContent(value)) {
                 // Containers fall through to the data path below (their
                 // serialization is the trace plugin's), and the guard keeps a
@@ -2916,7 +2951,7 @@ export function createSlotProps(sink, frame) {
                   ctx.serialize(ref, argBorderForm(value, needs));
                   args[key] = { $ref: ref };
                 }
-                if (evaluate && !state) state = settleArg({}, value);
+                if (evaluate && !state) state = { settled: true, last: value };
               }
               if (prev && prev.vals[key] !== vals[key]) changed = true;
               // A re-runnable arg that classified as DATA (settled or
