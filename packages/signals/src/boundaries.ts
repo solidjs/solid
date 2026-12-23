@@ -530,7 +530,12 @@ export function prune(b: Boundary, pass?: boolean | 0): number {
         if (pass === 0) break;
         continue;
       }
-      if ((s !== b._tree || b._armed) && (s._config & CONFIG_HELD) === CONFIG_HELD) {
+      if (
+        (s !== b._tree || b._armed) &&
+        s._config & CONFIG_HELD &&
+        // What a reader shows ahead of the hold is its own answer.
+        !(b._error && ahead !== null && r !== s && !(r._config & CONFIG_HELD))
+      ) {
         // Landed, held: the content is that transaction's — the output's
         // pass enters it and the reveal lands with the reader's run. The
         // seam, past its park decision, waits for the commit instead. (A

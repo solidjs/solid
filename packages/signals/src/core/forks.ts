@@ -16,6 +16,7 @@ import {
   NOT_PENDING,
   REACTIVE_DIRTY,
   REACTIVE_DISPOSED,
+  REACTIVE_ZOMBIE,
   REACTIVE_IN_HEAP,
   REACTIVE_RECOMPUTING_DEPS,
   STATUS_ERROR,
@@ -583,12 +584,18 @@ function agrees(n: Node): 0 | 1 | 2 {
         !isSame(el, newest(f), newest(el))
       )
         return 0;
-    } else if ((!k || k & PLAIN) && heldPlain(el)) return 0;
+    } else if ((!k || k & PLAIN) && heldPlain(el)) return opens(n, el) ? 2 : 0;
   }
   if (n._config & CONFIG_HELD && mine.length > 1 && from(n, null, new Set()))
     for (const c of mine) if (c !== n && readsHeld(c, mine) && !sheltered(c)) return 2;
   return 1;
 }
+/** What each node read on screen, while its next pass is not there yet. */
+const before = new WeakMap<Node, Set<unknown>>();
+/** `n` reads `el` for the first time under `latest`: content it opens, a mount
+ * like any other (S-46), not a value it keeps. */
+const opens = (n: Node, el: Node): boolean =>
+  before.has(n) && !before.get(n)!.has(el) && from(n, null, new Set());
 /** Whether what `n` created reads a value of the hold that the screen lacks. */
 function readsHeld(c: Node, mine: Node[]): Node | null {
   for (let d = c._deps; d !== null && d._gen === c._depGen; d = d._nextDep) {
@@ -689,7 +696,8 @@ function look(n: Node, changed: boolean): void {
     if (!isDisplay(c) && !due.has(c) && agrees(c) === 1) due.set(c, false);
     return;
   }
-  let same = (n as any)._fn ? agrees(n) : 1;
+  // A branch its hold removes is on screen until the landing: its own passes are over.
+  let same = n._flags & REACTIVE_ZOMBIE ? 0 : (n as any)._fn ? agrees(n) : 1;
   const b = (n as any)._bounds;
   if (b) {
     // The swap `on` asked for is shown with it (D-17).
@@ -706,8 +714,6 @@ function look(n: Node, changed: boolean): void {
     if (f !== null) drop(f);
     if (same === 1) {
       publish(n);
-      const h = n._statusFlags & STATUS_ERROR ? (hiddenHook?.(n) as any) : null;
-      if (h?._error && h._output._config & CONFIG_HELD) due.set(h._output, false);
       if ((n as any)._arms?._asked && !((n as any)._arms._asked = false))
         (swaps.add((n as any)._arms._output), due.set((n as any)._arms._output, true));
     }
@@ -774,6 +780,11 @@ function run(el: any, prev: any): any {
     return adopt(el, p);
   }
   const f: any = forkOf(el);
+  if (probers.size && !(el._config & (CONFIG_HELD | CONFIG_STAGED))) {
+    const deps = new Set<unknown>();
+    for (let d = el._deps; d !== null; d = d._nextDep) deps.add(d._dep);
+    el._statusFlags & STATUS_UNINITIALIZED ? before.delete(el) : before.set(el, deps);
+  }
   return f !== null && adoptable(el, f, prev) ? adopt(el, f) : el._fn(prev);
 }
 function adoptable(n: Node, f: any, prev: unknown): boolean {
@@ -933,6 +944,8 @@ function owed(first: boolean): boolean {
   if (first) {
     for (const f of forks) due.set(f._base, !!due.get(f._base));
     for (const n of published) due.set(n, !!due.get(n));
+    for (const t of transactions)
+      for (const n of t._nodes as any[]) if (n._bounds?._error && !due.has(n)) due.set(n, false);
   }
   for (const [c, p] of probers) {
     if (c._flags & REACTIVE_DISPOSED) probers.delete(c);
