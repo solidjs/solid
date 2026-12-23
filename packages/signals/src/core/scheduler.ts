@@ -382,6 +382,9 @@ export interface Transaction {
    * The frame (`over`) holds on them and reveals with the lane (lanes.ts
    * `lanesBlocked`). */
   waits?: Computed<any>[];
+  /** The flights this hold still waits on though a guess's pass over the node
+   * its frame hung from took that frame down (lanes.ts `keepWaits`): node, flight. */
+  kept?: [Computed<any>, Computed<any>][];
   /** How many of `_nodes` lanes.ts `collectMounts` has looked at (S-58). */
   scanned?: number;
   /** #4806: a verdict lane whose pass opened content over the hold's staging. */
@@ -560,6 +563,7 @@ export function merge(t: Transaction, f: Transaction): void {
   append(f._queues[1], t._queues[1]);
   append(f._reruns, t._reruns);
   if (t._marks !== null) append((f._marks ??= []), t._marks);
+  if (guessing && t.kept) append((f.kept ??= []), t.kept);
   transactions.splice(transactions.indexOf(t), 1);
 }
 /** A15: a hold is a property of the async node — observed pending by a

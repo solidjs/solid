@@ -12,6 +12,7 @@ import {
   createMemo,
   createOptimistic,
   createOptimisticStore,
+  createRenderEffect,
   createSignal,
   flush
 } from "solid-js";
@@ -29,31 +30,37 @@ interface Reads {
   busy: () => boolean;
   flag: { busy: boolean };
   data: () => string;
+  ownAsk?: () => Promise<string>;
+}
+
+function Panel(r: Reads) {
+  const data = r.ownAsk ? createMemo(r.ownAsk) : r.data;
+  return <b>[{data()}]</b>;
 }
 
 /** The same panel, its condition reading a guess beside the held `open`. */
 const forms: Record<string, (r: Reads) => any> = {
   Show: r => (
     <Show when={r.open() && { busy: r.busy() }} fallback="closed">
-      <b>[{r.data()}]</b>
+      <Panel {...r} />
     </Show>
   ),
   "Show, guess read first": r => (
     <Show when={r.busy() !== undefined && r.open()} fallback="closed">
-      <b>[{r.data()}]</b>
+      <Panel {...r} />
     </Show>
   ),
   Switch: r => (
     <Switch fallback="closed">
       <Match when={r.open() && { busy: r.busy() }}>
-        <b>[{r.data()}]</b>
+        <Panel {...r} />
       </Match>
     </Switch>
   ),
-  ternary: r => <>{r.open() && { busy: r.busy() } ? <b>[{r.data()}]</b> : "closed"}</>,
+  ternary: r => <>{r.open() && { busy: r.busy() } ? <Panel {...r} /> : "closed"}</>,
   "optimistic store": r => (
     <Show when={r.open() && { busy: r.flag.busy }} fallback="closed">
-      <b>[{r.data()}]</b>
+      <Panel {...r} />
     </Show>
   )
 };
@@ -62,10 +69,21 @@ const forms: Record<string, (r: Reads) => any> = {
  * the first load. */
 const timings = ["with open", "before open", "first load"] as const;
 
-function setup(form: string, inLoading: boolean, showData: boolean) {
+function setup(
+  form: string,
+  inLoading: boolean,
+  showData: boolean,
+  ownAsk?: () => Promise<string>
+) {
+  let shownOther = "";
   let land!: (v: string) => void;
   let endSave!: () => void;
-  let api!: { setOpen(v: boolean): void; setKey(v: number): void; save(): void };
+  let api!: {
+    setOpen(v: boolean): void;
+    setKey(v: number): void;
+    setOther(v: string): void;
+    save(): void;
+  };
   const el = document.createElement("div");
   const dispose = render(() => {
     const [open, setOpen] = createSignal(false);
@@ -80,16 +98,28 @@ function setup(form: string, inLoading: boolean, showData: boolean) {
       });
       yield new Promise<void>(r => (endSave = r));
     });
-    api = { setOpen, setKey, save };
+    const [other, setOther] = createSignal("");
+    createRenderEffect(other, v => {
+      shownOther = v;
+    });
+    api = { setOpen, setKey, setOther, save };
     const app = () => (
       <p>
+        {busy() ? "saving " : ""}
         {open() ? "open" : "shut"} {showData ? `(${data()}) ` : ""}
-        {forms[form]({ open, busy, flag, data })}
+        {forms[form]({ open, busy, flag, data, ownAsk })}
       </p>
     );
     return inLoading ? <Loading fallback="loading">{app()}</Loading> : app();
   }, el);
-  return { el, dispose, api, land: (v: string) => land(v), endSave: () => endSave() };
+  return {
+    el,
+    dispose,
+    api,
+    other: () => shownOther,
+    land: (v: string) => land(v),
+    endSave: () => endSave()
+  };
 }
 
 describe("a guess read by a condition whose held change waits on its content (#5581)", () => {
@@ -110,15 +140,15 @@ describe("a guess read by a condition whose held change waits on its content (#5
           await tick();
           expect(t.el.textContent).toBe("shut closed");
 
-          // The guess neither lands `open` without its content nor mounts the
-          // content over old data.
+          // The guess shows at once; it neither lands `open` without its
+          // content nor mounts the content over old data.
           t.api.save();
           await tick();
-          expect(t.el.textContent).toBe("shut closed");
+          expect(t.el.textContent).toBe("saving shut closed");
 
           t.land("b");
           await tick();
-          expect(t.el.textContent).toBe("open [b]");
+          expect(t.el.textContent).toBe("saving open [b]");
           t.endSave();
           await tick();
           expect(t.el.textContent).toBe("open [b]");
@@ -135,12 +165,51 @@ describe("a guess read by a condition whose held change waits on its content (#5
     await tick();
     t.api.save();
     await tick();
-    expect(t.el.textContent).toBe("shut (a) closed");
+    expect(t.el.textContent).toBe("saving shut (a) closed");
     t.land("b");
     await tick();
-    expect(t.el.textContent).toBe("open (b) [b]");
+    expect(t.el.textContent).toBe("saving open (b) [b]");
     t.endSave();
     await tick();
+    expect(t.el.textContent).toBe("open (b) [b]");
     t.dispose();
   });
+
+  test("closing the panel again stops waiting for its content", async () => {
+    const t = setup("Show", false, false);
+    await tick();
+    t.api.setOpen(true);
+    t.api.setOther("changed");
+    await tick();
+    t.api.save();
+    await tick();
+    expect(t.el.textContent).toBe("saving shut closed");
+    expect(t.other()).toBe("");
+    t.api.setOpen(false);
+    await tick();
+    expect(t.el.textContent).toBe("saving shut closed");
+    expect(t.other()).toBe("changed");
+    t.dispose();
+  });
+
+  for (const form of ["Show", "Switch", "ternary"])
+    test(`${form}, the content starts its own request`, async () => {
+      const lands: ((v: string) => void)[] = [];
+      const t = setup(form, false, false, () => new Promise<string>(r => lands.push(r)));
+      await tick();
+      t.api.setOpen(true);
+      await tick();
+      expect(lands.length).toBe(1);
+      t.api.save();
+      await tick();
+      expect(t.el.textContent).toBe("saving shut closed");
+      lands[0]("own");
+      await tick();
+      expect(t.el.textContent).toBe("saving open [own]");
+      expect(lands.length).toBe(1);
+      t.endSave();
+      await tick();
+      expect(t.el.textContent).toBe("open [own]");
+      t.dispose();
+    });
 });

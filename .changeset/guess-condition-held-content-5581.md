@@ -2,4 +2,4 @@
 "@solidjs/signals": patch
 ---
 
-A guess read by a `<Show>` or `<Switch>` condition no longer opens a panel before its content is ready: when the write that opens it is held on that content, the guess and the panel now show together (#5581).
+A guess read by a `<Show>` or `<Switch>` condition no longer opens a panel before its content is ready: the guess shows at once, and the panel opens when its content arrives (#5581).
