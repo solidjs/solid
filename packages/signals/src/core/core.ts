@@ -901,7 +901,8 @@ function frameRead(c: Computed<any>, el: Signal<any> | Computed<any>): boolean {
     // re-based over this hold's answer: it reads that staging without joining
     // (F-1, F-7, D-34; #4536, #4576, #4643).
 
-    if (!(t === flushTransaction || bornInto(c, t))) {
+    // The display's own pass is never the flush's transaction's, whichever that is.
+    if (!((t === flushTransaction && !(c._config & CONFIG_DISPLAY)) || bornInto(c, t))) {
       staleReader(c, t);
       // They no longer wait on `el`'s flight.
 
