@@ -2009,12 +2009,9 @@ function reconcileTarget(
                 if (k !== undefined && !byKey.has(k)) byKey.set(k, c.v);
               }
         }
-        pv = byKey.get(nk);
-        if (pv === undefined && displaced !== null) {
-          pv = displaced.get(nk);
-          displaced.delete(nk);
-        }
+        pv = byKey.get(nk) ?? displaced?.get(nk);
       }
+      if (displaced !== null && nk !== undefined && displaced.get(nk) === pv) displaced.delete(nk);
       // The truth of a row the guess made is the guess's hold's until it
       // commits: the screen keeps the row as guessed (D-34).
       const hi = holdIn;

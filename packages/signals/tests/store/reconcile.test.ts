@@ -215,6 +215,22 @@ describe("setState with reconcile", () => {
     expect(state[4]).toBe(draftB);
   });
 
+  test("does not reuse a displaced row that also stayed in its slot", () => {
+    const row = { id: 1, name: "Shared" };
+    const [state, setState] = createStore<{ id?: number; name: string }[]>([row, row]);
+    const shared = state[0];
+    expect(state[1]).toBe(shared);
+
+    setState(
+      reconcile([{ name: "Imported" }, { id: 1, name: "First" }, { id: 1, name: "Second" }])
+    );
+    flush();
+
+    expect(state[1]).toBe(shared);
+    expect(state[1].name).toBe("First");
+    expect(state[2].name).toBe("Second");
+  });
+
   test("Reconcile top level key mismatch", () => {
     const JOHN = { id: 1, firstName: "John", lastName: "Snow" },
       NED = { id: 2, firstName: "Ned", lastName: "Stark" };
