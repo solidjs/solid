@@ -972,6 +972,22 @@ function lanesBlocked(t: Transaction): boolean {
         l.waits.some(n => n._statusFlags & STATUS_PENDING)
       )
         return true;
+      // A memo in a guess's lane keeps showing the old answer of `t`'s flight:
+      // landing first, `t` would put its change beside it (F-1, F-2).
+      if (
+        !isVerdict(l) &&
+        l._nodes.some(
+          (n: any) =>
+            n._statusFlags & STATUS_PENDING &&
+            !(n._type || n._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) &&
+            n._x._pendingSources &&
+            n._x._transaction === l &&
+            ownSource(n, t) &&
+            !reasks(n) &&
+            shownBy(n)
+        )
+      )
+        return true;
     }
   // S-46 (D-25): a mount a display-ahead read gates attaches at the
   // landing; the verdict lane that opened it reveals with that landing, not
@@ -1034,7 +1050,12 @@ function mountsPending(o: Owner, t: Transaction): unknown {
 }
 function shownBy(r: Computed<any>): unknown {
   for (let s = r._subs; s !== null; s = s._nextSub)
-    if ((s._sub as any)._type === EFFECT_RENDER && !hiddenHook?.(s._sub)) return 1;
+    if (
+      (s._sub as any)._type === EFFECT_RENDER &&
+      !(s._sub._flags & REACTIVE_ZOMBIE) &&
+      !hiddenHook?.(s._sub)
+    )
+      return 1;
 }
 /** A collected mount still held, uninitialized, on screen and waiting —
  * on its own flight, an action open in its frame, or a flight its frame

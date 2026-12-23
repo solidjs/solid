@@ -7,7 +7,16 @@
 // at once (F-6): the request is the selection's, so only the selection waits
 // for it, however the panel reads the list beside it.
 import { expect, test } from "vitest";
-import { Loading, action, createMemo, createOptimisticStore, createSignal, flush } from "solid-js";
+import {
+  For,
+  Loading,
+  action,
+  createMemo,
+  createOptimistic,
+  createOptimisticStore,
+  createSignal,
+  flush
+} from "solid-js";
 import { render } from "@solidjs/web";
 
 const tick = async () => {
@@ -98,3 +107,63 @@ test.each(Object.keys(panels))("a second guess shows while a selection is held: 
   expect(screen()).toBe("1,2 | 3 | #3 out three");
   dispose();
 });
+
+// The other half: with a guess out, the selection still waits for its request
+// when the only reader of the request also reads the guess, or was built by it.
+const readers: Record<string, (p: { info: () => string; count: () => number }) => any> = {
+  "a memo of the request and the guess": p => {
+    const line = createMemo(() => `${p.info()} ${p.count()}`);
+    return <>{line()}</>;
+  },
+  "a row the guess built": p => (
+    <For each={[p.count()]} keyed={false}>
+      {n => (
+        <>
+          {p.info()} {n()}
+        </>
+      )}
+    </For>
+  )
+};
+
+test.each(Object.keys(readers))(
+  "a selection waits for its request under a guess: %s",
+  async name => {
+    const waits: Record<string, ((v?: any) => void)[]> = {};
+    const ask = (key: string) => new Promise<any>(r => (waits[key] ??= []).push(r));
+    const land = async (key: string, value?: any) => {
+      for (const r of waits[key].splice(0)) r(value);
+      await tick();
+    };
+    let like!: () => void, select!: (id: number) => void;
+    const el = document.createElement("div");
+    const dispose = render(() => {
+      const [selected, setSelected] = createSignal(1);
+      const [count, setCount] = createOptimistic(0);
+      select = setSelected;
+      const info = createMemo(() => ask(`info${selected()}`));
+      like = action(function* () {
+        setCount(n => n + 1);
+        yield ask("like");
+      });
+      return (
+        <>
+          #{selected()} {readers[name]({ info, count })}
+        </>
+      );
+    }, el);
+    await tick();
+    await land("info1", "one");
+    like();
+    await tick();
+    expect(el.textContent).toBe("#1 one 1");
+    select(2);
+    await tick();
+    expect(el.textContent).toBe("#1 one 1");
+    await land("info2", "two");
+    expect(el.textContent).toBe("#2 two 1");
+    await land("like");
+    expect(el.textContent).toBe("#2 two 0");
+    dispose();
+  }
+);
