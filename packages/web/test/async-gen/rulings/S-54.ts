@@ -62,8 +62,8 @@ export default {
         },
         {
           after: 10,
-          screen: "<span>vm0:2 vm2:5 </span><span>pm0:true </span>",
-          note: "the action ends: the guesses revert and both re-fetch"
+          screen: "<span>vm0:1 vm2:3 </span><span>pm0:false </span>",
+          note: "the action ends: the guesses revert to the inputs the committed answers are for, so those answers show again and nothing is asked (ruled 2026-12-12)"
         }
       ],
       forbid: [

@@ -103,7 +103,7 @@ describe("a held lane from the outside", () => {
     ]);
   });
 
-  it("#3460 a createOptimistic reader mounted mid-hold behaves the same (latest() is not special)", async () => {
+  it("#3460 a createOptimistic reader mounted mid-hold behaves the same until the guess ends", async () => {
     reset();
     const log: string[] = [];
     const when: number[] = [];
@@ -131,12 +131,15 @@ describe("a held lane from the outside", () => {
     setShow(true);
     await settle();
     await advanceTo(12000);
+    // The guess ends on the input the committed answer is for: that answer shows
+    // again and nothing is asked (ruled 2026-12-12). The `latest` form above
+    // writes 0 back, a new question, and waits for it.
     expect(frames(log, when)).toEqual([
       "0: Late: hidden | Value: 0",
       "2000: Details: 0",
       "3500: Late: 0",
       "5000: Details: 1 | Late: 1 | Value: 1",
-      "8000: Details: 0 | Late: 0 | Value: 0"
+      "6000: Details: 0 | Late: 0 | Value: 0"
     ]);
   });
 
@@ -273,7 +276,8 @@ describe("a held lane from the outside", () => {
     await settle();
     await advanceTo(9000);
     // Never `1:0`, and never `1:1` (the guess was wrong).
-    expect(frames(log, when).map(f => f.split(": ")[1])).toEqual(["0:0", "0:0"]);
+    // The screen never showed the guess, so nothing is applied again (D-34).
+    expect(frames(log, when).map(f => f.split(": ")[1])).toEqual(["0:0"]);
   });
 
   // #3479 review (fuzzer latest-1 #2481): a loading boundary mounted mid-hold
