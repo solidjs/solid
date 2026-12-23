@@ -198,7 +198,7 @@ function wakeFamily(fam: StoreFamily): void {
  * would see the one error twice (D-41: the arm runs once, at the reveal; as
  * core `propagateStatus` re-notifies no reader of an error it carries). A
  * re-run of the derive meets an upstream error again, the same object, when
- * a reader's pull retries it or a held error's commit dirties it (#4457). */
+ * a held error's commit dirties it (#4457). */
 function errorFamily(fam: StoreFamily, error?: unknown): void {
   forEachFamilyNode(fam, n => {
     if (n._subs === null) return;
@@ -373,8 +373,7 @@ export function runProjectionComputed<T extends object>(
           // they do not subscribe to the derive. Pending again (a NotReady
           // rejection): the wake, as for the pass. Errored: every live
           // reader re-derives and meets the error at its pull (memo parity,
-          // #2897) — and the flush that runs them advances the clock, so a
-          // later tracked re-read may retry (core `read`). A held derive's
+          // #2897). A held derive's
           // error is staged (D-41, #4489): a reader in the hold derives from
           // the staging and stages its own error with the frame; one served
           // the screen (an untracked read included) reads the committed

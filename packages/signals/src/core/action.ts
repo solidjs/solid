@@ -1,3 +1,4 @@
+import { EFFECT_RENDER } from "./constants.js";
 import { isThenable } from "./async.js";
 import { enterCallback, exitCallback, ownedScope } from "./core.js";
 import type { Owner } from "./types.js";
@@ -7,9 +8,11 @@ import {
   actionDepth,
   effectCallbackEvent,
   effectCallbackOwner,
+  endSlice,
   enterAction,
   exitAction,
   flush,
+  globalQueue,
   inEffectCallback,
   joinFuture,
   newTransaction,
@@ -236,6 +239,7 @@ export function action<Args extends any[], Y, R>(
       // The first slice's writes are carried by the tick's scheduled flush;
       // the slice itself asks the action's question (its guesses are stamped
       // at the write).
+      if (globalQueue._running) globalQueue.enqueue(EFFECT_RENDER, endSlice);
       joinFuture(t);
       const prevQ = question;
       setQuestion(q);

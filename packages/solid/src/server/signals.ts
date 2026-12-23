@@ -995,7 +995,8 @@ type ServerMemoOptions<T> = MemoOptions<T> & {
    */
   serialize?: false;
 };
-type ServerSignalOptions<T> = SignalOptions<T> & Pick<MemoOptions<T>, "lazy">;
+type ServerSignalOptions<T> = SignalOptions<T> &
+  Pick<MemoOptions<T>, "lazy" | "id" | "transparent">;
 type NoArray<T> = Extract<T, readonly unknown[]> extends never ? unknown : never;
 
 /**
@@ -1381,11 +1382,18 @@ export function createSignal<T>(
   if (typeof first === "function") {
     const hasLoadingValue = second != null && "loadingValue" in (second as any);
     const opts =
-      second?.lazy || second?.deferStream || second?.ssrSource || hasLoadingValue
+      second?.lazy ||
+      second?.deferStream ||
+      second?.ssrSource ||
+      second?.id != null ||
+      second?.transparent ||
+      hasLoadingValue
         ? {
             lazy: second?.lazy,
             deferStream: second?.deferStream,
             ssrSource: second?.ssrSource,
+            id: second?.id,
+            transparent: second?.transparent,
             ...(hasLoadingValue ? { loadingValue: (second as any).loadingValue } : {})
           }
         : undefined;

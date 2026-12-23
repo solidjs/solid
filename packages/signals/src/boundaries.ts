@@ -939,9 +939,9 @@ function createBoundary<T>(
           return fallback(b);
         }
       }
-      // A tree carrying a status is not read: an errored memo's re-read retries
-      // it (F-9), and a pending one read as lane work would serve its committed
-      // value (D-25) where the swap must still be the fallback. Linked, so its
+      // A tree carrying a status is not read: a pending one read as lane work
+      // would serve its committed value (D-25) where the swap must still be the
+      // fallback. Linked, so its
       // recovery re-derives this pass. A swap to the fallback staged in a hold
       // leaves the content on screen: a lane pass derives it with its guesses
       // (D-17, D-33, F-1, #4999).
@@ -965,7 +965,7 @@ function createBoundary<T>(
         // when the loading boundary above has not shown content (fresh, or
         // behind an error fallback, #4627): this fallback was never on
         // screen, and that boundary catches the pending (F-4, #4926).
-        if (type === STATUS_ERROR && b._fallback && !freshAbove(b)) return fallback(b);
+        if (type === STATUS_ERROR && b._fallback && !shown && !freshAbove(b)) return fallback(b);
         // A pending passes an error boundary by (D-38); an error, a loading one; a
         // loading boundary showing content forwards its pending.
         throw tree._x!._error;
