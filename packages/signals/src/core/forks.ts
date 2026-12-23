@@ -582,7 +582,9 @@ function kept(n: Node): boolean {
   if ((n._config & (CONFIG_HELD | CONFIG_HELD_FRAME)) !== CONFIG_HELD) return false;
   if (n._statusFlags & STATUS_UNINITIALIZED) return false;
   const p = probesOf(n);
-  for (let d = n._deps; d !== null && d._gen === n._depGen; d = d._nextDep) {
+  for (let d = n._deps; d !== null; d = d._nextDep) {
+    // A pass that stopped at a request keeps the links it did not reach.
+    if (d._gen !== n._depGen && !(n._statusFlags & STATUS_PENDING)) break;
     const el = d._dep as Node;
     if (forkOf(el) || (p?.has(el) && (el._config & CONFIG_HELD || says(p.get(el)!, el))))
       return false;
