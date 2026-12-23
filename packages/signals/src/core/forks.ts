@@ -90,6 +90,8 @@ type Fork = Node & {
   _world?: Transaction | null;
   /** What a landing's pass read: by node, one answer per kind of read. */
   _seen?: Seen;
+  /** A boundary's state for this execution ends with it. */
+  _ends?: () => void;
 };
 /** Display work waiting as one frame. The screen keeps what it showed: a reader
  * outside it gets that until the frame shows, and runs again then. */
@@ -125,6 +127,8 @@ const PENDING = 1,
   PLAIN = 32;
 
 const forks = new Set<Fork>();
+/** Boundary outputs whose `on` shows ahead of its hold. */
+const swaps = new Set<Node>();
 /** Every live node whose last pass opened a window. */
 const probers = new Map<Node, Probes>();
 /** What the display phase owes a look, by base node: true when what it reads on
@@ -456,7 +460,8 @@ const mounting = (n: Node): boolean =>
 const forkable = (n: Node): boolean =>
   !isDisplay(n) &&
   !(n._flags & REACTIVE_DISPOSED) &&
-  !(n._config & CONFIG_REDERIVE) &&
+  // A boundary's output and its `on` have executions as any node (boundaries.ts).
+  (!(n._config & CONFIG_REDERIVE) || (n as any)._bounds || (n as any)._arms) &&
   !mounting(n) &&
   (n as any)._type !== EFFECT_TRACKED &&
   !(n as any)._fam;
@@ -632,7 +637,13 @@ function look(n: Node, changed: boolean): void {
     if (!isDisplay(c) && !due.has(c) && agrees(c) === 1) due.set(c, false);
     return;
   }
-  const same = (n as any)._fn ? agrees(n) : 1;
+  let same = (n as any)._fn ? agrees(n) : 1;
+  const b = (n as any)._bounds;
+  if (b) {
+    // The swap `on` asked for is shown with it (D-17).
+    if (swaps.delete(n)) same = 1;
+    else if (b._at?.has(null) && !b._at.get(null)._settled) same = 0;
+  }
   if (same !== 1 && published.delete(n)) {
     for (let d = n._deps; d !== null; d = d._nextDep)
       if (d._dep._config & CONFIG_HELD) holdNode(n, txOf(d._dep));
@@ -641,7 +652,11 @@ function look(n: Node, changed: boolean): void {
   }
   if (same) {
     if (f !== null) drop(f);
-    if (same === 1) publish(n);
+    if (same === 1) {
+      publish(n);
+      if ((n as any)._arms && changed)
+        (swaps.add((n as any)._arms._output), due.set((n as any)._arms._output, true));
+    }
   } else if (forkable(n) && (f === null || (changed && !(f._seen && stands(f, null)))))
     recompute(f ?? fork(n));
 }
@@ -684,6 +699,7 @@ function drop(f: Fork): void {
   deleteFromHeap(f, dirtyQueue);
   probers.delete(f);
   due.delete(n);
+  f._ends?.();
   dispose(f);
 }
 
@@ -1209,6 +1225,9 @@ function pass(w: Transaction, n: Node): void {
     for (const o of pendingNodes.splice(mark) as Node[])
       worldOf(o) || o === n ? commitPendingNode(o) : pendingNodes.push(o);
     l.runs.push(...(globalQueue._queues.flat() as any[]));
+    // It read nothing.
+    if ((n as Fork)._seen?.gen !== n._depGen)
+      ((n as Fork)._seen = new Map() as Seen).gen = n._depGen;
   } finally {
     const t = flushTransaction;
     if (t && !t._open && !t._nodes.length) transactions.splice(transactions.indexOf(t), 1);
@@ -1436,9 +1455,34 @@ function move(a: any, b: any): void {
   a._subs = a._subsTail = null;
 }
 
+/** The unready nodes under `owner`, as the screen has them. */
+function unready(owner: any, fn: (n: Node) => void): void {
+  for (let c = owner._firstChild; c; c = c._nextSibling) {
+    if (c._fn && !c._base) {
+      const n = forkOf(c) ?? c;
+      if (n._statusFlags & STATUS_PENDING && (n !== c || !(c._config & CONFIG_HELD))) fn(n);
+    }
+    unready(c, fn);
+  }
+}
 const hooks: AheadHooks & { shown?: unknown } = {
   planned,
   landed,
+  place: n => (isDisplay(n) ? worldOf(n) : undefined),
+  shared: n => !forkOf(n),
+  execution(n, w, drop) {
+    const f = fork(n);
+    f._ends = drop;
+    due.set(n, true);
+    return f;
+  },
+  cell: (n, w) => cell(w, n),
+  adopt(n, by) {
+    n._config |= CONFIG_DISPLAY;
+    (n as Fork)._base = n;
+    (n as Fork)._world = worldOf(by);
+  },
+  pending: unready,
   redirect,
   defer,
   opening,

@@ -30,6 +30,7 @@ import {
   CONFIG_STAGED_ERROR,
   CONFIG_FRAME,
   CONFIG_HELD,
+  CONFIG_STAGED,
   EFFECT_RENDER,
   EFFECT_TRACKED,
   EFFECT_USER,
@@ -57,6 +58,7 @@ import { enqueueSub } from "./core/heap.js";
 import { cleanup, createOwner, dispose, getOwner } from "./core/owner.js";
 import {
   clock,
+  ahead,
   flushTransaction,
   globalQueue,
   haltReactivity,
@@ -116,6 +118,11 @@ interface Boundary {
   /** Held writes a first load waits on only while a render effect outside
    * shows the frame before them (`shownOutside`): re-checked each seam. */
   _outside?: Set<Computed<any>>;
+  /** This boundary in the other executions of its output: on screen where that
+   * differs from the landing's (null), or in one hold's landing. */
+  _at?: Map<Transaction | null, Boundary>;
+  /** Whether the screen shows the fallback while a pass of the output is held. */
+  _was?: boolean;
 }
 
 /** Context key: the nearest boundary of a node, inherited at creation. */
@@ -146,8 +153,55 @@ export type { Boundary };
 /** Boundaries with readers to sweep (or an arm to resolve) at the seam. */
 const collecting = new Set<Boundary>();
 
-const boundaryOf = (node: Owner): Boundary | undefined =>
-  node._context[BOUNDARY] as Boundary | undefined;
+const boundaryOf = (node: Owner): Boundary | undefined => {
+  const b = node._context[BOUNDARY] as Boundary | undefined;
+  return b && at(b, ahead === null ? undefined : ahead.place(node));
+};
+
+/** Whether the screen shows `b`'s fallback. */
+const showsFallback = (b: Boundary): boolean =>
+  b._output !== null && b._output._config & (CONFIG_HELD | CONFIG_STAGED) && b._was !== undefined
+    ? b._was
+    : b._fallback;
+
+/** `b` as execution `w` has it (undefined: the base graph's): one state for each
+ * execution of its output. */
+function at(b: Boundary, w: Transaction | null | undefined): Boundary {
+  if (w === undefined || b._output === null || ahead!.place(b._output) !== undefined) return b;
+  let s = b._at?.get(w);
+  if (s === undefined) {
+    const shows = showsFallback(b),
+      from = b;
+    s = {
+      ...b,
+      get _parent() {
+        return from._parent && at(from._parent, w);
+      },
+      _output: null,
+      _readers: new Map(),
+      _armed: false,
+      _fallback: shows,
+      _initialized: b._type === STATUS_ERROR || !shows,
+      _runs: null,
+      _reveal: null,
+      _fb: shows ? b._fb : null,
+      _outside: undefined,
+      _at: undefined
+    };
+    for (const [r, x] of b._readers)
+      if (!(r._config & CONFIG_HELD) && ahead!.shared(r)) s._readers.set(r, x);
+    if (s._readers.size) collecting.add(s);
+    (b._at ??= new Map()).set(w, s);
+    s._output = ahead!.execution(b._output, w, () => {
+      b._at!.delete(w);
+      collecting.delete(s!);
+      if (s!._fb !== null && s!._fb !== b._fb) dispose(s!._fb);
+      for (const n of s!._runs ?? []) (b._runs ??= new Set()).add(n);
+      if (!b._fallback) release(b);
+    });
+  }
+  return s;
+}
 
 /** An error boundary at or above `b` shows its fallback: content under it
  * is not on screen. */
@@ -266,6 +320,21 @@ function catchStatus(
   flags: number,
   error?: unknown
 ): boolean | typeof CAUGHT_REARMED {
+  // A pass the screen shares with the base graph reports to both.
+  if (ahead !== null && ahead.place(node) === undefined && ahead.shared(node))
+    for (let b = node._context[BOUNDARY] as Boundary | null | undefined; b; b = b._parent)
+      if (b._at?.has(null)) {
+        catchIn(b._at.get(null), node, flags, error);
+        break;
+      }
+  return catchIn(boundaryOf(node), node, flags, error);
+}
+function catchIn(
+  from: Boundary | undefined,
+  node: Computed<any>,
+  flags: number,
+  error?: unknown
+): boolean | typeof CAUGHT_REARMED {
   if (flags === 0) {
     // A status cleared. Judged by the node's status now, against each
     // boundary's own rule (`prune`'s mask) — the error path clears pending
@@ -283,7 +352,7 @@ function catchStatus(
     // and left for the seam, they revealed the stale content outside the
     // hold (#4526).
     if (collecting.size)
-      for (let b: Boundary | null | undefined = boundaryOf(node), s: any; b; b = b._parent)
+      for (let b: Boundary | null | undefined = from, s: any; b; b = b._parent)
         if (
           // A reader whose first run is still held has nothing on screen yet:
           // the fallback stays until that run commits (F-4, F-7, #5519).
@@ -302,7 +371,7 @@ function catchStatus(
         }
     return false;
   }
-  for (let b: Boundary | null | undefined = boundaryOf(node); b; b = b._parent) {
+  for (let b: Boundary | null | undefined = from; b; b = b._parent) {
     if (!(b._type & flags)) {
       // A pending passing an error fallback by (D-38) is still a reader the
       // content needs: revealed beside its stale value, the frame tears (D-41,
@@ -644,7 +713,10 @@ function arm(b: Boundary): void {
   if (__DEV__) b._ahead = false;
   collecting.add(b);
   const n = b._readers.size;
-  heldUnder(b._owner, flushTransaction, r => record(b, r));
+  if (b._at === undefined && ahead !== null && ahead.place(b._output!) !== undefined)
+    // The screen's: what is under it, as the screen has it.
+    ahead.pending(b._owner, r => record(b, r));
+  else heldUnder(b._owner, flushTransaction, r => record(b, r));
   for (const [r] of b._readers) {
     if (
       b._readers.size !== n ||
@@ -748,7 +820,7 @@ function createBoundary<T>(
   // does not suspend the parent — and re-arms.
   if (onFn) {
     let mounted = false;
-    runWithOwner(owner, () =>
+    const on = runWithOwner(owner, () =>
       computed(() => {
         try {
           const deps = onFn();
@@ -765,10 +837,12 @@ function createBoundary<T>(
             return;
           }
         }
-        if (mounted) arm(b);
+        if (mounted) arm(ahead === null ? b : at(b, ahead.place(getOwner() as Computed<any>)));
         else mounted = true;
       })
-    )._config |= CONFIG_REDERIVE;
+    );
+    on._config |= CONFIG_REDERIVE;
+    (on as any)._arms = b;
   }
   const context: Record<symbol | string, unknown> = { ...owner._context, [BOUNDARY]: b };
   if (revealHooks !== null) context[REVEAL] = null;
@@ -783,6 +857,7 @@ function createBoundary<T>(
   // A slot of the reveal order in its context (reveal.ts): gated until the
   // controller releases it — before the output's first pass.
   if (revealHooks && controller) revealHooks._register(controller, b);
+  const base = b;
   const output = computed<T>(
     (): T => {
       // Structure, not a derivation of its content (CONFIG_FRAME, #4283): it
@@ -790,7 +865,11 @@ function createBoundary<T>(
       // flattening the same children without a boundary would. Not while a
       // re-arm's swap is the change's work (`arm`), until that swap commits
       // (D-12, #3540).
-      const self = getOwner() as Computed<any>;
+      const self = getOwner() as Computed<any>,
+        w = ahead === null ? undefined : ahead.place(self),
+        b = at(base, w),
+        tree = w === undefined ? base._tree : (b._tree = ahead!.cell(base._tree, w));
+      if (!(self._config & (CONFIG_HELD | CONFIG_STAGED))) b._was = b._fallback;
       // Reading the retained tree need not read the leaf that recovered.
       // Keep the ahead swap's lane for recovery as well as for the fallback;
       // otherwise that successful answer is parked in the input's hold.
@@ -937,6 +1016,7 @@ function createBoundary<T>(
     __OBSERVE__ ? { name: "value", _noSnapshot: true } : { _noSnapshot: true }
   );
   output._config |= CONFIG_REDERIVE;
+  (output as any)._bounds = b;
   // The tree is structure too (the output's pass marks the output).
   tree._config |= CONFIG_FRAME;
   b._output = output;
@@ -977,6 +1057,7 @@ function fallback<T>(b: Boundary): T {
     b._fb = runWithOwner(out._parent, () =>
       computed(() => b._show(b), { id: out.id, lazy: 1 as any })
     )!;
+  if (ahead !== null && ahead.place(out) !== undefined && b._fb !== null) ahead.adopt(b._fb, out);
   const v = read(b._fb) as T;
 
   return v;

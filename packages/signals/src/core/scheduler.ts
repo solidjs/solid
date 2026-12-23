@@ -139,6 +139,15 @@ export interface AheadHooks {
   parked(n: any): boolean;
   planned(n: Computed<any>, t: Transaction | null): boolean;
   landed(t: Transaction): void;
+  /** Whose execution `n` is: undefined the base graph's, null the screen's. */
+  place(n: any): Transaction | null | undefined;
+  /** The base graph's `n` is the screen's too. */
+  shared(n: any): boolean;
+  /** `n`'s execution for `w`, made if missing; `drop` when it ends. */
+  execution(n: Computed<any>, w: Transaction | null, drop: () => void): Computed<any>;
+  cell(n: Computed<any>, w: Transaction | null): Computed<any>;
+  adopt(n: Computed<any>, by: Computed<any>): void;
+  pending(owner: Owner, fn: (n: Computed<any>) => void): void;
 }
 export let ahead: AheadHooks | null = null;
 export function installAheadHooks(h: AheadHooks): void {
