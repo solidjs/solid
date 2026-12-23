@@ -712,12 +712,11 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // re-pass equal to a first value staged this frame changes nothing (#4540).
     const tx = flushTransaction ?? passTx;
     const valueChanged =
-      (unstaged && hadNoValue && !isEffect) ||
-      (unstaged && !!el._x?._shownError) ||
+      (unstaged && ((hadNoValue && !isEffect) || el._x?._shownError)) ||
       // In a flush that joined a hold, a recovery to the last good value is a
       // change of answer (D-41, S-53).
-      !!(outgoingError && tx) ||
-      !!replaced ||
+      (outgoingError && tx) ||
+      replaced ||
       // Lane work on a node a held pass created has no screen: its value is a
       // change (F-11, #3835).
       (lane !== null && (el._parent as Computed<any> | null)?._config! & CONFIG_HELD) ||
