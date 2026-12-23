@@ -142,7 +142,14 @@ const forks = new Set<Fork>();
 const probers = new Map<Node, Probes>();
 /** What the display phase owes a look, by base node: true when what it reads on
  * screen changed. */
-const due = new Map<Node, boolean>();
+class Due extends Map<Node, boolean> {
+  low = 0;
+  set(n: Node, changed: boolean): this {
+    if ((n._height || 0) < this.low) this.low = n._height || 0;
+    return super.set(n, changed);
+  }
+}
+const due = new Due();
 /** Display work waiting on a request: staged or pending nodes and effect runs. */
 let waiting: Wait[] = [];
 /** Effects whose last run was their fork's: the same value again is no change. */
@@ -901,12 +908,24 @@ function display(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | n
     moved.clear();
     applyGuesses(t);
     settling = true;
+    let order: Node[] = [],
+      at = 0,
+      low = 0;
     // Sources before readers, forks and bases alike.
     for (;;) {
       runHeap(dirtyQueue, GlobalQueue._update);
-      let next: Node | null = null;
-      for (const n of due.keys()) if (next === null || n._height < next._height) next = n;
-      if (next === null) break;
+      if (!due.size) break;
+      // The rest of the lowest height goes on where it was, unless one lower came.
+      let next = at < order.length && low === due.low ? order[at++] : null;
+      if (next === null) {
+        due.low = low = Infinity;
+        for (const n of due.keys()) low = Math.min(low, n._height || 0);
+        due.low = low;
+        order = [...due.keys()].filter(n => (n._height || 0) === low);
+        next = order[0];
+        at = 1;
+      }
+      if (!due.has(next)) continue;
       const changed = due.get(next)!;
       due.delete(next);
       look(next, changed);
