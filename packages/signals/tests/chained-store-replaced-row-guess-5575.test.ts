@@ -136,12 +136,12 @@ describe("#5575: a source row replaced under another action's list guess", () =>
     await tick();
     expect(s.seen).toEqual(both("1:- 2:ann 3:new"));
     await s.settle("assign");
-    expect(s.seen).toEqual(both("1:- 2:ann 3:new"));
+    expect(s.seen).toEqual(both("2:ann 3:new"));
     await s.settle("other");
     expect(s.seen).toEqual(both("2:ann"));
   });
 
-  test("a row the write dropped keeps what it showed until the guess ends", async () => {
+  test("a row the write dropped leaves beside the guess", async () => {
     const s = setup(
       rows => [{ ...rows[0], who: "ann" }],
       rows => void rows.push({ id: 3, who: "new" })
@@ -152,7 +152,7 @@ describe("#5575: a source row replaced under another action's list guess", () =>
     s.other();
     await tick();
     await s.settle("assign");
-    expect(s.seen).toEqual(both("1:ann 2:- 3:new"));
+    expect(s.seen).toEqual(both("1:ann 3:new"));
     await s.settle("other");
     expect(s.seen).toEqual(both("1:ann"));
   });
