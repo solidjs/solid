@@ -197,7 +197,10 @@ function state(b: Boundary, output: Computed<any>): Boundary {
     _readers: new Map(),
     _armed: false,
     _fallback: shows,
-    _initialized: b._type === STATUS_ERROR || !shows,
+    // Held since its mount, it has shown nothing yet.
+    _initialized:
+      b._type === STATUS_ERROR ||
+      !(shows || (b._was === undefined && b._output!._config & CONFIG_HELD)),
     _runs: null,
     _reveal: null,
     _fb: shows ? b._fb : null,
@@ -413,19 +416,6 @@ function catchIn(
 function armedOver(node: Computed<any>): boolean | undefined {
   for (let b: Boundary | null | undefined = boundaryOf(node); b; b = b._parent)
     if (b._type & STATUS_PENDING && isCollecting(b)) return b._armed;
-}
-
-/** The nearest loading boundary above `node`, mounted by a pass a hold keeps.
- * That mount shows now after all (S-31, S-46): with `reader`, the boundary has
- * not shown content, and catches what `reader` read of the hold (F-7). */
-function mountedOver(node: Computed<any>, reader?: Computed<any>): Computed<any> | undefined {
-  for (let b: Boundary | null | undefined = boundaryOf(node); b; b = b._parent)
-    if (b._type & STATUS_PENDING) {
-      const o = b._output;
-      if (!o || !(o._config & CONFIG_HELD) || b._was !== undefined) return;
-      if (reader) caught(b, reader);
-      return o;
-    }
 }
 
 /** The nearest boundary on `r`'s chain showing its fallback, if any
@@ -1212,6 +1202,5 @@ installBoundaryHooks(
       : armedOver(node)),
   hiddenBy,
   boundarySeam,
-  heldRun,
-  mountedOver
+  heldRun
 );

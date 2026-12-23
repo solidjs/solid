@@ -70,9 +70,6 @@ export let catchHook: ((node: Computed<any>, flags: number, error: unknown) => u
   null;
 export let freshHook: ((node: Computed<any>, held?: unknown) => unknown) | null = null;
 export let hiddenHook: ((r: Computed<any>) => unknown) | null = null;
-export let mountHook:
-  | ((n: Computed<any>, reader?: Computed<any>) => Computed<any> | undefined)
-  | null = null;
 export let boundarySeamHook: (() => void) | null = null;
 export let heldRunHook: ((node: Computed<any>) => boolean) | null = null;
 export function installBoundaryHooks(
@@ -80,12 +77,10 @@ export function installBoundaryHooks(
   fresh: NonNullable<typeof freshHook>,
   hidden: NonNullable<typeof hiddenHook>,
   seam: NonNullable<typeof boundarySeamHook>,
-  heldRun: NonNullable<typeof heldRunHook>,
-  mount: NonNullable<typeof mountHook>
+  heldRun: NonNullable<typeof heldRunHook>
 ): void {
   catchHook = caught;
   freshHook = fresh;
-  mountHook = mount;
   hiddenHook = hidden;
   boundarySeamHook = seam;
   heldRunHook = heldRun;
