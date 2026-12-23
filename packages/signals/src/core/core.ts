@@ -712,12 +712,11 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // re-pass equal to a first value staged this frame changes nothing (#4540).
     const tx = flushTransaction ?? passTx;
     const valueChanged =
-      (unstaged && hadNoValue && !isEffect) ||
-      !!el._x?._shownError ||
+      (unstaged && ((hadNoValue && !isEffect) || el._x?._shownError)) ||
       // In a flush that joined a hold, a recovery to the last good value is a
       // change of answer (D-41, S-53).
-      !!(outgoingError && tx) ||
-      !!replaced ||
+      (outgoingError && tx) ||
+      replaced ||
       // Lane work on a node a held pass created has no screen: its value is a
       // change (F-11, #3835).
       (lane !== null && (el._parent as Computed<any> | null)?._config! & CONFIG_HELD) ||
@@ -1900,12 +1899,10 @@ export function read<T>(el: any): T {
 
   // Decided after the pull below: a pull can join (D-25).
   let committed = false;
-  // Only a re-read retries an errored source (F-9).
-  let reread: unknown;
   if (c) {
     if (laneStageHook) fresh = tracking && readsFresh(c as Computed<any>, el);
     if (tracking) {
-      reread = link(el, c as Computed<any>);
+      link(el, c as Computed<any>);
       if ((el as Computed<unknown>)._fn) {
         pullComputed(el, c as Computed<any>);
         // A memo over a verdict reader's value reads ahead as if it probed inline
@@ -2085,20 +2082,8 @@ export function read<T>(el: any): T {
       throw el._x?._error;
     }
   }
-  // An errored derive throws for every reader, memo parity (D-41, #2897).
+  // An error is the source's answer: a read throws it and never asks again (D-41).
   if ((el as Computed<any>)._fn && (el as Computed<any>)._statusFlags & STATUS_ERROR) {
-    // Only a re-read retries an errored source (F-9): tracked, by a pass whose
-    // last pass read it (#5002), on a later cycle, and not by a zombie, whose
-    // retry livelocked the live frame's readers (S-58, #4405).
-    if (
-      reread &&
-      (el as Computed<any>)._time < clock &&
-      !((el as Computed<any>)._flags & REACTIVE_ZOMBIE)
-    ) {
-      recompute(el as Computed<unknown>);
-      if (__TEST__) shadowActual(SLOT_E);
-      return read(el);
-    }
     // A staged error is this flush's answer (D-41): a reader served the staging
     // throws it and stages its own; one served the screen throws the shown one
     // (#4404).

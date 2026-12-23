@@ -4385,6 +4385,50 @@ describe("Asset Manifest + lazy()", () => {
     expect(rendered.map(node => (node as () => string)())).toEqual(["Home Ada", "About Lin"]);
   });
 
+  test("lazy() renders nothing once its module loads without the export", async () => {
+    const { lazy } = await import("../../src/server/component.js");
+
+    const { context } = createMockSSRContext();
+    context.resolveAssets = () => ({ js: ["/assets/pages.js"], css: [] });
+    context.registerAsset = () => {};
+    sharedConfig.context = context;
+
+    const pages = Promise.resolve({ Other: () => "Other" } as any);
+    const NoDefault = lazy(() => pages, undefined, "./pages.tsx");
+    const NoNamed = lazy(() => pages, { export: "Missing" }, "./pages.tsx");
+    await NoDefault.preload();
+    await NoNamed.preload();
+
+    let rendered: unknown[] = [];
+    createRoot(
+      () => {
+        rendered = [NoDefault({}), NoNamed({})];
+      },
+      { id: "t" }
+    );
+    expect(rendered.map(node => (node as () => string)())).toEqual(["", ""]);
+  });
+
+  test("lazy() is still not ready while its module loads", async () => {
+    const { lazy } = await import("../../src/server/component.js");
+
+    const { context } = createMockSSRContext();
+    context.resolveAssets = () => ({ js: ["/assets/pages.js"], css: [] });
+    context.registerAsset = () => {};
+    sharedConfig.context = context;
+
+    const LazyComp = lazy(() => new Promise<any>(() => {}), undefined, "./pages.tsx");
+
+    let result: any;
+    createRoot(
+      () => {
+        result = LazyComp({});
+      },
+      { id: "t" }
+    );
+    expect(() => result()).toThrow(NotReadyError);
+  });
+
   test("lazy() throws when no manifest is set (no resolveAssets on context)", async () => {
     const { lazy } = await import("../../src/server/component.js");
 

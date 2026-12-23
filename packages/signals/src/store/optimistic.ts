@@ -1,6 +1,7 @@
 import {
   guessedValueOf,
   guessesWaiting,
+  guessWrite,
   optimisticWrite,
   pendingGuessOf
 } from "../core/guesses.js";
@@ -19,7 +20,16 @@ import {
 } from "../core/constants.js";
 import { link } from "../core/graph.js";
 import { devGuardOptimisticBeforeLoad, devWarnOptimisticWhileLoading } from "../core/dev.js";
-import { context, joinPassAt, read, signal } from "../core/core.js";
+import {
+  computed,
+  context,
+  joinPassAt,
+  read,
+  runWithOwner,
+  signal,
+  untrack
+} from "../core/core.js";
+import { dispose } from "../core/owner.js";
 import {
   actionDepth,
   clock,
@@ -45,6 +55,7 @@ import {
   installGuesses,
   installList,
   installStands,
+  CHAINED,
   chainedRaw,
   linkedTo,
   releaseSettled,
@@ -53,8 +64,8 @@ import {
   track,
   unwrapStore
 } from "./store.js";
-import { onListGuess, listEngine } from "./list.js";
-import { isWrappable } from "./types.js";
+import { land, onListGuess, listEngine } from "./list.js";
+import { $TRACK, isWrappable } from "./types.js";
 
 import { createProjectionInternal, installAsk } from "./projection.js";
 import type { ProjectionOptions, Store } from "./types.js";
@@ -168,7 +179,22 @@ onListGuess((t: any, view: any[], rows: any[], committed: any[], carried: boolea
   });
   const qs: Set<number> = carried && t.lg ? t.lg.qs : new Set();
   t.lg = { rows, removed, qs: qs.add(question) };
+  if (t.c !== null) follow(t);
 });
+/** While a guess stands on a list read through a chain, the source's list
+ * lands beneath it as an ordinary derive's answer does (D-34, #5575). */
+function follow(t: any): void {
+  if (t.ln) return;
+  let first = true;
+  runWithOwner(t._fam.node?._parent ?? null, () => {
+    t.ln = computed(() => {
+      if (!first && !(t.k._config & CONFIG_GUESS)) return void (dispose(t.ln), (t.ln = null));
+      if (t.cv !== null) read(t.cv);
+      if (t.c !== null) (t.c[$TRACK], first || untrack(() => guessWrite(t.k, CHAINED)));
+      first = false;
+    });
+  });
+}
 function edited(t: any, truth: any[]): any[] {
   const kf = t._fam.key;
   const kOf = (r: any) => keyOf(t._fam.map as any, kf, r);
@@ -201,11 +227,13 @@ GlobalQueue._laneRebase = (el: any, truth: unknown, older: boolean) => {
     const l = txOf(el);
     const d = t._fam.node?._x?._transaction;
     if (t.over && d) l.over = d;
-    const e = edited(t, truth as any[]);
-    if (!el._equals(guessedValueOf(el), e)) (setLaneValue(el, l, e), laneDirty(el, l));
+    const e = edited(t, t.c !== null ? land(t, true) : (truth as any[]));
+    if (!listEngine.eq(t)(guessedValueOf(el) as any[], e))
+      (setLaneValue(el, l, e), laneDirty(el, l));
     return true;
   }
-  return older || fold(el, truth);
+  // A chain's source is its own store: a landing never holds it.
+  return t.c !== null ? land(t, false) : older || fold(el, truth);
 };
 function fold(el: any, truth: unknown): boolean {
   const l = txOf(el);
@@ -306,7 +334,14 @@ const standsOf = (t: any): boolean | 2 | 3 => {
       (passLane === null
         ? !has()
         : !live(f).some(n => n._config & CONFIG_OVERRIDE && sameAction(txOf(n), passLane!)))) ||
-    a === ~clock
+    a === ~clock ||
+    // A mount shows no old answer for a guess below the root to stand over,
+    // however long the new question has been out (F-2, F-4).
+    (t.rt === t &&
+      (context as any)?._statusFlags & STATUS_UNINITIALIZED &&
+      f.node._statusFlags & STATUS_PENDING &&
+      !reasked(f.node) &&
+      !has())
   )
     return false;
   const c: any = context;

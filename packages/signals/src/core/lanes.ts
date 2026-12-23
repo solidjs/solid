@@ -80,6 +80,7 @@ import {
   commitPendingNode,
   flushTransaction,
   GlobalQueue,
+  heldUnder,
   holdNode,
   insertSubs,
   joinFuture,
@@ -90,6 +91,7 @@ import {
   merge,
   newTransaction,
   ownFlights,
+  ownSource,
   passLane,
   queuePendingNode,
   releaseQueues,
@@ -242,6 +244,19 @@ function heldCreator(c: Computed<any>, h: Transaction): unknown {
   )
     if (p._config & CONFIG_HELD && txOf(p) !== h) return 1;
 }
+/** The hold that holds `c` built content from it that waits off screen: a guess
+ * `c` also reads is that content's too, and re-run as the guess's, `c` would
+ * drop it and what it waits on (F-7, #5581). */
+function builds(c: Computed<any>): unknown {
+  let found: unknown;
+  const fed = new Set([c]);
+  for (const n of fed)
+    for (let s = n._subs; s; s = s._nextSub) {
+      fed.add(s._sub);
+      heldUnder(s._sub, null, h => (found ||= h._config & CONFIG_HELD_FRAME));
+    }
+  return found;
+}
 /** The running pass read lane `l`'s work as a derivation: it is `l`'s — or,
  * already another lane's, the frame it computes derives from both guesses
  * and cannot show one without the other (#3335, A15 for lanes): the two
@@ -287,7 +302,8 @@ export function enterLane(l: Transaction, c: Computed<any>): void {
             (CONFIG_HELD | CONFIG_VERDICT | CONFIG_FRAME | CONFIG_LAGS | CONFIG_OVERRIDE)) ===
             CONFIG_HELD && txOf(c) !== hold) ||
           (c._config & CONFIG_HELD_FRAME && bornInto(c, hold!))
-        : heldCreator(c, resolveTx(l._parent!)))
+        : heldCreator(c, (hold = resolveTx(l._parent!))) ||
+          (guessed && !c._value && c._config & CONFIG_HELD && txOf(c) !== hold && builds(c)))
     ) {
       setPassLane(l);
       // The pass read a held write before its first lane read (it joined the
@@ -385,7 +401,13 @@ export function laneStage(
     if (!(el._flags & REACTIVE_LANE_READ) && !(el._config & CONFIG_ASYNC)) errored = false;
     else laneWait(el, l);
   }
-  if (!(create || errored || el._flags & REACTIVE_LANE_READ || el._config & CONFIG_GUESS)) {
+  // A verdict reader that mounted content still waiting on its async is the
+  // hold's: the fallback stays until the landing, and the lane's other readers
+  // show now (D-25, F-2, S-46, #5092).
+  const h = resolveTx(l._parent!),
+    gate = !create && !errored && h._verdict === l && mountsPending(el, h);
+  if (gate) joinFuture(h);
+  if (gate || !(create || errored || el._flags & REACTIVE_LANE_READ || el._config & CONFIG_GUESS)) {
     const x = el._x;
     if (x !== null) {
       const tx = x._transaction;
@@ -721,12 +743,13 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
     if (c !== null && tracking && !(c._config & CONFIG_CHILDREN_FORBIDDEN)) enterLane(l, c);
     return NOT_PENDING;
   }
+  // #4788 (D-33): an action's imperative read of a guess — its body, a
+  // setter — that a guess it writes next may derive from. A cleanup's action
+  // has the owner being disposed as `c` (#5239).
+  // A store's node is its own key (store/store.ts), noted like any other.
+  if (guess && actionDepth && !tracking) readGuesses.push(l, question);
   if (c === null) {
     if (__TEST__) shadowActual(SLOT_LV);
-    // #4788 (D-33): an action's imperative read of a guess — its body, a
-    // setter — that a guess it writes next may derive from.
-    // A store's node is its own key (store/store.ts), noted like any other.
-    if (guess && actionDepth) readGuesses.push(l, question);
     return latestOf(el);
   }
   const pending = !guess && status & STATUS_PENDING;
@@ -1010,6 +1033,19 @@ function replacedIn(r: Computed<any>, l: Transaction): boolean {
   while (o._flags & REACTIVE_ZOMBIE) o = o._parent;
   const t = o._x?._transaction;
   return t === l || (!!t && !!l._links && l._links.indexOf(t) !== -1);
+}
+/** Whether `o`'s pass mounted content that waits on its own async, on screen
+ * once attached (F-2, S-46): not behind a fallback of its own (S-31). */
+function mountsPending(o: Owner, t: Transaction): unknown {
+  for (let c: any = o._firstChild; c !== null; c = c._nextSibling)
+    if (
+      (c._statusFlags & STATUS_UNINITIALIZED &&
+        c._statusFlags & STATUS_PENDING &&
+        (c._type ? !hiddenHook?.(c) : shownBy(c)) &&
+        ownSource(c, t)) ||
+      mountsPending(c, t)
+    )
+      return 1;
 }
 function shownBy(r: Computed<any>): unknown {
   for (let s = r._subs; s !== null; s = s._nextSub)
