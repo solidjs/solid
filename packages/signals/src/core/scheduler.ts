@@ -135,6 +135,8 @@ export interface AheadHooks {
   window(c: Computed<any>, el: Signal<any> | Computed<any>, status: number): boolean;
   differs(f: Signal<any> | Computed<any>): void;
   parked(n: any): boolean;
+  planned(n: Computed<any>, t: Transaction | null): boolean;
+  landed(t: Transaction): void;
 }
 export let ahead: AheadHooks | null = null;
 export function installAheadHooks(h: AheadHooks): void {
@@ -330,7 +332,7 @@ export function merge(t: Transaction, f: Transaction): void {
 export function blocked(t: Transaction): boolean {
   // An action still running in it holds it open (action.ts). Its lanes
   // (lanes.ts): a lane under `t` blocks it while blocked itself.
-  return t._open !== 0 || blockedBy(t._nodes, t) || (ahead !== null && ahead.blocksHold(t));
+  return t._open !== 0 || (ahead !== null && ahead.blocksHold(t)) || blockedBy(t._nodes, t);
 }
 /** Observe tier: the flights `t` waits on — its pending held sources a
  * frame reader observes (`blockedBy`'s predicate, collected; the readers
@@ -362,6 +364,7 @@ function blockedBy(nodes: Signal<any>[], owner: Transaction): boolean {
     // The frame's own pending observer (off screen: this one holds nothing;
     // the next listed node may).
     if ((n as any)._type === EFFECT_RENDER) {
+      if (ahead !== null && ahead.planned(n, owner)) continue;
       // #4544 (F-6): a frame born into the hold that is pending on what a
       // settled verdict reader's display-ahead value asked for (`read`,
       // CONFIG_AHEAD) does not hold it; the reader re-derives at the
@@ -388,6 +391,7 @@ function blockedBy(nodes: Signal<any>[], owner: Transaction): boolean {
           (r._config & CONFIG_REDERIVE && r._statusFlags === STATUS_PENDING)) &&
         (s._gen === r._depGen || r._x?._error != null) &&
         !(r._flags & REACTIVE_DISPOSED) &&
+        !(ahead !== null && ahead.planned(r, owner)) &&
         onScreen(r, owner)
       )
         return true;
@@ -403,7 +407,7 @@ function blockedBy(nodes: Signal<any>[], owner: Transaction): boolean {
  * makes its say moot), and not behind a fallback (A33: a boundary showing its fallback is the display of
  * everything under it, so a reader there is not on screen and holds
  * nothing — boundaries.ts). */
-function onScreen(r: Computed<any>, t: Transaction): boolean {
+export function onScreen(r: Computed<any>, t: Transaction): boolean {
   return !hiddenHook?.(r) && !(r._flags & REACTIVE_ZOMBIE && removalStagedBy(r, t));
 }
 /** A15 (#3463): a reader whose removal is staged — a zombie, parked by a
@@ -986,8 +990,14 @@ export class GlobalQueue implements IQueue {
 
     this._queues = [[], []];
     landReady();
-    const shown = ahead !== null ? ahead.display(t, own) : null;
-    if (shown !== null) landReady();
+    let shown = ahead !== null ? ahead.display(t, own) : null;
+    // A landing's executions show with it.
+    while (shown !== null && landReady()) {
+      const more = ahead!.display(null, own);
+      if (more === null) break;
+      append(shown[0], more[0]);
+      append(shown[1], more[1]);
+    }
     // The store folds the pending backings whose container nodes committed
     // — this flush's, or a landing's (store/store.ts installs it).
     storeCommitHook?.();
@@ -1070,6 +1080,7 @@ export class GlobalQueue implements IQueue {
    * first: a fallback catches what is not ready under it, and the root
    * never hears of it. */
   notify(node: Computed<any>, mask: number, flags: number, error?: any): boolean {
+    if (ahead !== null && ahead.planned(node, null)) return true;
     if (catchHook?.(node, flags & mask, error)) return true;
     if (mask & STATUS_PENDING) {
       if (flags & STATUS_PENDING) {
@@ -1171,7 +1182,8 @@ export function reruns(u: Transaction): unknown {
 }
 
 /** Lands every transaction no frame is waiting on. */
-function landReady(): void {
+function landReady(): boolean {
+  let any = false;
   for (let k = transactions.length - 1; k >= 0; k--) {
     const u = transactions[k];
     if (blocked(u)) continue;
@@ -1184,11 +1196,13 @@ function landReady(): void {
     transactions.splice(k, 1);
 
     land(u);
+    any = true;
     // A landing's commits can dispose a zombie a transaction judged above
     // was blocked on (#3463: live "until the commit that disposes it") —
     // judge them again.
     k = transactions.length;
   }
+  return any;
 }
 
 /** The landing: the held frame becomes the frame. */
@@ -1196,6 +1210,7 @@ function land(u: Transaction): void {
   // Attribution hook: judged complete — its held writes commit next
   // (`_nodes` still lists them).
   if (__OBSERVE__ && attrHooks !== null) attrHooks.transitionSettled(u);
+  if (ahead !== null) ahead.landed(u);
   const frame = reruns(u);
   if (releaseMarksHook && u._marks !== null) releaseMarksHook(u._marks);
   // Old children die in the commits (cleanups first), then the stashed
