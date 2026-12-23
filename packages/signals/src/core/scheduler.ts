@@ -1,4 +1,5 @@
 import {
+  CONFIG_ASYNC,
   CONFIG_SLOT_NODE,
   CONFIG_AHEAD,
   CONFIG_FRAME,
@@ -647,6 +648,8 @@ function blockedBy(
       n._config & CONFIG_GUESS ||
       (n._x!._transaction !== null && txOf(n) !== owner) ||
       (own && !own(n, owner)) ||
+      // Waiting only on this lane's reveal: it waits on the lane, not the lane on it (S-30).
+      (guessing && !n._x!._pendingSources?.size && owner._lane && owner._reruns.includes(n)) ||
       // A guess lane's member waiting on re-asks only (`reasks`) keeps what
       // it shows, and a `refresh()` holds nothing new (D-34 ¶3): it does not
       // keep the lane's other work off the screen (#4834: a memo over the
@@ -1686,8 +1689,9 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
     // A reader waiting only on re-asks follows the guess, as the lane's
     // work, seated before its pass: a re-ask asks no new question and holds
     // nothing new (D-34), so the guess shows beside it at once (F-11, F-1).
-    // One waiting on a new question stays with the hold that asked it
-    // (D-33): seated, it would ask over the screen's input. A memo the
+    // One that asked a new question stays with the hold that asked it (D-33):
+    // seated, it would ask over the screen's input. A sync memo asks nothing:
+    // it reads the screen's answer beside the guess (F-6). A memo the
     // guess's own hold holds is that hold's question either way. A reader
     // holding a re-ask's error (staged until its hold lands, D-41) follows
     // the guess too, or its pass would throw that error before the guess's
@@ -1699,7 +1703,9 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
           c._config & CONFIG_STAGED_ERROR &&
           (c._pendingValue as any).source._x?._reask
         : reasks(c) ||
-          (!(c as any)._type && t && !t._lane && resolveTx(t) === resolveTx(l._parent!)))
+          (!(c as any)._type &&
+            (!(c._config & CONFIG_ASYNC) ||
+              (t && !t._lane && resolveTx(t) === resolveTx(l._parent!)))))
     )
       list(c, (t = l));
     if (render && node._config & CONFIG_VERDICT)
