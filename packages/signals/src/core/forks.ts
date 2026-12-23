@@ -1227,7 +1227,7 @@ function shares(x: Node, w: Transaction | null): boolean {
                 : el._statusFlags & STATUS_PENDING
                   ? el
                   : newest(el);
-        if (!alike(el, view(w, el, k, screen ? x : undefined), then)) return false;
+        if (!alike(el, view(w, el, k, screen || w === null ? x : undefined), then)) return false;
       }
   }
   return true;
