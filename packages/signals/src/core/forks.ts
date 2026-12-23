@@ -48,6 +48,7 @@ import {
   flushTransaction,
   globalQueue,
   GlobalQueue,
+  catchHook,
   hiddenHook,
   holdNode,
   unhold,
@@ -145,7 +146,7 @@ const probers = new Map<Node, Probes>();
 class Due extends Map<Node, boolean> {
   low = 0;
   set(n: Node, changed: boolean): this {
-    if ((n._height || 0) < this.low) this.low = n._height || 0;
+    if (n._height < this.low) this.low = n._height;
     return super.set(n, changed);
   }
 }
@@ -708,8 +709,11 @@ function look(n: Node, changed: boolean): void {
     if (f !== null) drop(f);
     publish(n);
   } else if (f === null && !changed && kept(n)) return;
-  else if (forkable(n) && (f === null || (changed && !(f._seen && stands(f, null)))))
-    recompute(f ?? fork(n));
+  else if (forkable(n) && (f === null || (changed && !(f._seen && stands(f, null))))) {
+    recompute((f ??= fork(n)));
+    // Its boundary waits on the base graph's: this one has its answer.
+    if (n._statusFlags & ~f._statusFlags & STATUS_PENDING) catchHook?.(f as any, 0, undefined);
+  }
 }
 
 /** `f` is not needed any more: its readers read its base. */
@@ -916,19 +920,18 @@ function display(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | n
       runHeap(dirtyQueue, GlobalQueue._update);
       if (!due.size) break;
       // The rest of the lowest height goes on where it was, unless one lower came.
-      let next = at < order.length && low === due.low ? order[at++] : null;
+      let next: Node | null = at < order.length && low === due.low ? order[at++] : null;
       if (next === null) {
-        due.low = low = Infinity;
-        for (const n of due.keys()) low = Math.min(low, n._height || 0);
-        due.low = low;
-        order = [...due.keys()].filter(n => (n._height || 0) === low);
+        for (const n of due.keys()) if (next === null || n._height < next._height) next = n;
+        due.low = low = next!._height;
+        order = [...due.keys()].filter(n => n._height === low);
         next = order[0];
         at = 1;
       }
-      if (!due.has(next)) continue;
-      const changed = due.get(next)!;
-      due.delete(next);
-      look(next, changed);
+      if (!due.has(next!)) continue;
+      const changed = due.get(next!)!;
+      due.delete(next!);
+      look(next!, changed);
       // A frame with its answers shows: what read the screen beside it catches up.
       if (!due.size)
         for (const w of waiting)
@@ -1267,10 +1270,17 @@ function shares(x: Node, w: Transaction | null): boolean {
   // A swap stands with the execution that asked for it (D-17).
   if (b?._armed && b._asked) return !(b._asked._config & CONFIG_HELD) || shares(b._asked, w);
   // What a boundary's output waits on: its readers, as this execution has them.
-  if (held?._bounds)
-    for (const r of held._bounds._readers.keys())
-      if (isDisplay(r) && (!r._base || forkOf(r._base) === r) && !(r._flags & REACTIVE_DISPOSED))
-        if (r._statusFlags & (STATUS_PENDING | STATUS_ERROR)) return false;
+  if (held?._bounds) {
+    const s = held._bounds;
+    let waits = false;
+    for (const r of s._readers.keys())
+      if (r._statusFlags & (STATUS_PENDING | STATUS_ERROR) && !(r._flags & REACTIVE_DISPOSED)) {
+        waits = true;
+        if (isDisplay(r) && (!r._base || forkOf(r._base) === r)) return false;
+      }
+    if (!waits && s._of._fallback)
+      for (const r of s._of._readers.keys()) if (forkOf(r)) return false;
+  }
   for (let d = x._deps; d !== null && d._gen === x._depGen; d = d._nextDep) {
     const el = ((d._dep as Fork)._base ?? d._dep) as Node,
       kinds = p?.get(d._dep as Node) ?? PLAIN;
@@ -1461,9 +1471,9 @@ function surveyed(): Survey {
   const holds = new Set<Transaction>(),
     guessed: Survey["guessed"] = new Map();
   for (const f of forks) {
-    const h = f._config & CONFIG_GUESS && !(f._base._flags & REACTIVE_DISPOSED) && guessHold(f);
-    if (!h) continue;
-    holds.add(h);
+    const h = guessHold(f);
+    if (!h || f._base._flags & REACTIVE_DISPOSED) continue;
+    if (f._config & CONFIG_GUESS) holds.add(h);
     guessed.has(h) ? guessed.get(h)!.push(f._base) : guessed.set(h, [f._base]);
   }
   if (transactions.length)
@@ -1478,9 +1488,9 @@ let survey: Survey | null = null;
 /** Computes `w`'s landing where it differs from the screen and from every hold
  * landed; true while it waits on an answer. */
 function landingBlocks(w: Transaction): boolean {
-  let l = landings.get(w);
   if (survey?.open !== transactions.length) survey = surveyed();
   const all = survey!;
+  let l = landings.get(w);
   if (!owing.size && ![...all.holds].some(h => h !== w)) {
     if (l) discard(w, l);
     return false;

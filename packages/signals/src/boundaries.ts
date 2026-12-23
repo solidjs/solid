@@ -208,7 +208,8 @@ function state(b: Boundary, output: Computed<any>): Boundary {
     _left: undefined
   };
   for (const [r, x] of b._readers)
-    if (!(r._config & CONFIG_HELD) && ahead!.shared(r)) record(s, r, x);
+    if (!ahead!.shared(r)) ahead!.screen(r)._statusFlags & b._type && record(s, ahead!.screen(r));
+    else if (!(r._config & CONFIG_HELD)) record(s, r, x);
   if (shows && b._left) for (const [r, x] of b._left) if (recovers(r, x)) record(s, r, x);
   (output as any)._ends = () => {
     collecting.delete(s);
@@ -342,6 +343,15 @@ function catchStatus(
   flags: number,
   error?: unknown
 ): boolean | typeof CAUGHT_REARMED {
+  // What the boundary waits on has an answer on screen (a guess): its output has
+  // an execution there too (F-11).
+  if (flags === 0 && ahead !== null && ahead.beside(node))
+    for (
+      let b = node._context[BOUNDARY] as Boundary | null | undefined;
+      b?._fallback && b._readers.has((node as any)._base);
+      b = b._parent
+    )
+      at(b, node, true)._readers.delete((node as any)._base);
   // A pass the screen shares with the base graph reports to both.
   const f = ahead !== null && !ahead.beside(node) && ahead.shared(node) && shared(node);
   if (f) catchIn(f, node, flags, error);
