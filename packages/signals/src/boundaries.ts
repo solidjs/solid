@@ -176,7 +176,7 @@ const showsFallback = (b: Boundary): boolean =>
 function at(b: Boundary, node: any, make?: boolean): Boundary {
   const o = b._output;
   if (o === null || ahead === null || !ahead.beside(node) || ahead.beside(o)) return b;
-  const f = ahead.execution(o, node, make || !!(o._config & (CONFIG_HELD | CONFIG_STAGED))) as any;
+  const f = ahead.execution(o, node, make || !!(o._config & CONFIG_HELD)) as any;
   return f === o ? b : (f._bounds ??= state(b, f));
 }
 const errorOf = (b: Boundary): unknown =>

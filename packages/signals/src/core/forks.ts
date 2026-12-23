@@ -650,12 +650,8 @@ function look(n: Node, changed: boolean): void {
   const parted = left(n, changed);
   if (!parted && f === null && gone.has(n)) return;
   let same = !parted && (!(n as any)._fn || agrees(n));
-  const b = (n as any)._bounds;
-  if (b) {
-    // The swap `on` asked for is shown with it (D-17).
-    if (swaps.delete(n)) same = true;
-    else if ((f as any)?._bounds && same) same = !splits((f as any)._bounds);
-  }
+  // The swap `on` asked for is shown with it (D-17).
+  if (swaps.delete(n)) same = true;
   if (!same && published.delete(n)) {
     for (let d = n._deps; d !== null; d = d._nextDep)
       if (d._dep._config & CONFIG_HELD) holdNode(n, txOf(d._dep));
@@ -671,15 +667,6 @@ function look(n: Node, changed: boolean): void {
     recompute(f ?? fork(n));
 }
 
-/** Whether the screen's boundary waits on readers of its own. */
-const splits = (s: any): boolean =>
-  [...s._readers.keys()].some(
-    r =>
-      isDisplay(r) &&
-      !(r._flags & REACTIVE_DISPOSED) &&
-      r._statusFlags & (STATUS_PENDING | STATUS_ERROR) &&
-      forkOf(r._base) === r
-  );
 /** `f` is not needed any more: its readers read its base. */
 function drop(f: Fork): void {
   const n = f._base as any,
@@ -970,22 +957,25 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
         if (isBehind(n, el)) continue;
         // `latest` of display work follows it alone; `latest` of a held node is
         // one proposal for everything on screen that shows it.
-        if (!k || k & PLAIN) all.has(el) && nodes.add(el);
-        else if (k! & LATEST && !all.has(el)) {
+        if (!k || k & PLAIN) {
+          for (const o of [el, forkOf(el)]) if (o && all.has(o)) nodes.add(o);
+        } else if (k! & LATEST && !all.has(el)) {
           if (!isDisplay(el) && el._config & CONFIG_HELD) keep(el, el._value);
           for (let s = el._subs; s !== null; s = s._nextSub)
             if (all.has(s._sub) && probesOf(s._sub)?.get(el)! & LATEST && !isBehind(s._sub, el))
               nodes.add(s._sub);
         }
       }
-      for (let s = n._subs; s !== null; s = s._nextSub)
-        if (
-          (s._gen === s._sub._depGen || s._sub._statusFlags & STATUS_PENDING) &&
-          all.has(s._sub) &&
-          !isBehind(s._sub, n) &&
-          !probesOf(s._sub)?.has(n)
-        )
-          nodes.add(s._sub);
+      // A reader the screen shares with the base graph is linked to `n`'s base.
+      for (const o of [n, (n as Fork)._base])
+        for (let s = o ? o._subs : null; s !== null; s = s._nextSub)
+          if (
+            (s._gen === s._sub._depGen || s._sub._statusFlags & STATUS_PENDING) &&
+            all.has(s._sub) &&
+            !isBehind(s._sub, n) &&
+            !probesOf(s._sub)?.has(o)
+          )
+            nodes.add(s._sub);
       // A mount and what it created appear together (F-2).
       const c = creator((n as Fork)._base ?? n);
       if (c !== null) for (const o of [c, forkOf(c)]) if (o && all.has(o)) nodes.add(o);
@@ -1182,7 +1172,13 @@ function stands(p: Fork, w: Transaction | null): boolean {
 function shares(x: Node, w: Transaction | null): boolean {
   const p = probesOf(x),
     screen = isDisplay(x),
-    mine = subtree(x);
+    mine = subtree(x),
+    held: any = !screen && forkOf(x);
+  // What a boundary's output waits on: its readers, as this execution has them.
+  if (held?._bounds)
+    for (const r of held._bounds._readers.keys())
+      if (isDisplay(r) && (!r._base || forkOf(r._base) === r) && !(r._flags & REACTIVE_DISPOSED))
+        if (r._statusFlags & (STATUS_PENDING | STATUS_ERROR)) return false;
   for (let d = x._deps; d !== null && d._gen === x._depGen; d = d._nextDep) {
     const el = ((d._dep as Fork)._base ?? d._dep) as Node,
       kinds = p?.get(d._dep as Node) ?? PLAIN;
