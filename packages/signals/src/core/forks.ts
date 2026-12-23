@@ -238,7 +238,6 @@ function redirect(el: any, c: Node | null): any {
     const p = probesOf(c);
     if (p?.has(el)) p.set(el, p.get(el)! | PLAIN);
   }
-  if (settling && el._fn) prepareComputed(el, false);
   const f = forkOf(el);
   if (c === null || isDisplay(c)) {
     if (c && !f && lands(el, c)) {
@@ -253,7 +252,7 @@ function redirect(el: any, c: Node | null): any {
       return hooks;
     }
     if (f) return f;
-    if (c === null ? el._config & CONFIG_PROBES || due.has(el) : late(el)) return demand(el) ?? el;
+    if (c === null && (el._config & CONFIG_PROBES || due.has(el))) return demand(el) ?? el;
   } else if (f && tracking) due.has(c) || due.set(c, false);
   return el;
 }
@@ -268,9 +267,6 @@ function demand(n: Node): Fork | null {
   return f;
 }
 let settling = false;
-/** Whether `el` ran for a read of this display phase: nothing has looked at it yet. */
-const late = (el: Node): boolean =>
-  !!(el as any)._fn && !forkOf(el) && !isDisplay(el) && settling && due.has(el);
 /** Whether a probe of kind `k` finds `el` pending on screen. */
 const says = (k: number, el: Node): unknown =>
   (k & PENDING && pendingNow(el)) || (k & FLIGHT && pendingNow(el, 1));
@@ -326,7 +322,7 @@ function windowed(el: any, c: Node | null): unknown {
   };
   try {
     follow(el);
-    const f = display ? (forkOf(el) ?? (late(el) ? demand(el) : null)) : null,
+    const f = display ? forkOf(el) : null,
       b =
         display &&
         c &&
@@ -469,10 +465,16 @@ function creator(n: any): Node | null {
   while ((n = n._root ? n._parentComputed : n._parent) && !n._fn);
   return n ?? null;
 }
-/** Whether `n` was created by a pass its hold still keeps. */
+/** Whether `n` was created by a pass its hold still keeps. A list's row is not
+ * under the list's node, where the hold marks what it built: its effect's first
+ * run waits there (F-7). */
 const mounting = (n: any): boolean =>
   !!(
-    n._config & CONFIG_HELD_FRAME &&
+    (n._config & CONFIG_HELD_FRAME ||
+      (n._type &&
+        n._depGen === 1 &&
+        creator(n)?._config! & CONFIG_HELD &&
+        txOf(creator(n)!)._queues[n._type - 1]?.includes(n))) &&
     (creator(n)?._config! & CONFIG_HELD || (n._config & CONFIG_HELD && hiddenHook?.(n)))
   );
 
@@ -654,6 +656,8 @@ const live = (f: Fork): boolean =>
 
 /** Nodes on screen until a hold removes them, whose next pass went with it. */
 const gone = new Set<Node>();
+/** Mounts not looked at until their hold lands. */
+const unborn = new Set<Node>();
 /** Decides what the screen shows of `n`: its own pass, or its fork's. */
 function look(n: Node, changed: boolean): void {
   let f = forkOf(n);
@@ -676,6 +680,7 @@ function look(n: Node, changed: boolean): void {
   if (changed && waiting.length && (follows(n) || (f && follows(f)))) moved.add(n);
   // A mount is decided with the pass that created it.
   if (mounting(n)) {
+    if (changed) unborn.add(n);
     const c = creator(n)!;
     if (!isDisplay(c) && !due.has(c) && agrees(c)) due.set(c, false);
     return;
@@ -753,8 +758,6 @@ function run(el: any, prev: any): any {
   // Asked again: its own answer judges the guess over it (F-11).
   if (el._config & CONFIG_GUESS && el._flags & REACTIVE_REASK)
     due.set(el, (forkOf(el)!._judged = true));
-  // Nobody had read it: the screen may differ from what it finds.
-  if (settling && !isDisplay(el)) due.set(el, false);
   const f: any = forkOf(el);
   if (probers.size && !(el._config & (CONFIG_HELD | CONFIG_STAGED))) {
     // Only what derives from a window can open on a hold's proposal.
@@ -928,6 +931,7 @@ function owed(first: boolean): boolean {
   if (first) {
     for (const f of forks) due.set(f._base, !!due.get(f._base));
     for (const n of published) due.set(n, !!due.get(n));
+    for (const n of unborn) if (!mounting(n)) (due.set(n, !!due.get(n)), unborn.delete(n));
   }
   for (const n of gone) if (n._flags & REACTIVE_DISPOSED) gone.delete(n);
   for (const [c, p] of probers) {
@@ -954,6 +958,10 @@ const awaitsHold = (n: Node): boolean =>
   [...(n._x?._pendingSources ?? [])].some(
     s => !(s._statusFlags & STATUS_PENDING) && !!(s._config & CONFIG_HELD)
   );
+/** Whether `n`, not on screen yet, waits only on requests a hold keeps. */
+const awaitsHeld = (n: Node): boolean =>
+  !!(n._statusFlags & STATUS_UNINITIALIZED) &&
+  [...(n._x?._pendingSources ?? [])].every(s => !isDisplay(s));
 /** Whether the frame `n` is in waits on it. */
 const waits = (n: Node): boolean =>
   (n as any)._type === EFFECT_RENDER &&
@@ -976,6 +984,9 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
   const asked = was.flatMap(w => w.asks);
   for (const seed of all) {
     if (taken.has(seed) || !(waits(seed) || (asked.includes(seed) && asking(seed)))) continue;
+    // Content that waits on the hold's own request shows with the hold: only it
+    // stays behind, not what reads ahead beside it (D-25).
+    const hold = awaitsHeld(seed);
     const nodes = new Set<Node>([seed]),
       back: Wait["back"] = new Map(),
       latest = new Set<Node>(),
@@ -996,7 +1007,7 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
         // proposal, or one verdict, for everything on screen that shows it.
         const ahead = k! & (LATEST | PENDING | FLIGHT);
         if (!k || k & PLAIN) for (const o of [el, forkOf(el)]) if (o && all.has(o)) nodes.add(o);
-        if (ahead && !all.has(el)) {
+        if (ahead && !all.has(el) && !hold) {
           if (k! & LATEST && !isDisplay(el) && el._config & CONFIG_HELD) keep(el, el._value);
           for (let s = el._subs; s !== null; s = s._nextSub)
             if (all.has(s._sub) && probesOf(s._sub)?.get(el)! & ahead && !isBehind(s._sub, el))
@@ -1182,7 +1193,7 @@ const heldBy = (n: Node): Transaction | null =>
 /** The execution of `el` that `w`'s landing shows (null: the screen now). */
 function cell(w: Transaction | null, el: Node): Node {
   const f = forkOf(el);
-  if (w === null) return f ?? (late(el) ? demand(el) : null) ?? el;
+  if (w === null) return f ?? el;
   if (worldOf(el)) return (renew(w, el), el);
   // A guess goes with its hold unless its answer is in another one (F-11).
   if (f && f._config & CONFIG_GUESS) return guessHold(f) === w && (heldBy(el) ?? w) === w ? el : f;
@@ -1225,6 +1236,7 @@ function shares(x: Node, w: Transaction | null): boolean {
     screen = isDisplay(x),
     mine = subtree(x),
     held: any = !screen && forkOf(x),
+    rest: Node[] = [],
     b = (x as any)._bounds;
   // A swap stands with the execution that asked for it (D-17).
   if (b?._armed && b._asked) return !(b._asked._config & CONFIG_HELD) || shares(b._asked, w);
@@ -1237,7 +1249,11 @@ function shares(x: Node, w: Transaction | null): boolean {
     const el = ((d._dep as Fork)._base ?? d._dep) as Node,
       kinds = p?.get(d._dep as Node) ?? PLAIN;
     if (mine.includes(el)) {
-      if (!shares(el, w)) return false;
+      if (!shares(el, w)) {
+        // One of its own that differs there has an execution there, as any node.
+        if (screen || kinds !== PLAIN || (w === null && !(settling && forkable(el)))) return false;
+        rest.push(el);
+      }
       continue;
     }
     for (const k of [PENDING, FLIGHT, LATEST, PLAIN])
@@ -1256,7 +1272,10 @@ function shares(x: Node, w: Transaction | null): boolean {
         if (!alike(el, view(w, el, k, screen || w === null ? x : undefined), then)) return false;
       }
   }
-  return true;
+  return rest.every(el => {
+    if (w === null && !forkOf(el)) demand(el);
+    return alike(el, view(w, el, PLAIN), newest(el));
+  });
 }
 
 const onScreenNow = (n: Node): unknown => {
