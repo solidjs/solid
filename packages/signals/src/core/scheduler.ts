@@ -156,6 +156,8 @@ export interface AheadHooks {
   /** The fallback the screen's execution of `output` built, for the base graph. */
   take(output: Computed<any>): Computed<any> | null;
   adopt(n: Computed<any>, by: Computed<any>): void;
+  /** `n` belongs to a hold's landing, not to the screen. */
+  landing(n: Computed<any>): boolean;
   /** A node a hold removes missed a pass that the hold keeps. */
   gone(n: Computed<any>): void;
   pending(owner: Owner, fn: (n: Computed<any>) => void): void;

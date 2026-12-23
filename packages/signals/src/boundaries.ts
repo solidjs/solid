@@ -37,6 +37,7 @@ import {
   EFFECT_USER,
   REACTIVE_DISPOSED,
   REACTIVE_ZOMBIE,
+  NOT_PENDING,
   STATUS_ERROR,
   STATUS_PENDING,
   STATUS_UNINITIALIZED
@@ -178,6 +179,8 @@ function at(b: Boundary, node: any, make?: boolean): Boundary {
   const f = ahead.execution(o, node, make || !!(o._config & (CONFIG_HELD | CONFIG_STAGED))) as any;
   return f === o ? b : (f._bounds ??= state(b, f));
 }
+const errorOf = (b: Boundary): unknown =>
+  b._error!._pendingValue !== NOT_PENDING ? b._error!._pendingValue : b._error!._value;
 /** Whether the hold that answers what `r` failed on is still to land. */
 const recovers = (r: Computed<any>, s: Computed<any>): boolean =>
   !(r._flags & REACTIVE_DISPOSED) && (!!(r._config & CONFIG_HELD) || !!s._x?._shownError);
@@ -189,6 +192,7 @@ function state(b: Boundary, output: Computed<any>): Boundary {
       return b._parent && at(b._parent, output);
     },
     _of: b,
+    _error: b._error && signal<unknown>(errorOf(b), ERROR_SIGNAL),
     _output: output,
     _readers: new Map(),
     _armed: false,
@@ -287,7 +291,8 @@ function caught(b: Boundary, node: Computed<any>, error?: unknown, source = node
     // Subsequent errors update the existing fallback through this signal;
     // its message must publish with the swap, including after a first show.
 
-    setSignal(b._error!, caught);
+    if (b._of && ahead!.landing(b._output!)) b._error!._value = caught;
+    else setSignal(b._error!, caught);
     reportClientError(caught, b._owner, source);
   }
   // A loading boundary that catches has not shown content: fresh until it
@@ -1099,13 +1104,16 @@ function fallback<T>(b: Boundary): T {
   // held). (Lazy also releases it when its one reader, the output, stops
   // reading it: where `drop` below disposes it, or with the commit of a held
   // swap.)
-  // One node for every execution of the output; what differs in it is its own.
+  // One fallback for the executions that show the same one.
+  const of = b._of,
+    same = of && of._fb && of._fallback && (!b._error || Object.is(errorOf(b), errorOf(of)));
+  if (of && b._fb === of._fb && !same) b._fb = null;
   if (b._fb === null)
     b._fb =
-      (b._of && b._of._fallback && b._of._fb) ||
+      (same && of._fb) ||
       (b._output && ahead && ahead.take(b._output)) ||
       runWithOwner(out._parent, () => computed(() => b._show(b), { id: out.id, lazy: 1 as any }))!;
-  if (b._of && b._fb !== b._of._fb) ahead!.adopt(b._fb!, out);
+  if (of && b._fb !== of._fb) ahead!.adopt(b._fb!, out);
   const v = read(b._fb) as T;
 
   return v;

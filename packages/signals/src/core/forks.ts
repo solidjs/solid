@@ -723,7 +723,7 @@ function look(n: Node, changed: boolean): void {
   if (b) {
     // The swap `on` asked for is shown with it (D-17).
     if (swaps.delete(n)) same = 1;
-    else if ((f as any)?._bounds && same) same = splits(b, (f as any)._bounds) ? 0 : same;
+    else if ((f as any)?._bounds && same) same = splits((f as any)._bounds) ? 0 : same;
   }
   if (same !== 1 && published.delete(n)) {
     for (let d = n._deps; d !== null; d = d._nextDep)
@@ -742,10 +742,15 @@ function look(n: Node, changed: boolean): void {
     recompute(f ?? fork(n));
 }
 
-/** Whether the screen's boundary state is not the base graph's. */
-const splits = (b: any, s: any): boolean =>
-  b._fallback !== s._fallback ||
-  [...s._readers.keys()].some(r => isDisplay(r) && !(r._flags & REACTIVE_DISPOSED));
+/** Whether the screen's boundary waits on readers of its own. */
+const splits = (s: any): boolean =>
+  [...s._readers.keys()].some(
+    r =>
+      isDisplay(r) &&
+      !(r._flags & REACTIVE_DISPOSED) &&
+      r._statusFlags & (STATUS_PENDING | STATUS_ERROR) &&
+      forkOf(r._base) === r
+  );
 /** `f` is not needed any more: its readers read its base. */
 function drop(f: Fork): void {
   const n = f._base as any,
@@ -1291,6 +1296,7 @@ function exec(w: Transaction, n: Node): Node {
     (x as Fork)._world = w;
     l.plans.set(n, x as Fork);
     x._value = onScreenNow(n);
+    l.now.set(n, x);
     pass(w, x);
   }
   l.now.set(n, x);
@@ -1333,6 +1339,17 @@ function pass(w: Transaction, n: Node): void {
   }
 }
 
+/** What `c`'s running pass has read of `el`. */
+function seenBy(c: Node, el: Node): Map<number, unknown> {
+  let seen = (c as Fork)._seen;
+  if (!seen || seen.gen !== c._depGen) {
+    seen = (c as Fork)._seen = new Map() as Seen;
+    seen.gen = c._depGen;
+  }
+  let kinds = seen.get(el);
+  if (!kinds) seen.set(el, (kinds = new Map()));
+  return kinds;
+}
 /** core.ts `read`, in a landing's pass. */
 function landingRead(el: any, c: Node | null): unknown {
   const w = world!,
@@ -1350,13 +1367,7 @@ function landingRead(el: any, c: Node | null): unknown {
     v = view(w, el, value, c ?? undefined);
   });
   if (c !== null) {
-    let seen = (c as Fork)._seen;
-    if (!seen || seen.gen !== c._depGen) {
-      seen = (c as Fork)._seen = new Map() as Seen;
-      seen.gen = c._depGen;
-    }
-    let kinds = seen.get(el);
-    if (!kinds) seen.set(el, (kinds = new Map()));
+    const kinds = seenBy(c, el);
     if (probe) {
       const said = within(null, () => view(w, el, k));
       kinds.set(k, said);
@@ -1508,6 +1519,8 @@ function landed(w: Transaction): void {
   landings.delete(w);
   for (const [n, p] of l.plans) {
     p._world = null;
+    const fb = (p as any)._bounds?._fb;
+    if (fb && fb._base === fb) fb._world = null;
     if (isDisplay(n)) {
       (n as any)._adopts = p;
       due.set(n, true);
@@ -1577,11 +1590,16 @@ const hooks: AheadHooks & { shown?: unknown } = {
     due.set(n, true);
     return fork(n);
   },
-  cell: (n, by) => cell(worldOf(by), n),
+  cell(n, by) {
+    const w = worldOf(by);
+    if (w !== null) seenBy(by, n).set(PLAIN, view(w, n, PLAIN, by));
+    return cell(w, n);
+  },
   take(o) {
     const s = !isDisplay(o) && (forkOf(o) as any)?._bounds,
       n = s && s._fallback && s._fb;
-    if (!n || agrees(n) !== 1) return null;
+    if (!n || agrees(n) !== 1 || (s._error && newest(s._error) !== newest(s._of._error)))
+      return null;
     for (const c of subtree(n)) c._config &= ~CONFIG_DISPLAY;
     n._base = undefined;
     return n;
@@ -1592,6 +1610,7 @@ const hooks: AheadHooks & { shown?: unknown } = {
     (n as Fork)._world = worldOf(by);
   },
   pending: unready,
+  landing: n => worldOf(n) !== null,
   gone(n) {
     gone.add(n);
     due.has(n) || due.set(n, false);
