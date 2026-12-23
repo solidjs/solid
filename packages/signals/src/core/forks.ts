@@ -47,6 +47,7 @@ import {
   globalQueue,
   GlobalQueue,
   hiddenHook,
+  mountHook,
   holdNode,
   unhold,
   installAheadHooks,
@@ -455,7 +456,10 @@ function creator(n: any): Node | null {
 }
 /** Whether `n` was created by a pass its hold still keeps. */
 const mounting = (n: any): boolean =>
-  !!(n._config & CONFIG_HELD_FRAME && creator(n)?._config! & CONFIG_HELD);
+  !!(
+    n._config & CONFIG_HELD_FRAME &&
+    (creator(n)?._config! & CONFIG_HELD || (n._config & CONFIG_HELD && hiddenHook?.(n)))
+  );
 
 const forkable = (n: Node): boolean =>
   !isDisplay(n) &&
@@ -581,14 +585,26 @@ function agrees(n: Node): 0 | 1 | 2 {
     } else if ((!k || k & PLAIN) && heldPlain(el)) return 0;
   }
   if (n._config & CONFIG_HELD && mine.length > 1 && from(n, null, new Set()))
-    for (const c of mine)
-      if (c !== n)
-        for (let d = c._deps; d !== null && d._gen === c._depGen; d = d._nextDep) {
-          const el = d._dep as Node,
-            k = probesOf(c)?.get(el);
-          if (!mine.includes(el) && !forkOf(el) && (!k || k & PLAIN) && heldPlain(el)) return 2;
-        }
+    for (const c of mine) if (c !== n && readsHeld(c, mine) && !sheltered(c)) return 2;
   return 1;
+}
+/** Whether what `n` created reads a value of the hold that the screen lacks. */
+function readsHeld(c: Node, mine: Node[]): boolean {
+  for (let d = c._deps; d !== null && d._gen === c._depGen; d = d._nextDep) {
+    const el = d._dep as Node,
+      k = probesOf(c)?.get(el);
+    if (!mine.includes(el) && !forkOf(el) && (!k || k & PLAIN) && heldPlain(el)) return true;
+  }
+  return false;
+}
+/** Whether only loading boundaries of the same mount show what `c` reads: their
+ * fallback is the screen (S-31). */
+function sheltered(c: Node): boolean {
+  if (mountHook?.(c)) return true;
+  let s = (c as any)._type ? null : c._subs;
+  if (s === null) return false;
+  for (; s !== null; s = s._nextSub) if (!sheltered(s._sub)) return false;
+  return true;
 }
 
 /** `n`'s pass is the display's too: it leaves its hold and shows now (D-25). */
@@ -608,7 +624,21 @@ function publish(n: Node): void {
   }
   published.add(n);
   differs(n);
+  if (mountHook && t) {
+    const mine = subtree(n);
+    for (const c of mine)
+      if (c !== n && readsHeld(c, mine))
+        for (const r of mountHook(c) ? [c] : readers(c)) {
+          const o = mountHook(r, r);
+          if (o) (publish(o), recompute(o));
+        }
+  }
   for (const o of subtree(n)) if (o !== n && !due.has(o)) due.set(o, false);
+}
+function readers(c: Node): Node[] {
+  const out: Node[] = [];
+  for (let s = c._subs; s !== null; s = s._nextSub) out.push(s._sub);
+  return out;
 }
 function remove(list: any[], n: Node): boolean {
   const i = list.indexOf(n);
