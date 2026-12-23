@@ -923,7 +923,8 @@ function cell(w: Transaction | null, el: Node): Node {
   const f = forkOf(el);
   if (w === null) return f ?? el;
   if (worldOf(el)) return (renew(w, el), el);
-  if (f && f._config & CONFIG_GUESS) return guessHold(f) === w ? el : f;
+  // A guess goes with its hold unless its answer is in another one (F-11).
+  if (f && f._config & CONFIG_GUESS) return guessHold(f) === w && (heldBy(el) ?? w) === w ? el : f;
   return (el as any)._fn && (f || reach.has(el)) ? exec(w, el) : el;
 }
 /** What a read of kind `k` of `el` gives there. A node: it has no answer yet. */
