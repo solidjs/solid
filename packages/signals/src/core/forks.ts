@@ -553,6 +553,7 @@ const heldPlain = (el: Node): boolean =>
 function agrees(n: Node): 0 | 1 | 2 {
   const p = probesOf(n),
     mine = subtree(n);
+  if (caughtAhead((n as any)._bounds)) return 1;
   for (let d = n._deps; d !== null && d._gen === n._depGen; d = d._nextDep) {
     const el = d._dep as Node,
       k = p?.get(el),
@@ -607,6 +608,13 @@ function sheltered(c: Node): boolean {
   return true;
 }
 
+/** An error boundary caught what readers no hold keeps threw: its swap is theirs. */
+const caughtAhead = (b: any): boolean =>
+  !!b?._error &&
+  b._fallback &&
+  !!b._readers.size &&
+  ![...b._readers.keys()].some((r: any) => isDisplay(r) || r._config & CONFIG_HELD);
+
 /** `n`'s pass is the display's too: it leaves its hold and shows now (D-25). */
 function publish(n: Node): void {
   const t = n._config & CONFIG_HELD ? txOf(n) : null,
@@ -624,6 +632,8 @@ function publish(n: Node): void {
   }
   published.add(n);
   differs(n);
+  const b = (n as any)._bounds;
+  if (caughtAhead(b)) for (const x of [b._error, b._fb]) if (x?._config & CONFIG_HELD) publish(x);
   if (mountHook && t) {
     const mine = subtree(n);
     for (const c of mine) {
@@ -696,6 +706,8 @@ function look(n: Node, changed: boolean): void {
     if (f !== null) drop(f);
     if (same === 1) {
       publish(n);
+      const h = n._statusFlags & STATUS_ERROR ? (hiddenHook?.(n) as any) : null;
+      if (h?._error && h._output._config & CONFIG_HELD) due.set(h._output, false);
       if ((n as any)._arms?._asked && !((n as any)._arms._asked = false))
         (swaps.add((n as any)._arms._output), due.set((n as any)._arms._output, true));
     }

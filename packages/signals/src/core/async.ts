@@ -1,6 +1,7 @@
 import {
   CONFIG_AUTO_DISPOSE,
   CONFIG_REDERIVE,
+  CONFIG_PROBES,
   CONFIG_HELD,
   CONFIG_INPUTS_PUBLISHED,
   CONFIG_STAGED,
@@ -45,6 +46,7 @@ import {
   flush,
   globalQueue,
   joinFuture,
+  pendingNodes,
   MAINLINE_QUESTION,
   question,
   queuePendingNode,
@@ -251,11 +253,11 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
       // dependency may be a later branch of this walk.
       (source !== el && retryReaches(node, source)) ||
       !removePendingSource(node, source)
-    )
-      // A verdict reader holds no pending of its own: the source settling is its
-      // verdict changing, so it re-runs (F-9). A derivation of a staged error
-      // carries it (D-41).
+    ) {
+      // `latest` of a staged error reads it now, as it does a value (D-41).
+      if (ahead !== null && node._config & CONFIG_PROBES) enqueueSub(node);
       return false;
+    }
     node._time = clock;
     const remaining = node._x?._pendingSources?.values().next().value;
     // An errored loading-window park keeps its error through the settle (#2989).
@@ -469,9 +471,10 @@ export function handleAsync<T>(
     if (__DEV__) caughtReadFlightSettled(el, result as object, true);
     // A newer write re-runs the node. A first answer is still a produced value:
     // it lands before the re-ask (D-22, F-9). Only the verdict engine can tell.
-    if (el._flags & REACTIVE_DIRTY) return;
+    if (el._flags & REACTIVE_DIRTY && !(ahead !== null && el._statusFlags & STATUS_UNINITIALIZED))
+      return;
     // A write's flush is queued: it carries this landing (#4495).
-    const carried = null;
+    const carried = ahead !== null && pendingNodes.some(n => n._pendingValue !== NOT_PENDING);
     const wasUninitialized = el._statusFlags & STATUS_UNINITIALIZED;
     landStatus(el);
     const observed = __OBSERVE__ && attrHooks !== null;
