@@ -18,6 +18,7 @@ import {
   REACTIVE_DISPOSED,
   REACTIVE_ZOMBIE,
   REACTIVE_IN_HEAP,
+  REACTIVE_REASK,
   REACTIVE_RECOMPUTING_DEPS,
   STATUS_ERROR,
   STATUS_PENDING,
@@ -86,6 +87,8 @@ type Fork = Node & {
   /** `prev` of its last pass. */
   _from?: unknown;
   _asked?: number;
+  /** Its node was asked again. */
+  _judged?: boolean;
   _void?: boolean;
   /** The hold whose landing this execution is; null once it is on screen. */
   _world?: Transaction | null;
@@ -663,7 +666,9 @@ function look(n: Node, changed: boolean): void {
   if (f !== null && f._config & CONFIG_GUESS) {
     if (!live(f)) drop(f);
     else {
-      if (changed && f._deps !== null) recompute(f);
+      // Asked again, the answer only the screen's inputs give shows now; the base
+      // graph's is held with it (F-11).
+      if (changed && (f._deps !== null || (f._judged && !agrees(n)))) recompute(f);
       return;
     }
     f = null;
@@ -745,6 +750,9 @@ function run(el: any, prev: any): any {
     return adopt(el, p);
   }
   gone.delete(el);
+  // Asked again: its own answer judges the guess over it (F-11).
+  if (el._config & CONFIG_GUESS && el._flags & REACTIVE_REASK)
+    due.set(el, (forkOf(el)!._judged = true));
   // Nobody had read it: the screen may differ from what it finds.
   if (settling && !isDisplay(el)) due.set(el, false);
   const f: any = forkOf(el);
@@ -989,7 +997,7 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
         const ahead = k! & (LATEST | PENDING | FLIGHT);
         if (!k || k & PLAIN) for (const o of [el, forkOf(el)]) if (o && all.has(o)) nodes.add(o);
         if (ahead && !all.has(el)) {
-          if (k & LATEST && !isDisplay(el) && el._config & CONFIG_HELD) keep(el, el._value);
+          if (k! & LATEST && !isDisplay(el) && el._config & CONFIG_HELD) keep(el, el._value);
           for (let s = el._subs; s !== null; s = s._nextSub)
             if (all.has(s._sub) && probesOf(s._sub)?.get(el)! & ahead && !isBehind(s._sub, el))
               nodes.add(s._sub);
@@ -1073,6 +1081,18 @@ function early(e: Node, w: Wait): boolean {
 /** F-6: a hold waits for what the screen derives ahead from it. */
 function blocksHold(t: Transaction): boolean {
   if (landingBlocks(t)) return true;
+  // A new question under another hold's guess waits for that hold (D-34).
+  // A refresh asks the same one again (F-9).
+  for (const f of forks) {
+    const n = f._base,
+      h =
+        f._config & CONFIG_GUESS &&
+        heldBy(n) === t &&
+        n._x!._q > f._asked! &&
+        !quiet(n) &&
+        guessHold(f);
+    if (h && h !== t) return true;
+  }
   const seen = new Set<Node>(),
     on = (n: Node) => !(n._flags & REACTIVE_DISPOSED) && from(n, t, seen);
   return (
