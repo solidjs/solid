@@ -2087,35 +2087,25 @@ function setProp(copy: any, raw: any, k: PropertyKey, v: any): void {
   else if (typeof k === "symbol" && !d.enumerable) return;
   else Object.defineProperty(copy, k, { ...d, value: v, configurable: true });
 }
-interface SnapshotWalk {
-  seen: Map<object, any>;
-  revisited?: Set<object>;
-  forced?: Set<object>;
-}
-
 /** Plain copy of the reader's frame; untouched subtrees keep source identity. */
 export function storeSnapshot(value: any): any {
-  const walk: SnapshotWalk = { seen: new Map() };
   const fam = isStoreProxy(value) ? value[$STORE]._fam : null;
-  for (;;) {
-    const result = snapshotOf(value, walk, fam);
-    let retry = false;
-    if (walk.revisited)
-      for (const raw of walk.revisited) {
-        // A late copy must be registered before any back-reference uses the raw (#5560).
-        if (walk.seen.get(raw) !== raw) {
-          (walk.forced ??= new Set()).add(raw);
-          retry = true;
-        }
-      }
-    if (!retry) return result;
-    walk.seen.clear();
-    walk.revisited = undefined;
-  }
+  const seen = new Map<object, any>();
+  const met = new Set<object>();
+  const result = snapshotOf(value, seen, fam, met);
+  // An object met again as its raw, then copied for a write below it, left
+  // that raw in the copy (#5560): walk once more, copying each before descent.
+  for (const raw of met) if (seen.get(raw) !== raw) return snapshotOf(value, new Map(), fam, met);
+  return result;
 }
 
-function snapshotOf(value: any, walk: SnapshotWalk, fam: StoreFamily | null): any {
-  const { seen } = walk;
+/** `met`: objects met again while they stood as their own raw. */
+function snapshotOf(
+  value: any,
+  seen: Map<object, any>,
+  fam: StoreFamily | null,
+  met: Set<object>
+): any {
   // A store held inside another's value is read as its own family's.
   if (isStoreProxy(value)) fam = value[$STORE]._fam;
   const raw = unwrapStore(value);
@@ -2124,7 +2114,7 @@ function snapshotOf(value: any, walk: SnapshotWalk, fam: StoreFamily | null): an
   if (t === undefined) return raw;
   if (seen.has(raw)) {
     const prior = seen.get(raw);
-    if (prior === raw) (walk.revisited ??= new Set()).add(raw);
+    if (prior === raw) met.add(raw);
     return prior;
   }
   if (t.c !== null) {
@@ -2135,7 +2125,7 @@ function snapshotOf(value: any, walk: SnapshotWalk, fam: StoreFamily | null): an
     for (const k of keysOf(t)) {
       if (t.r && k === "length") continue;
       if (t.l && L!.ix(k) !== -2) {
-        copy[k] = snapshotOf(valueOf(t, k), walk, fam);
+        copy[k] = snapshotOf(valueOf(t, k), seen, fam, met);
         continue;
       }
       const node = t.n?.[k as any];
@@ -2149,10 +2139,10 @@ function snapshotOf(value: any, walk: SnapshotWalk, fam: StoreFamily | null): an
           ? rowChains.get(t)?.get((((it._fam?.map as any) ?? targets).get(iv) as Target)?.p)
           : subChains.get(t)?.get(k);
       copy[k] = own
-        ? snapshotOf(valueOf(t, k), walk, fam)
+        ? snapshotOf(valueOf(t, k), seen, fam, met)
         : sc !== undefined && unwrapStore(sc.c) === iv
-          ? snapshotOf(sc.p, walk, fam)
-          : snapshotOf(iv, walk, it._fam);
+          ? snapshotOf(sc.p, seen, fam, met)
+          : snapshotOf(iv, seen, it._fam, met);
     }
     return copy;
   }
@@ -2162,7 +2152,7 @@ function snapshotOf(value: any, walk: SnapshotWalk, fam: StoreFamily | null): an
   // A raw of plain data copies by assignment: no descriptor per key.
   if ((t.pl ??= plainData(raw, t.r))) {
     const w = t.w;
-    if (w || walk.forced?.has(raw)) copy = copyOf(t, raw, keys, seen, 0); // unwritten: every node holds the raw
+    if (w || met.has(raw)) copy = copyOf(t, raw, keys, seen, 0); // unwritten: every node holds the raw
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i];
       if (t.r && k === "length") continue;
@@ -2172,7 +2162,7 @@ function snapshotOf(value: any, walk: SnapshotWalk, fam: StoreFamily | null): an
         setProp(copy, raw, k, v);
         continue;
       }
-      const c = v !== null && typeof v === "object" ? snapshotOf(v, walk, fam) : v;
+      const c = v !== null && typeof v === "object" ? snapshotOf(v, seen, fam, met) : v;
       if (copy === null && c !== v) copy = copyOf(t, raw, keys, seen, i);
       if (copy !== null) copy[k] = c;
     }
@@ -2186,13 +2176,13 @@ function snapshotOf(value: any, walk: SnapshotWalk, fam: StoreFamily | null): an
       for (const k of keys) if (k !== "length" || !t.r) setProp(copy, raw, k, valueOf(t, k));
     }
   };
-  if (t.w || walk.forced?.has(raw)) start(); // unwritten: every node holds the raw
+  if (t.w || met.has(raw)) start(); // unwritten: every node holds the raw
   for (const k of keys) {
     if (t.r && k === "length") continue;
     const d = Object.getOwnPropertyDescriptor(copy ?? raw, k);
     if (d === undefined || d.get || d.set) continue;
     const v = d.value;
-    const s = snapshotOf(v, walk, fam);
+    const s = snapshotOf(v, seen, fam, met);
     if (s !== v) (start(), Object.defineProperty(copy, k, { ...d, value: s }));
   }
   return copy ?? raw;

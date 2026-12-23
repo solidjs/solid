@@ -159,4 +159,27 @@ describe("shared child reachable via two parents", () => {
     expect(Object.getOwnPropertyDescriptor(snap, "child")!.enumerable).toBe(false);
     expect(raw.child.count).toBe(1);
   });
+
+  it("snapshot copies a doubly linked list whose head was written", () => {
+    type Item = { id: number; next: Item | null; prev: Item | null };
+    const items: Item[] = [0, 1, 2, 3, 4].map(id => ({ id, next: null, prev: null }));
+    items.forEach((item, i) => {
+      item.next = items[i + 1] ?? null;
+      item.prev = items[i - 1] ?? null;
+    });
+    const [s, setS] = createStore(items[0]);
+    for (let item: Item | null = s; item; item = item.next);
+    expect(snapshot(s)).toBe(items[0]);
+    setS(d => {
+      d.id = 10;
+    });
+    flush();
+
+    const ids: number[] = [];
+    for (let item: Item | null = snapshot(s); item; item = item.next) {
+      ids.push(item.id);
+      if (item.next) expect(item.next.prev).toBe(item);
+    }
+    expect(ids).toEqual([10, 1, 2, 3, 4]);
+  });
 });
