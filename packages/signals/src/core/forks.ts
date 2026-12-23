@@ -234,6 +234,7 @@ function redirect(el: any, c: Node | null): any {
     const p = probesOf(c);
     if (p?.has(el)) p.set(el, p.get(el)! | PLAIN);
   }
+  if (settling && el._fn) prepareComputed(el, false);
   const f = forkOf(el);
   if (c === null || isDisplay(c)) {
     if (c && !f && lands(el, c)) {
@@ -248,7 +249,7 @@ function redirect(el: any, c: Node | null): any {
       return hooks;
     }
     if (f) return f;
-    if (c === null && (el._config & CONFIG_PROBES || due.has(el))) return demand(el) ?? el;
+    if (c === null ? el._config & CONFIG_PROBES || due.has(el) : late(el)) return demand(el) ?? el;
   } else if (f && tracking) due.has(c) || due.set(c, false);
   return el;
 }
@@ -262,6 +263,10 @@ function demand(n: Node): Fork | null {
   recompute(f, true);
   return f;
 }
+let settling = false;
+/** Whether `el` ran for a read of this display phase: nothing has looked at it yet. */
+const late = (el: Node): boolean =>
+  !!(el as any)._fn && !forkOf(el) && !isDisplay(el) && settling && due.has(el);
 /** Whether a probe of kind `k` finds `el` pending on screen. */
 const says = (k: number, el: Node): unknown =>
   (k & PENDING && pendingNow(el)) || (k & FLIGHT && pendingNow(el, 1));
@@ -317,7 +322,7 @@ function windowed(el: any, c: Node | null): unknown {
   };
   try {
     follow(el);
-    const f = display ? forkOf(el) : null,
+    const f = display ? (forkOf(el) ?? (late(el) ? demand(el) : null)) : null,
       b =
         display &&
         c &&
@@ -739,6 +744,8 @@ function run(el: any, prev: any): any {
     return adopt(el, p);
   }
   gone.delete(el);
+  // Nobody had read it: the screen may differ from what it finds.
+  if (settling && !isDisplay(el)) due.set(el, false);
   const f: any = forkOf(el);
   if (probers.size && !(el._config & (CONFIG_HELD | CONFIG_STAGED))) {
     // Only what derives from a window can open on a hold's proposal.
@@ -875,6 +882,7 @@ function display(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | n
     runs = [];
     moved.clear();
     applyGuesses(t);
+    settling = true;
     // Sources before readers, forks and bases alike.
     for (;;) {
       runHeap(dirtyQueue, GlobalQueue._update);
@@ -892,6 +900,7 @@ function display(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | n
             for (const o of w.outside) if (isLate(o) || isLate(forkOf(o))) due.set(o, true);
           }
     }
+    settling = false;
     // A pending display effect opened a transaction; its wait is `waiting`'s.
     const opened = flushTransaction;
     if (opened && !opened._open && !opened._nodes.length)
@@ -1152,7 +1161,7 @@ const heldBy = (n: Node): Transaction | null =>
 /** The execution of `el` that `w`'s landing shows (null: the screen now). */
 function cell(w: Transaction | null, el: Node): Node {
   const f = forkOf(el);
-  if (w === null) return f ?? el;
+  if (w === null) return f ?? (late(el) ? demand(el) : null) ?? el;
   if (worldOf(el)) return (renew(w, el), el);
   // A guess goes with its hold unless its answer is in another one (F-11).
   if (f && f._config & CONFIG_GUESS) return guessHold(f) === w && (heldBy(el) ?? w) === w ? el : f;
