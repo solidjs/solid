@@ -310,10 +310,14 @@ function catchStatus(
       for (let b: Boundary | null | undefined = boundaryOf(node), s: any; b; b = b._parent)
         if (
           // A reader whose first run is still held has nothing on screen yet:
-          // the fallback stays until that run commits (F-4, F-7, #5519).
+          // the fallback stays until that run commits (F-4, F-7, #5519). One that
+          // reads ahead in a boundary on screen shows at its answer (D-25, #5588).
           !(
             ((s = b._readers.get(node))?._statusFlags as number) &
-            (keeps(b, node) | STATUS_UNINITIALIZED)
+            (keeps(b, node) |
+              (node._config & CONFIG_VERDICT && !(b._tree?._config & CONFIG_HELD)
+                ? 0
+                : STATUS_UNINITIALIZED))
           ) &&
           // A reader that recovers by reading an answer while its source still
           // shows the error keeps the fallback until that commit (D-41, #5517).
