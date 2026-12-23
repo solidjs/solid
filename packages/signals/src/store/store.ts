@@ -207,8 +207,8 @@ interface Target {
   s: boolean;
   /** chained: the store a derive returned, read through live (#2941) */
   c: any;
-  /** chain version: bumped when the chain switches */
-  cv: Signal<number> | null;
+  /** the chain its readers hear: written when the chain switches */
+  cv: Signal<any> | null;
   /** the proxy handler (swapped for the chain's) */
   hd: ProxyHandler<any> | null;
   /** written: a node may differ from the raw */
@@ -1386,7 +1386,7 @@ const inner = (t: Target, fn: () => any): any => {
 };
 function chainTracked(t: Target): boolean {
   if (inDraft(t) || getObserver() === null) return false;
-  read((t.cv ??= slot(t, 0, isEqual, $PROXY)));
+  read((t.cv ??= slot(t, t.c, isEqual, $PROXY)));
   return true;
 }
 function chainHas(t: Target, key: PropertyKey): boolean {
@@ -1452,7 +1452,7 @@ const CHAIN: ProxyHandler<any> = {
  * proxy, chained to the inner child: a write through it stays in this store
  * (#2932, each level its own proxies). */
 const subChains = new WeakMap<Target, Map<PropertyKey, Target>>();
-const rowChains = new WeakMap<Target, WeakMap<object, Target>>();
+export const rowChains = new WeakMap<Target, WeakMap<object, Target>>();
 /** The raws a chain reads through: no data of their own (an echo compares
  * them by identity, optimistic.ts). */
 export const chainRaws = new WeakSet<object>();
@@ -1497,7 +1497,21 @@ function subChain(t: Target, key: PropertyKey, iv: any): any {
   }
   if (m.get(key) !== e) m.set(key, e);
   // A list a user's write made a private copy stays one (`privatize`).
-  if (e.c !== null || !e.w) chainTo(e, iv);
+  if (e.c !== null || !e.w) {
+    const it = t.c[$STORE];
+    const n = guess !== null && it.n?.[key];
+    // The screen's child, read by a guess's reader beside a hold's staged one:
+    // that reader's view, not a switch. Notified as one, the readers of the two
+    // would re-run each other forever (#5574).
+    if (
+      n &&
+      n._pendingValue !== NOT_PENDING &&
+      !(n._config & CONFIG_GUESS) &&
+      child(it, n._value) === iv
+    )
+      e.c = iv;
+    else chainTo(e, iv);
+  }
   return e.p;
 }
 /** A derived store seeded with another store reads it through live. */
@@ -1526,7 +1540,7 @@ function giveWay(t: Target, keys: boolean): void {
     }
   if (t.l ? t.k !== null : keys && t.k !== null)
     put(t, t.k!, t.l ? () => CHAINED : (x: number) => x + 1);
-  if (t.cv !== null) put(t, t.cv, (x: number) => x + 1);
+  if (t.cv !== null) put(t, t.cv, t.c);
 }
 /** A user's writes on a derived store's view of another store, by target:
  * the chain a list left to take them (`privatize`), else null. */
@@ -1598,7 +1612,7 @@ function unchain(
   if (t.l) L!.unchain(t, keysOf(it), own);
   t.c = null;
   t.w = t.gone = true; // its nodes hold the chain's values, not the raw's
-  if (t.cv !== null) put(t, t.cv, (x: number) => x + 1);
+  if (t.cv !== null) put(t, t.cv, t.c);
 }
 
 function replace(t: Target, next: any): void {

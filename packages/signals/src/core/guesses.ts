@@ -232,7 +232,7 @@ function laneCorrections(): boolean {
 }
 
 /** A write landing on a guess: its truth, judged or held beneath (D-34). */
-function guessWrite(el: Signal<any> | Computed<any>, v: unknown): void {
+export function guessWrite(el: Signal<any> | Computed<any>, v: unknown): void {
   GlobalQueue._slotMerge?.(el);
   // Provenance (D-34): an older question's answer is held beneath, not judged.
   const older = stale(el, question);

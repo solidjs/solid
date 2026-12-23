@@ -595,7 +595,19 @@ export function createFrameSink(write, frame, have, hooks) {
       swept = null;
     }
   };
+  // The end-of-response latch: one final synchronous sweep so a commit that
+  // landed in the last flush still ships before `complete` (the scheduled
+  // microtask would lose that race). The renderer runs it while its
+  // serializer still takes writes; `end` runs it when nothing did.
+  let latched = false;
+  const latch = () => {
+    if (closed || latched || swept || !bindings.size) return;
+    sweep();
+    // After the sweep: what it wrote itself is no commit to sweep for.
+    latched = true;
+  };
   const scheduleSweep = () => {
+    latched = false;
     if (closed || sweepScheduled || !bindings.size) return;
     sweepScheduled = true;
     queueMicrotask(() => {
@@ -799,12 +811,9 @@ export function createFrameSink(write, frame, have, hooks) {
      */
     end(bound) {
       if (closed) return;
-      // The end-of-response latch: one final synchronous sweep so a commit
-      // that landed in the last flush still ships before `complete` (the
-      // scheduled microtask would lose that race). Completion latches every
-      // binding's last value as final. A cut taken from inside a sweep's
-      // yield hook has just swept; nothing is owed.
-      if (bindings.size && !swept) sweep();
+      // Completion latches every binding's last value as final. A cut taken
+      // from inside a sweep's yield hook has just swept; nothing is owed.
+      latch();
       closed = true;
       put(id, bound ? { ":complete": true, ":bound": bound } : { ":complete": true });
       flush();
@@ -924,6 +933,8 @@ export function createFrameSink(write, frame, have, hooks) {
     },
     /** An out-of-band commit signal (a pending arg's retry settling). */
     commit: scheduleSweep,
+    /** The last sweep, once every write settled (see `latch`). */
+    latch,
     /** The current commit epoch (see the ledger comment above). */
     get epoch() {
       return epoch;
@@ -1330,54 +1341,51 @@ function keyedId(prop, raw) {
 }
 
 /**
- * A plain value's structure as a string (`undefined` when it has none to
- * read: a class instance, a cycle, an accessor), the `$key` of the top
- * object left out.
+ * A plain value's structure as a string, as the serializer would tell it
+ * apart (`undefined` when it has none to read: a class instance, an
+ * accessor, a symbol key, a sparse array, a frozen object, a container).
  */
 function structuralArgsKey(raw) {
   let out = "";
-  let ancestors;
+  const seen = new Map();
   // Length-prefixed strings and keys keep the encoding injective.
-  const walk = (v, top) => {
+  const walk = v => {
     if (v === null) out += "N";
     else if (typeof v === "string") out += "s" + v.length + ":" + v;
     else if (typeof v === "boolean") out += v ? "T" : "F";
     else if (typeof v === "undefined") out += "U";
-    else if (typeof v === "number") out += "n" + v + ";";
+    else if (typeof v === "number") out += "n" + (Object.is(v, -0) ? "-0" : v) + ";";
     else if (typeof v === "bigint") out += "b" + v + ";";
     else if (typeof v !== "object") return false;
+    else if (seen.has(v)) out += "r" + seen.get(v) + ";";
+    else if (isContainerTraced(v)) return false;
     else {
-      const isArray = Array.isArray(v);
-      if (!isArray) {
-        const proto = Object.getPrototypeOf(v);
-        if (proto !== Object.prototype && proto !== null) return false;
+      if (Object.getOwnPropertySymbols(v).length || !Object.isExtensible(v)) return false;
+      seen.set(v, seen.size);
+      if (Array.isArray(v)) {
+        out += "[";
+        for (let i = 0; i < v.length; i++) if (!(i in v) || !walk(v[i])) return false;
+        out += "]";
+        return true;
       }
-      if (ancestors === undefined) ancestors = new Set();
-      else if (ancestors.has(v)) return false;
-      ancestors.add(v);
-      try {
-        if (isArray) {
-          out += "[";
-          for (const item of v) if (!walk(item)) return false;
-          out += "]";
-        } else {
-          out += "{";
-          for (const k of Object.keys(v).sort()) {
-            if (top && k === "$key") continue;
-            const desc = Object.getOwnPropertyDescriptor(v, k);
-            if (desc.get || desc.set) return false;
-            out += "k" + k.length + ":" + k;
-            if (!walk(desc.value)) return false;
-          }
-          out += "}";
-        }
-      } finally {
-        ancestors.delete(v);
+      const proto = Object.getPrototypeOf(v);
+      if (proto === Date.prototype) {
+        out += "d" + v.getTime() + ";";
+        return true;
       }
+      if (proto !== Object.prototype && proto !== null) return false;
+      out += proto ? "{" : "o{";
+      for (const k of Object.keys(v)) {
+        const desc = Object.getOwnPropertyDescriptor(v, k);
+        if (desc.get || desc.set) return false;
+        out += "k" + k.length + ":" + k;
+        if (!walk(desc.value)) return false;
+      }
+      out += "}";
     }
     return true;
   };
-  return walk(raw, true) ? out : undefined;
+  return walk(raw) ? out : undefined;
 }
 
 /**
@@ -1388,8 +1396,9 @@ function structuralArgsKey(raw) {
  */
 function argDigest(value) {
   // A primitive is its own digest (NaN, which equals nothing, takes the
-  // structural path).
+  // structural path), a string tagged so none spells a structure.
   const t = typeof value;
+  if (t === "string") return "s" + value;
   if (value == null || (t !== "object" && t !== "function" && value === value)) return value;
   if (isContainerTraced(value)) return value;
   try {
@@ -1398,6 +1407,38 @@ function argDigest(value) {
   } catch (_) {
     return value;
   }
+}
+/**
+ * Whether a watched arg's re-read `value` has the contents it `last` sent, as
+ * the serializer would tell them apart. `again` is a second read: an object
+ * both reads return is the app's, which may have edited the sent one since,
+ * so it compares by reference.
+ */
+function sameArg(last, value, again?, seen = new Map()) {
+  if (Object.is(last, value)) return true;
+  if (value === again || !last || !value) return false;
+  if (typeof last !== "object" || typeof value !== "object") return false;
+  if (seen.has(last) || seen.has(value)) return seen.get(last) === value;
+  seen.set(last, value).set(value, last);
+  if (isContainerTraced(last) || isContainerTraced(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.getPrototypeOf(last)) return false;
+  if (proto === Date.prototype) return Object.is(last.getTime(), value.getTime());
+  if (proto !== Object.prototype && proto !== Array.prototype && proto !== null) return false;
+  if (!Object.isExtensible(last) || !Object.isExtensible(value)) return false;
+  // An array's own keys name its holes and its length too.
+  const keys = Reflect.ownKeys(value);
+  const sent = Reflect.ownKeys(last);
+  if (keys.length !== sent.length) return false;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (k !== sent[i] || typeof k === "symbol") return false;
+    const a = Object.getOwnPropertyDescriptor(last, k);
+    const b = Object.getOwnPropertyDescriptor(value, k);
+    if (a.get || a.set || b.get || b.set) return false;
+    if (!sameArg(a.value, b.value, again?.[k], seen)) return false;
+  }
+  return true;
 }
 /** A pending arg's digest: still pending is unchanged. */
 const PENDING_ARG = {};
@@ -1813,7 +1854,7 @@ export function createDocumentSlotProps(clientProps, frameId) {
                   nested.clear();
                   const blocked = ssrHandleError && ssrHandleError(err);
                   if (!blocked) throw err;
-                  const state = (states[key] = { settled: false, last: undefined });
+                  const state = (states[key] = { settled: false });
                   value = retryArgUntilSettled(evaluate, blocked, key, occurrence, v => {
                     state.settled = true;
                     state.last = v;
@@ -2572,8 +2613,8 @@ function retryArgUntilSettled(evaluate, blocked, key, occurrence, onSettle) {
  * A watched-arg binding (DR-2 case 1): the ledger entry for one re-runnable
  * slot arg, shared by BOTH faces. Opened after the occurrence's record
  * emits; the sink sweeps it at every commit until the response completes. A
- * sweep re-evaluates the arg under its render owner and, reference-equality
- * gated, re-emits the occurrence's record through `emit` — the per-face
+ * sweep re-evaluates the arg under its render owner and, when its value
+ * changed (`sameArg`), re-emits the occurrence's record through `emit` — the per-face
  * transport strategy:
  *
  *   - stream face: scalars ride the record literally; objects mint a
@@ -2648,6 +2689,13 @@ function openArgBinding(sink, ledgerKey, occurrence, key, evaluate, state, emit)
         return;
       }
       if (value === state.last) return;
+      // Read again only for equal contents: a getter that starts work (a
+      // request) at each read never gets here.
+      if (
+        sameArg(state.last, value) &&
+        sameArg(state.last, value, owner ? runWithOwner(owner, evaluate) : evaluate())
+      )
+        return;
       state.last = value;
       if (isServerContent(value)) {
         sink.closeBinding(ledgerKey);
@@ -2833,7 +2881,7 @@ export function createSlotProps(sink, frame) {
                 // consumption read, not here.
                 const blocked = ssrHandleError && ssrHandleError(err);
                 if (!blocked) throw err;
-                state = { settled: false, last: undefined };
+                state = { settled: false };
                 pending = true;
                 const pendingState = state;
                 value = retryArgUntilSettled(evaluate, blocked, key, occurrence, v => {
