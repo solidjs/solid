@@ -42,6 +42,9 @@ import {
 import type { Computed, Signal } from "../core/types.js";
 import {
   $STORE,
+  ABSENT,
+  CHAINED,
+  DELEGATE,
   installGuesses,
   installList,
   installStands,
@@ -51,32 +54,87 @@ import {
   storeKeyOf as keyOf,
   storeSetter as storeSetter,
   track,
-  unwrapStore
+  unwrapStore,
+  type Target
 } from "./store.js";
+import type { StoreFamily } from "./target.js";
 import { onListGuess, listEngine } from "./list.js";
 import { isWrappable } from "./types.js";
 
 import { createProjectionInternal, installAsk } from "./projection.js";
 import type { ProjectionOptions, Store } from "./types.js";
 
+// Compare with the truth beneath this slot, rather than a raw retained
+// as its identity (F-11). A local shallow view does not become store state.
+function echoTruth(raw: any, fam: StoreFamily | undefined): any {
+  const target = fam?.map.get(raw) as unknown as Target | undefined;
+  if (!target?.w) return raw;
+  if (target.c !== null) return undefined;
+  const nodeValue = (node: Signal<any>) =>
+    node._config & CONFIG_GUESS ? underOf(node) : node._value;
+  const value = target.l && target.k !== null ? nodeValue(target.k) : raw;
+  if (value === CHAINED || !isWrappable(value)) return undefined;
+  const copy: any = Array.isArray(value)
+    ? value.slice()
+    : Object.assign(Object.create(null), value);
+  if (Array.isArray(copy))
+    for (const key of Object.keys(raw))
+      if (listEngine.ix(key) === -2)
+        Object.defineProperty(copy, key, {
+          value: raw[key],
+          enumerable: true,
+          configurable: true,
+          writable: true
+        });
+  for (const key of Object.keys(target.n ?? {})) {
+    if (target.l) {
+      const i = listEngine.ix(key);
+      if (i === -1 || i >= copy.length) continue;
+    }
+    const current = nodeValue(target.n![key]);
+    if (current === DELEGATE) continue;
+    if (current === ABSENT) delete copy[key];
+    else if (target.r && key === "length") copy.length = current;
+    else
+      Object.defineProperty(copy, key, {
+        value: current,
+        enumerable: true,
+        configurable: true,
+        writable: true
+      });
+  }
+  if (Array.isArray(copy))
+    for (let i = 0; i < copy.length; i++) if (copy[i] === ABSENT) delete copy[i];
+  return copy;
+}
+
 /** store/optimistic.ts `echoes`: reconcile would write nothing into `a`
  * from `b` (the server's echo of a guessed row, #3898). */
-function echoes(a: any, b: any): boolean {
+function echoes(a: any, b: any, fam?: StoreFamily): boolean {
   if (a === b) return true;
   if (!isWrappable(a) || !isWrappable(b)) return false;
   a = unwrapStore(a);
   b = unwrapStore(b);
   if (a === b) return true;
   if (chainedRaw(a) || chainedRaw(b)) return false;
+  // An incoming modified raw is not proven equal to the slot's truth.
+  if ((fam?.map.get(b) as unknown as Target | undefined)?.w) return false;
+  a = echoTruth(a, fam);
+  if (!isWrappable(a)) return false;
   const ak = Object.keys(a);
-  if (Array.isArray(a) !== Array.isArray(b) || ak.length !== Object.keys(b).length) return false;
+  if (
+    Array.isArray(a) !== Array.isArray(b) ||
+    (Array.isArray(a) && a.length !== b.length) ||
+    ak.length !== Object.keys(b).length
+  )
+    return false;
   for (const k of ak)
-    if (!Object.prototype.hasOwnProperty.call(b, k) || !echoes(a[k], b[k])) return false;
+    if (!Object.prototype.hasOwnProperty.call(b, k) || !echoes(a[k], b[k], fam)) return false;
   return true;
 }
-const echo = (a: unknown, b: unknown): boolean => {
+const echo = (a: unknown, b: unknown, fam?: StoreFamily): boolean => {
   try {
-    return echoes(a, b);
+    return echoes(a, b, fam);
   } catch {
     return false; // a cycle is not plain data
   }
