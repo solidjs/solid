@@ -31,6 +31,7 @@ import {
   read,
   prepareComputed,
   pullComputed,
+  unread,
   recompute,
   spectating,
   tracking
@@ -1196,7 +1197,7 @@ function near(
     // A window on display work follows it alone; one on a held node is one
     // proposal, or one verdict, for everything on screen that shows it.
     const ahead = k! & (LATEST | PROBE);
-    if (ahead && follow && !within(el)) {
+    if (ahead && follow && !within(el) && asking(n) && !unread(n)) {
       if (k! & LATEST && !isDisplay(el) && el._config & CONFIG_HELD) held?.(el);
       for (let s = el._subs; s !== null; s = s._nextSub)
         if (
@@ -1404,7 +1405,7 @@ function withheld(node: any, type: number): boolean {
   }
   // A fork still waiting has shown nothing: the screen is the base's.
   const f: any = forkOf(node);
-  if (f && (f._ran || (f._seen && f._modified && !waitOf.has(f)))) return true;
+  if (f && (f._ran || waitOf.has(f) || (f._seen && f._modified))) return true;
   return (
     handed.delete(node) &&
     !(node._statusFlags & STATUS_ERROR) &&
