@@ -119,55 +119,61 @@ function scene(form: Form, plainToo = false) {
 }
 
 for (const form of ["memo", "inline"] as Form[])
-  describe(`a flag read through latest(), ${form}`, () => {
-    for (const order of [
-      ["saveA", "A2"],
-      ["A2", "saveA"]
-    ])
-      test(`one action: ${order.join(" then ")}`, async () => {
-        const h = scene(form);
+  // A label that also reads the flag plainly shows the same: the flag is the
+  // guess either way, and the branch opens by the write, not by the flag (F-7,
+  // F-11).
+  for (const plainToo of [false, true])
+    describe(`a flag read through latest()${plainToo ? " and plainly" : ""}, ${form}`, () => {
+      for (const order of [
+        ["saveA", "A2"],
+        ["A2", "saveA"]
+      ])
+        test(`one action: ${order.join(" then ")}`, async () => {
+          const h = scene(form, plainToo);
+          await h.start();
+          expect(await h.save("a")).toEqual(["a/A1|B1", ["A2", "saveA"]]);
+          const asked: string[] = [];
+          for (const k of order) {
+            const [screen, requests] = await h.answer(k);
+            expect(screen).toBe("a/A1|B1");
+            asked.push(...requests);
+          }
+          // The landing reverts the flag. No frame shows the branch beside the
+          // flag, so nobody asks `A:a`.
+          expect(asked).toEqual(["A:"]);
+          expect(await h.answer("A:")).toEqual(["/A2[A:]|B1", []]);
+        });
+
+      test("one action writing two contents shows both at once", async () => {
+        const h = scene(form, plainToo);
         await h.start();
-        expect(await h.save("a")).toEqual(["a/A1|B1", ["A2", "saveA"]]);
+        await h.save("both");
         const asked: string[] = [];
-        for (const k of order) {
+        for (const k of ["saveA", "A2", "B2"]) {
           const [screen, requests] = await h.answer(k);
           expect(screen).toBe("a/A1|B1");
           asked.push(...requests);
         }
-        expect(asked).toEqual(["A:a"]);
-        // The landing reverts the flag, which the branch asks about.
-        expect(await h.answer("A:a")).toEqual(["a/A1|B1", ["A:"]]);
-        expect(await h.answer("A:")).toEqual(["/A2[A:]|B1", []]);
+        expect(asked.sort()).toEqual(["A:", "B:"]);
+        expect(await h.answer("B:")).toEqual(["a/A1|B1", []]);
+        expect(await h.answer("A:")).toEqual(["/A2[A:]|B2[B:]", []]);
       });
 
-    test("one action writing two contents shows both at once", async () => {
-      const h = scene(form);
-      await h.start();
-      await h.save("both");
-      for (const k of ["saveA", "A2", "B2", "A:a"]) expect((await h.answer(k))[0]).toBe("a/A1|B1");
-      expect(await h.answer("B:a")).toEqual(["a/A1|B1", ["A:", "B:"]]);
-      expect((await h.answer("B:"))[0]).toBe("a/A1|B1");
-      expect(await h.answer("A:")).toEqual(["/A2[A:]|B2[B:]", []]);
+      test("two actions: one lands while the other's request is still out", async () => {
+        const h = scene(form, plainToo);
+        await h.start();
+        await h.save("a");
+        expect((await h.save("b"))[0]).toBe("a+b/A1|B1");
+        const asked: string[] = [];
+        for (const k of ["saveA", "saveB", "A2", "B2"]) {
+          const [screen, requests] = await h.answer(k);
+          expect(screen).toBe("a+b/A1|B1");
+          asked.push(...requests);
+        }
+        // Nothing shows a branch beside both flags.
+        expect(asked).not.toContain("A:a+b");
+        expect(asked).not.toContain("B:a+b");
+        // B's own request never answers.
+        expect((await h.answer("A:b"))[0]).toBe("b/A2[A:b]|B1");
+      });
     });
-
-    test("two actions: one lands while the other's request is still out", async () => {
-      const h = scene(form);
-      await h.start();
-      await h.save("a");
-      expect((await h.save("b"))[0]).toBe("a+b/A1|B1");
-      for (const k of ["saveA", "saveB", "A2", "B2", "A:a+b"])
-        expect((await h.answer(k))[0]).toBe("a+b/A1|B1");
-      // B's request over both flags never answers.
-      expect((await h.answer("A:b"))[0]).toBe("b/A2[A:b]|B1");
-    });
-
-    // A plain read makes the label the hold's work: its thread reverts with it.
-    test("a label that also reads the flag plainly stays with its thread", async () => {
-      const h = scene(form, true);
-      await h.start();
-      await h.save("a");
-      await h.answer("A2");
-      expect((await h.answer("A:a"))[0]).toBe("a/A2[A:a]|B1");
-      expect((await h.answer("saveA"))[0]).toBe("a/A2[A:a]|B1");
-    });
-  });

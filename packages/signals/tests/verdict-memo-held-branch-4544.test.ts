@@ -12,11 +12,9 @@
  * through one `flush()` or several (F-10).
  *
  * `params` probing in its own body (inline `isPending(plan)`, or
- * `isPending(session)` beside `session()`) is the hold's verdict reader that
- * pass (F-6, D-25): it reads the screen — signed out — and the branch, born
- * into the hold, asks for the signed-out fetch. That fetch derives from a
- * display-ahead read, so it does not hold the hold (F-6): the hold lands,
- * `params` re-derives at the landing (A15) and the branch shows rows.
+ * `isPending(session)` beside `session()`) changes nothing for the branch: it
+ * was born into the hold and derives from the hold's answers (S-60, reversed
+ * 2026-12-23).
  */
 import { expect, it } from "vitest";
 import {
@@ -168,18 +166,17 @@ for (const shape of ["split", "one"] as Shape[]) {
     });
 
   for (const probe of ["inline isPending", "same-node isPending"] as Probe[])
-    it(`${probe} in params (${shape} flush): params reads the screen, and the hold lands (F-6)`, async () => {
+    it(`${probe} in params (${shape} flush): the branch derives from what the hold lands (F-2, S-60)`, async () => {
       const p = page(probe);
       try {
         flush();
         write(p, shape);
-        // A verdict reader this pass: the screen's session, signed out.
-        expect(p.branchSaw.at(-1)).toMatchObject({ signedIn: false });
+        // The branch exists only in the hold's frame, so it never asks the
+        // signed-out question, whatever else its effect reads.
+        expect(p.signedOutIssued()).toBe(false);
         expect(p.screen()).toBe("0 signed out");
         p.release();
         for (let i = 0; i < 4; i++) await tick();
-        // Its signed-out fetch held nothing: the hold landed, and `params`
-        // re-derived over the landed session.
         expect(p.branchSaw.at(-1)).toEqual(
           probe === "inline isPending"
             ? { plan: true, signedIn: true }

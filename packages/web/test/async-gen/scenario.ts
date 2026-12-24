@@ -58,6 +58,9 @@ export type Step =
   | { t: "write"; s: number; v: number }
   /** Settle the `pick % open`-th open flight (oldest first). */
   | { t: "settle"; pick: number }
+  /** Settle the open flight with this label (`m1:16`: memo 1's request for 16),
+   * whatever the order the questions were asked in. */
+  | { t: "settle"; name: string }
   /** An action: writes s = v, then yields on a flight the script settles. */
   | { t: "action"; s: number; v: number }
   /** An action (rulings only): `before` writes, a yield on a flight the
@@ -240,7 +243,7 @@ export function describeScenario(s: Scenario): string {
       st.t === "write"
         ? `s${st.s}=${st.v}`
         : st.t === "settle"
-          ? `S${st.pick}`
+          ? `S${"name" in st ? `(${st.name})` : st.pick}`
           : st.t === "action"
             ? "s" in st
               ? `A(s${st.s}=${st.v})`

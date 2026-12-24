@@ -89,6 +89,9 @@ export interface Result {
   /** Per step, the label of the flight a `settle` step landed (null for
    * other steps or when nothing was open). Rulings render it. */
   settles: (string | null)[];
+  /** Per step (the first render first, as `screens`), the requests the memos
+   * made in it, in the order asked. */
+  asks: string[][];
 }
 /**
  * `held`: each grouped attribute effect (by leaf path) whose last pass ended
@@ -469,7 +472,12 @@ export async function runScenario(sc: Scenario, variant: Variant = {}): Promise<
   const settles: (string | null)[] = [];
   const last: Passes = { held: {}, memos: {} };
   const snapshot = () => passes.push(structuredClone(last));
+  const asks: string[][] = [[]];
   const flights: Flight[] = [];
+  flights.push = (...fs) => {
+    asks.at(-1)!.push(...fs.map(f => f.label).filter(l => l[0] === "m"));
+    return Array.prototype.push.apply(flights, fs);
+  };
   const values = [...sc.signals];
   const errors: string[] = [];
   let step = -1;
@@ -553,6 +561,7 @@ export async function runScenario(sc: Scenario, variant: Variant = {}): Promise<
 
     for (step = 0; step < sc.steps.length; step++) {
       const st = sc.steps[step];
+      asks.push([]);
       switch (st.t) {
         case "write":
           values[st.s] = st.v;
@@ -561,9 +570,21 @@ export async function runScenario(sc: Scenario, variant: Variant = {}): Promise<
             if (variant.remount) remount();
           });
           break;
-        case "settle":
-          settles[step] = flights.length ? settleAt(flights, st.pick % flights.length) : null;
+        case "settle": {
+          const at =
+            "name" in st
+              ? flights.findIndex(f => f.label === st.name)
+              : flights.length && st.pick % flights.length;
+          if (at < 0)
+            findings.push({
+              oracle: "safety",
+              law: "no-such-request",
+              step,
+              detail: `${(st as { name: string }).name}; open: ${flights.map(f => f.label).join(" ")}`
+            });
+          settles[step] = at >= 0 && flights.length ? settleAt(flights, at) : null;
           break;
+        }
         case "action": {
           const a = "s" in st ? { before: [{ s: st.s, v: st.v }], after: [], refresh: [] } : st;
           for (const w of [...a.before, ...(a.after ?? [])])
@@ -674,6 +695,7 @@ export async function runScenario(sc: Scenario, variant: Variant = {}): Promise<
     final,
     expected,
     description: describeScenario(sc),
-    settles
+    settles,
+    asks
   };
 }

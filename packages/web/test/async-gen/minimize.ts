@@ -95,7 +95,7 @@ export function edits(sc: Scenario): Scenario[] {
     (_, i) => sc.steps.length > 1 && out.push({ ...sc, steps: sc.steps.filter((_, j) => j !== i) })
   );
   sc.steps.forEach((st, i) => {
-    if (st.t === "settle" && st.pick > 0)
+    if (st.t === "settle" && "pick" in st && st.pick > 0)
       out.push({ ...sc, steps: sc.steps.map((x, j) => (j === i ? { ...st, pick: 0 } : x)) });
   });
   // Tree.

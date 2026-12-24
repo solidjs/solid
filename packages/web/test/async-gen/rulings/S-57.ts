@@ -38,11 +38,11 @@ export default {
           flush, // 2,3 guess view = 5: label(5, 0) asked, the lane's
           write(0, 10),
           flush, // 4,5 setOrdinary(10) from outside: label(5, 10) asked, the lane's again
-          settle(2),
+          settle("m1:16"),
           task, // 6,7 label(5, 10) lands
-          settle(1),
+          settle("m1:6"),
           task, // 8,9 label(5, 0), superseded, lands
-          settle(),
+          settle("act#1"),
           task // 10,11 the action ends
         ]
       },
@@ -69,6 +69,15 @@ export default {
           note: "`label(5, 0)` was superseded by the re-ask: its answer lands nothing (today already)"
         },
         { after: 11, screen: "—", note: "the action ends; the guess reverts after this script" }
+      ],
+      asks: [
+        { from: 2, to: 3, asked: ["m1:6"], note: "`label(5, 0)`" },
+        {
+          from: 4,
+          to: 9,
+          asked: ["m1:16"],
+          note: "`label(5, 10)`; nobody asks `label(1, 10)` while the guess stands"
+        }
       ],
       forbid: [
         {

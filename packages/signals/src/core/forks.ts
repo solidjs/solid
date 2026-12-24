@@ -251,6 +251,7 @@ function redirect(el: any, c: Node | null): any {
     const p = probesOf(c);
     if (p?.has(el)) p.set(el, p.get(el)! | PLAIN);
   }
+  if (settling && el._fn && !isDisplay(el)) prepareComputed(el, false);
   const f = forkOf(el);
   if (c === null || isDisplay(c)) {
     if (c && !f && lands(el, c)) {
@@ -265,7 +266,8 @@ function redirect(el: any, c: Node | null): any {
       return hooks;
     }
     if (f) return f;
-    if (c === null && (el._config & CONFIG_PROBES || due.has(el))) return demand(el) ?? el;
+    if (c === null ? el._config & CONFIG_PROBES || due.has(el) : late.has(el))
+      return demand(el) ?? el;
   } else if (f && tracking) due.has(c) || due.set(c, false);
   return el;
 }
@@ -280,6 +282,8 @@ function demand(n: Node): Fork | null {
   return f;
 }
 let settling = false;
+/** What nobody read until this display phase did: nothing has looked at it. */
+const late = new Set<Node>();
 /** Whether a probe of kind `k` finds `el` pending on screen. */
 const says = (k: number, el: Node): unknown =>
   (k & PENDING && pendingNow(el)) || (k & FLIGHT && pendingNow(el, 1));
@@ -335,7 +339,7 @@ function windowed(el: any, c: Node | null): unknown {
   };
   try {
     follow(el);
-    const f = display ? forkOf(el) : null,
+    const f = display ? (forkOf(el) ?? (late.has(el) ? demand(el) : null)) : null,
       b =
         display &&
         c &&
@@ -356,6 +360,7 @@ function windowed(el: any, c: Node | null): unknown {
         throw f._x!._error;
       return newest(f);
     }
+    if (!display && tracked && forkOf(el) && !due.has(c)) due.set(c, false);
     if (wasProbing && display) found ||= pendingNow(el, wasLatest);
     if (el._config & CONFIG_STAGED_ERROR && !wasProbing) throw el._pendingValue;
     if (el._statusFlags & STATUS_PENDING && el._statusFlags & STATUS_UNINITIALIZED) {
@@ -771,6 +776,7 @@ function run(el: any, prev: any): any {
     return adopt(el, p);
   }
   gone.delete(el);
+  if (settling && !due.has(el)) late.add(el);
   // Asked again: its own answer judges the guess over it (F-11).
   if (el._config & CONFIG_GUESS && el._flags & REACTIVE_REASK)
     due.set(el, (forkOf(el)!._judged = true));
@@ -885,6 +891,15 @@ function opening(): void {
   }
 }
 
+/** Whether a verdict asks about a request the frame made, which nothing holds. */
+function asked(): boolean {
+  for (const n of pendingNodes as Node[])
+    if (n._statusFlags & STATUS_PENDING && !(n._statusFlags & STATUS_UNINITIALIZED) && !quiet(n))
+      for (let s = n._subs; s !== null; s = s._nextSub)
+        if (probesOf(s._sub)?.get(n)! & (PENDING | FLIGHT)) return true;
+  return false;
+}
+
 /** The runs of the frame. */
 let own: QueueItem[][] = [];
 
@@ -941,6 +956,7 @@ function display(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | n
           }
     }
     settling = false;
+    late.clear();
     // A pending display effect opened a transaction; its wait is `waiting`'s.
     const opened = flushTransaction;
     if (opened && !opened._open && !opened._nodes.length)
@@ -1054,8 +1070,8 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
           )
             nodes.add(s._sub);
       // A mount and what it created appear together (F-2).
-      const c = creator((n as Fork)._base ?? n);
-      if (c !== null) for (const o of [c, forkOf(c)]) if (o && all.has(o)) nodes.add(o);
+      for (let c = creator((n as Fork)._base ?? n); c !== null; c = creator(c))
+        for (const o of [c, forkOf(c)]) if (o && all.has(o)) nodes.add(o);
       for (const o of subtree(n)) if (all.has(o)) nodes.add(o);
     }
     for (const n of nodes) (taken.add(n), keep(n, n._value));
@@ -1075,7 +1091,7 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
       gens: new Map([...nodes].map(n => [n, n._depGen])),
       back,
       latest,
-      lands: [...nodes].some(n => waits(n) && awaitsHold(n)),
+      lands: [...nodes].every(n => !waits(n) || awaitsHold(n)),
       asks: asked.filter(n => nodes.has(n) && asking(n)),
       outside: new Set(was.flatMap(w => [...w.outside]).filter(o => isLate(o) || isLate(forkOf(o))))
     });
@@ -1222,7 +1238,7 @@ const heldBy = (n: Node): Transaction | null =>
 /** The execution of `el` that `w`'s landing shows (null: the screen now). */
 function cell(w: Transaction | null, el: Node): Node {
   const f = forkOf(el);
-  if (w === null) return f ?? el;
+  if (w === null) return f ?? (late.has(el) ? demand(el) : null) ?? el;
   if (worldOf(el)) return (renew(w, el), el);
   // A guess goes with its hold unless its answer is in another one (F-11).
   if (f && f._config & CONFIG_GUESS) return guessHold(f) === w && (heldBy(el) ?? w) === w ? el : f;
@@ -1302,7 +1318,8 @@ function shares(x: Node, w: Transaction | null): boolean {
               ? el._value
               : el._statusFlags & STATUS_ERROR
                 ? el._x!._error
-                : el._statusFlags & STATUS_PENDING
+                : el._statusFlags & STATUS_PENDING &&
+                    (k === PLAIN || el._statusFlags & STATUS_UNINITIALIZED)
                   ? el
                   : newest(el);
         if (!alike(el, view(w, el, k, screen || w === null ? x : undefined), then)) return false;
@@ -1677,6 +1694,7 @@ const hooks: AheadHooks & { shown?: unknown } = {
   redirect,
   defer,
   opening,
+  asked,
   display,
   blocksHold,
   withheld,

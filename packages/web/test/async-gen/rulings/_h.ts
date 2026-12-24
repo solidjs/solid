@@ -37,7 +37,9 @@ export const syncMemo = (
   ...deps: { src: SrcRef; how: "plain" | "latest" | "pending"; when?: SrcRef }[]
 ) => ({ async: false, deps, poison: null });
 export const write = (sIdx: number, v: number): Step => ({ t: "write", s: sIdx, v });
-export const settle = (pick = 0): Step => ({ t: "settle", pick });
+/** By position (oldest first), or by the request's label (`"m1:16"`). */
+export const settle = (at: number | string = 0): Step =>
+  typeof at === "string" ? { t: "settle", name: at } : { t: "settle", pick: at };
 export const flush: Step = { t: "flush" };
 export const task: Step = { t: "task" };
 export const micro: Step = { t: "micro" };

@@ -65,6 +65,18 @@ for (const r of RULINGS)
             expectFrames(await runScenario(c.scenario, v), c, JSON.stringify(v));
         }
       );
+      if (c.asks)
+        it(`${name}: requests`, async () => {
+          const res = await runScenario(c.scenario);
+          for (const { from, to, asked, note } of c.asks!)
+            expect(
+              res.asks
+                .slice(from === "render" ? 0 : from + 1, to + 2)
+                .flat()
+                .sort(),
+              `steps ${from} to ${to}${note ? `: ${note}` : ""}`
+            ).toEqual([...asked].sort());
+        });
     });
   });
 

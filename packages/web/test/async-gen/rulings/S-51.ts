@@ -42,11 +42,11 @@ export default {
           task, // 0,1,2 primed
           write(0, 2),
           flush, // 3,4 setId(2): details(2) asked; badge(0, true) asked for the display
-          settle(),
+          settle("m0:3"),
           task, // 5,6 details(2) lands
-          settle(),
+          settle("m1:2"),
           task, // 7,8 badge(0, true) lands: the display; the landing asks badge(2, false)
-          settle(),
+          settle("m1:3"),
           task // 9,10 the frame
         ]
       },
@@ -67,6 +67,14 @@ export default {
           after: 10,
           screen: "<span>vs0:2 vm0:3 ps0:false vm1:3 </span>",
           note: "the frame"
+        }
+      ],
+      asks: [
+        {
+          from: 3,
+          to: 10,
+          asked: ["m0:3", "m1:2", "m1:3"],
+          note: "`details(2)`, the screen's `badge(0, true)` and the landed world's `badge(2, false)`, once each, whenever the landed world's is asked"
         }
       ],
       forbid: [

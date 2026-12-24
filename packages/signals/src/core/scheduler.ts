@@ -133,6 +133,8 @@ export interface AheadHooks {
   display(t: Transaction | null, own: QueueItem[][]): QueueItem[][] | null;
   run(el: Computed<any>, prev: unknown): any;
   blocksHold(t: Transaction): boolean;
+  /** Whether a verdict on screen asks about a request this flush made. */
+  asked(): boolean;
   withheld(node: Computed<any>, type: number): boolean;
   window(c: Computed<any>, el: Signal<any> | Computed<any>, status: number): boolean;
   differs(f: Signal<any> | Computed<any>): void;
@@ -912,8 +914,14 @@ export class GlobalQueue implements IQueue {
     // A lane's own flush (its flight landing, its reveal) parks nothing: the
     // lane's work reached it per pass; the frame's plain writes commit.
     // (Resolved: a guess over another transaction's guess merged them.)
-    const t = joined !== null ? resolveTx(joined) : null;
-    if (ahead !== null) ahead.opening();
+    let t = joined !== null ? resolveTx(joined) : null;
+    let asked = false;
+    if (ahead !== null) {
+      ahead.opening();
+      // Whether this frame is complete depends on what a verdict about it puts on
+      // screen: it is kept until the display phase has said so (D-25, S-58).
+      if (t === null && (asked = ahead.asked())) (t = newTransaction())._open++;
+    }
     if (t !== null) {
       // `t._nodes` grows under the walk (holdFrame pushes); the bound is
       // this flush's list, which does not.
@@ -1022,10 +1030,12 @@ export class GlobalQueue implements IQueue {
     this._queues = [[], []];
     landReady();
     let shown = ahead !== null ? ahead.display(t, own) : null;
+    if (asked) resolveTx(t!)._open--;
     // A landing's executions show with it.
-    while (shown !== null && landReady()) {
+    while ((shown !== null || asked) && landReady()) {
       const more = ahead!.display(null, own);
       if (more === null) break;
+      shown ??= [[], []];
       append(shown[0], more[0]);
       append(shown[1], more[1]);
     }

@@ -23,6 +23,9 @@ export type Case = {
   scenario: Scenario;
   frames: Frame[];
   forbid?: Forbid[];
+  /** The requests made in these steps, in any order; a step not listed is not
+   * judged. Apart from the frames: a screen can be right with a needless one. */
+  asks?: { from: number | "render"; to: number; asked: string[]; note?: string }[];
   /** Equivalence rewrites that must show the same screen at every frame. */
   variants?: Variant[];
   /** Law findings this case expects (a dev guard the scenario trips on
