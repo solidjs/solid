@@ -90,20 +90,23 @@ describe("createStore(x) preserves identity over existing stores (#5600)", () =>
     expect(s.n).toBe(9);
   });
 
-  test("readonly projection is not handed a setter that writes into it", () => {
-    const [count] = createSignal(1);
+  test("a projection is followed too, and its setter cannot write it", () => {
+    const [count, setCount] = createSignal(1);
     const { x, s, setS } = createRoot(() => {
       const x = createProjection(() => ({ n: count() }), { n: 0 });
       const [s, setS] = createStore(x);
       return { x, s, setS };
     });
     flush();
-    expect(s).not.toBe(x);
+    expect(s).toBe(x);
     setS(d => {
       d.n = 9;
     });
     flush();
-    expect(x.n).toBe(1);
+    expect(s.n).toBe(1);
+    setCount(2);
+    flush();
+    expect(s.n).toBe(2);
   });
 
   test("derived optimistic store returns x and reverts guess when action settles", async () => {

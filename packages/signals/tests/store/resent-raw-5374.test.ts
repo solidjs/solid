@@ -58,6 +58,32 @@ describe("a value shown before is sent again (#5374)", () => {
     expect(store.root.rows[4999].parent).toBe(store.root);
   });
 
+  it("in a projection whose rows point back at their root", () => {
+    const make = (n: number) => {
+      const root: any = { id: 1, n, rows: [] };
+      for (let i = 0; i < 3; i++) root.rows.push({ id: i, n, up: root });
+      return root;
+    };
+    const A = make(1);
+    const B = make(2);
+    createRoot(dispose => {
+      const [source, setSource] = createSignal(A, { ownedWrite: true });
+      const store = createProjection<any>(() => ({ root: source() }), {});
+      flush();
+      for (const [v, n] of [
+        [B, 2],
+        [A, 1]
+      ] as const) {
+        for (const r of store.root.rows) r.up.n;
+        setSource(v);
+        flush();
+        expect(store.root.rows.map((r: any) => [r.n, r.up.n])).toEqual([1, 1, 1].map(() => [n, n]));
+        expect(store.root.rows[2].up).toBe(store.root);
+      }
+      dispose();
+    });
+  });
+
   for (const list of [false, true])
     it(`a held answer replaces a markRaw value (${list ? "row" : "field"})`, async () => {
       const first = markRaw({ id: 1, pages: [1] });

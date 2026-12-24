@@ -534,7 +534,7 @@ export function makeDerivedStore<T extends object = {}>(
   options?: ProjectionOptions
 ): [Refreshable<Store<T>>, (f: (draft: T) => T | void) => void] {
   const store = createProjectionInternal(fn, seed, options);
-  (store as any)[$STORE]._fam.ow = true;
+  (store as any)[$STORE]._fam.set = storeSetter;
   return [store, (f: (draft: T) => T | void): void => storeSetter(store, f)];
 }
 
