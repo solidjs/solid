@@ -66,7 +66,7 @@ async function run(c: Case, ahead: boolean) {
           }
         : over
     );
-    if (c.shown) createRenderEffect(shared, () => {});
+    if (c.shown) createRenderEffect(shared, v => void (screen.shared = ` [${v}]`));
   });
   flush();
   for (const n of ["a", "b"]) {
@@ -74,10 +74,11 @@ async function run(c: Case, ahead: boolean) {
     flush();
     await tick();
   }
-  const seen = [`${screen.a} ${screen.b}`];
+  const show = () => `${screen.a} ${screen.b}${screen.shared ?? ""}`;
+  const seen = [show()];
   for (const p of ["A", "A", "B", "B", "S", "S"]) {
     await answer(p);
-    const now = `${screen.a} ${screen.b}`;
+    const now = show();
     if (seen.at(-1) !== now) seen.push(now);
   }
   return seen;
@@ -96,22 +97,53 @@ describe.each([
     ["unread sync memo of latest()", { reads: "latest" }],
     ["unread sync memo of isPending()", { reads: "isPending" }],
     ["unread async memo of both signals", { reads: "plain", async: true }],
-    ["unread async memo of latest()", { reads: "latest", async: true }],
-    ["shown sync memo of latest()", { reads: "latest", shown: true }],
-    ["shown sync memo of isPending()", { reads: "isPending", shown: true }]
+    ["unread async memo of latest()", { reads: "latest", async: true }]
   ])("%s: the rows settle apart", async (_, c) => {
     expect(await run(c, ahead)).toEqual(apart);
   });
 
-  it.each<[string, Case]>([
-    ["shown sync memo of both signals (D-1, S-2)", { reads: "plain", shown: true }],
-    ["shown sync memo of both consumers", { reads: "consumers", shown: true }],
-    ["one shown pending request over both (D-9)", { reads: "plain", shown: true, async: true }],
-    ["one shown pending request over latest()", { reads: "latest", shown: true, async: true }]
-  ])("%s: the rows land together", async (_, c) => {
-    const seen = await run(c, ahead);
-    // `latest(a)` may put a newer request on screen; the plain value never moves alone.
-    expect(seen.filter(f => /^1.* 0/.test(f) || /^0.* 1\//.test(f))).toEqual([]);
-    expect(seen.at(-1)).toBe("1/1 1/1");
+  // Every frame, the shared value included. Rows that read `latest()` too wait
+  // for their own newer request, and what reads ahead with them waits as well.
+  const pending = ["0/0 0/0 [1]", "1/1 0/0 [1]", "1/1 1/1 [0]"];
+  const together = ["0/0 0/0 [0]", "1/1 1/1 [2]"];
+  it.each<[string, Case, plain: string[], ahead: string[]]>([
+    [
+      "shown sync memo of latest(): apart",
+      { reads: "latest", shown: true },
+      ["0/0 0/0 [2]", "1/1 0/0 [2]", "1/1 1/1 [2]"],
+      ["0/0 0/0 [0]", "1/1 0/0 [1]", "1/1 1/1 [2]"]
+    ],
+    [
+      "shown sync memo of isPending(): apart",
+      { reads: "isPending", shown: true },
+      pending,
+      pending
+    ],
+    [
+      "shown sync memo of both signals: together",
+      { reads: "plain", shown: true },
+      together,
+      together
+    ],
+    [
+      "shown sync memo of both consumers: together",
+      { reads: "consumers", shown: true },
+      together,
+      together
+    ],
+    [
+      "one shown request over both: together",
+      { reads: "plain", shown: true, async: true },
+      together,
+      together
+    ],
+    [
+      "one shown request over latest(): together",
+      { reads: "latest", shown: true, async: true },
+      together,
+      together
+    ]
+  ])("%s", async (_, c, plain, other) => {
+    expect(await run(c, ahead)).toEqual(ahead ? other : plain);
   });
 });
