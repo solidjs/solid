@@ -1498,6 +1498,11 @@ function subChain(t: Target, key: PropertyKey, iv: any): any {
   let e = rows !== undefined ? rows.get(iv) : m.get(key);
   // A guessed row of the source row's key becomes its view (#5136).
   if (!e && t.l && rows) e = L!.pair(t, iv, rows);
+  // A source object that holds one of its ancestors: so does the view, also
+  // where that is a list the user's write made its own (`privatize`).
+  if (!e || (e.c !== iv && (e.c || !e.w)))
+    for (let p: Target | null = t; p; p = p.u)
+      if ((p.c ?? overlays(t._fam).get(p)) === iv) return p.p;
   if (e === undefined || e.r !== r) {
     const raw = r ? [] : {};
     chainRaws.add(raw);
@@ -2108,27 +2113,18 @@ function targetAt(v: any, fam: StoreFamily | null): Target | undefined {
   }
   return ((fam?.map as any) ?? targets).get(v);
 }
-/** What `t` shows at `k`, and the target that holds it. Through a chain, a
- * child read before is this family's view of it (`subChain`), which may hold
- * a write; one never read is the source's. */
-function shownAt(t: Target, k: PropertyKey): [any, Target] {
+/** What `t` shows at `k`, as a reader gets it, without asking the derive: a
+ * child read through a chain is this family's view of the source's. */
+function shownAt(t: Target, k: PropertyKey): any {
   const node = t.n?.[k as any];
   if (
     t.c === null ||
     (t.l && L!.ix(k) !== -2) ||
     (node !== undefined && peek(node, t) !== DELEGATE)
   )
-    return [valueOf(t, k), t];
-  const inner = shownAt(t.c[$STORE], k);
-  const [v, at] = inner;
-  if (
-    isObj(v) &&
-    (t.r ? rowChains.get(t)?.has(targetAt(v, at._fam)?.p) : subChains.get(t)?.has(k))
-  ) {
-    const p = child(at, v);
-    if (isStoreProxy(p)) return [subChain(t, k, p), t];
-  }
-  return inner;
+    return child(t, valueOf(t, k));
+  const v = shownAt(t.c[$STORE], k);
+  return isStoreProxy(v) && v[$STORE]._fam !== t._fam ? subChain(t, k, v) : v;
 }
 /** Plain copy of the reader's frame; untouched subtrees keep source identity. */
 export function storeSnapshot(value: any): any {
@@ -2154,11 +2150,7 @@ export function storeSnapshot(value: any): any {
       const copy: any = t.r ? [] : Object.create(Object.getPrototypeOf(raw));
       seen.set(id, copy);
       if (t.r) copy.length = valueOf(t, "length");
-      for (const k of keysOf(t))
-        if (!t.r || k !== "length") {
-          const [v, at] = shownAt(t, k);
-          copy[k] = walk(v, at._fam);
-        }
+      for (const k of keysOf(t)) if (!t.r || k !== "length") copy[k] = walk(shownAt(t, k), t._fam);
       return copy;
     }
     if (t) seen.set(id, raw);
