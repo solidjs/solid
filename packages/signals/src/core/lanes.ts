@@ -475,8 +475,8 @@ export function laneStage(
     // derivation of another guess (a guess over `config().courier` under a
     // country guess) — is confirmed or corrected by the lane: a derivation
     // of the lane from here (its value the lane's, its fate the lane's), no
-    // longer a written guess. A pass with no answer (pending, errored)
-    // leaves the guess.
+    // longer a written guess. A pass with no answer (pending, errored),
+    // or that read none of the lane's world, leaves the guess (D-34).
     // (Read behind `guessed`: a bundle without optimism drops the reads.)
     if (
       guessed &&
@@ -493,7 +493,7 @@ export function laneStage(
       l.over = resolveTx(h);
       l._held = true;
       return false;
-    } else if (!errored) {
+    } else if (!errored && el._flags & REACTIVE_LANE_READ) {
       // No longer a guess: what it waited to show and what it would have
       // reverted to are void.
       if (guessed && el._config & CONFIG_GUESS) {
@@ -1294,8 +1294,9 @@ const laneSeams = (t: Transaction | null): void => {
       // as mainline, joins the parked frame on its first held read and reads
       // the staging, then re-enters the lane at its guess read and leaks
       // again — every round (#4014). A computed is already seated by its
-      // override, and a written guess's own pass stays the frame's.
-      if (l?._lane && (r as any)._type) r._flags |= REACTIVE_LANE_DIRTY;
+      // override, but a written guess's own pass is not.
+      if (l?._lane && ((r as any)._type || r._config & CONFIG_GUESS))
+        r._flags |= REACTIVE_LANE_DIRTY;
       // R5 for an async reader: its frame pass asked the frame's question
       // (F-6's lane gets its own pass now). That flight is the frame's
       // answer: the landing adopts it rather than asking it again (F-9: a

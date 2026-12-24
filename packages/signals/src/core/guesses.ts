@@ -125,8 +125,12 @@ function applyGuesses(parent: Transaction | null): void {
       let l: Transaction;
       // Over a held node the guess composes on the held value, so it lives
       // until both holds end (F-11).
-      if (n._config & CONFIG_HELD) l = newLane((holder = txOf(n)));
-      else {
+      if (n._config & CONFIG_HELD) {
+        holder = txOf(n);
+        // An earlier guess may have moved `n` to its own lane; lanes never nest.
+        if (holder._lane) holder = resolveTx(holder._parent!);
+        l = newLane(holder);
+      } else {
         if (parent === null && inFlight(n)) parent = newTransaction(false);
         if (parent === null) continue;
         l = lane ??= newLane(parent);

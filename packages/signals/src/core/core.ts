@@ -359,7 +359,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   let superseded: unknown = NOT_PENDING;
   // Lanes: a pass is seated by its node. A node carrying a lane's value runs
   // as the lane's whoever dirtied it; a guess's own pass is its truth arriving,
-  // the frame's (F-11). A first pass takes its creator's lane, except under a
+  // the frame's (F-11), unless the seam re-derives it in its lane. A first pass takes its creator's lane, except under a
   // verdict lane: a mount there is mainline (D-25, #3851). Restored at the end.
   // Folded away without the lane engine.
   const prevLane = passLane;
