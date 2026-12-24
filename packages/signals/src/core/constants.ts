@@ -11,6 +11,11 @@ export const REACTIVE_IN_HEAP_HEIGHT = 1 << 4;
  * recompute is deferred past the seam (`deferZombie`). */
 export const REACTIVE_ZOMBIE = 1 << 5;
 export const REACTIVE_DISPOSED = 1 << 6;
+/** L2 — this pass read the future (a tracked read of a CONFIG_HELD node).
+ * Lives for the pass only: set by `read`, consumed by `recompute`'s publish
+ * (a first pass that read the future is born held, F-7), wiped with the
+ * pass's other per-pass bits. */
+export const REACTIVE_JOINED = 1 << 7;
 export const REACTIVE_SNAPSHOT_STALE = 1 << 8;
 export const REACTIVE_LAZY = 1 << 9;
 export const REACTIVE_MANUAL_WRITE = 1 << 10;

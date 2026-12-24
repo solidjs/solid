@@ -37,13 +37,19 @@ import {
   globalQueue,
   GlobalQueue,
   joinFuture,
+  passTx,
   resolveTx,
   schedule,
   staleReader,
   type Transaction
 } from "./core/scheduler.js";
-import { REACTIVE_CHECK, REACTIVE_DIRTY, STATUS_ERROR, STATUS_PENDING } from "./core/constants.js";
-import { holdOf } from "./core/core.js";
+import {
+  REACTIVE_CHECK,
+  REACTIVE_DIRTY,
+  REACTIVE_JOINED,
+  STATUS_ERROR,
+  STATUS_PENDING
+} from "./core/constants.js";
 import { unwrapStatusError } from "./core/error.js";
 
 /**
@@ -824,8 +830,13 @@ function watch<T>(
       // from, which serves everyone else the stale answer (D-40).
       const lag = config & CONFIG_AUTHORITATIVE && GlobalQueue._lagging?.(c);
       if (lag) throw new NotReadyError(lag);
-      const joined = c._x?._held ? (holdOf(c) ?? flushTransaction) : null;
-      if (joined !== null && (own === null || resolveTx(own) !== resolveTx(joined))) {
+      // (Outside a flush a mainline pass joins through `passTx`.)
+      const joined = flushTransaction ?? passTx;
+      if (
+        c._flags & REACTIVE_JOINED &&
+        joined !== null &&
+        (own === null || resolveTx(own) !== resolveTx(joined))
+      ) {
         staleReader(c, resolveTx(joined));
         return;
       }

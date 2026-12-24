@@ -149,8 +149,6 @@ export interface AheadHooks {
   _merged(t: Transaction, f: Transaction): void;
   _withheld(node: Computed<any>, type: number): boolean;
   _window(c: Computed<any>, el: Signal<any> | Computed<any>, status: number): boolean;
-  /** Whether `c`'s running pass reads `el` ahead (`latest`, `isPending`). */
-  _reads(c: Computed<any>, el: Signal<any> | Computed<any>): unknown;
   _differs(f: Signal<any> | Computed<any>): void;
   _parked(n: any): boolean;
   _planned(n: Computed<any>, t: Transaction | null): boolean;
@@ -273,16 +271,26 @@ export function newTransaction(): Transaction {
  * schedules the seam that consumes it: membership is the tick's — the same
  * synchronous frame — and the next tick's writes are not this one's. */
 export let flushTransaction: Transaction | null = null;
+/** The transaction the passes running OUTSIDE a flush this tick derive from
+ * (a mainline mount, a mainline re-pass): the passes' own (A29, creation-
+ * time form — "the entry is the pass's alone"): their results are staged
+ * into it, and nothing else in the tick is — a write made after the mount
+ * is a mainline write, a render effect mounted beside it a stale reader.
+ * Inside a flush, or in a tick that already has its transaction (an
+ * action's body), the frame joins instead (`flushTransaction`) — except a
+ * first pass a loading boundary that has not shown content catches (`own`,
+ * A29's boundary exemption, #3540): it is the boundary's, not the tick's,
+ * and a flush that has joined nothing keeps it pass-scoped as outside one.
+ * Cleared by the flush the join schedules, and at the end of a flush that
+ * set it. */
 export function setFlushTransaction(t: Transaction | null): void {
   flushTransaction = t;
 }
-/** What the passes outside a flush join this tick: one frame (F-2). */
-let passTx: Transaction | null = null;
-/** A pass read `t`: the flush's hold is `t` too, or only the pass's (`own` false). */
-export function joinPass(t: Transaction, own: unknown): void {
-  if (flushTransaction !== null || (own && globalQueue._running)) return joinFuture(t);
-  if (passTx !== null) merge(passTx, t);
-  passTx = t;
+export let passTx: Transaction | null = null;
+export function joinPassTx(t: Transaction, own?: unknown): void {
+  if ((globalQueue._running && !own) || flushTransaction !== null) return joinFuture(t);
+  if (passTx === null) passTx = resolveTx(t);
+  else merge(resolveTx(t), passTx);
   schedule();
 }
 /** The transaction holding a node (CONFIG_HELD set), resolved through
@@ -1482,7 +1490,7 @@ function commitPendingNodes() {
   for (let i = 0; i < pendingNodes.length; i++) {
     const n = pendingNodes[i];
     // A node a lane pass re-staged this round is the lane's to reveal; one
-    // a transaction holds (born held by a mainline pass) is that
+    // a transaction holds (born held by a mainline pass, `passTx`) is that
     // transaction's to commit, at its landing.
     if (!(n._config & CONFIG_HELD)) commitPendingNode(n);
   }

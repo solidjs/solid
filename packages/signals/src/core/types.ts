@@ -71,8 +71,6 @@ export interface NodeExtension {
   _flightTeardown: (() => void) | null;
   _error: unknown;
   _blocked: boolean | undefined;
-  /** Held nodes its running pass read, tracked or not. */
-  _held: (Signal<any> | Computed<any>)[] | null;
   _pendingSources: Set<Computed<any>> | undefined;
   /** Clock of the pass that served an answered-then-reasked first answer: one
    * served pass a flush (D-22, F-9). */

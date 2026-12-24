@@ -31,7 +31,6 @@ import {
   read,
   prepareComputed,
   pullComputed,
-  unread,
   recompute,
   spectating,
   tracking
@@ -48,6 +47,7 @@ import {
   globalQueue,
   GlobalQueue,
   catchHook,
+  blockedBy,
   hiddenHook,
   holdNode,
   unhold,
@@ -220,8 +220,7 @@ function judges(t?: Transaction): boolean {
   }
   // One an action still runs in is judged when that ends (action.ts).
   if (!t) {
-    for (const u of stale) if (u._open) stale.delete(u);
-    return anew || stale.size > 0;
+    return true;
   }
   if (anew) {
     for (const u of transactions) stale.add(u);
@@ -1157,6 +1156,15 @@ function examine(n: Node): void {
   }
 }
 
+/** Whether no effect reads `n`, through any memos: whether waiting frames meet
+ * there. What `n` computes never depends on it. */
+function unread(n: any, seen: Set<Node> = new Set()): boolean {
+  if (n._type || n._fam || n._statusFlags & STATUS_UNINITIALIZED) return false;
+  seen.add(n);
+  for (let s = n._subs; s !== null; s = s._nextSub)
+    if (!seen.has(s._sub) && !unread(s._sub, seen)) return false;
+  return true;
+}
 const asking = (n: Node): boolean =>
   !!(n._statusFlags & STATUS_PENDING) && !(n._flags & REACTIVE_DISPOSED);
 /** Whether `n` waits for a hold to land. */
@@ -1187,13 +1195,9 @@ function near(
     both = (b: Node): void => {
       for (const o of [b, forkOf(b)]) if (o && within(o)) add(o);
     };
-  // A pass that threw at a request kept the links it did not reach.
-  // What nothing on screen reads ties nothing together.
-  for (
-    let d = unread((n as Fork)._base ?? n) ? null : (n._deps ?? null);
-    d !== null;
-    d = d._nextDep
-  ) {
+  // What nothing on screen reads ties nothing together. A pass that threw at a
+  // request kept the links it did not reach.
+  for (let d = unread((n as Fork)._base ?? n) ? null : n._deps; d; d = d._nextDep) {
     if (d._gen !== n._depGen && !(n._statusFlags & STATUS_PENDING)) break;
     const el = d._dep as Node,
       k = p?.get(el);
@@ -1202,7 +1206,7 @@ function near(
     // A window on display work follows it alone; one on a held node is one
     // proposal, or one verdict, for everything on screen that shows it.
     const ahead = k! & (LATEST | PROBE);
-    if (ahead && follow && !within(el) && asking(n)) {
+    if (ahead && follow && !within(el)) {
       if (k! & LATEST && !isDisplay(el) && el._config & CONFIG_HELD) held?.(el);
       for (let s = el._subs; s !== null; s = s._nextSub)
         if (
@@ -1345,7 +1349,23 @@ function early(e: Node, w: Wait): boolean {
 }
 /** F-6: a hold waits for what the screen derives ahead from it. */
 function blocksHold(t: Transaction): boolean {
-  if (!judges(t)) return true;
+  if (!judges(t)) {
+    process.stderr.write("SKIPPED\n");
+    if (!holds(t) && !blockedBy(t._nodes, t))
+      process.stderr.write(
+        "MISS nodes=" +
+          t._nodes.length +
+          " " +
+          ((globalThis as any).expect?.getState?.().testPath || "").split("/").pop() +
+          " " +
+          ((globalThis as any).expect?.getState?.().currentTestName || "") +
+          "\n"
+      );
+    return true;
+  }
+  return holds(t);
+}
+function holds(t: Transaction): boolean {
   const mine = deriving(t);
   if (landingBlocks(t, mine)) return true;
   const seen = new Set<Node>(),
@@ -1410,7 +1430,7 @@ function withheld(node: any, type: number): boolean {
   }
   // A fork still waiting has shown nothing: the screen is the base's.
   const f: any = forkOf(node);
-  if (f && (f._ran || waitOf.has(f) || (f._seen && f._modified))) return true;
+  if (f && (f._ran || (f._seen && f._modified && !waitOf.has(f)))) return true;
   return (
     handed.delete(node) &&
     !(node._statusFlags & STATUS_ERROR) &&
@@ -1930,8 +1950,6 @@ const hooks: AheadHooks & { shown?: unknown } = {
     );
   },
   _run: run,
-  _reads: (c, el) =>
-    windows && !(c._statusFlags & STATUS_UNINITIALIZED) && probesOf(c)?.has(el as Node),
   _differs: differs,
   _parked: n => isDisplay(n) || staged.includes(n) || waitOf.has(n)
 };
