@@ -236,8 +236,15 @@ export function inFlight(n: Signal<any>): unknown {
 /** A pass of a hold other than `h` is creating `c`, or built it. */
 function heldCreator(c: Computed<any>, h: Transaction): unknown {
   // A mount another hold built is that hold's on any later run too: a guess
-  // it reads does not carry it out to the screen (F-7, #5531).
-  if (c._config & CONFIG_HELD && txOf(c) !== h && bornInto(c, txOf(c))) return 1;
+  // it reads does not carry it out to the screen (F-7, #5531). So is a render
+  // effect of a frame its own hold has not shown (#5577).
+  if (
+    c._config & CONFIG_HELD &&
+    (txOf(c) !== h ||
+      ((c as any)._type === EFFECT_RENDER && creatorPass(c._parent)?._config! & CONFIG_STAGED)) &&
+    bornInto(c, txOf(c))
+  )
+    return 1;
   for (
     let p: Computed<any> | null = c;
     (p = creatorPass(p._parent)) && p._flags & REACTIVE_RECOMPUTING_DEPS;
@@ -404,9 +411,17 @@ export function laneStage(
   // A verdict reader that mounted content still waiting on its async is the
   // hold's: the fallback stays until the landing, and the lane's other readers
   // show now (D-25, F-2, S-46, #5092).
+  // A render effect a mainline pass mounts from the flush's staging has no
+  // screen of its own: it shows with that staging, not at the reveal (F-7, #5577).
   const h = resolveTx(l._parent!),
-    gate = !create && !errored && h._verdict === l && mountsPending(el, h);
-  if (gate) joinFuture(h);
+    gate =
+      !errored &&
+      (create
+        ? (el as any)._type === EFFECT_RENDER &&
+          creatorReads(el, 0) &&
+          !(creatorPass(el._parent)!._flags & REACTIVE_LANE_READ)
+        : h._verdict === l && mountsPending(el, h));
+  if (gate && !create) joinFuture(h);
   if (gate || !(create || errored || el._flags & REACTIVE_LANE_READ || el._config & CONFIG_GUESS)) {
     const x = el._x;
     if (x !== null) {
