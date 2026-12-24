@@ -145,8 +145,6 @@ export function disposeChildren(node: Owner, self: boolean = false, zombie?: boo
         pendingNodes.length
       )
         schedule();
-      if (ahead !== null)
-        ahead.touch(flags & REACTIVE_FRAME_READ ? undefined : (node as Computed<unknown>));
     }
   }
   // Typed as a computed so the loop needs no cast alias (the minifier keeps one).
@@ -170,6 +168,7 @@ export function disposeChildren(node: Owner, self: boolean = false, zombie?: boo
     // deleteFromHeap self-guards on the in-heap flags (and tolerates plain
     // Owners, whose _flags is undefined), so no gate here.
     deleteFromHeap(child, dirtyQueue);
+    if (ahead !== null) ahead.leaves(child);
     clearDeps(child);
     // The chain is detached above so a node a cleanup links mid-drain lands
     // on the fresh head and survives. Pointing each drained child's prev at

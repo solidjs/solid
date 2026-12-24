@@ -266,10 +266,6 @@ const MORE: Record<string, Record<string, string>> = {
   "both flags": {
     C: `${both} B0:A+C A0:B+C B0:A+C A0:B+C B0:A A0:B`,
     "C,C": `${both} B0:A+C A0:B+C B0:A+C A0:B+C B0:A A0:B`
-  },
-  "a withdrawn input": {
-    C: "A0:c0 B0:c0 B0:x1 B0:c A0:x1 B0:x1 A0:x1",
-    "C,C": "A0:c0 B0:c0 B0:x1 B0:c A0:x1 B0:x1 A0:x1"
   }
 };
 

@@ -134,9 +134,15 @@ export interface AheadHooks {
   run(el: Computed<any>, prev: unknown): any;
   blocksHold(t: Transaction): boolean;
   /** What `n` gives changed without a value of its own: its status, its readers. */
-  touch(n?: Signal<any>): void;
-  /** Whether anything a hold's landing depends on changed. */
-  judges(): boolean;
+  touch(n: Signal<any>): void;
+  /** `n` is being disposed. */
+  leaves(n: Computed<any>): void;
+  /** `t` is judged at the next seam; without it, every hold. */
+  judge(t?: Transaction): void;
+  /** Whether anything `t`'s landing (or without it, any hold's) depends on changed. */
+  judges(t?: Transaction): boolean;
+  /** `t` became part of `f`. */
+  merged(t: Transaction, f: Transaction): void;
   /** Whether a verdict on screen asks about a request this flush made. */
   asked(): boolean;
   withheld(node: Computed<any>, type: number): boolean;
@@ -347,6 +353,7 @@ export function merge(t: Transaction, f: Transaction): void {
   append(f._reruns, t._reruns);
   if (t._marks !== null) append((f._marks ??= []), t._marks);
   transactions.splice(transactions.indexOf(t), 1);
+  if (ahead !== null) ahead.merged(t, f);
 }
 /** A15: a hold is a property of the async node — observed pending by a
  * render reader. A transaction is blocked while a node it holds, in flight,
@@ -1032,9 +1039,13 @@ export class GlobalQueue implements IQueue {
     // world (a lane's runs wait this round).
 
     this._queues = [[], []];
-    landReady(t);
+    if (ahead !== null && t !== null) ahead.judge(resolveTx(t));
+    landReady();
     let shown = ahead !== null ? ahead.display(t, own) : null;
-    if (asked) resolveTx(t!)._open--;
+    if (asked) {
+      resolveTx(t!)._open--;
+      ahead!.judge(resolveTx(t!));
+    }
     // A landing's executions show with it.
     while ((shown !== null || asked) && landReady()) {
       const more = ahead!.display(null, own);
@@ -1227,12 +1238,12 @@ export function reruns(u: Transaction): unknown {
 }
 
 /** Lands every transaction no frame is waiting on. */
-function landReady(frame?: unknown): boolean {
+function landReady(): boolean {
   let any = false;
-  if (ahead !== null && !ahead.judges() && !frame) return any;
+  if (ahead !== null && !ahead.judges()) return any;
   for (let k = transactions.length - 1; k >= 0; k--) {
     const u = transactions[k];
-    if (blocked(u)) continue;
+    if ((ahead !== null && !ahead.judges(u)) || blocked(u)) continue;
     // A landed transaction holds nothing (#5161): the flush stops calling
     // `u` its own before its lanes end and its commits run. A cleanup an
     // earlier landing ran can have opened it; a callback either step runs

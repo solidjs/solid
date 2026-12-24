@@ -81,11 +81,6 @@ import type { Computed, Signal } from "./types.js";
  */
 type Node = Computed<any>;
 type Probes = Map<Node, number> & { gen: number; got: Map<Node, unknown> };
-interface Survey {
-  holds: Set<Transaction>;
-  open: number;
-  guessed: Map<Transaction, Node[]>;
-}
 type Fork = Node & {
   _base: Node;
   _hold?: Transaction | null;
@@ -138,7 +133,6 @@ const PENDING = 1,
   SAID_FLIGHT = 16,
   PLAIN = 32;
 
-const forks = new Set<Fork>();
 /** Whether a window was ever opened. */
 let probed = false;
 /** What the display phase owes a look, by base node: true when what it reads on
@@ -173,21 +167,60 @@ const due = new Due();
  * looked. Only what reads them can differ on screen from what it was. */
 let touched = new Set<Node>();
 let lands1 = false;
-/** Whether something a hold's landing depends on changed since the last seam that
- * judged them. A flush that touched none of it judges none. */
-let judge = false;
-let judged = 0;
+/** Holds to judge: something their landing depends on changed since they were. */
+const stale = new Set<Transaction>();
+/** What changed, whose holds are not looked up yet. */
+let moves = new Set<Node>();
+/** Every hold is judged: what is off screen changed. */
+let anew = false;
 const tied = (n: Node): unknown =>
   n._config & (CONFIG_HELD | CONFIG_FORKED | CONFIG_PROBES | CONFIG_DISPLAY | CONFIG_HELD_FRAME) ||
   (n as any)._bounds ||
   waitOf.has(n) ||
   published.has(n);
-/** Whether the seam has holds to judge. */
-function judges(): boolean {
-  const was = judge || judged !== transactions.length;
-  judge = false;
-  judged = transactions.length;
-  return was;
+const mark = (t: Transaction | null | undefined): unknown => t && stale.add(t);
+/** Finds the holds `n`'s passes derive from, the screen's and the base graph's,
+ * and those of what waits with it. */
+function holdsOf(n: Node, seen: Set<Node>): void {
+  if (seen.has(n)) return;
+  seen.add(n);
+  const f = forkOf(n);
+  mark(heldBy(n));
+  if (f) mark(guessHold(f));
+  // A hold waits for what its passes mount.
+  for (let c = creator(n); c !== null; c = creator(c)) mark(heldBy(c));
+  for (const x of [n, f])
+    if (x) {
+      const w = waitOf.get(x);
+      if (w) for (const o of w.nodes) holdsOf(((o as Fork)._base ?? o) as Node, seen);
+      for (let d = x._deps; d; d = d._nextDep) {
+        const el = ((d._dep as Fork)._base ?? d._dep) as Node;
+        // A held node with one execution is its hold's alone.
+        if (!(el._config & CONFIG_FORKED) && el._config & CONFIG_HELD && !waitOf.has(el))
+          stale.add(txOf(el)!);
+        else if (tied(el)) holdsOf(el, seen);
+      }
+    }
+}
+/** Whether the seam has to judge `t`; without it, any. */
+function judges(t?: Transaction): boolean {
+  if (moves.size) {
+    const seen = new Set<Node>(),
+      was = moves;
+    moves = new Set();
+    for (const n of was)
+      derive(n, was, r => {
+        // What a landing's execution read changed.
+        stale.add(worldOf(r)!);
+      });
+    for (const n of was) holdsOf(n, seen);
+  }
+  if (!t) return anew || stale.size > 0;
+  if (anew) {
+    for (const u of transactions) stale.add(u);
+    anew = false;
+  }
+  return stale.delete(t);
 }
 /** The display phase's round, and what its first round next flush looks at. */
 let round = 0;
@@ -201,13 +234,14 @@ const waitOf = new Map<Node, Wait>(),
 const stirred = new Set<Wait>();
 function enter(w: Wait): void {
   waiting.add(w);
-  for (const n of w.nodes) waitOf.set(n, w);
+  for (const n of w.nodes) (waitOf.set(n, w), moves.add(((n as Fork)._base ?? n) as Node));
   for (const n of w.back.keys()) backs.has(n) ? backs.get(n)!.add(w) : backs.set(n, new Set([w]));
 }
 function leave(w: Wait): void {
   waiting.delete(w);
   stirred.delete(w);
-  for (const n of w.nodes) if (waitOf.get(n) === w) waitOf.delete(n);
+  for (const n of w.nodes)
+    if (waitOf.get(n) === w) (waitOf.delete(n), moves.add(((n as Fork)._base ?? n) as Node));
   for (const n of w.back.keys()) {
     const b = backs.get(n)!;
     b.delete(w);
@@ -216,10 +250,16 @@ function leave(w: Wait): void {
 }
 /** What `n` gives may have changed, or `n` itself. */
 function touch(n: Node): void {
-  // A dead node is read by nothing; what it kept waiting is looked at.
-  if (!(n._flags & REACTIVE_DISPOSED)) touched.add(n);
-  if (tied(n)) judge = true;
+  touched.add(n);
   if (waitOf.size) stir(n);
+  if (!transactions.length) return;
+  if ((n as any)._bounds) anew = true;
+  else if (tied(n)) moves.add(n);
+}
+/** `n` is being disposed: what waited on it is looked at. */
+function leaves(n: Node): void {
+  if (waitOf.size) stir(n);
+  if (transactions.length) holdsOf(n, new Set());
 }
 function stir(n: Node): void {
   for (const o of [n, forkOf(n)]) {
@@ -242,6 +282,8 @@ const forkOf = (n: any): Fork | null => (n._config & CONFIG_FORKED ? n._x._fork 
 /** The hold whose landing the running pass computes. */
 let world: Transaction | null = null;
 const landings = new Map<Transaction, Landing>();
+/** The guesses written under each hold. */
+const guessed = new Map<Transaction, Set<Fork>>();
 /** Nodes that derive from a guess or a probed held node, this evaluation. */
 let reach = new Set<Node>();
 /** Base passes still waiting for the answer every hold landed needs, under a
@@ -300,7 +342,7 @@ function shown(n: Node, c: Node, latest?: unknown): [unknown, unknown] | undefin
 const moved = new Set<Node>();
 function follows(x: Node): boolean {
   const p = probesOf(x);
-  for (let d = x._deps; d !== null; d = d._nextDep) {
+  for (let d = x._deps; d; d = d._nextDep) {
     const el = d._dep as Node,
       b = (el as Fork)._base ?? el,
       n = forkOf(b) ?? b,
@@ -516,7 +558,8 @@ function applyGuesses(t: Transaction | null): void {
     if (!forkable(n)) continue;
     const f = forkOf(n) ?? fork(n);
     if (f._hold && hold && resolveTx(f._hold) !== hold) merge(hold, resolveTx(f._hold));
-    f._hold = hold;
+    f._hold = hold &&= resolveTx(hold);
+    if (hold) guessed.has(hold) ? guessed.get(hold)!.add(f) : guessed.set(hold, new Set([f]));
     f._asked = q;
     due.delete(n);
     if ((n as any)._fn) f._fn = truth.bind(null, f);
@@ -587,7 +630,6 @@ function fork(n: Node): Fork {
     f = clone(n);
     (ext(n) as any)._fork = f;
     n._config |= CONFIG_FORKED;
-    forks.add(f);
     touch(n);
   }
   return f;
@@ -732,6 +774,7 @@ function publish(n: Node): void {
   if (t !== null) {
     remove(t._nodes, n);
     unhold(n);
+    stale.add(t);
     if (n._config & CONFIG_HELD_FRAME) born.add(n);
     n._config &= ~CONFIG_HELD_FRAME;
     pendingNodes.push(n);
@@ -759,7 +802,7 @@ const gone = new WeakSet<Node>();
 const unborn = new Set<Node>();
 /** Decides what the screen shows of `n`: its own pass, or its fork's. */
 function look(n: Node, changed: boolean): void {
-  judge = true;
+  if (transactions.length) moves.add(n);
   let f = forkOf(n);
   if (n._flags & REACTIVE_DISPOSED) return void (f && drop(f));
   if (isDisplay(n)) {
@@ -808,7 +851,6 @@ function drop(f: Fork): void {
   const n = f._base as any,
     e = f as any,
     same = !(f._statusFlags & (STATUS_PENDING | STATUS_ERROR)) && isSame(n, newest(f), newest(n));
-  forks.delete(f);
   n._config &= ~(CONFIG_FORKED | CONFIG_GUESS);
   n._x._fork = null;
   for (let s = f._subs; s !== null; ) {
@@ -850,9 +892,15 @@ function drop(f: Fork): void {
 function run(el: any, prev: any): any {
   if (el._config & (CONFIG_FORKED | CONFIG_PROBES | CONFIG_DISPLAY) || waitOf.has(el)) touch(el);
   // What it read of a hold it may not read any more.
-  if (transactions.length && !judge) {
-    judge = !!tied(el);
-    for (let d = el._deps; d !== null && !judge; d = d._nextDep) judge = !!tied(d._dep);
+  if (transactions.length) {
+    if (el._bounds) anew = true;
+    let on = tied(el);
+    for (let d = el._deps; d !== null && !on; d = d._nextDep) on = tied(d._dep);
+    if (on) {
+      const n = el._base ?? el;
+      if (!moves.has(n)) holdsOf(n, new Set());
+      moves.add(n);
+    }
   }
   if (el._base) {
     el._from = prev;
@@ -958,7 +1006,6 @@ function defer(el: Node): boolean {
 
 /** Before the frame's verdict: display work is not the frame's. */
 function opening(): void {
-  survey = null;
   const mine = (n: any): boolean => isDisplay(n) || published.has(n);
   let k = 0;
   for (const n of pendingNodes as Node[]) {
@@ -1044,7 +1091,6 @@ function display(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | n
   own = [];
   for (const n of next) touch(n);
   next.clear();
-  survey = null;
   return out;
 }
 
@@ -1052,7 +1098,6 @@ function display(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | n
 function owed(): boolean {
   if (lands1) {
     lands1 = false;
-    for (const f of forks) if (f._config & CONFIG_GUESS && !live(f)) touch(f._base);
     for (const n of unborn) if (!mounting(n)) (due.set(n, !!due.get(n)), unborn.delete(n));
   }
   const was = touched;
@@ -1153,7 +1198,6 @@ function near(
 /** Display work connected to an unanswered request waits for it as one frame
  * (F-1); the rest shows now. */
 function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
-  if (stirred.size) judge = true;
   const all = new Set<Node>();
   for (const n of pendingNodes.splice(0) as Node[]) if (!(n._flags & REACTIVE_DISPOSED)) all.add(n);
   for (const q of out) for (const n of q as any as Node[]) (n as any)._fn && all.add(n);
@@ -1266,23 +1310,27 @@ function early(e: Node, w: Wait): boolean {
 }
 /** F-6: a hold waits for what the screen derives ahead from it. */
 function blocksHold(t: Transaction): boolean {
-  if (landingBlocks(t)) return true;
-  // A new question under another hold's guess waits for that hold (D-34).
-  // A refresh asks the same one again (F-9).
-  for (const f of forks) {
-    const n = f._base,
+  const mine = deriving(t);
+  if (landingBlocks(t, mine)) return true;
+  const seen = new Set<Node>(),
+    on = (n: Node) => !(n._flags & REACTIVE_DISPOSED) && from(n, t, seen),
+    frames = new Set<Wait>();
+  for (const n of mine) {
+    // A new question under another hold's guess waits for that hold (D-34).
+    // A refresh asks the same one again (F-9).
+    const f = forkOf(n),
       h =
+        f &&
         f._config & CONFIG_GUESS &&
         heldBy(n) === t &&
         n._x!._q > f._asked! &&
         !quiet(n) &&
         guessHold(f);
     if (h && h !== t) return true;
+    for (const x of [n, f]) x && waitOf.has(x) && frames.add(waitOf.get(x)!);
   }
-  const seen = new Set<Node>(),
-    on = (n: Node) => !(n._flags & REACTIVE_DISPOSED) && from(n, t, seen);
   return (
-    [...waiting].some(w => !w.lands && [...w.nodes].some(on)) ||
+    [...frames].some(w => !w.lands && [...w.nodes].some(on)) ||
     // Published this flush, not settled yet.
     staged.some(
       n =>
@@ -1599,50 +1647,23 @@ function shownIn(w: Transaction, e: Node): boolean {
 }
 
 /** Adds what derives from `n` to `out`. */
-function derive(n: Node, out: Set<Node>): void {
+function derive(n: Node, out: Set<Node>, there?: (r: Node) => void): void {
   for (const o of [n, forkOf(n)])
     for (let s = o ? o._subs : null; s !== null; s = s._nextSub) {
       const r = s._sub as Fork;
-      if ((s._gen === r._depGen || r._statusFlags & STATUS_PENDING) && !worldOf(r))
-        out.add(r._base ?? r);
+      if (s._gen === r._depGen || r._statusFlags & STATUS_PENDING)
+        if (!worldOf(r)) out.add(r._base ?? r);
+        else if (there) there(r);
     }
 }
-/** What differs on screen from the state every hold landed, for all the holds the
- * seam judges: the nodes each hold guesses, and the holds (at most two) with a
- * guess or with something a verdict asks about. */
-function surveyed(): Survey {
-  settleLandings();
+/** Computes `w`'s landing where it differs from the screen and from every hold
+ * landed; true while it waits on an answer. */
+function landingBlocks(w: Transaction, mine: Set<Node>): boolean {
   for (const n of owing)
     if (n._flags & REACTIVE_DISPOSED || !(n._statusFlags & STATUS_PENDING) || !forkOf(n))
       owing.delete(n);
-  const holds = new Set<Transaction>(),
-    guessed: Survey["guessed"] = new Map();
-  for (const f of forks) {
-    const h = guessHold(f);
-    if (!h || f._base._flags & REACTIVE_DISPOSED) continue;
-    if (f._config & CONFIG_GUESS) holds.add(h);
-    guessed.has(h) ? guessed.get(h)!.push(f._base) : guessed.set(h, [f._base]);
-  }
-  if (transactions.length)
-    for (const u of transactions)
-      for (const n of u._nodes as Node[]) {
-        if (holds.size > 1) break;
-        if (heldBy(n) === u)
-          for (let s = n._subs; s !== null; s = s._nextSub) {
-            const p = probesOf(s._sub);
-            if (p && !worldOf(s._sub) && p.get(n)! & (PENDING | FLIGHT)) holds.add(u);
-          }
-      }
-  return { holds, guessed, open: transactions.length };
-}
-let survey: Survey | null = null;
-/** Computes `w`'s landing where it differs from the screen and from every hold
- * landed; true while it waits on an answer. */
-function landingBlocks(w: Transaction): boolean {
-  if (survey?.open !== transactions.length) survey = surveyed();
-  const all = survey!;
   let l = landings.get(w);
-  if (!owing.size && ![...all.holds].some(h => h !== w)) {
+  if (!owing.size && !beside(w, mine)) {
     if (l) discard(w, l);
     return false;
   }
@@ -1650,10 +1671,6 @@ function landingBlocks(w: Transaction): boolean {
   l.now = new Map();
   reach = new Set(owing);
   // Only what derives from this hold can land otherwise than it stands.
-  const mine = new Set<Node>();
-  for (const n of w._nodes as Node[]) mine.add(((n as Fork)._base ?? n) as Node);
-  for (const n of all.guessed.get(w) ?? []) mine.add(n);
-  for (const n of mine) derive(n, mine);
   for (const n of mine)
     for (const x of [n, forkOf(n)]) {
       const p = x && probesOf(x);
@@ -1694,26 +1711,56 @@ function discard(w: Transaction, l: Landing): void {
   landings.delete(w);
   for (const p of l.plans.values()) dispose(p);
 }
-/** Merged holds have one landing; a hold that is gone has none. */
-function settleLandings(): void {
-  for (const [t, l] of landings) {
-    const r = liveTx(t);
-    if (r === t) continue;
-    const into = r && landings.get(r);
-    if (!r) discard(t, l);
+/** Merged holds have one landing. */
+function merged(t: Transaction, r: Transaction): void {
+  stale.delete(t);
+  stale.add(r);
+  for (const f of guessed.get(t) ?? [])
+    guessed.has(r) ? guessed.get(r)!.add(f) : guessed.set(r, new Set([f]));
+  guessed.delete(t);
+  const l = landings.get(t),
+    into = landings.get(r);
+  if (!l) return;
+  landings.delete(t);
+  if (!into) return void landings.set(r, l);
+  for (const [n, p] of l.plans)
+    if (into.plans.has(n)) dispose(p);
     else {
-      landings.delete(t);
-      if (!into) landings.set(r, l);
-      else
-        for (const [n, p] of l.plans)
-          if (into.plans.has(n)) dispose(p);
-          else {
-            p._world = r;
-            into.plans.set(n, p);
-          }
-      into?.runs.push(...l.runs);
+      p._world = r;
+      into.plans.set(n, p);
     }
-  }
+  into.runs.push(...l.runs);
+}
+/** What derives from what `w` keeps or guesses. */
+function deriving(w: Transaction): Set<Node> {
+  const mine = new Set<Node>();
+  for (const n of w._nodes as Node[]) mine.add(((n as Fork)._base ?? n) as Node);
+  for (const f of guessed.get(w) ?? [])
+    if (forkOf(f._base) === f && guessHold(f) === w && !(f._base._flags & REACTIVE_DISPOSED))
+      mine.add(f._base);
+  for (const n of mine) derive(n, mine);
+  return mine;
+}
+/** Whether what derives from `w` reads another hold's guess, or a verdict about
+ * another hold: else its landing is what the base graph has. */
+function beside(w: Transaction, mine: Set<Node>): boolean {
+  const seen = new Set<Node>(mine);
+  for (const n of seen)
+    for (const x of [n, forkOf(n)]) {
+      if (!x) continue;
+      const h = x._config & CONFIG_GUESS && x === forkOf(n) && guessHold(x as Fork);
+      if (h && h !== w) return true;
+      const p = probesOf(x);
+      for (let d = x._deps; d; d = d._nextDep) {
+        const el = ((d._dep as Fork)._base ?? d._dep) as Node;
+        if (p && p.get(d._dep as Node)! & (PENDING | FLIGHT)) {
+          const o = heldBy(el);
+          if (o && o !== w) return true;
+        }
+        seen.add(el);
+      }
+    }
+  return false;
 }
 /** A base pass `t` waits on is judged by its execution in `t`'s landing. */
 const planned = (n: Node, t: Transaction | null): boolean => {
@@ -1724,8 +1771,11 @@ const planned = (n: Node, t: Transaction | null): boolean => {
 };
 /** `w` lands: its executions are the screen's. */
 function landed(w: Transaction): void {
-  survey = null;
   for (const n of w._nodes as Node[]) touch(n);
+  for (const n of deriving(w)) moves.add(n);
+  for (const f of guessed.get(w) ?? []) touch(f._base);
+  guessed.delete(w);
+  stale.delete(w);
   lands1 = true;
   const l = landings.get(w);
   if (!l) return;
@@ -1742,9 +1792,7 @@ function landed(w: Transaction): void {
     const old: any = forkOf(n);
     (ext(n) as any)._fork = p;
     n._config |= CONFIG_FORKED;
-    forks.add(p);
     if (old) {
-      forks.delete(old);
       if (old._ran) {
         p._ran = true;
         p._cleanup = old._cleanup;
@@ -1830,11 +1878,14 @@ const hooks: AheadHooks & { shown?: unknown } = {
   redirect,
   defer,
   opening,
-  touch: n => void (n ? touch(n as Node) : (judge = true)),
+  touch: n => void touch(n as Node),
+  leaves: n => leaves(n as Node),
+  judge: t => void (t ? stale.add(t) : (anew = true)),
   judges,
   asked,
   display,
   blocksHold,
+  merged,
   withheld,
   window: (c, el, status) => {
     const k = probesOf(c)?.get(el as Node);
