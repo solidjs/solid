@@ -414,6 +414,22 @@ export function laneStage(
   // again below only if it still asks as the frame's work (S-57).
   l.waits?.splice(l.waits.indexOf(el) >>> 0, 1);
   if (guessed) madeStaged(el);
+  // A sync memo this pass waits on that was created during a `refresh()` has no
+  // value yet: a re-ask holds nothing new (D-34 ¶3), so it re-derives as the
+  // lane's work, on the answer shown (F-6, F-1, #5634).
+  if (guessed && errored && el._statusFlags & STATUS_PENDING && reasks(el))
+    for (let d = el._deps; d; d = d._nextDep) {
+      const m = d._dep as Computed<any>;
+      if (
+        (m._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) ===
+          (STATUS_PENDING | STATUS_UNINITIALIZED) &&
+        !(m._config & (CONFIG_ASYNC | CONFIG_OVERRIDE))
+      ) {
+        list(m, l);
+        m._flags |= REACTIVE_LANE_DIRTY;
+        enqueueSub(m);
+      }
+    }
   if (!create && el._statusFlags & STATUS_PENDING && el._flags & REACTIVE_STAGED_READ) {
     // Pending on a flight it waits on as the frame's work (core.ts `read`:
     // it read the flush's staging, then the flight that staging re-asked)
@@ -1479,7 +1495,8 @@ const laneServed = (
       return false;
     const u = (el as Computed<any>)._x?._transaction || flushTransaction;
     if (u) staleReader(c, resolveTx(u));
-    served.set(c, [el as Computed<any>, c._depGen]);
+    // A re-ask's answer shown is the answer: nothing is left to wait on (D-34 ¶3).
+    if (!reasks(el as Computed<any>)) served.set(c, [el as Computed<any>, c._depGen]);
     return true;
   }
   const from = (el as Computed<any>)._x?._pendingSources;
