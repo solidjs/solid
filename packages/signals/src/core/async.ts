@@ -26,6 +26,7 @@ import {
 import { attrHooks } from "./attribution-hooks.js";
 import {
   context,
+  unread,
   setSignal,
   untrack,
   ext,
@@ -782,7 +783,11 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
     // - it carries a staged error: the source asks again (#4109).
     // Not an async memo D-25 makes the hold's work: it waits like any
     // derivation and asks once, at the landing (F-9, #4397).
-    if (sub._config & CONFIG_REDERIVE || (status === STATUS_PENDING && link._gen !== sub._depGen)) {
+    if (
+      sub._config & CONFIG_REDERIVE ||
+      (sub._config & CONFIG_HELD && unread(sub)) ||
+      (status === STATUS_PENDING && link._gen !== sub._depGen)
+    ) {
       // A re-derived subscriber no longer waits on a settled source: retire the
       // entry there and on its dependents, or the subscriber stays pending on a
       // source that never settles again.

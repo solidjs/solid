@@ -30,6 +30,7 @@ import {
   CONFIG_STAGED,
   CONFIG_HELD_FRAME,
   CONFIG_LAGS,
+  CONFIG_REDERIVE,
   CAUGHT_REARMED,
   CONFIG_STAGED_ERROR,
   CONFIG_SYNC,
@@ -321,8 +322,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     if (el._config & CONFIG_HELD) {
       const tx = txOf(el);
       if (
-        el._config & (CONFIG_FRAME | CONFIG_DISPLAY) &&
-        !(el._config & CONFIG_LAGS) &&
+        screens(el) &&
         tx !== flushTransaction &&
         !(el._statusFlags & STATUS_UNINITIALIZED || el._config & CONFIG_HELD_FRAME)
       ) {
@@ -851,10 +851,7 @@ export function ext(el: { _x: NodeExtension | null }): NodeExtension {
 /** The hold `c`'s pass is work of, by what it has read so far (D-1). A node it
  * also reads ahead is the screen's (D-25). Two holds are one from here on. */
 export function holdOf(c: Computed<any>): Transaction | null {
-  let t =
-    (c._config & (CONFIG_HELD | CONFIG_FRAME | CONFIG_DISPLAY | CONFIG_LAGS)) === CONFIG_HELD
-      ? txOf(c)
-      : null;
+  let t = (c._config & (CONFIG_HELD | CONFIG_LAGS)) === CONFIG_HELD && !screens(c) ? txOf(c) : null;
   for (const el of c._x?._held ?? [])
     if (el._config & CONFIG_HELD && !ahead?._reads(c, el)) {
       if (t !== null) merge(t, txOf(el));
@@ -881,6 +878,24 @@ function joinReads(c: Computed<any>, create: boolean, by: Owner | null): Transac
   return create ? (held && (t ?? flushTransaction)) || born(creatorPass(by)) : t;
 }
 
+/** Whether nothing on screen, and nothing being created, reads `c`. */
+export function unread(c: any, seen: Set<unknown> = new Set()): boolean {
+  if (
+    c._type ||
+    c._fam ||
+    c._config & (CONFIG_REDERIVE | CONFIG_HELD_FRAME | CONFIG_LAGS | CONFIG_FRESH_READ) ||
+    c._statusFlags & STATUS_UNINITIALIZED
+  )
+    return false;
+  seen.add(c);
+  for (let s = c._subs; s !== null; s = s._nextSub)
+    if (!seen.has(s._sub) && !unread(s._sub, seen)) return false;
+  return true;
+}
+/** Whether `c` reads the screen: a frame's own reader (D-25), or a derivation
+ * nothing on screen needs, which joins no hold (D-9). */
+const screens = (c: Computed<any>): unknown =>
+  c._config & (CONFIG_FRAME | CONFIG_DISPLAY) || unread(c);
 /** A frame reader of a node another hold holds is served the committed value,
  * publishes mainline and re-derives at that landing (D-25). Not one born
  * into that hold (#4010), nor a flight whose inputs already show: that would
@@ -896,7 +911,7 @@ function frameRead(c: Computed<any>, el: Signal<any> | Computed<any>): boolean {
   // staging or flight, whatever else it read (D-25, S-46, S-58). Not lane work
   // reading a held node that is not pending. Folded away without lanes.
 
-  if (c._config & (CONFIG_FRAME | CONFIG_DISPLAY) && !(el._config & CONFIG_INPUTS_PUBLISHED)) {
+  if (!(el._config & CONFIG_INPUTS_PUBLISHED) && screens(c)) {
     const t = txOf(el);
     // Lane work and verdict readers are never the hold's pass, except a lane
     // re-based over this hold's answer: it reads that staging without joining
@@ -1482,6 +1497,11 @@ export function resyncUnflushedCompanions(): void {
 }
 
 export function pullComputed(owner: Computed<any>, c: Computed<any>): void {
+  // On screen from now on, it is asked for the holds' answer too.
+  if (owner._flags & REACTIVE_FRAME_READ && !screens(owner)) {
+    owner._flags |= REACTIVE_DIRTY;
+    updateIfNecessary(owner);
+  }
   if (owner._height >= dirtyQueue._min || owner._flags & REACTIVE_CHECK) {
     markNode(c);
     markHeap(dirtyQueue);
