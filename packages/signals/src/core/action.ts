@@ -5,6 +5,7 @@ import type { Owner } from "./types.js";
 import { emitDiagnostic } from "./dev.js";
 import { attrHooks } from "./attribution-hooks.js";
 import {
+  ahead,
   actionDepth,
   effectCallbackEvent,
   effectCallbackOwner,
@@ -160,6 +161,7 @@ export function action<Args extends any[], Y, R>(
       const q = nextQuestion();
       const done = (v?: R, e?: any, failed = false) => {
         resolveTx(t)._open--;
+        if (ahead !== null) ahead.touch();
         schedule();
         failed ? reject(e) : resolve(v!);
       };

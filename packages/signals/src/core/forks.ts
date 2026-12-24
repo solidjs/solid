@@ -173,6 +173,22 @@ const due = new Due();
  * looked. Only what reads them can differ on screen from what it was. */
 let touched = new Set<Node>();
 let lands1 = false;
+/** Whether something a hold's landing depends on changed since the last seam that
+ * judged them. A flush that touched none of it judges none. */
+let judge = false;
+let judged = 0;
+const tied = (n: Node): unknown =>
+  n._config & (CONFIG_HELD | CONFIG_FORKED | CONFIG_PROBES | CONFIG_DISPLAY | CONFIG_HELD_FRAME) ||
+  (n as any)._bounds ||
+  waitOf.has(n) ||
+  published.has(n);
+/** Whether the seam has holds to judge. */
+function judges(): boolean {
+  const was = judge || judged !== transactions.length;
+  judge = false;
+  judged = transactions.length;
+  return was;
+}
 /** The display phase's round, and what its first round next flush looks at. */
 let round = 0;
 const next = new Set<Node>();
@@ -200,7 +216,9 @@ function leave(w: Wait): void {
 }
 /** What `n` gives may have changed, or `n` itself. */
 function touch(n: Node): void {
-  touched.add(n);
+  // A dead node is read by nothing; what it kept waiting is looked at.
+  if (!(n._flags & REACTIVE_DISPOSED)) touched.add(n);
+  if (tied(n)) judge = true;
   if (waitOf.size) stir(n);
 }
 function stir(n: Node): void {
@@ -741,6 +759,7 @@ const gone = new WeakSet<Node>();
 const unborn = new Set<Node>();
 /** Decides what the screen shows of `n`: its own pass, or its fork's. */
 function look(n: Node, changed: boolean): void {
+  judge = true;
   let f = forkOf(n);
   if (n._flags & REACTIVE_DISPOSED) return void (f && drop(f));
   if (isDisplay(n)) {
@@ -830,6 +849,11 @@ function drop(f: Fork): void {
  * the fork's execution, its request and what it created with it (F-9). */
 function run(el: any, prev: any): any {
   if (el._config & (CONFIG_FORKED | CONFIG_PROBES | CONFIG_DISPLAY) || waitOf.has(el)) touch(el);
+  // What it read of a hold it may not read any more.
+  if (transactions.length && !judge) {
+    judge = !!tied(el);
+    for (let d = el._deps; d !== null && !judge; d = d._nextDep) judge = !!tied(d._dep);
+  }
   if (el._base) {
     el._from = prev;
     return el._fn(prev);
@@ -1129,6 +1153,7 @@ function near(
 /** Display work connected to an unanswered request waits for it as one frame
  * (F-1); the rest shows now. */
 function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
+  if (stirred.size) judge = true;
   const all = new Set<Node>();
   for (const n of pendingNodes.splice(0) as Node[]) if (!(n._flags & REACTIVE_DISPOSED)) all.add(n);
   for (const q of out) for (const n of q as any as Node[]) (n as any)._fn && all.add(n);
@@ -1805,7 +1830,8 @@ const hooks: AheadHooks & { shown?: unknown } = {
   redirect,
   defer,
   opening,
-  touch: n => void touch(n as Node),
+  touch: n => void (n ? touch(n as Node) : (judge = true)),
+  judges,
   asked,
   display,
   blocksHold,

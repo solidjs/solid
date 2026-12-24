@@ -35,7 +35,7 @@ import {
 import { clearInFlight } from "./async.js";
 import { clearDeps, unobserved } from "./graph.js";
 import { deleteFromHeap } from "./heap.js";
-import { dirtyQueue, globalQueue, pendingNodes, schedule } from "./scheduler.js";
+import { ahead, dirtyQueue, globalQueue, pendingNodes, schedule } from "./scheduler.js";
 import type { Computed, Disposable, Owner, Root } from "./types.js";
 
 // L2 (step 2): the parked frame. A pass parks the previous frame's children
@@ -145,6 +145,8 @@ export function disposeChildren(node: Owner, self: boolean = false, zombie?: boo
         pendingNodes.length
       )
         schedule();
+      if (ahead !== null)
+        ahead.touch(flags & REACTIVE_FRAME_READ ? undefined : (node as Computed<unknown>));
     }
   }
   // Typed as a computed so the loop needs no cast alias (the minifier keeps one).

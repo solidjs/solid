@@ -134,7 +134,9 @@ export interface AheadHooks {
   run(el: Computed<any>, prev: unknown): any;
   blocksHold(t: Transaction): boolean;
   /** What `n` gives changed without a value of its own: its status, its readers. */
-  touch(n: Signal<any>): void;
+  touch(n?: Signal<any>): void;
+  /** Whether anything a hold's landing depends on changed. */
+  judges(): boolean;
   /** Whether a verdict on screen asks about a request this flush made. */
   asked(): boolean;
   withheld(node: Computed<any>, type: number): boolean;
@@ -1030,7 +1032,7 @@ export class GlobalQueue implements IQueue {
     // world (a lane's runs wait this round).
 
     this._queues = [[], []];
-    landReady();
+    landReady(t);
     let shown = ahead !== null ? ahead.display(t, own) : null;
     if (asked) resolveTx(t!)._open--;
     // A landing's executions show with it.
@@ -1225,8 +1227,9 @@ export function reruns(u: Transaction): unknown {
 }
 
 /** Lands every transaction no frame is waiting on. */
-function landReady(): boolean {
+function landReady(frame?: unknown): boolean {
   let any = false;
+  if (ahead !== null && !ahead.judges() && !frame) return any;
   for (let k = transactions.length - 1; k >= 0; k--) {
     const u = transactions[k];
     if (blocked(u)) continue;
