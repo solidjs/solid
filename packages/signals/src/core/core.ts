@@ -1096,9 +1096,10 @@ export function joinPassAt(c: Computed<any>, t: Transaction): void {
  * plus its own guesses (F-6). */
 function frameRead(c: Computed<any>, el: Signal<any> | Computed<any>): boolean {
   // Frame readers: render effects, verdict readers and lane work (D-25); a
-  // boundary's tree and output too (#4283). Not a mount's memo: the hold's own
-  // later passes read it (D-1). Not a pass with only an inherited posture
-  // reading the hold's own write (D-25, #4544).
+  // boundary's tree and output too (#4283). Not a memo mounted under a
+  // boundary with nothing to show yet: it waits on the flight there (F-4,
+  // #3835). Not a pass with only an inherited posture reading the hold's own
+  // write (D-25, #4544).
   const verdict = observeFlightHook && c._config & CONFIG_VERDICT;
   const lane = laneStageHook && passLane !== null;
   // A render effect a probing pass is mounting is born held on the hold's
@@ -1118,7 +1119,8 @@ function frameRead(c: Computed<any>, el: Signal<any> | Computed<any>): boolean {
     !(
       (!lane ||
         (c._statusFlags & STATUS_UNINITIALIZED &&
-          (el as Computed<any>)._statusFlags & STATUS_PENDING)) &&
+          (el as Computed<any>)._statusFlags & STATUS_PENDING &&
+          freshHook?.(c))) &&
       !verdict &&
       // A memo born in a lane's render effect pass reads as that effect: the
       // compiled condition memo of `a() ? x : y` must not change what the
