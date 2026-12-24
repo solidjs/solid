@@ -47,7 +47,6 @@ import {
   globalQueue,
   GlobalQueue,
   catchHook,
-  blockedBy,
   hiddenHook,
   holdNode,
   unhold,
@@ -220,7 +219,8 @@ function judges(t?: Transaction): boolean {
   }
   // One an action still runs in is judged when that ends (action.ts).
   if (!t) {
-    return true;
+    for (const u of stale) if (u._open) stale.delete(u);
+    return anew || stale.size > 0;
   }
   if (anew) {
     for (const u of transactions) stale.add(u);
@@ -1349,23 +1349,7 @@ function early(e: Node, w: Wait): boolean {
 }
 /** F-6: a hold waits for what the screen derives ahead from it. */
 function blocksHold(t: Transaction): boolean {
-  if (!judges(t)) {
-    process.stderr.write("SKIPPED\n");
-    if (!holds(t) && !blockedBy(t._nodes, t))
-      process.stderr.write(
-        "MISS nodes=" +
-          t._nodes.length +
-          " " +
-          ((globalThis as any).expect?.getState?.().testPath || "").split("/").pop() +
-          " " +
-          ((globalThis as any).expect?.getState?.().currentTestName || "") +
-          "\n"
-      );
-    return true;
-  }
-  return holds(t);
-}
-function holds(t: Transaction): boolean {
+  if (!judges(t)) return true;
   const mine = deriving(t);
   if (landingBlocks(t, mine)) return true;
   const seen = new Set<Node>(),
