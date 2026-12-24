@@ -374,6 +374,18 @@ export function verdictLane(t: Transaction): Transaction {
   return (t._verdict ??= newLane(t));
 }
 
+/** A pass read the flush's staging through a memo it made (an inline
+ * condition): `c` read it. */
+function madeStaged(c: Computed<any>): void {
+  if (!(c._flags & REACTIVE_STAGED_READ))
+    for (let k: any = c._firstChild; k; k = k._nextSibling)
+      if (!k._type && k._flags & REACTIVE_STAGED_READ) {
+        c._flags |= REACTIVE_STAGED_READ;
+        stagedReaders.push(c);
+        break;
+      }
+}
+
 /** A lane pass's node (core.ts `recompute`, before its staging; a pending
  * propagation under a lane pass, async.ts): listed, carrying the lane's
  * value from now (a derivation of a guess — its readers become lane work).
@@ -401,6 +413,7 @@ export function laneStage(
   // lane took the only question). A new pass supersedes the wait; it waits
   // again below only if it still asks as the frame's work (S-57).
   l.waits?.splice(l.waits.indexOf(el) >>> 0, 1);
+  if (guessed) madeStaged(el);
   if (!create && el._statusFlags & STATUS_PENDING && el._flags & REACTIVE_STAGED_READ) {
     // Pending on a flight it waits on as the frame's work (core.ts `read`:
     // it read the flush's staging, then the flight that staging re-asked)
@@ -979,6 +992,42 @@ function endLanes(u: Transaction): void {
         }
 }
 
+/** Flights a hold waits on though the lane pass that asked is re-derived on the
+ * screen, where it no longer reads them: landing without them, the hold would
+ * put its change beside content that is not there yet (F-1, F-2). */
+let asked: [hold: Transaction, flight: Computed<any>, by: Computed<any>][] = [];
+/** `c` derives from a write `t` holds. Written back, there is no change left to
+ * show with the flight `c` asked (D-8). */
+function readsChange(c: Computed<any>, t: Transaction): unknown {
+  const all = new Set<any>([c]);
+  for (const n of all)
+    if (n._config & CONFIG_HELD) {
+      if (n._pendingValue !== NOT_PENDING && n._pendingValue !== n._value && txOf(n) === t)
+        return true;
+    } else for (let d = n._deps; d; d = d._nextDep) all.add(d._dep);
+}
+/** A lane that read this flush's staging waits on a flight: the flush holds on
+ * it. Not on a flight the lane asked for content already on screen: a plain
+ * write does not wait for it (#3460, #3698). */
+export function askStaged(): void {
+  asked = asked.filter(a => a[1]._statusFlags & STATUS_PENDING);
+  for (const r of stagedReaders) {
+    const l = r._x?._transaction;
+    if (l?._lane && !isVerdict(l) && blocked(l))
+      for (const n of l._nodes as Computed<any>[])
+        if (
+          n._statusFlags & STATUS_PENDING &&
+          !hiddenHook?.(n) &&
+          !reasks(n) &&
+          (n._statusFlags & STATUS_UNINITIALIZED || ownSource(n, flushTransaction!))
+        ) {
+          joinFuture(null);
+          for (const s of n._x!._pendingSources || [])
+            if (!asked.some(a => a[1] === s && a[2] === r)) asked.push([flushTransaction!, s, r]);
+        }
+  }
+}
+
 /** A blocked lane blocks its parent (maintainer, 2026-10-01): the lane's
  * pending work derives from the frame's write through the guess, so the
  * frame is not complete without it (A15) — landing it would commit the write
@@ -1017,6 +1066,13 @@ function lanesBlocked(t: Transaction): boolean {
       )
         return true;
     }
+  if (
+    guessed &&
+    asked.some(
+      a => a[1]._statusFlags & STATUS_PENDING && resolveTx(a[0]) === t && readsChange(a[2], t)
+    )
+  )
+    return true;
   // S-46 (D-25): a mount a display-ahead read gates attaches at the
   // landing; the verdict lane that opened it reveals with that landing, not
   // ahead of it (shown now, the branch attached with its hole empty, #4417,
@@ -1414,7 +1470,12 @@ const laneServed = (
   // Served, the pass still derives from the flight: its stale reader (A15,
   // #3494), so the frame holds on it and re-derives it at the landing.
   if (flight) {
-    if (c._flags & REACTIVE_STAGED_READ) return false;
+    if (
+      c._flags & REACTIVE_STAGED_READ ||
+      (guessed &&
+        stagedReaders.some(r => r._x?._transaction?._lane && sameLane(txOf(r), passLane!)))
+    )
+      return false;
     const u = (el as Computed<any>)._x?._transaction || flushTransaction;
     if (u) staleReader(c, resolveTx(u));
     served.set(c, [el as Computed<any>, c._depGen]);

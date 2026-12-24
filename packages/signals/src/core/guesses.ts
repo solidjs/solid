@@ -49,6 +49,7 @@ import {
 } from "./scheduler.js";
 import {
   armGuessed,
+  askStaged,
   dissolveLane,
   guessFlights,
   inFlight,
@@ -314,5 +315,5 @@ installGuessHooks(
           return true;
         });
   },
-  () => lanes.length !== 0 && laneCorrections()
+  () => lanes.length !== 0 && (askStaged(), laneCorrections())
 );
