@@ -352,6 +352,10 @@ function catchStatus(
       b = b._parent
     )
       at(b, node, true)._readers.delete((node as any)._base);
+  // What a boundary shows depends on its readers, which are not its inputs.
+  if (ahead !== null)
+    for (let b = node._context[BOUNDARY] as Boundary | null | undefined; b; b = b._parent)
+      if (b._output) ahead.touch(b._output);
   // A pass the screen shares with the base graph reports to both.
   const f = ahead !== null && !ahead.beside(node) && ahead.shared(node) && shared(node);
   if (f) catchIn(f, node, flags, error);

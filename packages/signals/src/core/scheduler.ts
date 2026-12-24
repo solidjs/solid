@@ -133,6 +133,8 @@ export interface AheadHooks {
   display(t: Transaction | null, own: QueueItem[][]): QueueItem[][] | null;
   run(el: Computed<any>, prev: unknown): any;
   blocksHold(t: Transaction): boolean;
+  /** What `n` gives changed without a value of its own: its status, its readers. */
+  touch(n: Signal<any>): void;
   /** Whether a verdict on screen asks about a request this flush made. */
   asked(): boolean;
   withheld(node: Computed<any>, type: number): boolean;

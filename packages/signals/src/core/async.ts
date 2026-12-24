@@ -243,6 +243,7 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
       );
     }
   }
+  if (ahead !== null) ahead.touch(el);
   // A superseded re-park may keep an abandoned self entry; retire it with its copies.
   removePendingSource(el, source);
   let scheduled = false;
