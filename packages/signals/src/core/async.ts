@@ -388,19 +388,6 @@ export function landBySetter<T>(
     );
   return true;
 }
-/** A `refresh()` asks the same question again: its flight also answers the
- * newer action that asked it before (D-34 provenance, #5638). */
-function newerAsk(el: Computed<any>): number | false {
-  const q = el._x!._q;
-  return (
-    !!(el._flags & REACTIVE_REASK) &&
-    !(el._config & CONFIG_GUESS) &&
-    question !== 0 &&
-    q > question &&
-    q < MAINLINE_QUESTION &&
-    q
-  );
-}
 export function handleAsync<T>(
   el: Computed<T>,
   result: T | PromiseLike<T> | AsyncIterable<T>,
@@ -451,8 +438,18 @@ export function handleAsync<T>(
   ext(el)._inFlight = result as PromiseLike<T> | AsyncIterable<T>;
   // Upkept only with the verdict engine (`holdWorkHook`); see `holdWork` (D-25).
   if (holdWorkHook) el._config |= CONFIG_ASYNC;
-  // Provenance (D-34): the question this flight answers.
-  el._x!._q = (laneStageHook && newerAsk(el)) || question || MAINLINE_QUESTION;
+  // Provenance (D-34): the question this flight answers. A `refresh()` asks the
+  // same one again: it also answers the newer action that asked it before (#5638).
+  let q: number;
+  el._x!._q =
+    laneStageHook &&
+    el._flags & REACTIVE_REASK &&
+    !(el._config & CONFIG_GUESS) &&
+    question &&
+    (q = el._x!._q) > question &&
+    q < MAINLINE_QUESTION
+      ? q
+      : question || MAINLINE_QUESTION;
   // The asking pass read every input, so earlier propagated pending does not
   // describe this answer; left, it would hold the node past it (#3373).
   el._x!._pendingSources = undefined;
