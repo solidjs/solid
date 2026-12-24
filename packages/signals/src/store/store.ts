@@ -2098,58 +2098,75 @@ function setProp(copy: any, raw: any, k: PropertyKey, v: any): void {
   else if (typeof k === "symbol" && !d.enumerable) return;
   else Object.defineProperty(copy, k, { ...d, value: v, configurable: true });
 }
+/** The target a family reads `v` through, if there is one yet: a store in its
+ * value has its own view (`chainSlot`). */
+function targetAt(v: any, fam: StoreFamily | null): Target | undefined {
+  if (isStoreProxy(v)) {
+    const view = (fam as any)?.cm?.get(v);
+    if (!view) return v[$STORE];
+    v = view;
+  }
+  return ((fam?.map as any) ?? targets).get(v);
+}
+/** What `t` shows at `k`, and the target that holds it. Through a chain, a
+ * child read before is this family's view of it (`subChain`), which may hold
+ * a write; one never read is the source's. */
+function shownAt(t: Target, k: PropertyKey): [any, Target] {
+  const node = t.n?.[k as any];
+  if (
+    t.c === null ||
+    (t.l && L!.ix(k) !== -2) ||
+    (node !== undefined && peek(node, t) !== DELEGATE)
+  )
+    return [valueOf(t, k), t];
+  const inner = shownAt(t.c[$STORE], k);
+  const [v, at] = inner;
+  if (
+    isObj(v) &&
+    (t.r ? rowChains.get(t)?.has(targetAt(v, at._fam)?.p) : subChains.get(t)?.has(k))
+  ) {
+    const p = child(at, v);
+    if (isStoreProxy(p)) return [subChain(t, k, p), t];
+  }
+  return inner;
+}
 /** Plain copy of the reader's frame; untouched subtrees keep source identity. */
 export function storeSnapshot(value: any): any {
   const seen = new Map<object, any>();
   // Objects met again while they stood as their own raw.
-  const met = new Set<object>();
+  const met = new Map<object, any>();
   const walk = (value: any, fam: StoreFamily | null): any => {
-    // A store held inside another's value is read as its own family's.
-    if (isStoreProxy(value)) fam = value[$STORE]._fam;
-    const raw = unwrapStore(value);
-    if (raw === null || typeof raw !== "object") return raw;
-    const t: Target | undefined = ((fam?.map as any) ?? targets).get(raw);
-    if (t === undefined) return raw;
-    const prior = seen.get(raw);
+    if (!isObj(value)) return value;
+    // None for an object never read: it is its raw, but may hold one a write
+    // reached another way, or a store.
+    const t = targetAt(value, fam);
+    const raw = t ? t.v : value;
+    if (t) fam = t._fam;
+    else if (!isWrappable(raw) || isRawValue(raw)) return raw;
+    // Two families can read one raw differently.
+    const id = t ?? raw;
+    const prior = seen.get(id);
     if (prior !== undefined) {
-      if (prior === raw) met.add(raw);
+      if (prior === raw) met.set(id, raw);
       return prior;
     }
-    if (t.c !== null) {
-      const it: Target = t.c[$STORE];
+    if (t?.c) {
       const copy: any = t.r ? [] : Object.create(Object.getPrototypeOf(raw));
-      seen.set(raw, copy);
+      seen.set(id, copy);
       if (t.r) copy.length = valueOf(t, "length");
-      for (const k of keysOf(t)) {
-        if (t.r && k === "length") continue;
-        if (t.l && L!.ix(k) !== -2) {
-          copy[k] = walk(valueOf(t, k), fam);
-          continue;
+      for (const k of keysOf(t))
+        if (!t.r || k !== "length") {
+          const [v, at] = shownAt(t, k);
+          copy[k] = walk(v, at._fam);
         }
-        const node = t.n?.[k as any];
-        const own = node !== undefined && peek(node, t) !== DELEGATE;
-        const iv = own ? undefined : valueOf(it, k);
-        // A child read through the chain is this family's sub-chain: its
-        // guesses are part of the frame (#2932).
-        const sc = own
-          ? undefined
-          : t.r && isObj(iv)
-            ? rowChains.get(t)?.get((((it._fam?.map as any) ?? targets).get(iv) as Target)?.p)
-            : subChains.get(t)?.get(k);
-        copy[k] = own
-          ? walk(valueOf(t, k), fam)
-          : sc !== undefined && unwrapStore(sc.c) === iv
-            ? walk(sc.p, fam)
-            : walk(iv, it._fam);
-      }
       return copy;
     }
-    seen.set(raw, raw);
+    if (t) seen.set(id, raw);
     let copy: any = null;
-    const keys = keysOf(t);
-    const w = t.w || met.has(raw); // neither: every node holds the raw
+    const keys = t ? keysOf(t) : ownOf(raw);
+    const w = t?.w || met.has(id); // neither: every node holds the raw
     // A raw of plain data copies by assignment: no descriptor per key.
-    if ((t.pl ??= plainData(raw, t.r))) {
+    if (t && (t.pl ??= plainData(raw, t.r))) {
       if (w) copy = copyOf(t, raw, keys, seen, 0);
       for (let i = 0; i < keys.length; i++) {
         const k = keys[i];
@@ -2166,30 +2183,39 @@ export function storeSnapshot(value: any): any {
       }
       return copy ?? raw;
     }
+    const r = Array.isArray(raw);
     const start = () => {
       if (copy === null) {
-        copy = t.r ? [] : Object.create(protoNow(t));
-        seen.set(raw, copy);
-        if (t.r) copy.length = valueOf(t, "length");
-        for (const k of keys) if (k !== "length" || !t.r) setProp(copy, raw, k, valueOf(t, k));
+        copy = r ? [] : Object.create(t ? protoNow(t) : protoOf(raw));
+        seen.set(id, copy);
+        if (r) copy.length = t ? valueOf(t, "length") : raw.length;
+        for (const k of keys)
+          if (k !== "length" || !r)
+            setProp(
+              copy,
+              raw,
+              k,
+              t ? valueOf(t, k) : new Box(Object.getOwnPropertyDescriptor(raw, k)!)
+            );
       }
     };
     if (w) start();
     for (const k of keys) {
-      if (t.r && k === "length") continue;
-      const d = Object.getOwnPropertyDescriptor(copy ?? raw, k);
-      if (d === undefined || d.get || d.set) continue;
-      const v = d.value;
-      const s = walk(v, fam);
-      if (s !== v) (start(), Object.defineProperty(copy, k, { ...d, value: s }));
+      if (r && k === "length") continue;
+      const from = copy ?? raw;
+      const v = lookupGetter.call(from, k) === undefined ? from[k] : null;
+      if (!isObj(v)) continue;
+      if (!seen.has(id)) seen.set(id, raw); // an unread leaf needs no entry
+      const c = walk(v, fam);
+      if (c !== v) (start(), Object.defineProperty(copy, k, { value: c }));
     }
     return copy ?? raw;
   };
   const result = walk(value, null);
   // One of them copied after that, for a write below it, left its raw in the
   // copy (#5560): walk once more, copying each before descent.
-  for (const raw of met)
-    if (seen.get(raw) !== raw) {
+  for (const [id, raw] of met)
+    if (seen.get(id) !== raw) {
       seen.clear();
       return walk(value, null);
     }
@@ -2208,7 +2234,7 @@ function plainData(o: any, r: boolean): boolean {
  * from the raw (the ones the walk passed unchanged). */
 function copyOf(t: Target, raw: any, keys: PropertyKey[], seen: Map<object, any>, n: number): any {
   const copy: any = t.r ? [] : Object.create(protoNow(t));
-  seen.set(raw, copy);
+  seen.set(t, copy);
   if (t.r) copy.length = valueOf(t, "length");
   for (let i = 0; i < n; i++) {
     const k = keys[i];
