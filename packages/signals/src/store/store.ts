@@ -769,6 +769,9 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
     // guess: the setter depends on it landing (D-33).
     if (userWrite && guessed !== null && node._config & CONFIG_GUESS && context === null)
       read(node);
+    // A hold staged this leaf at the value a lane's pass answers: it is the
+    // lane's too, as a memo's staging is (F-6, #5636).
+    if (laneStageHook && !userWrite && node._config & CONFIG_HELD) holdWithDerive(t, node);
     return;
   }
   if (__DEV__ && DEV.hooks.onStoreNodeUpdate && !(t.r && key === "length"))
@@ -905,7 +908,7 @@ function pullFamily(t: Target): void {
 }
 
 /** store.ts `holdWithDerive`: a derive's staging is its derive's. */
-function holdWithDerive(t: Target, node: Signal<any>): void {
+export function holdWithDerive(t: Target, node: Signal<any>): void {
   const fw = t._fam!.node;
   if (
     laneStageHook &&
