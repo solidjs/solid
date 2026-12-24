@@ -1188,7 +1188,12 @@ function near(
       for (const o of [b, forkOf(b)]) if (o && within(o)) add(o);
     };
   // A pass that threw at a request kept the links it did not reach.
-  for (let d = n._deps ?? null; d !== null; d = d._nextDep) {
+  // What nothing on screen reads ties nothing together.
+  for (
+    let d = unread((n as Fork)._base ?? n) ? null : (n._deps ?? null);
+    d !== null;
+    d = d._nextDep
+  ) {
     if (d._gen !== n._depGen && !(n._statusFlags & STATUS_PENDING)) break;
     const el = d._dep as Node,
       k = p?.get(el);
@@ -1197,7 +1202,7 @@ function near(
     // A window on display work follows it alone; one on a held node is one
     // proposal, or one verdict, for everything on screen that shows it.
     const ahead = k! & (LATEST | PROBE);
-    if (ahead && follow && !within(el) && asking(n) && !unread(n)) {
+    if (ahead && follow && !within(el) && asking(n)) {
       if (k! & LATEST && !isDisplay(el) && el._config & CONFIG_HELD) held?.(el);
       for (let s = el._subs; s !== null; s = s._nextSub)
         if (
