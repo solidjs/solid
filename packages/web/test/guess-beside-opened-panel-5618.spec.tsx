@@ -2,7 +2,7 @@
  * @jsxImportSource @solidjs/web
  * @vitest-environment jsdom
  */
-// A panel opens on a request while a guess is out, and its condition also
+// #5618: a panel opens on a request while a guess is out, and its condition also
 // reads the guess. The change that opens it waits for that request whichever
 // came first (F-1, F-2): "open" never shows beside the closed panel. The guess
 // shows at once (F-6).
@@ -66,21 +66,23 @@ function setup(panel: (p: Reads) => any) {
   const dispose = render(() => {
     const [open, setOpen] = createSignal(false);
     const [key, setKey] = createSignal(1);
+    const [title, setTitle] = createSignal("");
     const [busy, setBusy] = createOptimistic(false);
     const data = createMemo(() => (key(), new Promise<string>(r => (land = r))));
     const save = action(function* () {
       setBusy(true);
       yield new Promise<void>(r => (end = r));
     });
-    api = { setOpen, setKey, save };
+    api = { setOpen, setKey, setTitle, save };
     return (
-      <p>
+      <p title={title()}>
         {busy() ? "saving" : "idle"} {open() ? "open" : "shut"} {panel({ open, busy, data })}
       </p>
     );
   }, el);
   return {
     screen: () => el.textContent,
+    title: (v?: string) => (v ? api.setTitle(v) : el.querySelector("p")!.getAttribute("title")),
     land: (v: string) => (land(v), tick()),
     end: () => (end(), tick()),
     save: () => (api.save(), tick()),
@@ -146,3 +148,20 @@ test("the panel's request made by the action's own flush: the guess shows, the p
   expect(t.screen()).toBe("idle open [b]");
   t.dispose();
 });
+
+for (const name of Object.keys(panels))
+  for (const guess of ["before", "after"])
+    test(`${name}, guess ${guess}: closing the panel while it waits ends the wait`, async () => {
+      const t = setup(panels[name]);
+      await tick();
+      if (guess === "before") await t.save();
+      t.title("new");
+      await t.open();
+      if (guess === "after") await t.save();
+      expect(t.screen()).toBe("saving shut closed");
+      expect(t.title()).toBe("");
+      await t.shut();
+      expect(t.screen()).toBe("saving shut closed");
+      expect(t.title()).toBe("new");
+      t.dispose();
+    });
