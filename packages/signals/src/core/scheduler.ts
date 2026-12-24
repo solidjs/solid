@@ -1679,6 +1679,17 @@ export function reasks(c: Computed<any>, seen: Set<Computed<any>> = new NewSet()
     p === c ? p._x!._reask : seen.has(p) || (seen.add(p), reasks(p, seen))
   );
 }
+/** A refresh() re-ask outside an action holds nothing new (D-34, F-9). */
+export function quietReask(el: Signal<any>, tx: Transaction): boolean {
+  return (
+    !tx._acted &&
+    !tx._guessed &&
+    el._pendingValue === NOT_PENDING &&
+    ((el as Computed<any>)._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) ===
+      STATUS_PENDING &&
+    reasks(el as Computed<any>)
+  );
+}
 /** Lane work re-staged (lanes.ts; `recompute`): the node's subscribers are
  * notified (`insertSubs`), and the lane's members among them re-derive as
  * the lane's work (REACTIVE_LANE_DIRTY), their runs held with it — not as
