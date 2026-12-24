@@ -693,7 +693,7 @@ function moved(t: Target | null): void {
 /** One node write: core stages it. A derive's own write is its derive's
  * (held with it, or a lane's work) — `holdWithDerive`, as in store.ts. */
 function put(t: Target, node: Signal<any>, v: any): void {
-  moved(t);
+  if (t.sv !== null) moved(t);
   if (directCommit) {
     node._value = typeof v === "function" ? v(node._value) : v;
     return;
