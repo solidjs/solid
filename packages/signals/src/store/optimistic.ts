@@ -424,6 +424,7 @@ export function makeOptimisticStore<T extends object = {}>(
     (derived ? third : second) as ProjectionOptions,
     true
   );
+  (store as any)[$STORE]._fam.ow = true;
   return [
     store,
     (fn: (draft: T) => T | void) => (
