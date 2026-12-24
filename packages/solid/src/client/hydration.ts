@@ -325,6 +325,9 @@ let _snapshotRootOwner: Owner | null = null;
 let _claimOwner: Owner | number | null = null;
 // The flush round the last claim window opened in (`clock`).
 let _claimRound: number | undefined;
+// Whether any owner carries `_nc` (below). The check runs per hydrated node, so the
+// root pass walks the owner chain only once one does.
+let _anyUnclaimed: 1 | undefined;
 // Under a hydrated `<Errored>` that shows the server's fallback the markup
 // is the fallback's: nothing its content creates claims — in the content's
 // own run (the `~clock` window) or later, wherever its children are created
@@ -334,6 +337,7 @@ let _claimRound: number | undefined;
 // owner chain in the root pass too. `served` (readSerializedOrCompute, a
 // rerun inside the claim re-serving its answer) asks about the window alone.
 function isClaiming(served?: 1): boolean {
+  if (!_claimOwner && (served || !_anyUnclaimed)) return true;
   for (let owner: Owner | null = getOwner(); owner; owner = owner._parent)
     if (owner === _claimOwner || ((owner as any)._nc && !served)) return owner === _claimOwner;
   return !_claimOwner;
@@ -1437,7 +1441,7 @@ function hydratedCreateErrorBoundary<T, U>(
                 0 as any,
                 fn,
                 0 as any,
-                ((o = getOwner()), (o._parent._nc = 1), ~clock as any)
+                ((o = getOwner()), (o._parent._nc = _anyUnclaimed = 1), ~clock as any)
               )
             : fn(),
         (e, reset) => ((o = 0), fallback(e, reset))
