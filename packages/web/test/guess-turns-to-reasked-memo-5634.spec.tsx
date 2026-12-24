@@ -42,9 +42,9 @@ const readers: Record<string, (done: Accessor<number[]>) => Accessor<boolean>> =
 
 for (const [name, reader] of Object.entries(readers))
   for (const listed of [true, false])
-    // A memo over a source being asked again counts as having no answer: the
-    // guess waits for it.
-    (name === "a function" && listed ? test : test.fails)(
+    // Off screen, a memo over a source being asked again counts as having no
+    // answer: the guess waits for it.
+    (listed ? test : test.fails)(
       `${name} of the list being re-asked, the list ${listed ? "on" : "off"} screen`,
       async () => {
         const waits: Record<string, (v?: unknown) => void> = {};

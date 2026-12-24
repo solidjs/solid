@@ -48,9 +48,6 @@ const known: Record<string, string[]> = {
     "5622 keyed",
     "5622 plain"
   ],
-  "a taken-over execution's children are not checked": [
-    "5597 memos made and read by the binding that shows them"
-  ],
   "a frame waits on a row its own pass replaces": ["5623 keyed, memo, guess first"],
   "a boundary takes latest() for a plain read": [
     "5588 effect in the boundary, the hold it reads ahead of"

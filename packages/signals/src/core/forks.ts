@@ -32,6 +32,7 @@ import {
   prepareComputed,
   pullComputed,
   recompute,
+  stagedRead,
   spectating,
   tracking
 } from "./core.js";
@@ -59,6 +60,7 @@ import {
   question,
   resolveTx,
   schedule,
+  staleReader,
   setFlushTransaction,
   transactions,
   txOf,
@@ -79,7 +81,6 @@ import type { Computed, Signal } from "./types.js";
  * fork is dropped when nothing it read differs any more.
  */
 type Node = Computed<any>;
-type Probes = Map<Node, number> & { _gen: number; _got: Map<Node, unknown> };
 type Fork = Node & {
   _base: Node;
   _hold?: Transaction | null;
@@ -92,7 +93,7 @@ type Fork = Node & {
   _void?: boolean;
   /** The hold whose landing this execution is; null once it is on screen. */
   _world?: Transaction | null;
-  /** What a landing's pass read: by node, one answer per kind of read. */
+  /** What its last pass read. */
   _seen?: Seen;
   /** A boundary's state for this execution ends with it. */
   _ends?: () => void;
@@ -100,10 +101,9 @@ type Fork = Node & {
 /** Display work waiting as one frame. The screen keeps what it showed: a reader
  * outside it gets that until the frame shows, and runs again then. */
 interface Wait {
-  _nodes: Set<Node>;
+  /** Its members, and the pass each was in. */
+  _nodes: Map<Node, number>;
   _runs: Node[];
-  /** Each member's pass. */
-  _gens: Map<Node, number>;
   /** By node: its value in the waiting frame, and the one on screen. */
   _back: Map<Node, [ahead: unknown, shown: unknown]>;
   /** The nodes its members read through `latest`. */
@@ -115,7 +115,9 @@ interface Wait {
   /** It waits for a hold to land. */
   _lands?: boolean;
 }
-type Seen = Map<Node, Map<number, unknown>> & { _gen: number };
+/** What a pass read: by node, the kinds of read and, by kind, what each gave. A
+ * base pass records the windows it opened, a display pass every read. */
+type Seen = Map<Node, [kinds: number, ...unknown[]]> & { _gen: number };
 /** A hold's landing executions, where its landing differs from both the screen
  * and the base graph (every hold landed). */
 interface Landing {
@@ -127,16 +129,16 @@ interface Landing {
 
 const PENDING = 1,
   FLIGHT = 2,
-  /** `kind << 2`: what a probe of that kind said. */
-  SAID = 4,
-  SAID_FLIGHT = 8,
-  LATEST = 16,
-  PLAIN = 32,
-  PROBE = PENDING | FLIGHT;
+  LATEST = 4,
+  PLAIN = 8,
+  PROBE = PENDING | FLIGHT,
+  WINDOW = PROBE | LATEST;
 
 /** Whether a window was ever opened. `createOptimistic` alone never does: what
  * is behind this is not in its bundle. */
 let windows = false;
+/** Whether anything was ever guessed: the same, for a bundle without `createOptimistic`. */
+let guessing = false;
 /** What the display phase owes a look, by base node: true when what it reads on
  * screen changed. Sources come before readers. */
 class Due extends Map<Node, boolean> {
@@ -165,6 +167,10 @@ class Due extends Map<Node, boolean> {
   }
 }
 const due = new Due();
+/** `n` is owed a look. */
+const owe = (n: Node): void => {
+  if (!due.has(n)) due.set(n, false);
+};
 /** Nodes whose value, status, hold or fork changed since the display phase last
  * looked. Only what reads them can differ on screen from what it was. */
 let touched = new Set<Node>();
@@ -194,7 +200,7 @@ function holdsOf(n: Node, seen: Set<Node>): void {
   for (const x of [n, f])
     if (x) {
       const w = waitOf.get(x);
-      if (w) for (const o of w._nodes) holdsOf(((o as Fork)._base ?? o) as Node, seen);
+      if (w) for (const o of w._nodes.keys()) holdsOf(((o as Fork)._base ?? o) as Node, seen);
       for (let d = x._deps; d; d = d._nextDep) {
         const el = ((d._dep as Fork)._base ?? d._dep) as Node;
         // A held node with one execution is its hold's alone.
@@ -238,16 +244,20 @@ const waitOf = new Map<Node, Wait>(),
   backs = new Map<Node, Set<Wait>>();
 /** Frames something changed for: only these are put together again. */
 const stirred = new Set<Wait>();
+/** Adds `v` to the set `m` has for `k`. */
+function into<K, V>(m: Map<K, Set<V>>, k: K, v: V): void {
+  const s = m.get(k);
+  s ? s.add(v) : m.set(k, new Set([v]));
+}
 function enter(w: Wait): void {
   waiting.add(w);
-  for (const n of w._nodes) (waitOf.set(n, w), moves.add(((n as Fork)._base ?? n) as Node));
-  for (const n of w._back.keys()) backs.has(n) ? backs.get(n)!.add(w) : backs.set(n, new Set([w]));
+  for (const n of w._nodes.keys()) (waitOf.set(n, w), moves.add(((n as Fork)._base ?? n) as Node));
+  for (const n of w._back.keys()) into(backs, n, w);
 }
 function leave(w: Wait): void {
   waiting.delete(w);
   stirred.delete(w);
-  for (const n of w._nodes)
-    if (waitOf.get(n) === w) (waitOf.delete(n), moves.add(((n as Fork)._base ?? n) as Node));
+  for (const n of w._nodes.keys()) (waitOf.delete(n), moves.add(((n as Fork)._base ?? n) as Node));
   for (const n of w._back.keys()) {
     const b = backs.get(n)!;
     b.delete(w);
@@ -335,7 +345,7 @@ function shown(n: Node, c: Node, latest?: unknown): [unknown, unknown] | undefin
       for (; o; o = creator(o)) {
         // A landing's execution is in the frame its node is in.
         const m = forkOf((o as Fork)._world ? (o as Fork)._base : o) ?? o,
-          g = w._gens.get(m);
+          g = w._nodes.get(m);
         if (moved.has((o as Fork)._base ?? o)) break;
         if (g !== undefined && (g === m._depGen || m._statusFlags & STATUS_PENDING)) break;
       }
@@ -347,7 +357,6 @@ function shown(n: Node, c: Node, latest?: unknown): [unknown, unknown] | undefin
 /** Nodes run again this round for a new guess or proposal: all they read is ahead. */
 const moved = new Set<Node>();
 function follows(x: Node): boolean {
-  const p = windows ? probesOf(x) : null;
   for (let d = x._deps; d; d = d._nextDep) {
     const el = d._dep as Node,
       b = (el as Fork)._base ?? el,
@@ -355,7 +364,7 @@ function follows(x: Node): boolean {
       w = backs.get(n)?.values().next().value as Wait | undefined;
     if (
       moved.has(b) ||
-      (w ? w._back.get(n)![0] !== answer(n) : p && p.get(el)! & LATEST && heldBy(b))
+      (w ? w._back.get(n)![0] !== answer(n) : (windows ? ways(x, el) : 0) & LATEST && heldBy(b))
     )
       return true;
   }
@@ -373,36 +382,18 @@ const isBehind = (c: any, n: Node): boolean => c._behind?._gen === c._depGen && 
 
 /** core.ts `read`: display work and the outside read the fork. */
 function redirect(el: any, c: Node | null): any {
-  if (world) {
-    hooks._shown = landingRead(el, c);
-    return hooks;
-  }
-  if (windows && mode) {
-    hooks._shown = windowed(el, c);
+  if (world || (windows && mode) || (c && isDisplay(c))) {
+    hooks._shown = observe(el, c);
     return hooks;
   }
   if (windows && c !== null && c._config & CONFIG_PROBES && tracking) {
-    const p = probesOf(c);
-    if (p?.has(el)) p.set(el, p.get(el)! | PLAIN);
+    const e = (windows ? ways(c, el) : 0) && (c as Fork)._seen!.get(el)!;
+    if (e) e[0] |= PLAIN;
   }
   if (settling && el._fn && !isDisplay(el)) prepareComputed(el, false);
   const f = forkOf(el);
-  if (c === null || isDisplay(c)) {
-    if (c && !f && lands(el, c)) {
-      if (tracking) link(el, c);
-      throw new NotReadyError(el);
-    }
-    const b = c && waiting.size && shown(f ?? el, c);
-    if (b) {
-      if (tracking) link(f ?? el, c);
-      behind(c, f ?? el);
-      hooks._shown = b[1];
-      return hooks;
-    }
-    if (f) return f;
-    if (c === null ? el._config & CONFIG_PROBES || due.has(el) : late.has(el))
-      return demand(el) ?? el;
-  } else if (f && tracking) due.has(c) || due.set(c, false);
+  if (c === null) return f ?? (el._config & CONFIG_PROBES || due.has(el) ? demand(el) : null) ?? el;
+  if (f && tracking) owe(c);
   return el;
 }
 
@@ -421,18 +412,18 @@ const late = new Set<Node>();
 /** Whether a probe of kind `k` finds `el` pending on screen. */
 const says = (k: number, el: Node): unknown =>
   (k & PENDING && pendingNow(el)) || (k & FLIGHT && pendingNow(el, 1));
-function note(c: Node, el: Node, kind: number, plain: boolean): void {
-  let p = probesOf(c);
-  if (p === null) {
-    p = new Map() as Probes;
-    p._gen = c._depGen;
-    p._got = new Map();
-    (c as any)._probes = p;
+/** Notes that `c`'s running pass reads `el` as `kind`. */
+function note(c: Node, el: Node, kind: number, plain?: unknown): [number, ...unknown[]] {
+  let s = (c as Fork)._seen;
+  if (!isDisplay(c) && s?._gen !== c._depGen) {
+    (s = (c as Fork)._seen = new Map() as Seen)._gen = c._depGen;
     touch(c);
-    c._config |= CONFIG_PROBES;
   }
-  p._got.set(el, newest(el));
-  p.set(el, (p.has(el) ? p.get(el)! : plain ? PLAIN : 0) | kind);
+  if (windows && kind !== PLAIN) c._config |= CONFIG_PROBES;
+  let e = s!.get(el);
+  if (!e) s!.set(el, (e = [plain ? PLAIN : 0]));
+  e[0] |= kind;
+  return e;
 }
 /** Whether `c`'s running pass already reads `el`. */
 function linked(c: Node, el: Node): boolean {
@@ -440,58 +431,17 @@ function linked(c: Node, el: Node): boolean {
     if (d._dep === el) return true;
   return false;
 }
-/** The windows `c`'s last pass opened, by the node read. */
-function probesOf(c: Node): Probes | null {
-  const p: Probes | null = c._config & CONFIG_PROBES ? (c as any)._probes : null;
+/** How `c`'s last pass read `el`, as far as it recorded that. Callers test
+ * `windows` themselves, so that a bundle without windows drops what follows. */
+function ways(c: Node, el: Node): number {
+  const s = (c as Fork)._seen;
   // A pass that stopped at a request keeps the windows it did not reach.
-  return p && (p._gen === c._depGen || (c._x?._blocked && !(c._flags & REACTIVE_RECOMPUTING_DEPS)))
-    ? p
-    : null;
-}
-
-function windowed(el: any, c: Node | null): unknown {
-  const kind = mode,
-    probe = kind & PROBE,
-    tracked = c !== null && tracking,
-    display = c === null || isDisplay(c);
-  mode = 0;
-  const follow = (n: Node): void => {
-    if ((n as any)._fn) prepareComputed(n, false);
-    if (!tracked) return;
-    const plain = linked(c, n);
-    link(n, c);
-    if ((n as any)._fn) pullComputed(n, c);
-    if (c._config & CONFIG_CHILDREN_FORBIDDEN) return;
-    note(c, n, kind | (probe && display && pendingNow(n, kind & FLIGHT) ? kind << 2 : 0), plain);
-  };
-  try {
-    follow(el);
-    const f = display ? (forkOf(el) ?? (late.has(el) ? demand(el) : null)) : null,
-      n = f ?? el,
-      b = display && c && waiting.size && kind !== PENDING && shown(n, c, kind & (LATEST | FLIGHT));
-    if (f) follow(f);
-    if (probe && display) found ||= pendingNow(el, kind & FLIGHT);
-    if (b) {
-      behind(c, n);
-      return b[1];
-    }
-    if (!display && tracked && forkOf(el) && !due.has(c)) due.set(c, false);
-    if (n._config & CONFIG_STAGED_ERROR && !probe) throw n._pendingValue;
-    if (n._statusFlags & STATUS_PENDING && n._statusFlags & STATUS_UNINITIALIZED) {
-      if (c !== null && !tracking && !spectating && n !== c) link(n, c);
-      throw n._x!._error;
-    }
-    if ((n as any)._fn && n._statusFlags & STATUS_ERROR) throw n._x!._error;
-    // The base pass and `latest` see the proposal; a probe on screen sees the screen.
-    return n._pendingValue !== NOT_PENDING &&
-      (f ||
-        n._statusFlags & STATUS_UNINITIALIZED ||
-        ((n._config & CONFIG_HELD || globalQueue._running) && !(kind === PENDING && display)))
-      ? n._pendingValue
-      : n._value;
-  } finally {
-    mode = kind;
-  }
+  return (
+    (s &&
+      (s._gen === c._depGen || (c._x?._blocked && !(c._flags & REACTIVE_RECOMPUTING_DEPS))) &&
+      s.get((el as Fork)._base ?? el)?.[0]) ||
+    0
+  );
 }
 
 export function latest<T>(fn: () => T): T {
@@ -527,6 +477,7 @@ export function isPending(fn: () => unknown): boolean {
 
 export function optimisticWrite<T>(n: Signal<T> | Computed<T>, v: T | ((p: T) => T)): T {
   const el = n as Node;
+  guessing = true;
   let prev = forkOf(el) ? newest(forkOf(el)!) : el._value;
   for (const g of guesses) if (g[0] === el) prev = g[1];
   if (typeof v === "function") v = (v as (p: T) => T)(prev);
@@ -549,7 +500,7 @@ function applyGuesses(t: Transaction | null): void {
     const f = forkOf(n) ?? fork(n);
     if (f._hold && hold && resolveTx(f._hold) !== hold) merge(hold, resolveTx(f._hold));
     f._hold = hold &&= resolveTx(hold);
-    if (hold) guessed.has(hold) ? guessed.get(hold)!.add(f) : guessed.set(hold, new Set([f]));
+    if (hold) into(guessed, hold, f);
     f._asked = q;
     due.delete(n);
     if ((n as any)._fn) f._fn = truth.bind(null, f);
@@ -615,13 +566,10 @@ const forkable = (n: Node): boolean =>
   !(n as any)._fam;
 
 function fork(n: Node): Fork {
-  let f = forkOf(n);
-  if (f === null) {
-    f = clone(n);
-    (ext(n) as any)._fork = f;
-    n._config |= CONFIG_FORKED;
-    touch(n);
-  }
+  const f = clone(n);
+  (ext(n) as any)._fork = f;
+  n._config |= CONFIG_FORKED;
+  touch(n);
   return f;
 }
 /** A second execution of `n`, empty. */
@@ -647,7 +595,7 @@ function clone(n: Node): Fork {
     _x: null,
     _bounds: undefined,
     _ends: undefined,
-    _probes: undefined,
+    _seen: undefined,
     _flags: 0,
     _statusFlags: (n._statusFlags || 0) & STATUS_UNINITIALIZED,
     _config:
@@ -724,18 +672,18 @@ function kept(n: Node): boolean {
     if ((n._config & (CONFIG_HELD | CONFIG_HELD_FRAME)) !== CONFIG_HELD) return false;
     if (n._statusFlags & STATUS_UNINITIALIZED) return false;
   }
-  const p: any = windows ? probesOf(n) : null;
   for (let d = n._deps; d !== null; d = d._nextDep) {
     // A held pass keeps the links of the one on screen (scheduler.ts `trimStaleDeps`).
     const el = d._dep as Node;
     if (forkOf(el)) return false;
-    if (p?.has(el))
-      if (
-        last
-          ? p.get(el) & LATEST && !Object.is(p._got.get(el), newest(el))
-          : el._config & CONFIG_HELD || says(p.get(el), el)
-      )
-        return false;
+    const k = windows ? ways(n, el) : 0;
+    if (
+      k &&
+      (last
+        ? k & LATEST && !Object.is((n as Fork)._seen!.get(el)![LATEST], newest(el))
+        : el._config & CONFIG_HELD || says(k, el))
+    )
+      return false;
   }
   return true;
 }
@@ -771,7 +719,7 @@ function publish(n: Node): void {
   }
   published.add(n);
   differs(n);
-  for (const o of subtree(n)) if (o !== n && !due.has(o)) due.set(o, false);
+  for (const o of subtree(n)) if (o !== n) owe(o);
 }
 function remove(list: any[], n: Node): boolean {
   const i = list.indexOf(n);
@@ -800,7 +748,7 @@ function look(n: Node, changed: boolean): void {
     if (waiting.size && follows(n)) moved.add(n);
     return void recompute(n);
   }
-  if (f !== null && f._config & CONFIG_GUESS) {
+  if (guessing && f !== null && f._config & CONFIG_GUESS) {
     if (!live(f)) drop(f);
     else {
       // Asked again, the answer only the screen's inputs give shows now; the base
@@ -815,7 +763,7 @@ function look(n: Node, changed: boolean): void {
   if (mounting(n)) {
     if (changed) unborn.add(n);
     const c = creator(n)!;
-    if (!isDisplay(c) && !due.has(c) && agrees(c)) due.set(c, false);
+    if (!isDisplay(c) && !due.has(c) && agrees(c)) owe(c);
     return;
   }
   const same = !gone.has(n) && (!(n as any)._fn || agrees(n));
@@ -829,7 +777,7 @@ function look(n: Node, changed: boolean): void {
     if (f !== null) drop(f);
     publish(n);
   } else if (f === null && !changed && kept(n)) return;
-  else if (forkable(n) && (f === null || (changed && !(f._seen && stands(f, null))))) {
+  else if (forkable(n) && (f === null || (changed && !(f._world === null && stands(f, null))))) {
     recompute((f ??= fork(n)));
     // Its boundary waits on the base graph's: this one has its answer.
     if (n._statusFlags & ~f._statusFlags & STATUS_PENDING) catchHook?.(f as any, 0, undefined);
@@ -843,25 +791,15 @@ function drop(f: Fork): void {
     same = !(f._statusFlags & (STATUS_PENDING | STATUS_ERROR)) && isSame(n, newest(f), newest(n));
   n._config &= ~(CONFIG_FORKED | CONFIG_GUESS);
   n._x._fork = null;
-  for (let s = f._subs; s !== null; ) {
-    const next = s._nextSub;
-    s._dep = n;
-    s._nextSub = null;
-    s._prevSub = n._subsTail;
-    if (n._subsTail === null) n._subs = s;
-    else n._subsTail._nextSub = s;
-    n._subsTail = s;
+  for (let s = f._subs; s !== null; s = s._nextSub) {
     const sub = s._sub as any;
     if (!sub._base) due.set(sub, !same || !!due.get(sub));
-    s = next;
   }
-  f._subs = f._subsTail = null;
+  move(f, n);
   if (!same) differs(n);
   if (n._type && !(n._flags & REACTIVE_DISPOSED)) {
     if (e._ran) {
-      n._cleanup = e._cleanup;
-      e._cleanup = undefined;
-      n._prevValue = e._prevValue;
+      hand(e, n);
       handed.add(n);
       if (Object.is(n._value, e._prevValue)) n._modified = false;
       // A value it already applied is spent (the renderer fills it with its
@@ -892,6 +830,7 @@ function run(el: any, prev: any): any {
       moves.add(n);
     }
   }
+  if (isDisplay(el)) ((el._seen = new Map()) as Seen)._gen = el._depGen;
   if (el._base) {
     el._from = prev;
     return el._fn(prev);
@@ -904,7 +843,7 @@ function run(el: any, prev: any): any {
   gone.delete(el);
   if (settling && !due.has(el)) late.add(el);
   // Asked again: its own answer judges the guess over it (F-11).
-  if (el._config & CONFIG_GUESS && el._flags & REACTIVE_REASK)
+  if (guessing && el._config & CONFIG_GUESS && el._flags & REACTIVE_REASK)
     due.set(el, (forkOf(el)!._judged = true));
   const f: any = forkOf(el);
   if (windows && !(el._config & (CONFIG_HELD | CONFIG_STAGED))) {
@@ -920,6 +859,7 @@ function run(el: any, prev: any): any {
   }
   return f !== null && adoptable(el, f, prev) ? adopt(el, f) : el._fn(prev);
 }
+/** Whether `n`'s next pass is the one its fork ran. */
 function adoptable(n: Node, f: any, prev: unknown): boolean {
   if (
     f._config & CONFIG_GUESS ||
@@ -931,34 +871,28 @@ function adoptable(n: Node, f: any, prev: unknown): boolean {
     (f._statusFlags & STATUS_PENDING && !isThenable(f._x._inFlight))
   )
     return false;
-  const p = windows ? probesOf(f) : null,
-    mine = subtree(f);
-  for (let d = f._deps; d !== null && d._gen === f._depGen; d = d._nextDep) {
-    const seen = d._dep as any,
-      b = seen._base ?? seen,
-      k = p?.get(seen) ?? 0;
-    if (mine.includes(seen)) continue;
-    if (isDisplay(b) || k & (SAID | SAID_FLIGHT)) return false;
-    if (b._fn) pullComputed(b, n);
-    if (b._statusFlags & (STATUS_PENDING | STATUS_ERROR | STATUS_UNINITIALIZED)) return false;
-    if ((!k || k & PLAIN) && !isSame(b, seen === b ? b._value : newest(seen), newest(b)))
-      return false;
-    if (k & LATEST && seen !== b && !isSame(b, newest(seen), newest(b))) return false;
-  }
-  return true;
+  const mine = subtree(f);
+  return mine.every(x => {
+    for (const el of (x as Fork)._seen!.keys())
+      if (!mine.includes(el)) {
+        if (isDisplay(el)) return false;
+        if ((el as any)._fn) pullComputed(el, n);
+        if (el._statusFlags & (STATUS_PENDING | STATUS_ERROR | STATUS_UNINITIALIZED)) return false;
+      }
+    return stands(x as Fork, ALL);
+  });
 }
 function adopt(n: Node, f: any): any {
-  const p = windows ? probesOf(f) : null,
-    mine = subtree(f);
+  const mine = subtree(f);
   for (let d = f._deps; d !== null && d._gen === f._depGen; d = d._nextDep) {
     const seen = d._dep as any,
       b = isDisplay(n) ? seen : (seen._base ?? seen),
-      k = p?.get(seen);
+      k = windows ? ways(f, seen) : 0;
     if (mine.includes(seen)) continue;
-    if (k) {
-      const plain = linked(n, b);
+    if (k & WINDOW) {
+      const at = b._base ?? b;
+      note(n, at, k & WINDOW, linked(n, b)).splice(1, 9, ...f._seen.get(at).slice(1));
       link(b, n);
-      note(n, b, k, plain);
     }
     if (!k || k & PLAIN) read(b);
   }
@@ -1006,7 +940,7 @@ function opening(t: Transaction | null): Transaction | null {
       continue;
     }
     touch(n);
-    n._config & CONFIG_GUESS && answered(n);
+    guessing && n._config & CONFIG_GUESS && answered(n);
     mine(n) ? staged.push(n) : (pendingNodes[k++] = n);
   }
   pendingNodes.length = k;
@@ -1029,7 +963,7 @@ function asked(): boolean {
   for (const n of pendingNodes as Node[])
     if (n._statusFlags & STATUS_PENDING && !(n._statusFlags & STATUS_UNINITIALIZED) && !quiet(n))
       for (let s = n._subs; s !== null; s = s._nextSub)
-        if (probesOf(s._sub)?.get(n)! & PROBE) return true;
+        if ((windows ? ways(s._sub, n) : 0) & PROBE) return true;
   return false;
 }
 
@@ -1081,7 +1015,7 @@ function phase(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | nul
     for (const n of runs) out[(n as any)._type - 1].push(n);
     runs = [];
     moved.clear();
-    applyGuesses(t);
+    if (guessing) applyGuesses(t);
     settling = true;
     // Sources before readers, forks and bases alike.
     for (;;) {
@@ -1094,7 +1028,7 @@ function phase(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | nul
       // A frame with its answers shows: what read the screen beside it catches up.
       if (!due.size)
         for (const w of stirred)
-          if (!w._open && ![...w._nodes].some(waits) && !w._asks.some(asking)) {
+          if (!w._open && ![...w._nodes.keys()].some(waits) && !w._asks.some(asking)) {
             w._open = true;
             for (const o of w._outside) if (isLate(o) || isLate(forkOf(o))) due.set(o, true);
           }
@@ -1132,27 +1066,32 @@ function owed(): boolean {
         examine(((s._sub as Fork)._base ?? s._sub) as Node);
       }
   }
-  return !!(stirred.size || due.size || guesses.length || staged.length || runs.length);
+  return !!(
+    stirred.size ||
+    due.size ||
+    (guessing && guesses.length) ||
+    staged.length ||
+    runs.length
+  );
 }
 /** Something `n` read may have changed: whether it is owed a look. */
 function examine(n: Node): void {
   if (n._flags & REACTIVE_DISPOSED || worldOf(n)) return;
-  if (n._config & CONFIG_FORKED || published.has(n)) due.has(n) || due.set(n, false);
+  if (n._config & CONFIG_FORKED || published.has(n)) owe(n);
   if (!windows) return;
   for (const c of [n, forkOf(n)]) {
-    const p = c && !due.get(n) && probesOf(c);
-    if (!p) continue;
-    for (const [el, k] of p)
-      if (isDisplay(c)) {
-        if (
-          (k & PENDING && pendingNow(el) !== !!(k & SAID)) ||
-          (k & FLIGHT && pendingNow(el, 1) !== !!(k & SAID_FLIGHT))
-        )
-          due.set(n, true);
-      } else if (!forkOf(c) && !due.has(c) && forkable(c))
-        if (says(k, el)) due.set(c, false);
+    if (!c || due.get(n)) continue;
+    if (isDisplay(c)) {
+      for (const [el, e] of (c as Fork)._seen ?? [])
+        for (const k of [PENDING, FLIGHT])
+          if (e[0] & k && pendingNow(el, k & FLIGHT) !== e[k]) due.set(n, true);
+    } else if (!forkOf(c) && !due.has(c) && forkable(c))
+      for (const el of (c as Fork)._seen?.keys() ?? []) {
+        const k = windows ? ways(c, el) : 0;
+        if (says(k, el)) owe(c);
         // What a hold proposes is looked at once a flush.
-        else if (k & LATEST && el._config & CONFIG_HELD) round ? next.add(c) : due.set(c, false);
+        else if (k & LATEST && el._config & CONFIG_HELD) round ? next.add(c) : owe(c);
+      }
   }
 }
 
@@ -1191,29 +1130,24 @@ function near(
   add: (n: Node) => void,
   held?: (n: Node) => void
 ): void {
-  const p = windows ? probesOf(n) : null,
-    both = (b: Node): void => {
-      for (const o of [b, forkOf(b)]) if (o && within(o)) add(o);
-    };
+  const both = (b: Node): void => {
+    for (const o of [b, forkOf(b)]) if (o && within(o)) add(o);
+  };
   // What nothing on screen reads ties nothing together. A pass that threw at a
   // request kept the links it did not reach.
   for (let d = unread((n as Fork)._base ?? n) ? null : n._deps; d; d = d._nextDep) {
     if (d._gen !== n._depGen && !(n._statusFlags & STATUS_PENDING)) break;
     const el = d._dep as Node,
-      k = p?.get(el);
+      k = windows ? ways(n, el) : 0;
     if (isBehind(n, el)) continue;
     if (!k || k & PLAIN) both(el);
     // A window on display work follows it alone; one on a held node is one
     // proposal, or one verdict, for everything on screen that shows it.
-    const ahead = k! & (LATEST | PROBE);
+    const ahead = k & WINDOW;
     if (ahead && follow && !within(el)) {
-      if (k! & LATEST && !isDisplay(el) && el._config & CONFIG_HELD) held?.(el);
+      if (k & LATEST && !isDisplay(el) && el._config & CONFIG_HELD) held?.(el);
       for (let s = el._subs; s !== null; s = s._nextSub)
-        if (
-          within(s._sub) &&
-          (windows ? probesOf(s._sub) : null)?.get(el)! & ahead &&
-          !isBehind(s._sub, el)
-        )
+        if (within(s._sub) && (windows ? ways(s._sub, el) : 0) & ahead && !isBehind(s._sub, el))
           add(s._sub);
     }
   }
@@ -1224,7 +1158,7 @@ function near(
         (s._gen === s._sub._depGen || s._sub._statusFlags & STATUS_PENDING) &&
         within(s._sub) &&
         !isBehind(s._sub, n) &&
-        !(windows ? probesOf(s._sub) : null)?.has(o)
+        !((windows ? ways(s._sub, o!) : 0) & WINDOW)
       )
         add(s._sub);
   // A mount and what it created appear together (F-2).
@@ -1243,7 +1177,7 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
     again = (w: Wait): void => {
       leave(w);
       was.push(w);
-      for (const n of w._nodes) if (!(n._flags & REACTIVE_DISPOSED)) all.add(n);
+      for (const n of w._nodes.keys()) if (!(n._flags & REACTIVE_DISPOSED)) all.add(n);
       for (const n of w._runs) out[(n as any)._type - 1].push(n as any);
     };
   stirred.forEach(again);
@@ -1257,7 +1191,7 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
   for (let i = 0; i < 2; i++) out[i] = [...new Set(out[i])];
   const queued = [...out[0], ...out[1]].filter(n => (n as any)._fn) as any as Node[];
   const taken = new Set<Node>(),
-    waited = new Set(was.flatMap(w => [...w._nodes])),
+    waited = new Set(was.flatMap(w => [...w._nodes.keys()])),
     made: Wait[] = [],
     within = (o: Node): boolean => all.has(o);
   const asked = was.flatMap(w => w._asks);
@@ -1287,17 +1221,15 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
     const asks = new Set([...nodes].filter(n => n._x?._pendingSources?.has(n)));
     for (const n of asks)
       for (let d = n._deps; d !== null && d._gen === n._depGen; d = d._nextDep)
-        if ((windows ? probesOf(n) : null)?.get(d._dep as Node)! & LATEST)
-          latest.add(d._dep as Node);
+        if ((windows ? ways(n, d._dep as Node) : 0) & LATEST) latest.add(d._dep as Node);
         else if (nodes.has(d._dep as Node)) asks.add(d._dep as Node);
     // Reads from outside see the newest; the screen shows it with the rest.
     for (const n of nodes)
       if (isDisplay(n) && !(n as any)._type && n._pendingValue !== NOT_PENDING)
         n._value = n._pendingValue;
     const w: Wait = {
-      _nodes: nodes,
+      _nodes: new Map([...nodes].map(n => [n, n._depGen])),
       _runs: queued.filter(n => nodes.has(n)),
-      _gens: new Map([...nodes].map(n => [n, n._depGen])),
       _back: back,
       _latest: latest,
       _lands: [...nodes].every(n => !waits(n) || awaitsHold(n)),
@@ -1312,10 +1244,10 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
   // A reader that waits beside an input that shows now shows that one, over what
   // the screen has of the rest.
   for (const w of made)
-    for (const e of w._nodes)
+    for (const e of w._nodes.keys())
       if (isDisplay(e) && waits(e) && !(e._statusFlags & STATUS_UNINITIALIZED) && early(e, w)) {
         w._asks.push(...[...(e._x!._pendingSources ?? [])].filter(n => w._nodes.has(n)));
-        for (const s of [w._nodes, w._gens, taken, waitOf]) s.delete(e);
+        for (const s of [w._nodes, taken, waitOf]) s.delete(e);
         remove(w._runs, e);
         recompute(e);
       }
@@ -1336,12 +1268,17 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
 function early(e: Node, w: Wait): boolean {
   // A pass stops at the first request it waits on: its other reads are the base's.
   for (const x of [e, (e as Fork)._base]) {
-    const p = windows && x && x._config & CONFIG_PROBES ? ((x as any)._probes as Probes) : null;
     for (let d = x ? x._deps : null; d !== null; d = d._nextDep) {
       const b = ((d._dep as Fork)._base ?? d._dep) as Node,
         n = forkOf(b) ?? b;
       if (w._nodes.has(n)) {
-        if ((p?.get(b) ?? 0) & LATEST && !w._latest.has(n) && !(n as any)._type) return true;
+        if (
+          windows &&
+          (x as Fork)._seen?.get(b)?.[0]! & LATEST &&
+          !w._latest.has(n) &&
+          !(n as any)._type
+        )
+          return true;
       } else if (n._pendingValue !== NOT_PENDING && !heldBy(n) && !waitOf.has(n)) return true;
     }
   }
@@ -1360,6 +1297,7 @@ function blocksHold(t: Transaction): boolean {
     // A refresh asks the same one again (F-9).
     const f = forkOf(n),
       h =
+        guessing &&
         f &&
         f._config & CONFIG_GUESS &&
         heldBy(n) === t &&
@@ -1370,7 +1308,7 @@ function blocksHold(t: Transaction): boolean {
     for (const x of [n, f]) x && waitOf.has(x) && frames.add(waitOf.get(x)!);
   }
   return (
-    [...frames].some(w => !w._lands && [...w._nodes].some(on)) ||
+    [...frames].some(w => !w._lands && [...w._nodes.keys()].some(on)) ||
     // Published this flush, not settled yet.
     staged.some(
       n =>
@@ -1385,11 +1323,11 @@ function blocksHold(t: Transaction): boolean {
 function from(n: Node, t: Transaction | null, seen: Set<Node>): boolean {
   if (seen.has(n)) return false;
   seen.add(n);
-  const p = windows ? probesOf(n) : null;
   for (let d = n._deps; d !== null && d._gen === n._depGen; d = d._nextDep) {
-    const el = d._dep as Node;
+    const el = d._dep as Node,
+      w = (windows ? ways(n, el) : 0) & WINDOW;
     if (el._config & CONFIG_HELD) {
-      if (t === null ? p?.has(el) : (p?.has(el) || !isDisplay(n)) && txOf(el) === t) return true;
+      if (t === null ? w : (w || !isDisplay(n)) && txOf(el) === t) return true;
     } else if ((el as any)._fn && from(el, t, seen)) return true;
   }
   return false;
@@ -1400,10 +1338,9 @@ function withheld(node: any, type: number): boolean {
   const n = node._base;
   if (n && !node._ran) {
     node._ran = true;
-    node._cleanup = n._cleanup;
+    hand(n, node);
     // What the screen has already is not applied again.
-    if ((node._prevValue = n._prevValue) !== undefined) handed.add(node);
-    n._cleanup = undefined;
+    if (n._prevValue !== undefined) handed.add(node);
   }
   if (!type && (node._config & CONFIG_PROBES || due.has(node)) && !forkOf(node)) {
     const f = demand(node);
@@ -1414,7 +1351,7 @@ function withheld(node: any, type: number): boolean {
   }
   // A fork still waiting has shown nothing: the screen is the base's.
   const f: any = forkOf(node);
-  if (f && (f._ran || (f._seen && f._modified && !waitOf.has(f)))) return true;
+  if (f && (f._ran || (f._world === null && f._modified && !waitOf.has(f)))) return true;
   return (
     handed.delete(node) &&
     !(node._statusFlags & STATUS_ERROR) &&
@@ -1444,35 +1381,50 @@ function within<T>(w: Transaction | null, fn: () => T): T {
     mode = m;
   }
 }
-const guessHold = (f: Fork): Transaction | null => (f._hold && liveTx(f._hold)) || null;
+const guessHold = (f: Fork): Transaction | null => (guessing && f._hold && liveTx(f._hold)) || null;
 const heldBy = (n: Node): Transaction | null =>
   n._config & CONFIG_HELD ? (txOf(n) ?? null) : null;
 
 /** The execution of `el` that `w`'s landing shows (null: the screen now). */
 function cell(w: Transaction | null, el: Node): Node {
+  if (w === ALL) return el;
   const f = forkOf(el);
   if (w === null) return f ?? (late.has(el) ? demand(el) : null) ?? el;
   if (worldOf(el)) return (renew(w, el), el);
   // A guess goes with its hold unless its answer is in another one (F-11).
-  if (f && f._config & CONFIG_GUESS) return guessHold(f) === w && (heldBy(el) ?? w) === w ? el : f;
+  if (guessing && f && f._config & CONFIG_GUESS)
+    return guessHold(f) === w && (heldBy(el) ?? w) === w ? el : f;
   return (el as any)._fn && (f || reach.has(el)) ? exec(w, el) : el;
 }
+/** The base graph: every hold landed. */
+const ALL = {} as Transaction;
 /** What a read of kind `k` of `el` gives there. A node: it has no answer yet. */
 function view(w: Transaction | null, el: Node, k: number, c?: Node): unknown {
   const n = cell(w, el),
     h = n === el && !isDisplay(el) ? heldBy(el) : null,
-    b = c && k & (PLAIN | LATEST) && waiting.size && h !== w && shown(n, c, k & LATEST);
+    b =
+      c &&
+      w !== ALL &&
+      k & (PLAIN | LATEST) &&
+      waiting.size &&
+      (h !== w || c._flags & REACTIVE_RECOMPUTING_DEPS) &&
+      shown(n, c, k & LATEST);
   if (b) {
-    if (w === null && !isDisplay(c!)) behind(c, n);
+    if (w === null && (!isDisplay(c!) || c!._flags & REACTIVE_RECOMPUTING_DEPS)) behind(c, n);
     return b[1];
   }
   if (w === null && k === PLAIN && c && n === el && lands(el, c)) return el;
   if (k & PROBE) {
+    if (w === ALL) return false;
     if (w === null || n === forkOf(el)) return pendingNow(el, k & FLIGHT);
     return n === el && !forkOf(el) && h !== w && pendingNow(el, k & FLIGHT);
   }
-  if (k === PLAIN && h && h !== w && !(el._statusFlags & STATUS_UNINITIALIZED)) return el._value;
+  if (k === PLAIN && h && h !== w && w !== ALL && !(el._statusFlags & STATUS_UNINITIALIZED))
+    return el._value;
   if (n._statusFlags & STATUS_ERROR) return n._x!._error;
+  // Written since the last flush: not a proposal yet.
+  if (n === el && !h && !globalQueue._running && !(n._statusFlags & STATUS_UNINITIALIZED))
+    return n._value;
   if (n._statusFlags & STATUS_PENDING && (k === PLAIN || n._statusFlags & STATUS_UNINITIALIZED))
     return n;
   return newest(n);
@@ -1481,23 +1433,26 @@ const alike = (el: Node, a: unknown, b: unknown): boolean =>
   a === b ||
   !((a as any)?._subs !== undefined || (b as any)?._subs !== undefined || !isSame(el, b, a));
 
-/** Whether what a landing's pass read is what `w` (null: the screen) gives. */
+const kinds = (): number[] => (windows ? [PENDING, FLIGHT, LATEST, PLAIN] : [PLAIN]);
+/** Whether what a display pass read is what `w` (null: the screen) gives. */
 function stands(p: Fork, w: Transaction | null): boolean {
-  if (p._seen!._gen !== p._depGen) return false;
-  for (const [el, kinds] of p._seen!)
-    for (const [k, v] of kinds) if (!alike(el, view(w, el, k, p), v)) return false;
+  if (p._seen?._gen !== p._depGen) return false;
+  for (const [el, e] of p._seen!) {
+    // One of its own, which differs there as `p` does.
+    if (isDisplay(el) && worldOf(el) !== w && !shares(el, w)) return false;
+    for (const k of kinds()) if (e[0] & k && !alike(el, view(w, el, k, p), e[k])) return false;
+  }
   return true;
 }
 /** Whether `x`, the screen's or the base graph's execution, is `w`'s too. */
 function shares(x: Node, w: Transaction | null): boolean {
-  const p = windows ? probesOf(x) : null,
-    screen = isDisplay(x),
-    mine = subtree(x),
-    held: any = !screen && forkOf(x),
+  const mine = subtree(x),
+    held: any = forkOf(x),
     rest: Node[] = [],
     b = (x as any)._bounds;
   // A swap stands with the execution that asked for it (D-17).
   if (b?._armed && b._asked) return !(b._asked._config & CONFIG_HELD) || shares(b._asked, w);
+  if (isDisplay(x)) return stands(x as Fork, w);
   // What a boundary's output waits on: its readers, as this execution has them.
   if (held?._bounds) {
     const s = held._bounds;
@@ -1512,30 +1467,19 @@ function shares(x: Node, w: Transaction | null): boolean {
   }
   for (let d = x._deps; d !== null && d._gen === x._depGen; d = d._nextDep) {
     const el = ((d._dep as Fork)._base ?? d._dep) as Node,
-      kinds = p?.get(d._dep as Node) ?? PLAIN;
+      way = (windows ? ways(x, el) : 0) || PLAIN;
     if (mine.includes(el)) {
       if (!shares(el, w)) {
         // One of its own that differs there has an execution there, as any node.
-        if (screen || kinds !== PLAIN || (w === null && !(settling && forkable(el)))) return false;
+        if (way !== PLAIN || (w === null && !(settling && forkable(el)))) return false;
         rest.push(el);
       }
       continue;
     }
-    for (const k of windows ? [PENDING, FLIGHT, LATEST, PLAIN] : [PLAIN])
-      if (kinds & k) {
-        const then = screen
-          ? view(null, el, k, x)
-          : k & PROBE
-            ? false
-            : k === PLAIN && heldBy(el)?._reruns.includes(x)
-              ? el._value
-              : el._statusFlags & STATUS_ERROR
-                ? el._x!._error
-                : el._statusFlags & STATUS_PENDING &&
-                    (k === PLAIN || el._statusFlags & STATUS_UNINITIALIZED)
-                  ? el
-                  : newest(el);
-        if (!alike(el, view(w, el, k, screen || w === null ? x : undefined), then)) return false;
+    for (const k of kinds())
+      if (way & k) {
+        const then = k === PLAIN && heldBy(el)?._reruns.includes(x) ? el._value : view(ALL, el, k);
+        if (!alike(el, view(w, el, k, w === null ? x : undefined), then)) return false;
       }
   }
   return rest.every(el => {
@@ -1602,9 +1546,6 @@ function pass(w: Transaction, n: Node): void {
     for (const o of pendingNodes.splice(mark) as Node[])
       worldOf(o) || o === n ? commitPendingNode(o) : pendingNodes.push(o);
     l._runs.push(...(globalQueue._queues.flat() as any[]));
-    // It read nothing.
-    if ((n as Fork)._seen?._gen !== n._depGen)
-      ((n as Fork)._seen = new Map() as Seen)._gen = n._depGen;
   } finally {
     const t = flushTransaction;
     if (t && !t._open && !t._nodes.length) transactions.splice(transactions.indexOf(t), 1);
@@ -1613,60 +1554,50 @@ function pass(w: Transaction, n: Node): void {
   }
 }
 
-/** What `c`'s running pass has read of `el`. */
-function seenBy(c: Node, el: Node): Map<number, unknown> {
-  let seen = (c as Fork)._seen;
-  if (!seen || seen._gen !== c._depGen) {
-    seen = (c as Fork)._seen = new Map() as Seen;
-    seen._gen = c._depGen;
-  }
-  let kinds = seen.get(el);
-  if (!kinds) seen.set(el, (kinds = new Map()));
-  return kinds;
-}
-/** core.ts `read`, in a landing's pass. */
-function landingRead(el: any, c: Node | null): unknown {
-  const w = world!,
-    k = windows ? mode || PLAIN : PLAIN,
+/** core.ts `read`, in a landing's pass or a window. */
+function observe(el: any, c: Node | null): unknown {
+  const k = windows ? mode || PLAIN : PLAIN,
     probe = windows && k & PROBE,
     // Under a probe, what it gives is a plain read's, or `latest`'s.
-    value = !windows || k === PENDING ? PLAIN : k === FLIGHT ? LATEST : k,
+    value = probe ? (k === FLIGHT ? LATEST : PLAIN) : k,
+    base = !world && c !== null && !isDisplay(c),
+    w = base ? ALL : world,
     tracked = c !== null && tracking;
-  let n!: Node, v: unknown;
+  let n!: Node, v: unknown, said: unknown, e: unknown[] | undefined;
   within(null, () => {
-    if (el._fn && !worldOf(el)) prepareComputed(el, false);
-    else if (el._fn) within(w, () => prepareComputed(el, false));
+    if (el._fn) within(worldOf(el), () => prepareComputed(el, false));
     if (el._base) el = el._base;
+    const plain = windows && base && linked(c, el);
+    const both = windows && (probe || (!world && k !== PLAIN)),
+      follow = (x: Node): void => {
+        if (!tracked) return;
+        link(x, c);
+        if ((x as any)._fn) pullComputed(x, c);
+      };
+    if (both) follow(el);
+    if (c && (!base || (tracking && !(c._config & CONFIG_CHILDREN_FORBIDDEN))))
+      e = note(c, el, k, plain);
     n = cell(w, el);
-    v = view(w, el, value, c ?? undefined);
+    if (!both || n !== el) follow(n);
+    if (windows && probe) found = !!(said = view(w, el, k)) || found;
+    v = view(w, el, value, windows && !w && k === PENDING ? undefined : (c ?? undefined));
+    if (base && tracking && forkOf(el)) owe(c!);
   });
-  if (c !== null) {
-    const kinds = seenBy(c, el);
-    if (probe) {
-      const said = within(null, () => view(w, el, k));
-      kinds.set(k, said);
-      found ||= !!said;
-      if (tracked) {
-        const plain = linked(c, el);
-        link(el, c);
-        note(c, el, k | (said ? k << 2 : 0), plain);
-      }
-    } else kinds.set(k, v);
-    if (tracked) {
-      const plain = linked(c, n);
-      link(n, c);
-      if (n._height >= c._height) c._height = n._height + 1;
-      if (windows) {
-        const p = probesOf(c);
-        if (k !== PLAIN) note(c, n, k, plain);
-        else if (p?.has(n)) p.set(n, p.get(n)! | PLAIN);
-      }
-    }
-  }
-  if (n._statusFlags & STATUS_ERROR && v === n._x!._error) throw v;
-  if (v === n && n._statusFlags & STATUS_PENDING) {
+  // It runs again when what it read of a hold lands (D-25).
+  if (c && !w && (!windows || k === PLAIN))
+    if (n._config & CONFIG_HELD) staleReader(c, txOf(n));
+    else if (n._pendingValue !== NOT_PENDING) stagedRead(c, n);
+  if (e) e[k] = probe ? said : v;
+  if (
+    (n._statusFlags & STATUS_ERROR && v === n._x!._error) ||
+    (n._config & CONFIG_STAGED_ERROR && !probe && v === n._pendingValue)
+  )
+    throw v;
+  if (v === n) {
     if (probe && !(n._statusFlags & STATUS_UNINITIALIZED)) return n._value;
-    throw n._x!._error;
+    if (c !== null && !tracking && !spectating && n !== c) link(n, c);
+    // Not on screen until its hold lands (`lands`), or not answered.
+    throw n._statusFlags & STATUS_PENDING ? n._x!._error : new NotReadyError(n);
   }
   return v;
 }
@@ -1711,10 +1642,9 @@ function landingBlocks(w: Transaction, mine: Set<Node>): boolean {
   // Only what derives from this hold can land otherwise than it stands.
   for (const n of mine)
     for (const x of [n, forkOf(n)]) {
-      const p = x && (windows ? probesOf(x) : null);
       for (let d = x && x._deps; d && !reach.has(n); d = d._nextDep) {
         const el = ((d._dep as Fork)._base ?? d._dep) as Node;
-        if (forkOf(el) || (p && p.get(d._dep as Node)! & PROBE && heldBy(el))) reach.add(n);
+        if (forkOf(el) || ((windows ? ways(x!, el) : 0) & PROBE && heldBy(el))) reach.add(n);
       }
     }
   for (const n of reach) derive(n, reach);
@@ -1752,27 +1682,28 @@ function discard(w: Transaction, l: Landing): void {
 function merged(t: Transaction, r: Transaction): void {
   stale.delete(t);
   stale.add(r);
-  for (const f of guessed.get(t) ?? [])
-    guessed.has(r) ? guessed.get(r)!.add(f) : guessed.set(r, new Set([f]));
-  guessed.delete(t);
+  if (guessing) {
+    for (const f of guessed.get(t) ?? []) into(guessed, r, f);
+    guessed.delete(t);
+  }
   const l = landings.get(t),
-    into = landings.get(r);
+    to = landings.get(r);
   if (!l) return;
   landings.delete(t);
-  if (!into) return void landings.set(r, l);
+  if (!to) return void landings.set(r, l);
   for (const [n, p] of l._plans)
-    if (into._plans.has(n)) dispose(p);
+    if (to._plans.has(n)) dispose(p);
     else {
       p._world = r;
-      into._plans.set(n, p);
+      to._plans.set(n, p);
     }
-  into._runs.push(...l._runs);
+  to._runs.push(...l._runs);
 }
 /** What derives from what `w` keeps or guesses. */
 function deriving(w: Transaction): Set<Node> {
   const mine = new Set<Node>();
   for (const n of w._nodes as Node[]) mine.add(((n as Fork)._base ?? n) as Node);
-  for (const f of guessed.get(w) ?? [])
+  for (const f of (guessing && guessed.get(w)) || [])
     if (forkOf(f._base) === f && guessHold(f) === w && !(f._base._flags & REACTIVE_DISPOSED))
       mine.add(f._base);
   for (const n of mine) derive(n, mine);
@@ -1785,12 +1716,11 @@ function beside(w: Transaction, mine: Set<Node>): boolean {
   for (const n of seen)
     for (const x of [n, forkOf(n)]) {
       if (!x) continue;
-      const h = x._config & CONFIG_GUESS && x === forkOf(n) && guessHold(x as Fork);
+      const h = guessing && x._config & CONFIG_GUESS && x === forkOf(n) && guessHold(x as Fork);
       if (h && h !== w) return true;
-      const p = windows ? probesOf(x) : null;
       for (let d = x._deps; d; d = d._nextDep) {
         const el = ((d._dep as Fork)._base ?? d._dep) as Node;
-        if (p && p.get(d._dep as Node)! & PROBE) {
+        if ((windows ? ways(x, el) : 0) & PROBE) {
           const o = heldBy(el);
           if (o && o !== w) return true;
         }
@@ -1810,8 +1740,10 @@ const planned = (n: Node, t: Transaction | null): boolean => {
 function landed(w: Transaction): void {
   for (const n of w._nodes as Node[]) touch(n);
   for (const n of deriving(w)) moves.add(n);
-  for (const f of guessed.get(w) ?? []) touch(f._base);
-  guessed.delete(w);
+  if (guessing) {
+    for (const f of guessed.get(w) ?? []) touch(f._base);
+    guessed.delete(w);
+  }
   stale.delete(w);
   lands1 = true;
   const l = landings.get(w);
@@ -1832,9 +1764,7 @@ function landed(w: Transaction): void {
     if (old) {
       if (old._ran) {
         p._ran = true;
-        p._cleanup = old._cleanup;
-        (p as any)._prevValue = old._prevValue;
-        old._cleanup = undefined;
+        hand(old, p);
       }
       move(old, p);
       deleteFromHeap(old, dirtyQueue);
@@ -1847,6 +1777,12 @@ function landed(w: Transaction): void {
     if ((p as any)._type && (p as any)._modified) runs.push(p);
   }
   for (const n of l._runs) if (!(n._flags & REACTIVE_DISPOSED) && !runs.includes(n)) runs.push(n);
+}
+/** Effect `b` goes on from `a`'s last run. */
+function hand(a: any, b: any): void {
+  b._cleanup = a._cleanup;
+  b._prevValue = a._prevValue;
+  a._cleanup = undefined;
 }
 /** `a`'s readers read `b`. */
 function move(a: any, b: any): void {
@@ -1865,12 +1801,15 @@ function move(a: any, b: any): void {
 
 /** The unready nodes under `owner`, as the screen has them. */
 function unready(owner: any, fn: (n: Node) => void): void {
-  for (let c = owner._firstChild; c; c = c._nextSibling) {
-    if (c._fn && !c._base) {
-      const n = forkOf(c) ?? c;
-      if (n._statusFlags & STATUS_PENDING && (n !== c || !(c._config & CONFIG_HELD))) fn(n);
-    }
-    unready(c, fn);
+  for (const c of subtree(owner)) {
+    const n = forkOf(c) ?? c;
+    if (
+      c !== owner &&
+      !(c as Fork)._base &&
+      n._statusFlags & STATUS_PENDING &&
+      (n !== c || !(c._config & CONFIG_HELD))
+    )
+      fn(n);
   }
 }
 const hooks: AheadHooks & { shown?: unknown } = {
@@ -1890,7 +1829,7 @@ const hooks: AheadHooks & { shown?: unknown } = {
   },
   _cell(n, by) {
     const w = worldOf(by);
-    if (w !== null) seenBy(by, n).set(PLAIN, view(w, n, PLAIN, by));
+    if (isDisplay(by)) note(by, n, PLAIN)[PLAIN] = view(w, n, PLAIN, by);
     return cell(w, n);
   },
   _take(o) {
@@ -1910,7 +1849,7 @@ const hooks: AheadHooks & { shown?: unknown } = {
   _landing: n => worldOf(n) !== null,
   _gone(n) {
     gone.add(n);
-    due.has(n) || due.set(n, false);
+    owe(n);
   },
   _redirect: redirect,
   _defer: defer,
@@ -1923,11 +1862,12 @@ const hooks: AheadHooks & { shown?: unknown } = {
   _merged: merged,
   _withheld: withheld,
   _window: (c, el, status) => {
-    const k = (windows ? probesOf(c) : null)?.get(el as Node);
-    if (!k) return false;
+    const k = windows ? ways(c, el as Node) : 0;
+    if (!(k & WINDOW)) return false;
     touch(el as Node);
     return (
-      !(k & PLAIN) &&
+      // On screen a plain read of what has a display execution is of that.
+      !(k & PLAIN && (!isDisplay(c) || !forkOf(el))) &&
       (status === STATUS_PENDING
         ? !((el as Node)._statusFlags & STATUS_UNINITIALIZED)
         : !(k & LATEST))
