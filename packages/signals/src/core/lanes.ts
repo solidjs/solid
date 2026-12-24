@@ -84,6 +84,7 @@ import {
   holdNode,
   insertSubs,
   joinFuture,
+  keepsAnswer,
   laneDirty,
   list,
   stagedReaders,
@@ -866,7 +867,11 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
   enterLane(l, c);
   if (__TEST__ && !pending) shadowActual(SLOT_LV);
   return pending &&
-    !(guessed && !((c as any)._type > EFFECT_RENDER) && reasks(el as Computed<any>)) &&
+    !(
+      guessed &&
+      !((c as any)._type > EFFECT_RENDER) &&
+      (reasks(el as Computed<any>) || keepsAnswer(el as Computed<any>, l))
+    ) &&
     !(c._config & CONFIG_FRAME && !(c as any)._type && el._x!._shown)
     ? NOT_PENDING
     : latestOf(el);

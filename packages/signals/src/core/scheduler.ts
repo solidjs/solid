@@ -654,7 +654,9 @@ function blockedBy(
       // it shows, and a `refresh()` holds nothing new (D-34 ¶3): it does not
       // keep the lane's other work off the screen (#4834: a memo over the
       // shown guess and a fresh answer stayed on its stale committed value).
-      (guessing && owner._lane && n._x!._pendingSources && reasks(n))
+      // Nor one that already showed when another hold asked: it keeps the
+      // answer on screen (F-6, #5622).
+      (guessing && owner._lane && n._x!._pendingSources && (reasks(n) || keepsAnswer(n, owner)))
     )
       continue;
     // The frame's own pending observer (off screen: this one holds nothing;
@@ -698,6 +700,19 @@ function blockedBy(
     }
   }
   return false;
+}
+/** The pass that `c` had finished when a flight it read was asked again, outside
+ * any lane: until its next pass it shows that pass's answer (#5622). */
+export const keeps = /* @__PURE__ */ new WeakMap<Computed<any>, number>();
+/** Lane `l`'s member `n` waits only on what other holds asked since its pass. */
+export function keepsAnswer(n: Computed<any>, l: Transaction): boolean {
+  return (
+    keeps.get(n) === n._depGen &&
+    [...n._x!._pendingSources!].every(s => {
+      const u = s._x?._transaction;
+      return u && !u._lane && resolveTx(u) !== resolveTx(l._parent!);
+    })
+  );
 }
 /** A frame reader whose say counts for `t`'s hold — `t` the transaction
  * being judged: not a zombie whose removal `t` stages (A15 #3463: a re-ask
