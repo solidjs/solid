@@ -53,7 +53,6 @@ import {
   REACTIVE_REASK,
   REACTIVE_STAGED_READ,
   REACTIVE_NONE,
-  REACTIVE_JOINED,
   REACTIVE_RECOMPUTING_DEPS,
   REACTIVE_RELEASE_AFTER,
   REACTIVE_SNAPSHOT_STALE,
@@ -127,8 +126,9 @@ import {
   effectCallbackOwner,
   setEffectCallback,
   ANY_EVENT,
-  passTx,
-  joinPassTx,
+  joinPass,
+  merge,
+  resolveTx,
   staleReader,
   externalUntrackHook,
   freshHook,
@@ -320,14 +320,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // hold keeps staging (#4010).
     if (el._config & CONFIG_HELD) {
       const tx = txOf(el);
-      // Under a blocked lane the frame joins nothing: a lane never holds a sync
-      // write (#3460). An answered deferred node's re-pass lags and joins nothing
-      // (D-40). A verdict reader born into the hold is its own work (D-25, D-12,
-      // #4467). `EFFECT_RENDER << 23` is CONFIG_FRAME.
-      if (el._config & CONFIG_LAGS) {
-      } else if (!(el._config & (CONFIG_FRAME | CONFIG_DISPLAY)))
-        joinPassTx(tx, freshHook?.(el, el._statusFlags & STATUS_UNINITIALIZED));
-      else if (
+      if (
+        el._config & (CONFIG_FRAME | CONFIG_DISPLAY) &&
+        !(el._config & CONFIG_LAGS) &&
         tx !== flushTransaction &&
         !(el._statusFlags & STATUS_UNINITIALIZED || el._config & CONFIG_HELD_FRAME)
       ) {
@@ -401,8 +396,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   let value = el._pendingValue !== NOT_PENDING ? el._pendingValue : el._value;
   let oldHeight = el._height;
   let missedWake = false;
-  // Whether this pass read the future, or for a lane's mount, this flush's staging (#3851, #4166).
-  let joined = false;
+  // The hold this pass's reads make it work of.
+  let own: Transaction | null = null;
   let prevTracking = tracking;
   let prevStrictRead: string | false = false;
   let prevStrictPending: string | false = false;
@@ -422,14 +417,17 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // The sync fast arm is prod-only, so dev checks sync nodes too (D-42).
     if (!__DEV__ && el._config & CONFIG_SYNC) {
       value = el._fn(value);
+      own = joinReads(el, create, oldcontext);
       if (el._x !== null) el._x._inFlight = null;
       el._loading = false;
     } else {
       // A projection self-registers its flight; its undefined return is not an answer.
       const prevInFlight = el._x?._inFlight;
       const fnResult = ahead !== null ? ahead._run(el, value) : el._fn(value);
+      own = joinReads(el, create, oldcontext);
       const isAsyncResult = typeof fnResult === "object" && fnResult !== null;
-      const selfRegistered = el._x?._inFlight !== prevInFlight;
+      // `null` and no `_x` alike: a read of a hold makes one.
+      const selfRegistered = el._x?._inFlight != prevInFlight;
       // Dev: a body that returned after a read threw into it caught the throw,
       // unless it returned the flight the throw became (D-42).
       if (__DEV__) checkCaughtRead(el, selfRegistered ? el._x!._inFlight : fnResult);
@@ -447,6 +445,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // (F-4, #4862).
     if (el._statusFlags !== 0 || el._x !== null) clearStatus(el, create);
   } catch (e) {
+    own ??= joinReads(el, create, oldcontext);
     const notReady = e instanceof NotReadyError;
     // An error or a loading window's unready read answers: no flight is its own
     // (D-25, `holdWork`). A pending pass keeps the last answer's.
@@ -492,9 +491,6 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // Consume the missed-wake latch (#3037). The wipe below must not key off
     // DIRTY/CHECK, which `read`'s pull sets as bookkeeping.
     missedWake = (el._flags & REACTIVE_MISSED_WAKE) !== 0;
-    // A mount's staged read joins it, except a nested derivation left pending: no
-    // render effect reaches it, so it holds nothing (F-3, #4203, #4340).
-    joined = !!(el._flags & REACTIVE_JOINED);
     // Shadow seat: the born-held decision, then restore.
 
     // A verdict reader is one only while it probes or reads a memo that does
@@ -548,12 +544,11 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // A throwing comparator is contained in `isSame` (#2837, #4111). Replacing a
     // staged error is a new answer even at the committed value (D-41, #4403); a
     // re-pass equal to a first value staged this frame changes nothing (#4540).
-    const tx = flushTransaction ?? passTx;
     const valueChanged =
       (unstaged && ((hadNoValue && !isEffect) || el._x?._shownError)) ||
       // In a flush that joined a hold, a recovery to the last good value is a
       // change of answer (D-41, S-53).
-      !!(outgoingError && tx) ||
+      !!(outgoingError && (own ?? flushTransaction)) ||
       !!replaced ||
       !isSame(el, compareValue, value);
 
@@ -585,14 +580,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // read this flush's staging (#3851), or a held pass created it (D-1). Any
       // other first pass publishes and re-derives if the flush parks. An effect
       // with an uncommitted staging re-stages.
-      if (
-        create
-          ? !(
-              tx !== null &&
-              (joined || (creatorPass(oldcontext)?._flags as number) & REACTIVE_JOINED)
-            )
-          : isEffect && el._pendingValue === NOT_PENDING
-      ) {
+      if (create ? !own : isEffect && el._pendingValue === NOT_PENDING) {
         // A first pass or an effect publishes directly. A memo stages even in a quiet
         // world: mid-batch pulls must see the fresh value while plain reads stay
         // committed until flush (#3009).
@@ -605,7 +593,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
         if (outgoingError) el._x!._shownError = outgoingError;
         // Born held: a read of it this tick is a read of the hold's world.
         if (create) {
-          holdNode(el, tx!);
+          holdNode(el, resolveTx(own!));
           // No committed value until the landing (F-9).
           el._statusFlags |= STATUS_UNINITIALIZED;
           // A boundary that has not shown content catches it (#3540), unless the mount
@@ -640,10 +628,13 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   // answer is the hold's (D-1). Under a boundary that has not shown content it
   // is held but the hold does not wait for it (F-4, #3540); an `on` re-arm owns
   // it (D-12). A derivation left pending reaches no boundary (#4542).
-  if (create && joined && el._statusFlags & STATUS_PENDING) {
-    const t = flushTransaction ?? passTx;
-    t && ((isEffect && freshHook?.(el) === CAUGHT_REARMED) || holdNode(el, t));
-  }
+  if (
+    create &&
+    own &&
+    el._statusFlags & STATUS_PENDING &&
+    !(isEffect && freshHook?.(el) === CAUGHT_REARMED)
+  )
+    holdNode(el, resolveTx(own));
   // Dependencies are the committed frame's until it is replaced (D-10, #3410):
   // a staging leaves the old tail for `commitPendingNode` to trim. An errored
   // pass keeps its list. An effect trims when its run applies (#3438). An
@@ -659,7 +650,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       el,
       create,
       devChanged,
-      flushTransaction !== null || passTx !== null || (el._config & CONFIG_HELD) !== 0
+      flushTransaction !== null || own !== null || (el._config & CONFIG_HELD) !== 0
         ? "held"
         : "plain",
       el._pendingValue !== NOT_PENDING
@@ -840,6 +831,7 @@ export function ext(el: { _x: NodeExtension | null }): NodeExtension {
     _flightTeardown: null,
     _error: undefined,
     _blocked: undefined,
+    _held: null,
     _pendingSources: undefined,
     _unobserved: undefined,
     _snapshotValue: undefined,
@@ -856,24 +848,37 @@ export function ext(el: { _x: NodeExtension | null }): NodeExtension {
   });
 }
 
-/** A tracked read of a held node joins the flush to its hold (D-1), unless the
- * reader is a render effect: the frame reads the committed value outside its
- * hold's flush (D-25, `frameRead`). A node born held has no committed value,
- * so every reader joins. Under a boundary that has not shown content, a first
- * pass is the boundary's (F-4, #3540). */
-export function joinPass(c: Computed<any>, el: Signal<any> | Computed<any>): void {
-  c._flags |= REACTIVE_JOINED;
-
-  // A new memo's first pass is the hold's work but not the tick's: the render
-  // effect reading it decides (F-3, #3540).
-  if (
-    (el as Computed<any>)._statusFlags & STATUS_UNINITIALIZED ||
-    (c as any)._type !== EFFECT_RENDER
-  )
-    joinPassTx(
-      txOf(el),
-      (!(c as any)._type && c._statusFlags & STATUS_UNINITIALIZED) || freshHook?.(c)
-    );
+/** The hold `c`'s pass is work of, by what it has read so far (D-1). A node it
+ * also reads ahead is the screen's (D-25). Two holds are one from here on. */
+export function holdOf(c: Computed<any>): Transaction | null {
+  let t =
+    (c._config & (CONFIG_HELD | CONFIG_FRAME | CONFIG_DISPLAY | CONFIG_LAGS)) === CONFIG_HELD
+      ? txOf(c)
+      : null;
+  for (const el of c._x?._held ?? [])
+    if (el._config & CONFIG_HELD && !ahead?._reads(c, el)) {
+      if (t !== null) merge(t, txOf(el));
+      t = txOf(el);
+    }
+  return t;
+}
+/** The hold a node created now is born into (F-7). */
+const born = (c: Computed<any> | null): Transaction | null =>
+  c?._x?._held ? (holdOf(c) ?? flushTransaction) : null;
+/** A pass ends: what it read decides the tick's hold too, unless the pass alone
+ * is the hold's work: one outside a flush, a new memo's first (the render effect
+ * reading it decides, F-3) or one a boundary that has not shown content catches
+ * (F-4, #3540). */
+function joinReads(c: Computed<any>, create: boolean, by: Owner | null): Transaction | null {
+  const t = holdOf(c),
+    held = c._x?._held;
+  if (held) c._x!._held = null;
+  if (t !== null) {
+    const first = c._statusFlags & STATUS_UNINITIALIZED,
+      again = c._config & CONFIG_HELD;
+    joinPass(t, (again || (c as any)._type || !first) && !freshHook?.(c, again && first));
+  }
+  return create ? (held && (t ?? flushTransaction)) || born(creatorPass(by)) : t;
 }
 
 /** A frame reader of a node another hold holds is served the committed value,
@@ -898,14 +903,20 @@ function frameRead(c: Computed<any>, el: Signal<any> | Computed<any>): boolean {
     // (F-1, F-7, D-34; #4536, #4576, #4643).
 
     // The display's own pass is never the flush's transaction's, whichever that is.
-    if (!((t === flushTransaction && !(c._config & CONFIG_DISPLAY)) || bornInto(c, t))) {
+    if (
+      !(
+        (t === flushTransaction && !(c._config & CONFIG_DISPLAY)) ||
+        bornInto(c, t) ||
+        born(creatorPass(c._parent)) === t
+      )
+    ) {
       staleReader(c, t);
       // They no longer wait on `el`'s flight.
 
       return true;
     }
   }
-  joinPass(c, el);
+  (ext(c)._held ??= []).push(el);
   return false;
 }
 
@@ -924,14 +935,6 @@ export function creatorPass(owner: Owner | null): Computed<any> | null {
   return owner !== null && (owner as Root)._root
     ? (owner as Root)._parentComputed
     : (owner as Computed<any> | null);
-}
-
-/** Whether the passes running around `p` read the future or a staging: a pass
- * they created has no screen (#4341). */
-export function creatorReads(p: Computed<any> | null, born: number): number {
-  return (p = creatorPass(p!._parent))?._flags! & REACTIVE_RECOMPUTING_DEPS
-    ? creatorReads(p, born | p!._flags)
-    : born & (REACTIVE_JOINED | REACTIVE_STAGED_READ);
 }
 
 /** Park the previous pass's children and disposal list until this node's
@@ -1610,7 +1613,7 @@ export function read<T>(el: any): T {
     // A node born into the future has no committed value: every reader derives
     // from the future, a render effect included (D-1, F-7).
     if (el._config & CONFIG_HELD && !(c._config & CONFIG_CHILDREN_FORBIDDEN)) {
-      if (el._statusFlags & STATUS_UNINITIALIZED) joinPass(c as Computed<any>, el);
+      if (el._statusFlags & STATUS_UNINITIALIZED) (ext(c as Computed<any>)._held ??= []).push(el);
       else committed = frameRead(c as Computed<any>, el);
     }
   } else {

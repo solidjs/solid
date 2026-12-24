@@ -1924,6 +1924,8 @@ const hooks: AheadHooks & { shown?: unknown } = {
     );
   },
   _run: run,
+  _reads: (c, el) =>
+    windows && !(c._statusFlags & STATUS_UNINITIALIZED) && probesOf(c)?.has(el as Node),
   _differs: differs,
   _parked: n => isDisplay(n) || staged.includes(n) || waitOf.has(n)
 };
