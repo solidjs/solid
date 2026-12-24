@@ -61,6 +61,7 @@ import {
   schedule,
   txOf,
   reasks,
+  keeps,
   unhold,
   freshHook,
   holdWorkHook,
@@ -852,6 +853,7 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
         if (laneStageHook && (sub._config & (CONFIG_OVERRIDE | CONFIG_GUESS)) === CONFIG_OVERRIDE)
           // The frame has a flight to hold on (lanes.ts `lanesBlocked`).
           joinFuture(null);
+        if (guessing && pendingSource && !sub._statusFlags) keeps.set(sub, sub._depGen);
         // Pending enters a held memo's hold without re-running it, so the write that
         // started the flight is held with it (D-9). A render effect's membership is
         // its pass's.
