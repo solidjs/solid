@@ -686,14 +686,13 @@ export function track(t: Target): void {
         o._config & (CONFIG_GUESS | CONFIG_OVERRIDE) || q === question ? read(o) : t.ks.delete(q);
   }
 }
-/** `t` was written: neither it nor what holds it says its source any more. */
-function moved(t: Target | null): void {
-  for (; t !== null && t.sv !== null; t = t.u) if (t.sv !== pass) t.sv = null;
-}
 /** One node write: core stages it. A derive's own write is its derive's
  * (held with it, or a lane's work) — `holdWithDerive`, as in store.ts. */
 function put(t: Target, node: Signal<any>, v: any): void {
-  if (t.sv !== null) moved(t);
+  // Neither `t` nor what holds it says its source any more. (Inline: a call
+  // here costs a plain write a tenth on Node 24.)
+  for (let p: Target | null = t; p !== null && p.sv !== null; p = p.u)
+    if (p.sv !== pass) p.sv = null;
   if (directCommit) {
     node._value = typeof v === "function" ? v(node._value) : v;
     return;
@@ -997,7 +996,7 @@ function stageRow(fam: StoreFamily, ov: any, nv: any, node: Signal<any>): boolea
     }
   }
   ct.w = ct.gone = true;
-  moved(ct);
+  for (let p: Target | null = ct; p !== null; p = p.u) p.sv = null;
   return true;
 }
 
@@ -1815,19 +1814,21 @@ let heldHit: Computed<any> | null = null;
 let landed: (() => void) | null = null;
 export const installLanded = (fn: () => void): void => void (landed = fn);
 
+/** A projection has no setter: its draft here is an empty store's, which
+ * cannot write it. (Apart, so a plain store's setter closes over its proxy
+ * alone.) */
+const familyStore = (value: any, fam: StoreFamily): [any, (fn: (draft: any) => any) => void] => [
+  value,
+  fn => (fam.set ? fam.set(value, fn) : storeSetter(wrap({}), () => void fn(value)))
+];
 export function makeStore<T extends object>(
   value: T,
   shallow?: boolean,
   options?: { name?: string; loc?: string }
 ): [T, (fn: (draft: T) => T | void) => void] {
-  // A store is that store, as a plain one is (#5600). A projection has no
-  // setter: its draft here is an empty store's, which cannot write it.
-  const fam = isStoreProxy(value) && ((value as any)[$STORE]._fam as StoreFamily | null);
-  if (fam)
-    return [
-      value,
-      fn => (fam.set ? fam.set(value, fn) : storeSetter(wrap({}), () => void fn(value)))
-    ];
+  // A store is that store, as a plain one is (#5600).
+  const fam = isStoreProxy(value) && (value as any)[$STORE]._fam;
+  if (fam) return familyStore(value, fam);
   const raw = unwrapStore(value);
   if (shallow) {
     if (Array.isArray(raw)) for (const v of raw) rawStore(v);
