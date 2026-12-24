@@ -54,7 +54,19 @@ const tick = async () => {
   }
 };
 
-async function play(kind: Kind, shape: number[], order: Event[], never: "A" | "B" | null) {
+/** How the shared memo reads a flag: nothing here needs `latest` to be loaded. */
+const READS: Record<string, (flag: () => any) => any> = {
+  "a plain read": flag => flag(),
+  "a latest read": flag => latest(flag)
+};
+
+async function play(
+  read: (flag: () => any) => any,
+  kind: Kind,
+  shape: number[],
+  order: Event[],
+  never: "A" | "B" | null
+) {
   const open: { h: string; key: string; go: () => void }[] = [];
   const asked: string[] = [];
   const wrong: string[] = [];
@@ -92,7 +104,7 @@ async function play(kind: Kind, shape: number[], order: Event[], never: "A" | "B
     });
     const shared = createMemo((prev: any) =>
       kind(
-        k => (k === "x" ? x() : latest(flag[k])),
+        k => (k === "x" ? x() : read(flag[k])),
         prev === undefined ? "" : text(prev),
         t => {
           const o = born({ t });
@@ -199,14 +211,14 @@ afterEach(() => {
   flush();
 });
 
-describe("each hold lands on its own answer", () => {
+describe.each(Object.keys(READS))("each hold lands on its own answer: %s", how => {
   for (const kind in KINDS)
     for (const shape in SHAPES)
       it(`${kind}, ${shape}`, async () => {
         const bad: string[] = [];
         for (const never of [null, "A", "B"] as const)
           for (const o of orders) {
-            const r = await play(KINDS[kind], SHAPES[shape], o, never);
+            const r = await play(READS[how], KINDS[kind], SHAPES[shape], o, never);
             const want = never === "A" ? "B" : never === "B" ? "A" : "AB";
             const at = `${o.join(",") || "no events"}${never ? `, ${never} never answers` : ""}`;
             if (r.wrong.length) bad.push(`${at}: ${r.wrong[0]}`);
@@ -269,14 +281,14 @@ const MORE: Record<string, Record<string, string>> = {
   }
 };
 
-describe("the exact questions", () => {
+describe.each(Object.keys(READS))("the exact questions: %s", how => {
   for (const [name, kinds, want] of ASKED)
     for (const kind of kinds)
       it(`${name}: ${kind}`, async () => {
         const got: Record<string, string> = {};
         for (const o in want) {
           const order = o === "none" ? [] : (o.split(",") as Event[]);
-          got[o] = (await play(KINDS[kind], [0], order, null)).asked.join(" ");
+          got[o] = (await play(READS[how], KINDS[kind], [0], order, null)).asked.join(" ");
         }
         expect(got).toEqual(/^a new|^an owned/.test(kind) ? { ...want, ...MORE[name] } : want);
       });
