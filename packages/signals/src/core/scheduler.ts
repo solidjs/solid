@@ -715,10 +715,11 @@ function onScreen(r: Computed<any>, t: Transaction): boolean {
  * except the transaction staging its removal: for that one its say is moot
  * (done, and the commit disposes it; not done, and it stays parked). The
  * staging transaction is the one holding the pass that parked the frame:
- * the nearest non-zombie ancestor. */
+ * the nearest non-zombie ancestor. A guess's lane that replaced the frame
+ * likewise: its reveal disposes it. */
 function removalStagedBy(o: any, t: Transaction): boolean {
   while (o?._flags & REACTIVE_ZOMBIE) o = o._parent;
-  return ((o?._config as number) & CONFIG_HELD &&
+  return (((o?._config as number) & CONFIG_HELD || (guessing && o?._x?._transaction?._lane)) &&
     (o as any)._x?._transaction != null &&
     txOf(o as any) === resolveTx(t)) as boolean;
 }
@@ -1691,7 +1692,8 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
     // nothing new (D-34), so the guess shows beside it at once (F-11, F-1).
     // One that asked a new question stays with the hold that asked it (D-33):
     // seated, it would ask over the screen's input. A sync memo asks nothing:
-    // it reads the screen's answer beside the guess (F-6). A memo the
+    // it reads the screen's answer beside the guess (F-6), and a held change it
+    // reads first does not take this flush into that hold. A memo the
     // guess's own hold holds is that hold's question either way. A reader
     // holding a re-ask's error (staged until its hold lands, D-41) follows
     // the guess too, or its pass would throw that error before the guess's
@@ -1700,8 +1702,11 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
       !(c._config & CONFIG_OVERRIDE) &&
       ((c._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) !== STATUS_PENDING
         ? !c._statusFlags &&
-          c._config & CONFIG_STAGED_ERROR &&
-          (c._pendingValue as any).source._x?._reask
+          (c._config & CONFIG_STAGED_ERROR
+            ? (c._pendingValue as any).source._x?._reask
+            : guessing &&
+              !(c as any)._type &&
+              !(c._config & (CONFIG_ASYNC | CONFIG_HELD | CONFIG_VERDICT)))
         : reasks(c) ||
           (!(c as any)._type &&
             (!(c._config & CONFIG_ASYNC) ||
