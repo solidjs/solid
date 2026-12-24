@@ -54,6 +54,7 @@ import {
   $STORE,
   installGuesses,
   installList,
+  installOptSetter,
   installStands,
   CHAINED,
   chainedRaw,
@@ -108,6 +109,17 @@ function settle(store: any, fn: (draft: any) => any): void {
     optimisticWrite((fam.tn ??= signal(0)), (x: number) => x + 1);
   }
 }
+function optSet(store: any, fn: (draft: any) => any): void {
+  if (__DEV__) {
+    const node = store[$STORE]._fam.node;
+    if (node) {
+      devGuardOptimisticBeforeLoad(node);
+      devWarnOptimisticWhileLoading(node);
+    }
+  }
+  settle(store, fn);
+}
+installOptSetter(optSet);
 /** The family's guesses still in a lane. */
 function live(fam: any): Signal<any>[] {
   const out: Signal<any>[] = [];
@@ -424,14 +436,5 @@ export function makeOptimisticStore<T extends object = {}>(
     (derived ? third : second) as ProjectionOptions,
     true
   );
-  return [
-    store,
-    (fn: (draft: T) => T | void) => (
-      __DEV__ &&
-        derived &&
-        (devGuardOptimisticBeforeLoad((store as any)[$STORE]._fam.node),
-        devWarnOptimisticWhileLoading((store as any)[$STORE]._fam.node)),
-      settle(store, fn)
-    )
-  ];
+  return [store, (fn: (draft: T) => T | void) => optSet(store, fn)];
 }

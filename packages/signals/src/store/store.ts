@@ -1782,12 +1782,23 @@ let heldHit: Computed<any> | null = null;
 /** The optimistic engine's work after a whole landing (optimistic.ts). */
 let landed: (() => void) | null = null;
 export const installLanded = (fn: () => void): void => void (landed = fn);
+/** Optimistic families' setter (optimistic.ts), keeping floor bundles free of it. */
+let optSetter: ((store: any, fn: (draft: any) => any) => void) | null = null;
+export const installOptSetter = (fn: typeof optSetter): void => void (optSetter = fn);
 
 export function makeStore<T extends object>(
   value: T,
   shallow?: boolean,
   options?: { name?: string; loc?: string }
 ): [T, (fn: (draft: T) => T | void) => void] {
+  // Keep a writable family store's identity and setter (#5600).
+  if (isStoreProxy(value)) {
+    const fam = (value as any)[$STORE]._fam;
+    if (fam !== null && (fam.ow || fam.opt)) {
+      const set = fam.opt ? optSetter! : storeSetter;
+      return [value, fn => set(value, fn)];
+    }
+  }
   const raw = unwrapStore(value);
   if (shallow) {
     if (Array.isArray(raw)) for (const v of raw) rawStore(v);
