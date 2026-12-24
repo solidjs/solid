@@ -64,6 +64,7 @@ import {
   track,
   unwrapStore
 } from "./store.js";
+import type { StoreFamily } from "./target.js";
 import { land, onListGuess, listEngine } from "./list.js";
 import { $TRACK, isWrappable } from "./types.js";
 
@@ -71,29 +72,34 @@ import { createProjectionInternal, installAsk } from "./projection.js";
 import type { ProjectionOptions, Store } from "./types.js";
 
 /** store/optimistic.ts `echoes`: reconcile would write nothing into `a`
- * from `b` (the server's echo of a guessed row, #3898). */
-function echoes(a: any, b: any): boolean {
+ * from `b` (the server's echo of a guessed row, #3898). A written object is
+ * read through its store: its raw is its identity, not its value (#5590). */
+function echoes(a: any, b: any, fam?: StoreFamily | null): boolean {
   if (a === b) return true;
   if (!isWrappable(a) || !isWrappable(b)) return false;
   a = unwrapStore(a);
   b = unwrapStore(b);
   if (a === b) return true;
-  if (chainedRaw(a) || chainedRaw(b)) return false;
+  const map: WeakMap<object, any> | undefined = fam?.map;
+  if (chainedRaw(a) || chainedRaw(b) || map?.get(b)?.w) return false;
+  if (map?.get(a)?.w) a = map.get(a).p;
   const ak = Object.keys(a);
-  if (Array.isArray(a) !== Array.isArray(b) || ak.length !== Object.keys(b).length) return false;
+  if (
+    Array.isArray(a) !== Array.isArray(b) ||
+    a.length !== b.length || // a sparse list's keys miss its holes
+    ak.length !== Object.keys(b).length
+  )
+    return false;
   for (const k of ak)
-    if (!Object.prototype.hasOwnProperty.call(b, k) || !echoes(a[k], b[k])) return false;
+    if (!Object.prototype.hasOwnProperty.call(b, k) || !echoes(a[k], b[k], fam)) return false;
   return true;
 }
-const echo = (a: unknown, b: unknown): boolean => {
-  try {
-    return echoes(a, b);
-  } catch {
-    return false; // a cycle is not plain data
-  }
-};
-GlobalQueue._echoes = echo;
-installGuesses(optimisticWrite as any, guessedValueOf, underOf, echo);
+const echo = (GlobalQueue._echoes = installGuesses(
+  optimisticWrite as any,
+  guessedValueOf,
+  underOf,
+  echoes
+));
 
 /** A setter that read another action's live guess and wrote nothing (the
  * row it would remove is already gone) still depends on that guess landing:
