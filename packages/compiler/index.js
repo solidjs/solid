@@ -440,7 +440,7 @@ function platformArchSuffix() {
   const { platform, arch } = process;
   if (platform === "darwin" && (arch === "x64" || arch === "arm64")) return `darwin-${arch}`;
   if (platform === "linux" && (arch === "x64" || arch === "arm64")) return `linux-${arch}-gnu`;
-  if (platform === "win32" && arch === "x64") return "win32-x64-msvc";
+  if (platform === "win32" && (arch === "x64" || arch === "arm64")) return `win32-${arch}-msvc`;
   return null;
 }
 

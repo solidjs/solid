@@ -70,6 +70,7 @@ const COMPILER_PLATFORMS = [
   "linux-x64-gnu",
   "linux-arm64-gnu",
   "win32-x64-msvc",
+  "win32-arm64-msvc",
   "wasm32-wasi"
 ] as const;
 
@@ -214,8 +215,8 @@ function locateCompilerBinding(): string {
       ? `darwin-${arch}`
       : platform === "linux" && (arch === "x64" || arch === "arm64")
         ? `linux-${arch}-gnu`
-        : platform === "win32" && arch === "x64"
-          ? "win32-x64-msvc"
+        : platform === "win32" && (arch === "x64" || arch === "arm64")
+          ? `win32-${arch}-msvc`
           : null;
   const candidates = suffix ? [`compiler.${suffix}.node`, "compiler.node"] : ["compiler.node"];
   const found = candidates.map(file => join(compilerDir, file)).find(existsSync);
