@@ -161,7 +161,7 @@ export function action<Args extends any[], Y, R>(
       const q = nextQuestion();
       const done = (v?: R, e?: any, failed = false) => {
         resolveTx(t)._open--;
-        if (ahead !== null) ahead.judge(resolveTx(t));
+        if (ahead !== null) ahead._judge(resolveTx(t));
         schedule();
         failed ? reject(e) : resolve(v!);
       };

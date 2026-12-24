@@ -243,7 +243,7 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
       );
     }
   }
-  if (ahead !== null) ahead.touch(el);
+  if (ahead !== null) ahead._touch(el);
   // A superseded re-park may keep an abandoned self entry; retire it with its copies.
   removePendingSource(el, source);
   let scheduled = false;
@@ -769,11 +769,11 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
  * family's leaves, which are not the derive's dependents. */
 export function propagateStatus(el: Computed<any>, status: number, error: any): void {
   const pendingSource = status === STATUS_PENDING && error instanceof NotReadyError && error.source;
-  if (ahead !== null && el._config & CONFIG_DISPLAY) ahead.differs(el);
+  if (ahead !== null && el._config & CONFIG_DISPLAY) ahead._differs(el);
   forEachDependent(el, (sub, link) => {
     sub._time = clock;
     // A window (`isPending`, `latest`) does not wait on what it reads.
-    if (ahead !== null && ahead.window(sub, el, status)) return;
+    if (ahead !== null && ahead._window(sub, el, status)) return;
     // Re-derive instead of marking when:
     // - the mark arrives on a kept-tail link: it is a question for the next pass,
     //   not this one (#3494), or the error of a frame this pass replaced (D-41, #5579);

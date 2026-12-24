@@ -150,7 +150,7 @@ GlobalQueue._update = el => {
   // A zombie's fate is the seam's; it runs now only for its lane's re-staging,
   // which shows ahead of any park (#3463).
   else if (el._flags & REACTIVE_ZOMBIE) deferZombie(el);
-  else if (ahead !== null && ahead.defer(el)) {
+  else if (ahead !== null && ahead._defer(el)) {
   }
   // Under the lane engine, cancel a lane-frame zombie's lane dirty
   // (#3698, #4137) or defer one whose mainline owner is closing unheld
@@ -427,7 +427,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     } else {
       // A projection self-registers its flight; its undefined return is not an answer.
       const prevInFlight = el._x?._inFlight;
-      const fnResult = ahead !== null ? ahead.run(el, value) : el._fn(value);
+      const fnResult = ahead !== null ? ahead._run(el, value) : el._fn(value);
       const isAsyncResult = typeof fnResult === "object" && fnResult !== null;
       const selfRegistered = el._x?._inFlight !== prevInFlight;
       // Dev: a body that returned after a read threw into it caught the throw,
@@ -1526,8 +1526,8 @@ export function read<T>(el: any): T {
 
   let c: Owner | null = creatorPass(context);
   // The windows (`isPending`, `latest`), and a display pass's own graph (forks.ts).
-  if (ahead !== null && (el = ahead.redirect(el, c as Computed<any> | null)) === ahead)
-    return ahead.shown as T;
+  if (ahead !== null && (el = ahead._redirect(el, c as Computed<any> | null)) === ahead)
+    return ahead._shown as T;
 
   // The verdict windows' read (verdict.ts), off this path. It wakes a lazy or
   // dormant memo outside the window (#4366).

@@ -126,50 +126,50 @@ export function installMarkHooks(
  * `createOptimistic`; a build without them folds every call away. */
 export interface AheadHooks {
   /** The node to read; itself: `shown` is the value. */
-  redirect(el: any, c: Computed<any> | null): any;
-  shown?: unknown;
-  defer(el: Computed<any>): boolean;
+  _redirect(el: any, c: Computed<any> | null): any;
+  _shown?: unknown;
+  _defer(el: Computed<any>): boolean;
   /** Before the frame's verdict: the hold it joins, `t` or one of its own. */
-  opening(t: Transaction | null): Transaction | null;
+  _opening(t: Transaction | null): Transaction | null;
   /** The seam after it: lands what is ready and says what the screen shows ahead. */
-  display(
+  _display(
     t: Transaction | null,
     own: QueueItem[][],
     landReady: () => boolean
   ): QueueItem[][] | null;
-  run(el: Computed<any>, prev: unknown): any;
-  blocksHold(t: Transaction): boolean;
+  _run(el: Computed<any>, prev: unknown): any;
+  _blocksHold(t: Transaction): boolean;
   /** What `n` gives changed without a value of its own: its status, its readers. */
-  touch(n: Signal<any>): void;
+  _touch(n: Signal<any>): void;
   /** `n` is being disposed. */
-  leaves(n: Computed<any>): void;
+  _leaves(n: Computed<any>): void;
   /** `t` is judged at the next seam. */
-  judge(t: Transaction): void;
+  _judge(t: Transaction): void;
   /** `t` became part of `f`. */
-  merged(t: Transaction, f: Transaction): void;
-  withheld(node: Computed<any>, type: number): boolean;
-  window(c: Computed<any>, el: Signal<any> | Computed<any>, status: number): boolean;
-  differs(f: Signal<any> | Computed<any>): void;
-  parked(n: any): boolean;
-  planned(n: Computed<any>, t: Transaction | null): boolean;
-  landed(t: Transaction): void;
+  _merged(t: Transaction, f: Transaction): void;
+  _withheld(node: Computed<any>, type: number): boolean;
+  _window(c: Computed<any>, el: Signal<any> | Computed<any>, status: number): boolean;
+  _differs(f: Signal<any> | Computed<any>): void;
+  _parked(n: any): boolean;
+  _planned(n: Computed<any>, t: Transaction | null): boolean;
+  _landed(t: Transaction): void;
   /** `n` is an execution beside the base graph's. */
-  beside(n: any): boolean;
+  _beside(n: any): boolean;
   /** The base graph's `n` is the screen's too. */
-  shared(n: any): boolean;
+  _shared(n: any): boolean;
   /** The screen's execution of `n`. */
-  screen(n: Computed<any>): Computed<any>;
+  _screen(n: Computed<any>): Computed<any>;
   /** `n`'s execution where `by`'s is; `make` one if there is none. */
-  execution(n: Computed<any>, by: any, make: boolean): Computed<any>;
-  cell(n: Computed<any>, by: any): Computed<any>;
+  _execution(n: Computed<any>, by: any, make: boolean): Computed<any>;
+  _cell(n: Computed<any>, by: any): Computed<any>;
   /** The fallback the screen's execution of `output` built, for the base graph. */
-  take(output: Computed<any>): Computed<any> | null;
-  adopt(n: Computed<any>, by: Computed<any>): void;
+  _take(output: Computed<any>): Computed<any> | null;
+  _adopt(n: Computed<any>, by: Computed<any>): void;
   /** `n` belongs to a hold's landing, not to the screen. */
-  landing(n: Computed<any>): boolean;
+  _landing(n: Computed<any>): boolean;
   /** A node a hold removes missed a pass that the hold keeps. */
-  gone(n: Computed<any>): void;
-  pending(owner: Owner, fn: (n: Computed<any>) => void): void;
+  _gone(n: Computed<any>): void;
+  _pending(owner: Owner, fn: (n: Computed<any>) => void): void;
 }
 export let ahead: AheadHooks | null = null;
 export function installAheadHooks(h: AheadHooks): void {
@@ -355,7 +355,7 @@ export function merge(t: Transaction, f: Transaction): void {
   append(f._reruns, t._reruns);
   if (t._marks !== null) append((f._marks ??= []), t._marks);
   transactions.splice(transactions.indexOf(t), 1);
-  if (ahead !== null) ahead.merged(t, f);
+  if (ahead !== null) ahead._merged(t, f);
 }
 /** A15: a hold is a property of the async node — observed pending by a
  * render reader. A transaction is blocked while a node it holds, in flight,
@@ -376,7 +376,7 @@ export function merge(t: Transaction, f: Transaction): void {
 export function blocked(t: Transaction): boolean {
   // An action still running in it holds it open (action.ts). Its lanes
   // (lanes.ts): a lane under `t` blocks it while blocked itself.
-  return t._open !== 0 || (ahead !== null && ahead.blocksHold(t)) || blockedBy(t._nodes, t);
+  return t._open !== 0 || (ahead !== null && ahead._blocksHold(t)) || blockedBy(t._nodes, t);
 }
 /** Observe tier: the flights `t` waits on — its pending held sources a
  * frame reader observes (`blockedBy`'s predicate, collected; the readers
@@ -408,7 +408,7 @@ export function blockedBy(nodes: Signal<any>[], owner: Transaction): boolean {
     // The frame's own pending observer (off screen: this one holds nothing;
     // the next listed node may).
     if ((n as any)._type === EFFECT_RENDER) {
-      if (ahead !== null && ahead.planned(n, owner)) continue;
+      if (ahead !== null && ahead._planned(n, owner)) continue;
       // #4544 (F-6): a frame born into the hold that is pending on what a
       // settled verdict reader's display-ahead value asked for (`read`,
       // CONFIG_AHEAD) does not hold it; the reader re-derives at the
@@ -435,7 +435,7 @@ export function blockedBy(nodes: Signal<any>[], owner: Transaction): boolean {
           (r._config & CONFIG_REDERIVE && r._statusFlags === STATUS_PENDING)) &&
         (s._gen === r._depGen || r._x?._error != null) &&
         !(r._flags & REACTIVE_DISPOSED) &&
-        !(ahead !== null && ahead.planned(r, owner)) &&
+        !(ahead !== null && ahead._planned(r, owner)) &&
         onScreen(r, owner)
       )
         return true;
@@ -896,7 +896,7 @@ export class GlobalQueue implements IQueue {
         // Fully drained: no staged value may survive this point unqueued or
         // unheld.
         devCheckQuiescent(
-          n => pendingNodes.includes(n) || (n._config & CONFIG_HELD) !== 0 || !!ahead?.parked(n)
+          n => pendingNodes.includes(n) || (n._config & CONFIG_HELD) !== 0 || !!ahead?._parked(n)
         );
       }
       if (__DEV__) DEV.hooks.onUpdate?.();
@@ -928,7 +928,7 @@ export class GlobalQueue implements IQueue {
     // lane's work reached it per pass; the frame's plain writes commit.
     // (Resolved: a guess over another transaction's guess merged them.)
     let t = joined !== null ? resolveTx(joined) : null;
-    if (ahead !== null) t = ahead.opening(t);
+    if (ahead !== null) t = ahead._opening(t);
     if (t !== null) {
       // `t._nodes` grows under the walk (holdFrame pushes); the bound is
       // this flush's list, which does not.
@@ -998,7 +998,7 @@ export class GlobalQueue implements IQueue {
       // holder's verdict lane's work — before the lane seams, which reveal
       // it (nothing commits this seam that could dispose it).
       // (Verdict readers exist only with the verdict engine installed.)
-      if (ahead !== null) deferredZombies.forEach(ahead.gone);
+      if (ahead !== null) deferredZombies.forEach(ahead._gone);
       deferredZombies.length = 0;
       // A zombie only its own owner reads is not on screen: the owner's pass
       // replaced it (a lowered `<Show>`'s condition memo, #5327). Re-running
@@ -1037,7 +1037,7 @@ export class GlobalQueue implements IQueue {
     this._queues = [[], []];
     let shown: QueueItem[][] | null = null;
     if (ahead === null) landReady();
-    else shown = ahead.display(t, own, landReady);
+    else shown = ahead._display(t, own, landReady);
     // The store folds the pending backings whose container nodes committed
     // — this flush's, or a landing's (store/store.ts installs it).
     storeCommitHook?.();
@@ -1117,7 +1117,7 @@ export class GlobalQueue implements IQueue {
    * first: a fallback catches what is not ready under it, and the root
    * never hears of it. */
   notify(node: Computed<any>, mask: number, flags: number, error?: any): boolean {
-    if (ahead !== null && ahead.planned(node, null)) return true;
+    if (ahead !== null && ahead._planned(node, null)) return true;
     if (catchHook?.(node, flags & mask, error)) return true;
     if (mask & STATUS_PENDING) {
       if (flags & STATUS_PENDING) {
@@ -1247,7 +1247,7 @@ function land(u: Transaction): void {
   // Attribution hook: judged complete — its held writes commit next
   // (`_nodes` still lists them).
   if (__OBSERVE__ && attrHooks !== null) attrHooks.transitionSettled(u);
-  if (ahead !== null) ahead.landed(u);
+  if (ahead !== null) ahead._landed(u);
   const frame = reruns(u);
   if (releaseMarksHook && u._marks !== null) releaseMarksHook(u._marks);
   // Old children die in the commits (cleanups first), then the stashed
@@ -1331,7 +1331,7 @@ export function insertSubs(node: Signal<any> | Computed<any>): void {
   // §12d: stamp before walking — setSignal's staged-rewrite fast path skips
   // the next walk for this node while the epoch holds (marking is idempotent).
   node._notifiedAt = notifyEpoch;
-  if (ahead !== null && node._config & CONFIG_DISPLAY) ahead.differs(node);
+  if (ahead !== null && node._config & CONFIG_DISPLAY) ahead._differs(node);
   // Presence bits gate the optional-slot probes (see constants.ts): one
   // masked read of the always-present _config instead of missing-property
   // lookups in the hottest notify loop.

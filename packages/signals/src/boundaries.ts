@@ -175,8 +175,8 @@ const showsFallback = (b: Boundary): boolean =>
  * output an execution there. */
 function at(b: Boundary, node: any, make?: boolean): Boundary {
   const o = b._output;
-  if (o === null || ahead === null || !ahead.beside(node) || ahead.beside(o)) return b;
-  const f = ahead.execution(o, node, make || !!(o._config & CONFIG_HELD)) as any;
+  if (o === null || ahead === null || !ahead._beside(node) || ahead._beside(o)) return b;
+  const f = ahead._execution(o, node, make || !!(o._config & CONFIG_HELD)) as any;
   return f === o ? b : (f._bounds ??= state(b, f));
 }
 const errorOf = (b: Boundary): unknown =>
@@ -208,7 +208,8 @@ function state(b: Boundary, output: Computed<any>): Boundary {
     _left: undefined
   };
   for (const [r, x] of b._readers)
-    if (!ahead!.shared(r)) ahead!.screen(r)._statusFlags & b._type && record(s, ahead!.screen(r));
+    if (!ahead!._shared(r))
+      ahead!._screen(r)._statusFlags & b._type && record(s, ahead!._screen(r));
     else if (!(r._config & CONFIG_HELD)) record(s, r, x);
   if (shows && b._left) for (const [r, x] of b._left) if (recovers(r, x)) record(s, r, x);
   (output as any)._ends = () => {
@@ -295,7 +296,7 @@ function caught(b: Boundary, node: Computed<any>, error?: unknown, source = node
     // Subsequent errors update the existing fallback through this signal;
     // its message must publish with the swap, including after a first show.
 
-    if (ahead !== null && b._of && ahead.landing(b._output!)) b._error!._value = caught;
+    if (ahead !== null && b._of && ahead._landing(b._output!)) b._error!._value = caught;
     else setSignal(b._error!, caught);
     // Its swap and its error show with the execution that threw.
     if (ahead !== null && !b._of) (node as any)._tells = b;
@@ -351,7 +352,7 @@ function catchStatus(
 /** The nearest boundary above `node`, a pass the screen shares, whose screen is an
  * execution of its own. */
 function shared(node: Computed<any>, flags: number): Boundary | undefined {
-  const own = ahead!.beside(node);
+  const own = ahead!._beside(node);
   let near: Boundary | undefined,
     answers = own && !flags;
   for (let b = node._context[BOUNDARY] as Boundary | null | undefined; b; b = b._parent) {
@@ -361,9 +362,10 @@ function shared(node: Computed<any>, flags: number): Boundary | undefined {
       at(b, node, true)._readers.delete((node as any)._base);
     if (b._output) {
       // What a boundary shows depends on its readers, which are not its inputs.
-      ahead!.touch(b._output);
-      const f = ahead!.screen(b._output) as any;
-      if (!own && !near && f !== b._output && ahead!.shared(node)) near = f._bounds ??= state(b, f);
+      ahead!._touch(b._output);
+      const f = ahead!._screen(b._output) as any;
+      if (!own && !near && f !== b._output && ahead!._shared(node))
+        near = f._bounds ??= state(b, f);
     }
   }
   return near;
@@ -769,7 +771,7 @@ function arm(b: Boundary, now: boolean): void {
   const n = b._readers.size;
   if (ahead !== null && b._of)
     // The screen's: what is under it, as the screen has it.
-    ahead.pending(b._owner, r => record(b, r));
+    ahead._pending(b._owner, r => record(b, r));
   else heldUnder(b._owner, flushTransaction, r => record(b, r));
   for (const [r] of b._readers) {
     if (
@@ -923,7 +925,8 @@ function createBoundary<T>(
       // (D-12, #3540).
       const self = getOwner() as Computed<any>,
         b = at(base, self, true),
-        tree = ahead === null || b === base ? base._tree : (b._tree = ahead.cell(base._tree, self));
+        tree =
+          ahead === null || b === base ? base._tree : (b._tree = ahead._cell(base._tree, self));
       if (
         ahead !== null &&
         !(self._config & (CONFIG_HELD | CONFIG_STAGED) || self._statusFlags & STATUS_UNINITIALIZED)
@@ -1119,9 +1122,9 @@ function fallback<T>(b: Boundary): T {
   if (b._fb === null)
     b._fb =
       (same && of._fb) ||
-      (b._output && ahead && ahead.take(b._output)) ||
+      (b._output && ahead && ahead._take(b._output)) ||
       runWithOwner(out._parent, () => computed(() => b._show(b), { id: out.id, lazy: 1 as any }))!;
-  if (of && b._fb !== of._fb) ahead!.adopt(b._fb!, out);
+  if (of && b._fb !== of._fb) ahead!._adopt(b._fb!, out);
   const v = read(b._fb) as T;
 
   return v;
