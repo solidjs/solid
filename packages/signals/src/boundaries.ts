@@ -295,7 +295,7 @@ function caught(b: Boundary, node: Computed<any>, error?: unknown, source = node
     // Subsequent errors update the existing fallback through this signal;
     // its message must publish with the swap, including after a first show.
 
-    if (b._of && ahead!.landing(b._output!)) b._error!._value = caught;
+    if (ahead !== null && b._of && ahead.landing(b._output!)) b._error!._value = caught;
     else setSignal(b._error!, caught);
     // Its swap and its error show with the execution that threw.
     if (ahead !== null && !b._of) (node as any)._tells = b;
@@ -343,30 +343,30 @@ function catchStatus(
   flags: number,
   error?: unknown
 ): boolean | typeof CAUGHT_REARMED {
-  // What the boundary waits on has an answer on screen (a guess): its output has
-  // an execution there too (F-11).
-  if (flags === 0 && ahead !== null && ahead.beside(node))
-    for (
-      let b = node._context[BOUNDARY] as Boundary | null | undefined;
-      b?._fallback && b._readers.has((node as any)._base);
-      b = b._parent
-    )
-      at(b, node, true)._readers.delete((node as any)._base);
-  // What a boundary shows depends on its readers, which are not its inputs.
-  if (ahead !== null)
-    for (let b = node._context[BOUNDARY] as Boundary | null | undefined; b; b = b._parent)
-      if (b._output) ahead.touch(b._output);
   // A pass the screen shares with the base graph reports to both.
-  const f = ahead !== null && !ahead.beside(node) && ahead.shared(node) && shared(node);
+  const f = ahead !== null && shared(node, flags);
   if (f) catchIn(f, node, flags, error);
   return catchIn(boundaryOf(node), node, flags, error);
 }
-/** The nearest boundary above `node` whose screen is an execution of its own. */
-function shared(node: Computed<any>): Boundary | undefined {
+/** The nearest boundary above `node`, a pass the screen shares, whose screen is an
+ * execution of its own. */
+function shared(node: Computed<any>, flags: number): Boundary | undefined {
+  const own = ahead!.beside(node);
+  let near: Boundary | undefined,
+    answers = own && !flags;
   for (let b = node._context[BOUNDARY] as Boundary | null | undefined; b; b = b._parent) {
-    const f = b._output && (ahead!.screen(b._output) as any);
-    if (f && f !== b._output) return (f._bounds ??= state(b, f));
+    // What the boundary waits on has an answer on screen (a guess): its output has
+    // an execution there too (F-11).
+    if ((answers &&= b._fallback && b._readers.has((node as any)._base)))
+      at(b, node, true)._readers.delete((node as any)._base);
+    if (b._output) {
+      // What a boundary shows depends on its readers, which are not its inputs.
+      ahead!.touch(b._output);
+      const f = ahead!.screen(b._output) as any;
+      if (!own && !near && f !== b._output && ahead!.shared(node)) near = f._bounds ??= state(b, f);
+    }
   }
+  return near;
 }
 function catchIn(
   from: Boundary | undefined,
@@ -538,7 +538,7 @@ export function prune(b: Boundary, pass?: boolean | 0): number {
       )
     ) {
       const k = keeps(b, r);
-      if (b._of && b._error && b._of._left?.has(r) && recovers(r, s)) {
+      if (ahead !== null && b._of && b._error && b._of._left?.has(r) && recovers(r, s)) {
         if (pass === 0) break;
         continue;
       }
@@ -755,7 +755,7 @@ function arm(b: Boundary, now: boolean): void {
     return;
   }
   b._armed = true;
-  if (!b._of) ((b._asked = getOwner() as Computed<any>) as any)._tells = b;
+  if (ahead !== null && !b._of) ((b._asked = getOwner() as Computed<any>) as any)._tells = b;
   // The swap is the change's work: the output joins it (D-12, #3540).
   b._output!._config &= ~CONFIG_FRAME;
   // A verdict read in `on` (`isPending`, or a memo of one — #3528's
@@ -767,9 +767,9 @@ function arm(b: Boundary, now: boolean): void {
   if (__DEV__) b._ahead = now;
   collecting.add(b);
   const n = b._readers.size;
-  if (b._of)
+  if (ahead !== null && b._of)
     // The screen's: what is under it, as the screen has it.
-    ahead!.pending(b._owner, r => record(b, r));
+    ahead.pending(b._owner, r => record(b, r));
   else heldUnder(b._owner, flushTransaction, r => record(b, r));
   for (const [r] of b._readers) {
     if (
@@ -923,8 +923,9 @@ function createBoundary<T>(
       // (D-12, #3540).
       const self = getOwner() as Computed<any>,
         b = at(base, self, true),
-        tree = b === base ? base._tree : (b._tree = ahead!.cell(base._tree, self));
+        tree = ahead === null || b === base ? base._tree : (b._tree = ahead.cell(base._tree, self));
       if (
+        ahead !== null &&
         !(self._config & (CONFIG_HELD | CONFIG_STAGED) || self._statusFlags & STATUS_UNINITIALIZED)
       )
         b._was = b._fallback;
@@ -1112,7 +1113,7 @@ function fallback<T>(b: Boundary): T {
   // reading it: where `drop` below disposes it, or with the commit of a held
   // swap.)
   // One fallback for the executions that show the same one.
-  const of = b._of,
+  const of = ahead !== null ? b._of : undefined,
     same = of && of._fb && of._fallback && (!b._error || Object.is(errorOf(b), errorOf(of)));
   if (of && b._fb === of._fb && !same) b._fb = null;
   if (b._fb === null)

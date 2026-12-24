@@ -129,22 +129,24 @@ export interface AheadHooks {
   redirect(el: any, c: Computed<any> | null): any;
   shown?: unknown;
   defer(el: Computed<any>): boolean;
-  opening(): void;
-  display(t: Transaction | null, own: QueueItem[][]): QueueItem[][] | null;
+  /** Before the frame's verdict: the hold it joins, `t` or one of its own. */
+  opening(t: Transaction | null): Transaction | null;
+  /** The seam after it: lands what is ready and says what the screen shows ahead. */
+  display(
+    t: Transaction | null,
+    own: QueueItem[][],
+    landReady: () => boolean
+  ): QueueItem[][] | null;
   run(el: Computed<any>, prev: unknown): any;
   blocksHold(t: Transaction): boolean;
   /** What `n` gives changed without a value of its own: its status, its readers. */
   touch(n: Signal<any>): void;
   /** `n` is being disposed. */
   leaves(n: Computed<any>): void;
-  /** `t` is judged at the next seam; without it, every hold. */
-  judge(t?: Transaction): void;
-  /** Whether anything `t`'s landing (or without it, any hold's) depends on changed. */
-  judges(t?: Transaction): boolean;
+  /** `t` is judged at the next seam. */
+  judge(t: Transaction): void;
   /** `t` became part of `f`. */
   merged(t: Transaction, f: Transaction): void;
-  /** Whether a verdict on screen asks about a request this flush made. */
-  asked(): boolean;
   withheld(node: Computed<any>, type: number): boolean;
   window(c: Computed<any>, el: Signal<any> | Computed<any>, status: number): boolean;
   differs(f: Signal<any> | Computed<any>): void;
@@ -394,7 +396,7 @@ export function blockersOf(t: Transaction): Computed<any>[] {
   }
   return out;
 }
-function blockedBy(nodes: Signal<any>[], owner: Transaction): boolean {
+export function blockedBy(nodes: Signal<any>[], owner: Transaction): boolean {
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i] as Computed<any>;
     if (
@@ -926,13 +928,7 @@ export class GlobalQueue implements IQueue {
     // lane's work reached it per pass; the frame's plain writes commit.
     // (Resolved: a guess over another transaction's guess merged them.)
     let t = joined !== null ? resolveTx(joined) : null;
-    let asked = false;
-    if (ahead !== null) {
-      ahead.opening();
-      // Whether this frame is complete depends on what a verdict about it puts on
-      // screen: it is kept until the display phase has said so (D-25, S-58).
-      if (t === null && (asked = ahead.asked())) (t = newTransaction())._open++;
-    }
+    if (ahead !== null) t = ahead.opening(t);
     if (t !== null) {
       // `t._nodes` grows under the walk (holdFrame pushes); the bound is
       // this flush's list, which does not.
@@ -1039,21 +1035,9 @@ export class GlobalQueue implements IQueue {
     // world (a lane's runs wait this round).
 
     this._queues = [[], []];
-    if (ahead !== null && t !== null) ahead.judge(resolveTx(t));
-    landReady();
-    let shown = ahead !== null ? ahead.display(t, own) : null;
-    if (asked) {
-      resolveTx(t!)._open--;
-      ahead!.judge(resolveTx(t!));
-    }
-    // A landing's executions show with it.
-    while ((shown !== null || asked) && landReady()) {
-      const more = ahead!.display(null, own);
-      if (more === null) break;
-      shown ??= [[], []];
-      append(shown[0], more[0]);
-      append(shown[1], more[1]);
-    }
+    let shown: QueueItem[][] | null = null;
+    if (ahead === null) landReady();
+    else shown = ahead.display(t, own, landReady);
     // The store folds the pending backings whose container nodes committed
     // — this flush's, or a landing's (store/store.ts installs it).
     storeCommitHook?.();
@@ -1086,11 +1070,8 @@ export class GlobalQueue implements IQueue {
       // same array, not a copy; `run` takes it whole). Every other seam
       // builds the ordered queue above.
       this._queues[i] =
-        parked || (ahead !== null && shown !== null) || this._queues[i].length
-          ? (ahead !== null && shown !== null ? shown[i] : []).concat(
-              parked ? [] : own[i],
-              this._queues[i]
-            )
+        parked || shown !== null || this._queues[i].length
+          ? (shown !== null ? shown[i] : []).concat(parked ? [] : own[i], this._queues[i])
           : own[i];
     }
     if (deferredZombies.length !== 0) {
@@ -1240,10 +1221,9 @@ export function reruns(u: Transaction): unknown {
 /** Lands every transaction no frame is waiting on. */
 function landReady(): boolean {
   let any = false;
-  if (ahead !== null && !ahead.judges()) return any;
   for (let k = transactions.length - 1; k >= 0; k--) {
     const u = transactions[k];
-    if ((ahead !== null && !ahead.judges(u)) || blocked(u)) continue;
+    if (blocked(u)) continue;
     // A landed transaction holds nothing (#5161): the flush stops calling
     // `u` its own before its lanes end and its commits run. A cleanup an
     // earlier landing ran can have opened it; a callback either step runs

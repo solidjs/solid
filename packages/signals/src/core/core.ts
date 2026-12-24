@@ -1306,10 +1306,6 @@ export function strictReadActive(): boolean {
  * const initialColor = untrack(color); // "gray" while the fetch is unresolved
  * ```
  */
-export let windowRead: ((el: any, c: Computed<any> | null) => unknown) | null = null;
-export function setWindowRead(fn: typeof windowRead): void {
-  windowRead = fn;
-}
 export function untrack<T>(fn: () => T, strictReadLabel?: string | false): T {
   const prevTracking = tracking;
   const prevStrictRead = strictRead;
@@ -1529,8 +1525,7 @@ export function read<T>(el: any): T {
   if (__DEV__) devRead(el);
 
   let c: Owner | null = creatorPass(context);
-  // The windows (`isPending`, `latest`), then a display pass's own graph (forks.ts).
-  if (windowRead !== null) return windowRead(el, c as Computed<any> | null) as T;
+  // The windows (`isPending`, `latest`), and a display pass's own graph (forks.ts).
   if (ahead !== null && (el = ahead.redirect(el, c as Computed<any> | null)) === ahead)
     return ahead.shown as T;
 

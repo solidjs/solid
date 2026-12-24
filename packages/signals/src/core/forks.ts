@@ -32,10 +32,8 @@ import {
   prepareComputed,
   pullComputed,
   recompute,
-  setWindowRead,
   spectating,
-  tracking,
-  windowRead
+  tracking
 } from "./core.js";
 import { deleteFromHeap, enqueueSub, runHeap } from "./heap.js";
 import { NotReadyError } from "./error.js";
@@ -54,6 +52,7 @@ import {
   unhold,
   installAheadHooks,
   merge,
+  newTransaction,
   nextQuestion,
   onScreen,
   pendingNodes,
@@ -215,7 +214,11 @@ function judges(t?: Transaction): boolean {
       });
     for (const n of was) holdsOf(n, seen);
   }
-  if (!t) return anew || stale.size > 0;
+  // One an action still runs in is judged when that ends (action.ts).
+  if (!t) {
+    for (const u of stale) if (u._open) stale.delete(u);
+    return anew || stale.size > 0;
+  }
   if (anew) {
     for (const u of transactions) stale.add(u);
     anew = false;
@@ -367,6 +370,10 @@ const isBehind = (c: any, n: Node): boolean => c._behind?.gen === c._depGen && c
 
 /** core.ts `read`: display work and the outside read the fork. */
 function redirect(el: any, c: Node | null): any {
+  if (world || probing || latestOn) {
+    hooks.shown = windowed(el, c);
+    return hooks;
+  }
   if (c !== null && c._config & CONFIG_PROBES && tracking) {
     const p = probesOf(c);
     if (p?.has(el)) p.set(el, p.get(el)! | PLAIN);
@@ -439,10 +446,8 @@ function probesOf(c: Node): Probes | null {
 function windowed(el: any, c: Node | null): unknown {
   if (world !== null) return landingRead(el, c);
   const wasProbing = probing,
-    wasLatest = latestOn,
-    prev = windowRead;
+    wasLatest = latestOn;
   probing = latestOn = false;
-  setWindowRead(null);
   const tracked = c !== null && tracking,
     display = c === null || isDisplay(c);
   const follow = (n: Node): void => {
@@ -496,30 +501,24 @@ function windowed(el: any, c: Node | null): unknown {
   } finally {
     probing = wasProbing;
     latestOn = wasLatest;
-    setWindowRead(prev);
   }
 }
 
 export function latest<T>(fn: () => T): T {
-  const was = latestOn,
-    prev = windowRead;
+  const was = latestOn;
   latestOn = true;
-  setWindowRead(windowed);
   try {
     return fn();
   } finally {
     latestOn = was;
-    setWindowRead(prev);
   }
 }
 
 export function isPending(fn: () => unknown): boolean {
   const wasProbing = probing,
-    wasFound = found,
-    prev = windowRead;
+    wasFound = found;
   probing = true;
   found = false;
-  setWindowRead(windowed);
   try {
     fn();
     return found;
@@ -529,7 +528,6 @@ export function isPending(fn: () => unknown): boolean {
   } finally {
     probing = wasProbing;
     found = wasFound;
-    setWindowRead(prev);
   }
 }
 
@@ -1004,8 +1002,10 @@ function defer(el: Node): boolean {
   return true;
 }
 
+/** The hold a frame is in until the display phase has said what it still waits for. */
+let frame: Transaction | null = null;
 /** Before the frame's verdict: display work is not the frame's. */
-function opening(): void {
+function opening(t: Transaction | null): Transaction | null {
   const mine = (n: any): boolean => isDisplay(n) || published.has(n);
   let k = 0;
   for (const n of pendingNodes as Node[]) {
@@ -1025,6 +1025,10 @@ function opening(): void {
       else mine(n) ? runs.push(n as Node) : (q[k++] = n);
     q.length = k;
   }
+  // Whether this frame is complete depends on what a verdict about it puts on
+  // screen (D-25, S-58).
+  if (t === null && asked()) (t = frame = newTransaction())._open++;
+  return t;
 }
 
 /** Whether a verdict asks about a request the frame made, which nothing holds. */
@@ -1039,8 +1043,32 @@ function asked(): boolean {
 /** The runs of the frame. */
 let own: QueueItem[][] = [];
 
-/** After the frame's verdict and the landings: the display phase. */
-function display(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | null {
+/** After the frame's verdict: the landings and the display phase, until neither
+ * has more to do. A landing's executions show with it. */
+function display(
+  t: Transaction | null,
+  queue: QueueItem[][],
+  landReady: () => boolean
+): QueueItem[][] | null {
+  const ready = (): boolean => judges() && landReady();
+  if (t) stale.add(resolveTx(t));
+  ready();
+  let all = phase(t, queue);
+  if (frame) {
+    const k = resolveTx(frame);
+    k._open--;
+    stale.add(k);
+    frame = null;
+  }
+  while (ready()) {
+    const more = phase(null, queue);
+    if (!more) break;
+    if (all) for (const i of [0, 1]) all[i].push(...more[i]);
+    else all = more;
+  }
+  return all;
+}
+function phase(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | null {
   let out: [QueueItem[], QueueItem[]] | null = null;
   const queues = globalQueue._queues,
     outer = flushTransaction;
@@ -1310,6 +1338,7 @@ function early(e: Node, w: Wait): boolean {
 }
 /** F-6: a hold waits for what the screen derives ahead from it. */
 function blocksHold(t: Transaction): boolean {
+  if (!judges(t)) return true;
   const mine = deriving(t);
   if (landingBlocks(t, mine)) return true;
   const seen = new Set<Node>(),
@@ -1394,19 +1423,16 @@ function worldOf(n: any): Transaction | null {
 /** Runs `fn` for `w`'s landing, or for the base graph (null). */
 function within<T>(w: Transaction | null, fn: () => T): T {
   const was = world,
-    prev = windowRead,
     p = probing,
     l = latestOn;
   world = w;
   probing = latestOn = false;
-  setWindowRead(w && windowed);
   try {
     return fn();
   } finally {
     world = was;
     probing = p;
     latestOn = l;
-    setWindowRead(prev);
   }
 }
 const guessHold = (f: Fork): Transaction | null => (f._hold && liveTx(f._hold)) || null;
@@ -1880,9 +1906,7 @@ const hooks: AheadHooks & { shown?: unknown } = {
   opening,
   touch: n => void touch(n as Node),
   leaves: n => leaves(n as Node),
-  judge: t => void (t ? stale.add(t) : (anew = true)),
-  judges,
-  asked,
+  judge: t => void stale.add(t),
   display,
   blocksHold,
   merged,
