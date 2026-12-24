@@ -15,6 +15,7 @@ import {
 import {
   $REFRESH,
   CONFIG_ASYNC,
+  CONFIG_AUTHORITATIVE,
   CONFIG_AUTO_DISPOSE,
   CONFIG_CHILDREN_FORBIDDEN,
   CONFIG_FRESH_READ,
@@ -179,6 +180,7 @@ import {
   joinPassTx,
   stagedReaders,
   staleReader,
+  quietReask,
   laneDirty,
   externalUntrackHook,
   freshHook,
@@ -442,9 +444,14 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // write (#3460). An answered deferred node's re-pass lags and joins nothing
       // (D-40). A verdict reader born into the hold is its own work (D-25, D-12,
       // #4467). `EFFECT_RENDER << 23` is CONFIG_FRAME.
+      // A refresh() re-ask holds nothing new: its readers read the screen and
+      // re-derive at the landing (D-34, F-9).
       if (tx._lane || el._config & CONFIG_LAGS) {
       } else if (
-        !(el._config & (CONFIG_VERDICT | (EFFECT_RENDER << 23))) ||
+        !(
+          (tx !== flushTransaction && quietReask(el, tx)) ||
+          el._config & (CONFIG_VERDICT | (EFFECT_RENDER << 23))
+        ) ||
         (observeFlightHook && !(el._config & (EFFECT_RENDER << 23)) && bornInto(el, tx))
       )
         joinPassTx(tx, freshHook?.(el, el._statusFlags & STATUS_UNINITIALIZED));
@@ -1126,9 +1133,12 @@ function frameRead(c: Computed<any>, el: Signal<any> | Computed<any>): boolean {
       // A memo born in a lane's render effect pass reads as that effect: the
       // compiled condition memo of `a() ? x : y` must not change what the
       // effect sees (D-25, #5509).
+      // A refresh() re-ask holds nothing new: non-authoritative readers read
+      // the screen and re-derive at the landing (D-34, F-9).
       (!(
         c._config & (EFFECT_RENDER << 23) ||
-        (lane && (c._parent as any)?._type === EFFECT_RENDER)
+        (lane && (c._parent as any)?._type === EFFECT_RENDER) ||
+        (!(c._config & CONFIG_AUTHORITATIVE) && quietReask(el, txOf(el)))
       ) ||
         el._config & CONFIG_INPUTS_PUBLISHED)
     )
