@@ -237,8 +237,8 @@ interface Target {
   /** this target or one below it (through `u`) ever had a node: reconcile
    * descends only here (#2902; sticky, as store.ts's STORE_DESC was) */
   d: boolean;
-  /** the source object the last keyed reconcile merged in, while no write
-   * since touched this target or one below it (cleared up `u`) */
+  /** the source object this target and all below it still say: its raw, or
+   * the one last merged in; null once a write touched one (cleared up `u`) */
   sv: any;
 }
 /** A chained target's key with no own value reads the chained store. */
@@ -333,7 +333,7 @@ export function wrapStore(v: any, fam: StoreFamily | null = null, u: Target | nu
       lg: null,
       u,
       d: false,
-      sv: null
+      sv: v
     };
     const shell: any = r ? [] : {};
     shell[$S] = t;
@@ -688,7 +688,7 @@ export function track(t: Target): void {
 /** One node write: core stages it. A derive's own write is its derive's
  * (held with it, or a lane's work) — `holdWithDerive`, as in store.ts. */
 function put(t: Target, node: Signal<any>, v: any): void {
-  for (let p: Target | null = t; p !== null && p.sv !== null; p = p.u) p.sv = null;
+  for (let p: Target | null = t; p !== null && p.sv !== null; p = p.u) if (p.sv !== p) p.sv = null;
   if (directCommit) {
     node._value = typeof v === "function" ? v(node._value) : v;
     return;
@@ -977,7 +977,9 @@ function pairLate(t: Target, node: Signal<any>): void {
  * under `node`'s hold. Another store's row is not this store's to stage on:
  * the write stays in the view (CS-R4). */
 function stageRow(fam: StoreFamily, ov: any, nv: any, node: Signal<any>): boolean {
-  const ct: Target = wrap(ov, fam)[$STORE];
+  // A `markRaw` value has no row to stage on: the slot carries the change.
+  if (isRawValue(ov) || isRawValue(nv)) return false;
+  const ct: Target = wrap(ov, fam, (node as any)._host)[$STORE];
   if (ct._fam !== fam) return false;
   const x = node._x!;
   for (const k of Reflect.ownKeys({ ...ov, ...nv })) {
@@ -990,6 +992,7 @@ function stageRow(fam: StoreFamily, ov: any, nv: any, node: Signal<any>): boolea
     }
   }
   ct.w = ct.gone = true;
+  for (let p: Target | null = ct; p !== null; p = p.u) p.sv = null;
   return true;
 }
 
@@ -1634,7 +1637,15 @@ function unchain(
 function replace(t: Target, next: any): void {
   if (next === t.v && t.n === null && t.k === null) return;
   for (const key of keysOf(t)) if (!hasOwn.call(next, key)) write(t, key, ABSENT);
-  for (const key of ownOf(next)) write(t, key, t.s ? next[key] : held(t, next[key]));
+  const map: any = t._fam?.map ?? targets;
+  for (const key of ownOf(next)) {
+    const nv = next[key];
+    write(
+      t,
+      key,
+      t.s ? nv : isStoreProxy(nv) ? held(t, nv) : restore(t, map, t._fam?.key ?? null, nv)
+    );
+  }
 }
 
 const ASYNC_SETTER =
@@ -1888,6 +1899,29 @@ function keyAt(keyFn: (v: any) => any, pt: Target): any {
   }
   return keyFn(pt.p);
 }
+/** `raw` has a row that no longer says it. */
+const left = (map: WeakMap<object, any>, raw: any): boolean => {
+  const t: Target | undefined = map.get(raw);
+  return t !== undefined && t.sv !== raw;
+};
+/** `nv` takes a slot as itself, so a row that left it (another source merged
+ * in, a write below) goes back to it (#5374). */
+function restore(t: Target, map: WeakMap<object, any>, keyFn: any, nv: any): any {
+  const nt: Target | undefined = map.get(nv);
+  // `sv` is the target itself while it goes back: a loop leads here again.
+  if (nt !== undefined && nt.sv !== nv && nt.sv !== nt && nt.c === null) {
+    let sv = null;
+    nt.sv = nt;
+    nt.ws = t.ws;
+    try {
+      reconcileTarget(nt, nv, keyFn, 0);
+      sv = nv;
+    } finally {
+      nt.sv = sv;
+    }
+  }
+  return nv;
+}
 /** The source last merged into a plain store's row, re-sent and nothing
  * written since: the row stays, with nothing to diff. */
 const kept = (t: Target, next: any, map: WeakMap<object, any>, pv: any, nv: any): boolean =>
@@ -1901,28 +1935,29 @@ function merge(
   nv: any,
   paired?: boolean
 ): any {
-  // The same raw re-sent over a row a write moved off it: back to the raw.
-  if (pv === nv) {
-    if (isWrappable(nv)) {
-      const pt = map.get(pv);
-      if (pt?.w) ((pt.ws = t.ws), reconcileTarget(pt, nv, keyFn, 0), (pt.w = false));
-    }
-    return nv;
-  }
   if (typeof nv !== "object" || nv === null) return nv;
   // A row nothing ever wrapped has no identity or readers to keep.
-  if (t._fam === null && map.get(pv) === undefined && !isStoreProxy(nv)) return nv;
+  if (pv === nv || (t._fam === null && map.get(pv) === undefined && !isStoreProxy(nv)))
+    return restore(t, map, keyFn, nv);
   if (kept(t, next, map, pv, nv)) return pv;
   // A store inside a derive's value: the slot chains to it (#2864).
   if (t._fam !== null && isStoreProxy(nv) && nv[$STORE]._fam !== t._fam) return chainSlot(t, nv);
-  if (isStoreProxy(nv) && isStoreProxy((nv = held(t, nv)))) return nv;
-  if (pv === nv || !isWrappable(pv) || !isWrappable(nv) || Array.isArray(pv) !== Array.isArray(nv))
-    return nv;
+  // (A proxy handed back is its row as it stands, not its raw.)
+  const row = isStoreProxy(nv);
+  if (row && isStoreProxy((nv = held(t, nv)))) return nv;
   const pt = map.get(pv);
   // A raw already wrapped, or re-sent at another slot, is its own row:
   // identity travels with the raw (#4001).
   // (A row chained to a store is that store's alias, never a plain row's.)
-  if (pt === undefined || pt.c !== null || map.has(nv) || resent(t, next, pv)) return nv;
+  if (
+    pt === undefined ||
+    !isWrappable(nv) ||
+    pt.r !== Array.isArray(nv) ||
+    pt.c !== null ||
+    map.has(nv) ||
+    resent(t, next, pv)
+  )
+    return row ? nv : restore(t, map, keyFn, nv);
   // A keyed diff of a plain store does not walk a value nothing below ever
   // read through a node (a proxy alone, read untracked): the slot takes the
   // new raw whole and a capture may detach (#2902, the pruning contract).
@@ -1939,7 +1974,7 @@ function merge(
   // nothing to diff (the identity skip a written row lost its raw for).
   pt.ws = t.ws;
   reconcileTarget(pt, nv, keyFn, 0);
-  if (t._fam === null) pt.sv = nv;
+  pt.sv = nv;
   return pv;
 }
 function reconcileTarget(
@@ -1955,7 +1990,8 @@ function reconcileTarget(
     if (t.c !== null) unchain(t);
   }
   next = unwrapStore(next);
-  if (next === t.v && t.n === null && !(t.l && (t.k !== null || t.da !== null))) return;
+  if (next === t.v && t.sv === next && t.n === null && !(t.l && (t.k !== null || t.da !== null)))
+    return;
   if (root && keyFn !== null) {
     const k = keyFn(proxy);
     if (k !== undefined && k !== keyFn(next)) {
@@ -1998,7 +2034,7 @@ function reconcileTarget(
       let pv = i < len ? cur : undefined;
       // The same raw at the same slot, its row unmoved by a write: the
       // write would be a no-op and there is nothing below to diff.
-      if (pv === nv && (typeof nv !== "object" || nv === null || !map.get(nv)?.w)) continue;
+      if (pv === nv && (typeof nv !== "object" || nv === null || !left(map, nv))) continue;
       // The source last merged into the row at this slot, re-sent and
       // nothing written since: no pairing or diff (`merge`'s identity skip,
       // and the slot keeps its row, so the write is a no-op).
@@ -2081,7 +2117,7 @@ function reconcileTarget(
         );
     } else if (typeof nv !== "object" || nv === null) {
       if (pv !== nv) write(t, key, nv, t._fam === null ? pv : write);
-    } else if (pv !== nv || map.get(nv)?.w) {
+    } else if (pv !== nv || left(map, nv)) {
       const m = merge(t, next, map, keyFn, pv === ABSENT ? undefined : pv, nv);
       if (t._fam !== null) write(t, key, m);
       else if (!Object.is(pv, m)) write(t, key, m, pv);
