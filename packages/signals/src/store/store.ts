@@ -2108,14 +2108,16 @@ export function storeSnapshot(value: any): any {
     if (isStoreProxy(value)) fam = value[$STORE]._fam;
     const raw = unwrapStore(value);
     if (raw === null || typeof raw !== "object") return raw;
+    // None for an object never read: it is its raw, but may hold one a write
+    // reached another way, or a store.
     const t: Target | undefined = ((fam?.map as any) ?? targets).get(raw);
-    if (t === undefined) return raw;
+    if (!t && (!isWrappable(raw) || isRawValue(raw))) return raw;
     const prior = seen.get(raw);
     if (prior !== undefined) {
       if (prior === raw) met.add(raw);
       return prior;
     }
-    if (t.c !== null) {
+    if (t?.c) {
       const it: Target = t.c[$STORE];
       const copy: any = t.r ? [] : Object.create(Object.getPrototypeOf(raw));
       seen.set(raw, copy);
@@ -2144,12 +2146,12 @@ export function storeSnapshot(value: any): any {
       }
       return copy;
     }
-    seen.set(raw, raw);
+    if (t) seen.set(raw, raw);
     let copy: any = null;
-    const keys = keysOf(t);
-    const w = t.w || met.has(raw); // neither: every node holds the raw
+    const keys = t ? keysOf(t) : ownOf(raw);
+    const w = t?.w || met.has(raw); // neither: every node holds the raw
     // A raw of plain data copies by assignment: no descriptor per key.
-    if ((t.pl ??= plainData(raw, t.r))) {
+    if (t && (t.pl ??= plainData(raw, t.r))) {
       if (w) copy = copyOf(t, raw, keys, seen, 0);
       for (let i = 0; i < keys.length; i++) {
         const k = keys[i];
@@ -2166,22 +2168,31 @@ export function storeSnapshot(value: any): any {
       }
       return copy ?? raw;
     }
+    const r = Array.isArray(raw);
     const start = () => {
       if (copy === null) {
-        copy = t.r ? [] : Object.create(protoNow(t));
+        copy = r ? [] : Object.create(t ? protoNow(t) : protoOf(raw));
         seen.set(raw, copy);
-        if (t.r) copy.length = valueOf(t, "length");
-        for (const k of keys) if (k !== "length" || !t.r) setProp(copy, raw, k, valueOf(t, k));
+        if (r) copy.length = t ? valueOf(t, "length") : raw.length;
+        for (const k of keys)
+          if (k !== "length" || !r)
+            setProp(
+              copy,
+              raw,
+              k,
+              t ? valueOf(t, k) : new Box(Object.getOwnPropertyDescriptor(raw, k)!)
+            );
       }
     };
     if (w) start();
     for (const k of keys) {
-      if (t.r && k === "length") continue;
-      const d = Object.getOwnPropertyDescriptor(copy ?? raw, k);
-      if (d === undefined || d.get || d.set) continue;
-      const v = d.value;
-      const s = walk(v, fam);
-      if (s !== v) (start(), Object.defineProperty(copy, k, { ...d, value: s }));
+      if (r && k === "length") continue;
+      const from = copy ?? raw;
+      const v = lookupGetter.call(from, k) === undefined ? from[k] : null;
+      if (!isObj(v)) continue;
+      if (!seen.has(raw)) seen.set(raw, raw); // an unread leaf needs no entry
+      const c = walk(v, fam);
+      if (c !== v) (start(), Object.defineProperty(copy, k, { value: c }));
     }
     return copy ?? raw;
   };
