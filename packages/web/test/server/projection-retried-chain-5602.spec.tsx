@@ -9,7 +9,7 @@
 // retry and `renderToStream` never ends. One projection and no retry settle.
 import { describe, expect, test } from "vitest";
 import { renderToStream, Loading } from "@solidjs/web";
-import { createProjection, createStore } from "solid-js";
+import { createMemo, createProjection, createStore } from "solid-js";
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const HANG = Symbol("hang");
@@ -135,6 +135,36 @@ describe("#5602: retried component joins chained server projections", () => {
         <App />
       </Loading>
     ));
+    expect(html).not.toBe(HANG);
+    expect(html).toMatch(/<b[^>]*>q<\/b>/);
+  }, 5_000);
+
+  // A first pass's memo dies with it, so the shared projection must re-run
+  // through the joining pass's derive. Reading the dead one never settles, and
+  // spun the event loop once the projection was no longer marked disposed.
+  test("a memo between two projections converges", async () => {
+    const App = () => {
+      const [list] = createStore(
+        async () => {
+          await sleep(10);
+          return [{ id: "q" }];
+        },
+        [] as { id: string }[]
+      );
+      const Child = () => {
+        const first = createProjection(() => ({ id: list[0].id }), { id: "" });
+        const between = createMemo(() => first.id);
+        const last = createProjection(() => ({ id: between() }), { id: "" });
+        void list.length;
+        return <b>{last.id}</b>;
+      };
+      return (
+        <Loading fallback="wait">
+          <Child />
+        </Loading>
+      );
+    };
+    const html = await renderComplete(() => <App />);
     expect(html).not.toBe(HANG);
     expect(html).toMatch(/<b[^>]*>q<\/b>/);
   }, 5_000);
