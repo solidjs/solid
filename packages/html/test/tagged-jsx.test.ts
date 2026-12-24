@@ -1375,6 +1375,16 @@ describe("Tagged JSX Integration Tests", () => {
           dispose();
         }));
 
+      it("keeps a static textarea value as a prop next to a spread", () =>
+        createRoot(dispose => {
+          const form = html`<form>
+            <textarea value="Ada" ...${{ children: "child" }} />
+          </form>` as HTMLFormElement;
+          const area = form.querySelector("textarea")!;
+          expect([area.value, area.textContent]).toEqual(["Ada", "child"]);
+          dispose();
+        }));
+
       it("handles textarea with raw text content", () => {
         const [content, setContent] = createSignal("Initial content");
         const container = document.createElement("div");

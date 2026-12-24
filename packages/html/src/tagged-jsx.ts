@@ -160,14 +160,16 @@ function createHtml() {
             // <select> and <textarea> have no `value` attribute. As in the
             // compilers, a textarea's value is its text and a select's is a
             // property. An unchanged `prop:` isn't written again, so an update to
-            // another attribute keeps the user's choice.
-            if (!hasSpread && prop.name === "value") {
+            // another attribute keeps the user's choice. Next to a spread it stays
+            // a prop, for the two to merge.
+            if (prop.name === "value" && (node.name === "select" || node.name === "textarea")) {
+              if (node.props.some(p => p.type === SPREAD_PROP)) return true;
               if (node.name === "textarea") {
                 elem.textContent = prop.value;
                 node.children = [];
                 return false;
               }
-              if (node.name === "select") prop.name = "prop:value";
+              prop.name = "prop:value";
             }
             if (prop.name.startsWith("prop:") || prop.name === "children") return true;
             setStaticAttribute(elem, prop.name, prop.value);
