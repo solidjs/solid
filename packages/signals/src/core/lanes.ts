@@ -238,13 +238,13 @@ export function inFlight(n: Signal<any>): unknown {
 function heldCreator(c: Computed<any>, h: Transaction): unknown {
   // A mount another hold built is that hold's on any later run too: a guess
   // it reads does not carry it out to the screen (F-7, #5531). So is a render
-  // effect of a frame its own hold has not shown (#5577), and a memo with no
-  // value yet that read that hold's staging (#5635).
+  // effect of a frame its own hold has not shown (#5577), and what read that
+  // hold's staging in content it is opening (`opens`, #5635).
+  const opens = c._flags & REACTIVE_STAGED_READ && STATUS_UNINITIALIZED;
   if (
     c._config & CONFIG_HELD &&
     (txOf(c) !== h ||
-      (((c as any)._type === EFFECT_RENDER ||
-        (c._statusFlags & STATUS_UNINITIALIZED && c._flags & REACTIVE_STAGED_READ)) &&
+      (((c as any)._type === EFFECT_RENDER || c._statusFlags & opens) &&
         creatorPass(c._parent)?._config! & CONFIG_STAGED)) &&
     bornInto(c, txOf(c))
   )
@@ -253,7 +253,7 @@ function heldCreator(c: Computed<any>, h: Transaction): unknown {
     let p: Computed<any> | null = c;
     (p = creatorPass(p._parent)) && p._flags & REACTIVE_RECOMPUTING_DEPS;
   )
-    if (p._config & CONFIG_HELD && txOf(p) !== h) return 1;
+    if (p._config & CONFIG_HELD && (txOf(p) !== h || p._statusFlags & opens)) return 1;
 }
 /** The hold that holds `c` built content from it that waits off screen: a guess
  * `c` also reads is that content's too, and re-run as the guess's, `c` would
@@ -416,21 +416,19 @@ export function laneStage(
   // lane took the only question). A new pass supersedes the wait; it waits
   // again below only if it still asks as the frame's work (S-57).
   l.waits?.splice(l.waits.indexOf(el) >>> 0, 1);
-  if (guessed) madeStaged(el);
-  if (
-    el._statusFlags & STATUS_PENDING &&
-    (create
-      ? !(el._config & CONFIG_ASYNC) && creatorReads(el, 0)
-      : el._flags & REACTIVE_STAGED_READ)
-  ) {
+  if (guessed) {
+    madeStaged(el);
+    // Content the flush's write opens in the lane waits for its answer with that
+    // write (`askStaged`, F-2, #5635).
+    if (create && errored && !(el._config & CONFIG_ASYNC) && creatorReads(el, 0))
+      stagedReaders.push(el);
+  }
+  if (!create && el._statusFlags & STATUS_PENDING && el._flags & REACTIVE_STAGED_READ) {
     // Pending on a flight it waits on as the frame's work (core.ts `read`:
     // it read the flush's staging, then the flight that staging re-asked)
     // with none of the lane's world read: it left the lane, its pending the
     // frame's — a boundary catches it as a mainline pass's (F-4).
-    // Content the flush's write is opening waits likewise: shown without its
-    // answer, it was an empty panel (F-2, #5635).
-    if (!create && !(el._flags & REACTIVE_LANE_READ) && !(el._config & CONFIG_ASYNC))
-      errored = false;
+    if (!(el._flags & REACTIVE_LANE_READ) && !(el._config & CONFIG_ASYNC)) errored = false;
     else laneWait(el, l);
   }
   // A verdict reader that mounted content still waiting on its async is the
