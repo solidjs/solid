@@ -140,6 +140,23 @@ describe("slot args that build a new object per read", () => {
     expect(seen[seen.length - 1].list).not.toBe(seen[0].list);
   });
 
+  it("reads an arg that starts a request once per send", async () => {
+    let requests = 0;
+    const load = () => Promise.resolve(++requests);
+    const seen = await rows(props => {
+      const done = createMemo(async () => after("ok", 5));
+      return (
+        <div>
+          <props.row row={{ data: load() }} />
+          <Loading fallback="…">
+            <p>{done()}</p>
+          </Loading>
+        </div>
+      );
+    });
+    expect(requests).toBe(seen.length);
+  });
+
   it("compares dates by their time", async () => {
     const seen = await rows(props => (
       <div>
@@ -176,14 +193,24 @@ describe("slot args that build a new object per read", () => {
     [
       "an edited object replaced by its copy",
       () => {
-        const row = { n: 1 };
-        let copy = false;
+        const state = { row: { n: 1 } };
         return {
-          read: () => (copy ? { ...row } : row),
-          change: () => ((row.n = 2), (copy = true))
+          read: () => state.row,
+          change: () => ((state.row.n = 2), (state.row = { ...state.row }))
         };
       },
       { n: 2 }
+    ],
+    [
+      "an edited list replaced by its copy, in an object built per read",
+      () => {
+        const state = { list: [1] };
+        return {
+          read: () => ({ list: state.list }),
+          change: () => (state.list.push(2), (state.list = [...state.list]))
+        };
+      },
+      { list: [1, 2] }
     ],
     [
       "a string that spells an object's digest",
