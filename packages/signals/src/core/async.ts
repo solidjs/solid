@@ -112,19 +112,6 @@ export function retryReaches(el: Computed<any>, source: any): boolean {
   return false;
 }
 
-/** Every source `retryReaches` finds from `el`, in one walk of its deps (#4541). */
-export function reachedSources(el: Computed<any>): Set<any> {
-  const reached = new NewSet<any>();
-  for (let d = el._deps; d; d = d._nextDep) {
-    const dep = d._dep as Computed<any>;
-    if (!(dep._flags & REACTIVE_DISPOSED)) {
-      if (dep._statusFlags & STATUS_PENDING) reached.add(dep);
-      for (const s of dep._x?._pendingSources || []) if (s !== dep) reached.add(s);
-    }
-  }
-  return reached;
-}
-
 /** Park a loading-window node on an unready source: registered for the
  * source's settle, with no visible pending and no propagation. */
 export function parkLoadingWindow(el: Computed<any>, e: NotReadyError): void {

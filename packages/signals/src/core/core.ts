@@ -7,7 +7,7 @@ import {
   parkLoadingWindow,
   releaseFlightTeardown,
   releaseIfSettledUnobserved,
-  reachedSources,
+  retryReaches,
   settleErroredDependents,
   settlePendingSource,
   stageError
@@ -605,20 +605,19 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // A re-park drops sources this pass no longer reaches, from dependents that
       // reached them only through here; their landing walk stops at this node and
       // would never find them (#3456, #4541). Dependents with another path keep
-      // the source. A still-pending source's own walk also misses a dependent that
-      // reached it only through a dependency that dropped it (F-2, #5547); a
-      // disposed one has no walk and holds nothing (F-3). The deps are walked once,
-      // not once per source.
-      if ((notReady || stagedErr) && outgoingPendingSources) {
-        const reached = reachedSources(el);
+      // the source. A still-pending source has its own walk to come, unless it is
+      // disposed: then it has none and holds nothing (F-3).
+      if ((notReady || stagedErr) && outgoingPendingSources)
         for (const source of outgoingPendingSources)
           if (
             source !== el &&
             (source._flags & REACTIVE_DISPOSED ||
-              !(el._x?._pendingSources?.has(source) && reached.has(source)))
+              !(
+                el._x?._pendingSources?.has(source) &&
+                (source._statusFlags & STATUS_PENDING || retryReaches(el, source))
+              ))
           )
             settlePendingSource(el, source);
-      }
     }
   } finally {
     tracking = prevTracking;
@@ -807,14 +806,18 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       for (let s = el._subs; s !== null; s = s._nextSub) insertIntoHeapHeight(s._sub, dirtyQueue);
     }
 
-    // Silent recovery to an unchanged value: re-run dependents still holding the
-    // propagated error (#2949).
-    if (!valueChanged && !el._x?._error) {
-      if (outgoingError) settleErroredDependents(el, outgoingError);
+    if (!el._x?._error) {
+      // Silent recovery to an unchanged value: re-run dependents still holding
+      // the propagated error (#2949).
+      if (!valueChanged && outgoingError) settleErroredDependents(el, outgoingError);
+      // A source this pass dropped no longer reaches the dependents through here,
+      // so its landing walk would miss them, re-run or not (F-2, #5547). Lane work
+      // leaves the frame's sources to the frame.
       // Self-registration is the #3181 sweep's below.
       if (outgoingPendingSources)
         for (const source of outgoingPendingSources)
-          if (source !== el) settlePendingSource(el, source);
+          if (source !== el && !(valueChanged && (lane || isEffect)))
+            settlePendingSource(el, source);
     }
 
     // A synchronous settle supersedes the old landing callback, so this pass
