@@ -95,7 +95,7 @@ export function rethrowCleanupError(drop?: boolean): void {
   if (error && !drop) throw error[0];
 }
 
-function unlink(node: Owner): void {
+export function unlink(node: Owner): void {
   const prev = node._prevSibling;
   const next = node._nextSibling;
   // A node with no predecessor must be the chain's head; otherwise the
@@ -428,7 +428,7 @@ function park(r: Root): unknown {
 }
 
 function disposeRootSelf(this: Root, self: boolean = true): void {
-  if (self && park(this)) return;
+  if (self && ((ahead !== null && ahead._kept(this)) || park(this))) return;
   disposeChildren(this, self);
   // Outside a flush the dispose call rethrows; inside one, the flush does.
   // Kept out of `disposeChildren`, whose hot path it slows.

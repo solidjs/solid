@@ -170,6 +170,12 @@ export interface AheadHooks {
   /** A node a hold removes missed a pass that the hold keeps. */
   _gone(n: Computed<any>): void;
   _pending(owner: Owner, fn: (n: Computed<any>) => void): void;
+  /** Runs a list's pass over the running execution's arrangement of its rows (map.ts). */
+  _arrange(list: any, pass: (...args: any[]) => void, a: any, b: number): any[];
+  /** The list's pass edits its bookkeeping in place. */
+  _window_(list: any): void;
+  /** Whether the running list pass lets go of row `r`, which is not its to dispose. */
+  _kept(r: Owner): boolean;
 }
 export let ahead: AheadHooks | null = null;
 export function installAheadHooks(h: AheadHooks): void {
