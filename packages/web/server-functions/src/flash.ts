@@ -197,7 +197,9 @@ export interface FlashSubmission {
    * `error` may carry a bounded prefix — or the bare outcome flag `true` —
    * rather than the full value. The submission still says what happened
    * and where; integrations should render it as "succeeded (result too
-   * large to display)" rather than replaying the value.
+   * large to display)" rather than replaying the value. Also set when JSON
+   * cannot encode the value (a bigint, a cycle): it arrives as `true`, and
+   * the input echo is kept if it fits.
    */
   truncated?: boolean;
 }
@@ -275,6 +277,11 @@ export async function encodeFlashCookie(url, result, input, thrown) {
     thrown: !!thrown,
     input: input.map(encodeInputValue)
   };
+  // A throw here would report a committed call as failed (#3137).
+  if (!isEncodable(payload.result)) {
+    payload.result = true;
+    payload.truncated = true;
+  }
   if (fitsCookie(payload)) return flashCookie(payload, await key);
   // A cookie has a hard ceiling and no failure signal: past it the browser
   // discards the whole Set-Cookie — nothing in the response, nothing in the
@@ -335,6 +342,15 @@ async function flashCookie(payload, key) {
     sameSite: "lax",
     maxAge: FLASH_MAX_AGE_SECONDS
   });
+}
+
+function isEncodable(value) {
+  try {
+    JSON.stringify(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // The browser ceiling is 4096 bytes of `name=value` (RFC 6265bis §5.6);
