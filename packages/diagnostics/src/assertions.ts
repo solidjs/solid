@@ -208,7 +208,7 @@ export function expectNoSilentHolds(
 ): void {
   const { holds } = requireAttributionData(artifact, "expectNoSilentHolds");
   const maxMs = options.maxSilentMs ?? 0;
-  const silent = holds.filter(hold => isSilent(hold) && hold.holdMs > maxMs);
+  const silent = holds.filter(hold => isSilent(hold) && (maxMs === 0 || hold.holdMs > maxMs));
   if (silent.length > 0) {
     const worst = Math.max(...silent.map(hold => hold.holdMs));
     throw new DiagnosticsAssertionError(
