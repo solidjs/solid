@@ -387,22 +387,19 @@ describe("async", () => {
     expect(await errorShown("L>E", false)).toEqual({ A: "X2", s: 5 }); // s: 1
   });
 
-  it.fails(
-    "E2 a first load's rejection waits for its mount frame as its value does (D-41)",
-    async () => {
-      const run = async (ok: boolean) => {
-        const w = world();
-        await w.mount(() => {
-          const [s] = createSignal(0);
-          w.show("A", w.errored(w.fetcher("A", s)));
-          w.show("B", w.errored(w.fetcher("B", s)));
-        });
-        await w.land("A", 0, ok); // B's first load is still out
-        return w.shown.A;
-      };
-      expect(await run(false)).toBe(await run(true)); // "X1" at once vs nothing shown yet
-    }
-  );
+  it("E2 a first load's rejection waits for its mount frame as its value does (D-41)", async () => {
+    const run = async (ok: boolean) => {
+      const w = world();
+      await w.mount(() => {
+        const [s] = createSignal(0);
+        w.show("A", w.errored(w.fetcher("A", s)));
+        w.show("B", w.errored(w.fetcher("B", s)));
+      });
+      await w.land("A", 0, ok); // B's first load is still out
+      return w.shown.A;
+    };
+    expect(await run(false)).toBe(await run(true));
+  });
 });
 
 // ───────────────────────────── transitions (actions, optimistic) ─────────────────────────────
