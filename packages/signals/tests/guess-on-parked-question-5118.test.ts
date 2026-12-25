@@ -69,6 +69,7 @@ for (const reader of ["direct", "memo", "deferred"] as const)
           })();
           await tick();
           setS(3);
+          flush();
           await tick();
           expect(shown.at(-1)).toBe("G");
           await land();
