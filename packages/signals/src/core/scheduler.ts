@@ -1251,6 +1251,8 @@ export class GlobalQueue implements IQueue {
             !((n as Computed<any>)._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) &&
             n._x?._pendingFirstChild == null &&
             n._x?._pendingDisposal == null &&
+            // So is a staged error, whatever `equals` makes of it (D-41, #5652).
+            !(n._config & CONFIG_STAGED_ERROR) &&
             // A recovery to the last good value is a change of answer
             // (D-41): the error it replaces stays the display until it
             // commits, so it is held, not netted.
