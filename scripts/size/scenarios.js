@@ -1579,8 +1579,9 @@ module.exports = [
     // 2026-11-27 (re-record on main @ f7b6b9c, CI size job 140452073488 on #5241 (94568d1), whose tree is main @ f7b6b9c plus a test-only change; growth from #5221, #5225, #5228, #5235 and #5236 (all merged 2026-11-27)): 8.25 KB -> 8.27 KB, recorded minified 22,047 -> 22,082 B, measured at 8,256 B brotli. Accepted by the maintainer (merges approved 2026-11-27). Cap at measured + 10 B rounded up to 0.01 KB; recorded minified = measured.
     // Re-record after optimism batch 1 (2026-12-15: #5352, #5213, #5421, #5193, #5364, and #5422 carrying #5272 and #5333; CI size head job 152482524015 on 6e32771, over main @ 19c38aa; the maintainer agreed to the re-record 2026-12-15): cap 8.27 -> 8.30 KB, recorded minified 22,082 -> 22,153 B, measured 8,283 B brotli.
     // 2026-12-18 (#5461 for #5459: dispose() parks an owner its parent's running pass removes, until that pass commits; offset in the floor by creatorPass() and dropping GlobalQueue._dispose, so hello world stays under 10,000 B; CI size check job 155041181250 on 6d0d9ee, over main @ 3750297; the maintainer chose always-in-dispose with offsets, 2026-12-18): 8.30 KB -> 8.32 KB, recorded minified 22,153 -> 22,257 B, measured 8,304 B brotli. Cap at measured + 10 B rounded up to 0.01 KB; recorded minified = measured.
-    limit: "8.32 KB",
-    capMinified: 22257
+    // 2026-12-24 (#5640 for #5608: refresh() installs quietReaskHook so signal writes during an unrelated refresh() are not held, D-34/F-9; measured locally at 8,426 B brotli / 22,494 B minified): 8.32 KB -> 8.44 KB, recorded minified 22,257 -> 22,494 B. Cap at measured + 10 B rounded up to 0.01 KB; recorded minified = measured.
+    limit: "8.44 KB",
+    capMinified: 22494
   },
   {
     name: "app: render + one signal (the simple-app floor)",

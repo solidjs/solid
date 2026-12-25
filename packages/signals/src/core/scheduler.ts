@@ -1,5 +1,6 @@
 import {
   CONFIG_ASYNC,
+  CONFIG_AUTHORITATIVE,
   CONFIG_SLOT_NODE,
   CONFIG_AHEAD,
   CONFIG_FRAME,
@@ -1674,20 +1675,35 @@ export function insertSubs(node: Signal<any> | Computed<any>): void {
  * other's derive (D-1, D-9: a read of a pending leaf is pending on it), and
  * both on the real flight (#4969). A source already walked adds no flight of
  * its own; the flights at the ends of the walk decide. */
-export function reasks(c: Computed<any>, seen: Set<Computed<any>> = new NewSet()): boolean {
+export function reasks(
+  c: Computed<any>,
+  seen: Set<Computed<any>> = new NewSet(),
+  only?: 2
+): boolean {
   return [...(c._x!._pendingSources ?? [c])].every(p =>
-    p === c ? p._x!._reask : seen.has(p) || (seen.add(p), reasks(p, seen))
+    p === c
+      ? only
+        ? p._x!._reask === only
+        : p._x!._reask
+      : seen.has(p) || (seen.add(p), reasks(p, seen, only))
   );
 }
+export let quietReaskHook:
+  | ((el: Signal<any>, tx: Transaction, c?: Computed<any>) => boolean)
+  | null = null;
+export function setQuietReaskHook(fn: typeof quietReaskHook): void {
+  quietReaskHook = fn;
+}
 /** A refresh() re-ask outside an action holds nothing new (D-34, F-9). */
-export function quietReask(el: Signal<any>, tx: Transaction): boolean {
+export function quietReask(el: Signal<any>, tx: Transaction, c?: Computed<any>): boolean {
   return (
+    (!c || !(c._config & CONFIG_AUTHORITATIVE)) &&
     !tx._acted &&
     !tx._guessed &&
     el._pendingValue === NOT_PENDING &&
     ((el as Computed<any>)._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) ===
       STATUS_PENDING &&
-    reasks(el as Computed<any>)
+    reasks(el as Computed<any>, undefined, 2)
   );
 }
 /** Lane work re-staged (lanes.ts; `recompute`): the node's subscribers are

@@ -83,8 +83,9 @@ export interface NodeExtension {
   _pendingDisposal: Disposable | Disposable[] | null;
   /** The hold holding this node while CONFIG_HELD is set; resolve with `txOf`. */
   _transaction: Transaction | null;
-  /** The current flight re-asks the same question: quiet through its commit (F-9). */
-  _reask: boolean;
+  /** The current flight re-asks the same question: quiet through its commit (F-9).
+   * `2` marks a `refresh()` re-ask specifically (vs a verdict-detected re-ask). */
+  _reask: boolean | 2;
   /** The staging the last flush left on a held node, kept across an unflushed
    * rewrite (F-10); valid while `_flushedAt` is the current clock. */
   _flushed: unknown;

@@ -15,7 +15,6 @@ import {
 import {
   $REFRESH,
   CONFIG_ASYNC,
-  CONFIG_AUTHORITATIVE,
   CONFIG_AUTO_DISPOSE,
   CONFIG_CHILDREN_FORBIDDEN,
   CONFIG_FRESH_READ,
@@ -180,6 +179,8 @@ import {
   stagedReaders,
   staleReader,
   quietReask,
+  quietReaskHook,
+  setQuietReaskHook,
   laneDirty,
   externalUntrackHook,
   freshHook,
@@ -448,8 +449,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       if (tx._lane || el._config & CONFIG_LAGS) {
       } else if (
         !(
-          (tx !== flushTransaction && quietReask(el, tx)) ||
-          el._config & (CONFIG_VERDICT | (EFFECT_RENDER << 23))
+          el._config & (CONFIG_VERDICT | (EFFECT_RENDER << 23)) ||
+          (tx !== flushTransaction && quietReaskHook?.(el, tx))
         ) ||
         (observeFlightHook && !(el._config & (EFFECT_RENDER << 23)) && bornInto(el, tx))
       )
@@ -506,7 +507,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   // A `refresh()` is quiet unless the question in flight is new (F-9), or a
   // guess's new question is still held (#4336). A held user write is not an
   // answer, so a refresh over it is a re-ask (D-34, #4887, #4888).
-  let reask =
+  let reask: boolean | 2 =
     (el._flags & REACTIVE_REASK) !== 0 &&
     !(
       el._x !== null &&
@@ -515,7 +516,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
         (el._pendingValue !== NOT_PENDING &&
           !el._x._revert &&
           !(el._flags & REACTIVE_MANUAL_WRITE)))
-    );
+    ) &&
+    2;
 
   // Shadow seat, compared with the seating above (reader-seat-rebuild.md §3.2).
   if (__TEST__)
@@ -677,7 +679,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     if (linked && !reask && el._statusFlags & STATUS_PENDING) reask = !!passHook!(el, 1);
     if (el._x !== null)
       el._x._reask =
-        reask && ((el._statusFlags & STATUS_PENDING) !== 0 || el._pendingValue !== NOT_PENDING);
+        ((el._statusFlags & STATUS_PENDING) !== 0 || el._pendingValue !== NOT_PENDING) && reask;
   }
 
   // A node that died during its own pass is void: unlink the reads made after
@@ -792,7 +794,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       } else {
         el._pendingValue = value;
         // A quiet re-ask that answers synchronously stays verdict-quiet while staged in a hold (F-9, D-31).
-        if (reask) ext(el)._reask = true;
+        if (reask) ext(el)._reask = reask;
         // A staged recovery keeps the error on display until it commits (D-41).
         if (outgoingError) el._x!._shownError = outgoingError;
         // Born held: a read of it this tick is a read of the hold's world.
@@ -1137,7 +1139,7 @@ function frameRead(c: Computed<any>, el: Signal<any> | Computed<any>): boolean {
       (!(
         c._config & (EFFECT_RENDER << 23) ||
         (lane && (c._parent as any)?._type === EFFECT_RENDER) ||
-        (!(c._config & CONFIG_AUTHORITATIVE) && quietReask(el, txOf(el)))
+        quietReaskHook?.(el, txOf(el), c)
       ) ||
         el._config & CONFIG_INPUTS_PUBLISHED)
     )
@@ -2541,6 +2543,7 @@ export function markRefresh(node: Computed<any>, check?: boolean): void {
     throw new Error(REACTIVE_WRITE_IN_OWNED_SCOPE_REFRESH_MESSAGE);
   }
   if (!check && typeof node._fn === "function" && !(node._flags & REACTIVE_DISPOSED)) {
+    setQuietReaskHook(quietReask);
     // A refresh in a manual write's frame re-asks with the write as `prev`
     // (D-8, #3026). The next pass's flight is a quiet re-ask (F-9), unless an
     // input changed this tick.

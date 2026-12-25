@@ -205,7 +205,7 @@ function quietPending(el: Computed<any>): boolean {
     for (const source of x._pendingSources) if (!source._x?._reask) return false;
     return true;
   }
-  return x._reask;
+  return !!x._reask;
 }
 
 /** `isPending` of a held node with a committed value (F-9, D-23): a flight
