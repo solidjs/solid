@@ -382,6 +382,26 @@ const a = <Comp href="/s?a=1&param=2&region=3" title="&amp x &copy y &amp;" />;
   "spread attribute entities without a semicolon stay literal": `
 const a = <a {...props} href="/s?a=1&param=2&region=3" title="&amp x &copy y &amp;" style="content: '&copy'">x</a>;
 `,
+  "static strings written to a property keep their JSX value": `
+const a = <h1 textContent="Terms &amp; Conditions &copy y & more" />;
+const b = <code textContent="C:\\new\\table" />;
+const c = <div innerHTML="
+  <b>one</b>
+" />;
+const d = <style innerHTML=".q::before{content:'\\201C'}" />;
+const e = <input prop:value="Tom &amp; Jerry &copy y & more" />;
+const f = <h1 textContent={"&amp;"} />;
+const g = <input prop:value={"&amp;"} />;
+const h = <input prop:checked />;
+`,
+  "select and option values keep their JSX value": `
+const a = <select value="a&amp;b"><option value="a&amp;b">x</option><option value="&copy y & z">y</option></select>;
+const b = <select value={"&amp;"}><option value={"&amp;"}>x</option></select>;
+const c = <select value={v()}><option value="a&amp;b">x</option></select>;
+const d = <select value="
+"><option value="
+">x</option></select>;
+`,
   "attribute surrogate pair references decode to one character": `
 const a = <a title="&#xD83D;&#xDE00; &#55357;&#56832; &#xD83D;&#56832;">x</a>;
 `,
@@ -1499,4 +1519,23 @@ describe("Babel vs Oxc parity probes", () => {
       });
     });
   }
+});
+
+test.each(["babel", "oxc"])("%s SSR matches a static select value to its option", compiler => {
+  const compile = source =>
+    compiler === "babel"
+      ? compileBabel(source, modes.ssr.options, "probe.jsx")
+      : compileOxc(source, "probe", modes.ssr.options);
+
+  const attribute = compile(
+    `const a = <select value="a&amp;b"><option value="a&amp;b">x</option></select>;`
+  );
+  expect(attribute).toContain('ssrSelect("a&b")');
+  expect(attribute).toContain('ssrOption("a&b"');
+
+  const expression = compile(
+    `const a = <select value={"a&amp;b"}><option value={"a&amp;b"}>x</option></select>;`
+  );
+  expect(expression).toContain('ssrSelect("a&amp;b")');
+  expect(expression).toContain('ssrOption("a&amp;b"');
 });
