@@ -428,13 +428,14 @@ function verdictValue(el: Signal<any> | Computed<any>, c: Computed<any> | null):
       snapshotCaptureActive && c && c._config & CONFIG_IN_SNAPSHOT_SCOPE
         ? el._x?._snapshotValue
         : undefined,
-    served = sv !== undefined && !(owner._statusFlags & STATUS_ERROR);
+    served = sv !== undefined;
   if (__TEST__) shadowExpect(c, el, tracking, latestActive ? 2 : 1, spectating, served);
   if (served) {
     const snapshot = sv === NO_SNAPSHOT ? undefined : sv;
     // A ref's own read is one-shot (#5232).
     if (
-      (el._pendingValue !== NOT_PENDING ? el._pendingValue : el._value) !== snapshot &&
+      ((el._pendingValue !== NOT_PENDING ? el._pendingValue : el._value) !== snapshot ||
+        owner._statusFlags & STATUS_ERROR) &&
       (context !== refOwner || tracking)
     )
       c!._flags |= REACTIVE_SNAPSHOT_STALE;
