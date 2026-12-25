@@ -7,7 +7,7 @@ import {
   parkLoadingWindow,
   releaseFlightTeardown,
   releaseIfSettledUnobserved,
-  retryReaches,
+  reachedSources,
   settleErroredDependents,
   settlePendingSource,
   stageError
@@ -605,19 +605,20 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // A re-park drops sources this pass no longer reaches, from dependents that
       // reached them only through here; their landing walk stops at this node and
       // would never find them (#3456, #4541). Dependents with another path keep
-      // the source. A still-pending source has its own walk to come, unless it is
-      // disposed: then it has none and holds nothing (F-3).
-      if ((notReady || stagedErr) && outgoingPendingSources)
+      // the source. A still-pending source's own walk also misses a dependent that
+      // reached it only through a dependency that dropped it (F-2, #5547); a
+      // disposed one has no walk and holds nothing (F-3). The deps are walked once,
+      // not once per source.
+      if ((notReady || stagedErr) && outgoingPendingSources) {
+        const reached = reachedSources(el);
         for (const source of outgoingPendingSources)
           if (
             source !== el &&
             (source._flags & REACTIVE_DISPOSED ||
-              !(
-                el._x?._pendingSources?.has(source) &&
-                (source._statusFlags & STATUS_PENDING || retryReaches(el, source))
-              ))
+              !(el._x?._pendingSources?.has(source) && reached.has(source)))
           )
             settlePendingSource(el, source);
+      }
     }
   } finally {
     tracking = prevTracking;
