@@ -2904,12 +2904,13 @@ module.exports = [
     // 2026-11-19 (#5085, carries #5075 for #5073: a mount pending only on its own lane's reveal no longer blocks that lane (S-30); lanes.ts heldMountUnder, lane bundles only; CI size head job 135764846606, over main @ bab8a53): cap 35.39 KB unchanged, recorded minified 106,711 -> 106,783 B, measured at 35,369 B brotli. Growth accepted by the maintainer (2026-11-19: "we can raise caps"). Cap at measured + 10 B rounded up to 0.01 KB, never lowered; recorded minified = measured.
     // 2026-11-19 (#5088 for #5077: a declined guess's correction re-runs the zombie rows reading its slot at the landing (D-9, F-1); guesses.ts supersede, optimistic bundles only; CI size check job 135788867977 on 568caae, over main @ a4b4025): 35.39 KB -> 35.45 KB, recorded minified 106,783 -> 106,830 B, measured at 35,431 B brotli. Raise accepted by the maintainer (2026-11-19). Cap at measured + 10 B rounded up to 0.01 KB, never lowered; recorded minified = measured.
     // 2026-12-24 (#5619 for #5618: a change that opens content waits for that content's request beside a guess (F-1, F-2); lanes.ts/guesses.ts, optimistic bundles only, +231 B brotli, +627 B minified; the rest is brotli drift of earlier merges inside the minified allowance; CI size report on a1ff1aa, over main @ 127f6d8 plus #5628; growth accepted by the maintainer 2026-12-24): cap 35.45 -> 36.39 KB, recorded minified 106,830 -> 107,273 B, measured 36,379 B brotli.
-    limit: "36.39 KB",
+    // 2026-12-25 (batch for #5633-#5639, #5651, #5652: optimistic updates beside held changes, refreshes and errors (#5641-#5647, #5654) and a held error kept past `equals` (#5655, the only one outside the optimistic code, +16 B minified); all nine merged over main @ 9f98d758a, +122 B brotli, +322 B minified; the rest is drift of earlier merges; growth accepted by the maintainer 2026-12-25): cap 36.39 -> 36.52 KB, recorded minified 107,273 -> 107,610 B, measured 36,502 B brotli.
+    limit: "36.52 KB",
     // An Errored heals when the last reader that caught its error is disposed (#4373, #4384, 2026-10-28, re-recorded over next @ cbc0eebd): recorded minified 96,989 -> 97,047 B (+58 B minified over next's record), measured locally (linux) at 31,811 B brotli. Recorded minified = measured; CI re-bases.
     // Boundary readers keyed by the source they wait on (#4373), with enterLane's tail folded into one else-chain as an offset (-29 B on lane pages) (#4384, 2026-10-28, re-recorded over next @ 1b32ff2e): recorded minified 97,024 -> 97,045 B (+21 B minified over next's record), measured locally (linux) at 31,798 B brotli. Recorded minified = measured; CI re-bases.
     // latest() read inline and through a memo show the same screen (#4284 through a memo; a plain write beside an async memo), 2026-10-29, over next @ 7ebd4a32: recorded minified 97,045 -> 97,426 B (+240 B minified over next), measured locally (linux) at 31,976 B brotli (+109 B over next). A render effect a verdict memo's change re-runs reads as its verdict reader for that pass (`laneDirty`), a pass that read a staging before the frame had a transaction re-derives once as a verdict reader only if the frame parks, `latest()` of a first load in flight in a verdict lane is loading (also through an identity memo, a derived store and `isPending`), a lane's dissolution leaves such a load and the nodes pending on it uninitialized instead of committing `undefined`, a verdict lane born at a seam is judged at it, a pass born in a staged reader stays the frame's on a verdict-memo read (C4, #4010), a plain write beside `latest()` computes once (the seam re-derives a pre-transaction staged reader only if the frame parks), a verdict reader's plain read of a staging in a transaction only a `latest()` opened is the frame's read, so a memo of `latest()` computes once too (D-22; not a pass with no value yet, D-6), and an error stays the display while the memo it came through re-asks, a Loading fallback behind it included (D-39, async-gen 91501 #1831). recompute's CONFIG_VERDICT clear now sits behind the lane engine: -21 B minified on every floor. Correctness; the maintainer: "only flag me if brotli goes more than 20kb" (2026-10-29). Cap unchanged; recorded minified = measured.
     // 2026-11-19 (#5055: markRaw accepts a class; CI size head job 135428351139 on 8d9bf2b, over main @ 7f86b2d): recorded minified 106,661 -> 106,711 B, measured 35,368 B brotli; cap unchanged. Recorded minified = measured.
-    capMinified: 107273,
+    capMinified: 107610,
     alias
   },
   {
@@ -3225,8 +3226,9 @@ module.exports = [
     // 2026-11-18 (#5011, #5017 from #5013: a delegated container's capture listener clears the event-owner mark so a re-dispatched Event runs its handlers again; +89 B minified on every bundle with delegation; CI Size run 44281451857, over main @ e57fc3f): cap 13.84 KB -> 13.86 KB, recorded minified 37,611 -> 37,620 B, measured at 13,847 B brotli. Growth accepted by the maintainer (2026-11-18: "We shouldn't block a good pr on size").
     // 2026-12-19 (#5162: a first load under an open action waits for the commit while a render effect outside its boundary still shows the frame before the write (F-1, F-4); boundaries.ts shownOutside, carries #5227; Loading bundles only; growth accepted by the maintainer 2026-12-19, PR #5477): cap 13.86 -> 13.97 KB, recorded minified 37,620 -> 37,957 B, measured 13,960 B brotli.
     // 2026-12-21 (#5523 for #5517/#5519: an Errored keeps its fallback while the reader's source still shows the error (D-41), a Loading while a reader's first run is held (F-4, F-7); +30 B minified on every boundary bundle, brotli mostly layout; CI size head job 157103934420 on 7d2827d, over main @ 3ac4e7b; growth accepted by the maintainer 2026-12-21): cap 13.97 -> 13.99 KB, recorded minified 37,957 -> 37,987 B, measured 13,978 B brotli.
-    limit: "13.99 KB",
-    capMinified: 37987,
+    // 2026-12-25 (batch for #5633-#5639, #5651, #5652: optimistic updates beside held changes, refreshes and errors (#5641-#5647, #5654) and a held error kept past `equals` (#5655, the only one outside the optimistic code, +16 B minified); all nine merged over main @ 9f98d758a, +41 B brotli, +16 B minified; the rest is drift of earlier merges; growth accepted by the maintainer 2026-12-25): cap 13.99 -> 14.03 KB, recorded minified 37,987 -> 37,980 B, measured 14,017 B brotli.
+    limit: "14.03 KB",
+    capMinified: 37980,
     alias
   },
   {
@@ -3593,8 +3595,9 @@ module.exports = [
     // 2026-11-18 (#5011, #5017 from #5013: a delegated container's capture listener clears the event-owner mark so a re-dispatched Event runs its handlers again; +89 B minified on every bundle with delegation; CI Size run 44281451857, over main @ e57fc3f): cap 15.59 KB unchanged, recorded minified 42,513 -> 42,570 B, measured at 15,569 B brotli. Growth accepted by the maintainer (2026-11-18: "We shouldn't block a good pr on size").
     // 2026-12-19 (#5162: a first load under an open action waits for the commit while a render effect outside its boundary still shows the frame before the write (F-1, F-4); boundaries.ts shownOutside, carries #5227; Loading bundles only; growth accepted by the maintainer 2026-12-19, PR #5477): cap 15.59 -> 15.70 KB, recorded minified 42,570 -> 42,903 B, measured 15,689 B brotli.
     // 2026-12-21 (#5523 for #5517/#5519: an Errored keeps its fallback while the reader's source still shows the error (D-41), a Loading while a reader's first run is held (F-4, F-7); +30 B minified on every boundary bundle, brotli mostly layout; CI size head job 157103934420 on 7d2827d, over main @ 3ac4e7b; growth accepted by the maintainer 2026-12-21): cap 15.70 -> 15.72 KB, recorded minified 42,903 -> 42,933 B, measured 15,707 B brotli.
-    limit: "15.72 KB",
-    capMinified: 42933,
+    // 2026-12-25 (batch for #5633-#5639, #5651, #5652: optimistic updates beside held changes, refreshes and errors (#5641-#5647, #5654) and a held error kept past `equals` (#5655, the only one outside the optimistic code, +16 B minified); all nine merged over main @ 9f98d758a, +3 B brotli, +16 B minified; the rest is drift of earlier merges; growth accepted by the maintainer 2026-12-25): cap 15.72 -> 15.74 KB, recorded minified 42,933 -> 42,926 B, measured 15,722 B brotli.
+    limit: "15.74 KB",
+    capMinified: 42926,
     alias: observeAlias
   },
   {
@@ -4111,8 +4114,9 @@ module.exports = [
     // 2026-11-09 (store guess carrier, over next @ eef34fd9d): `OPTIMISTIC_REVERTED` fans a store's guess carrier out per guessed key (attribution.ts, S-59/#4724): measured 30,148 B / 88,918 B minified (+28 B brotli, +76 B minified over the record). 0 B on the core floor and the compiled floor.
     // 2026-11-18 (#5011, #5017 from #5013: a delegated container's capture listener clears the event-owner mark so a re-dispatched Event runs its handlers again; +89 B minified on every bundle with delegation; CI Size run 44281451857, over main @ e57fc3f): cap 30.16 KB -> 30.22 KB, recorded minified 88,918 -> 88,919 B, measured at 30,201 B brotli. Growth accepted by the maintainer (2026-11-18: "We shouldn't block a good pr on size").
     // 2026-12-19 (#5162: a first load under an open action waits for the commit while a render effect outside its boundary still shows the frame before the write (F-1, F-4); boundaries.ts shownOutside, carries #5227; Loading bundles only; growth accepted by the maintainer 2026-12-19, PR #5477): cap 30.22 -> 30.28 KB, recorded minified 88,919 -> 89,176 B, measured 30,264 B brotli.
-    limit: "30.28 KB",
-    capMinified: 89176,
+    // 2026-12-25 (batch for #5633-#5639, #5651, #5652: optimistic updates beside held changes, refreshes and errors (#5641-#5647, #5654) and a held error kept past `equals` (#5655, the only one outside the optimistic code, +16 B minified); all nine merged over main @ 9f98d758a, 0 B brotli, +16 B minified; the rest is drift of earlier merges; growth accepted by the maintainer 2026-12-25): cap 30.28 -> 30.31 KB, recorded minified 89,176 -> 89,198 B, measured 30,294 B brotli.
+    limit: "30.31 KB",
+    capMinified: 89198,
     alias: observeAlias
   },
   // Compiled-template scenarios (2026-10-05): the four `app:` fixtures above
@@ -4558,8 +4562,9 @@ module.exports = [
     // #4689): measured 32,988 B / 101,325 B minified; the cap raised in
     // its PR with the growth accepted (the rulings' cost on this chunk).
     // 2026-11-26 (re-record on main @ 5420b4a, after the 11-24 fix batch and 2.0.4): measured 33,083 B brotli / 101,333 B minified (was over its cap with the minified allowance nearly spent). Cap at measured + 10 B; recorded minified reset to the measure.
-    limit: "33.10 KB",
-    capMinified: 101333,
+    // 2026-12-25 (batch for #5633-#5639, #5651, #5652: optimistic updates beside held changes, refreshes and errors (#5641-#5647, #5654) and a held error kept past `equals` (#5655, the only one outside the optimistic code, +16 B minified); all nine merged over main @ 9f98d758a, -5 B brotli, +16 B minified; the rest is drift of earlier merges; growth accepted by the maintainer 2026-12-25): cap 33.10 -> 33.14 KB, recorded minified 101,333 -> 100,042 B, measured 33,129 B brotli.
+    limit: "33.14 KB",
+    capMinified: 100042,
     alias
   },
   {
@@ -5527,6 +5532,7 @@ module.exports = [
     // #5460 (2026-12-18, carries #5332: a sync optimistic memo's input change holds with its guess, +9 B minified on every bundle; CI size head job 155009722262 on ce7bb68): frozen floor 34.49 -> 34.52 KB, recorded minified 102,956 -> 102,978 B, measured 34,503 B brotli. Size-Exception in the PR body.
     // 2026-12-19 (#5162: a first load under an open action waits for the commit while a render effect outside its boundary still shows the frame before the write (F-1, F-4); boundaries.ts shownOutside, carries #5227; Loading bundles only; growth accepted by the maintainer 2026-12-19, PR #5477): cap 34.52 -> 34.62 KB, recorded minified 102,978 -> 103,451 B, measured 34,607 B brotli.
     // 2026-12-21 (#5523 for #5517/#5519: an Errored keeps its fallback while the reader's source still shows the error (D-41), a Loading while a reader's first run is held (F-4, F-7); +30 B minified on every boundary bundle, brotli mostly layout; CI size head job 157103934420 on 7d2827d, over main @ 3ac4e7b; growth accepted by the maintainer 2026-12-21): frozen floor (floor-caps.json) 34.62 -> 34.73 KB, recorded minified 103,451 -> 103,489 B, measured 34,713 B brotli. Size-Exception in the PR body.
+    // 2026-12-25 (batch for #5633-#5639, #5651, #5652: optimistic updates beside held changes, refreshes and errors (#5641-#5647, #5654) and a held error kept past `equals` (#5655, the only one outside the optimistic code, +16 B minified); all nine merged over main @ 9f98d758a, +84 B brotli, +16 B minified; the rest is drift of earlier merges; growth accepted by the maintainer 2026-12-25): cap 34.73 -> 34.77 KB, recorded minified 103,489 -> 103,532 B, measured 34,751 B brotli.
     limit: floorCaps["page: base server components (hydrating + dynamic + frames + sf reference)"],
     capMinified:
       floorMinified["page: base server components (hydrating + dynamic + frames + sf reference)"],
@@ -5945,6 +5951,7 @@ module.exports = [
     // 2026-12-22 (#5239, #5251, #5257: an action started inside a flush is its own frame, so its guess and its wait do not reach later work (D-4, D-9, D-33); action.ts + scheduler.ts endSlice, bundles with action() only, +78 B minified over main @ 4a36957, CI size job 157628084441; growth accepted by the maintainer 2026-12-22, PR #5549): frozen floor (floor-caps.json, Size-Exception in the PR body) 42.49 -> 42.52 KB, recorded minified 127,281 -> 127,343 B, measured 42,504 B brotli.
     // 2026-12-22 (#5092: a branch a read-ahead latest() opens waits with the hold when it mounted pending content, and only latest()'s own readers show ahead (D-25, S-46); lanes.ts laneStage + verdict.ts keepReaders, isPending/latest bundles only, +231 B minified over main @ 017ac72, CI size job 157908716700; growth accepted by the maintainer 2026-12-22, PR #5552): frozen floor (floor-caps.json, Size-Exception in the PR body) 42.52 -> 42.63 KB, recorded minified 127,343 -> 127,574 B, measured 42,620 B brotli.
     // 2026-12-24 (#5588, #5578, #5577 and three audit leftovers, one record for the batch: a read-ahead reader does not keep a fallback (D-25), a guess shows beside another hold's request (F-6), a mount keeps its hold under a guess (F-7); boundaries.ts +22 B, lanes.ts/guesses.ts/scheduler.ts lane bundles only; measured locally on the four merged together over main @ 16fa309, minified corrected by CI's constant +37 B on this scenario; growth accepted by the maintainer 2026-12-24, PRs #5591, #5593, #5596, #5597): frozen floor (floor-caps.json, Size-Exception in the PR body) 42.63 -> 42.71 KB, recorded minified 127,574 -> 127,845 B, measured 42,686 B brotli.
+    // 2026-12-25 (batch for #5633-#5639, #5651, #5652: optimistic updates beside held changes, refreshes and errors (#5641-#5647, #5654) and a held error kept past `equals` (#5655, the only one outside the optimistic code, +16 B minified); all nine merged over main @ 9f98d758a, +99 B brotli, +104 B minified; the rest is drift of earlier merges; growth accepted by the maintainer 2026-12-25): cap 42.71 -> 42.77 KB, recorded minified 127,845 -> 127,978 B, measured 42,756 B brotli.
     limit: floorCaps["page: live server components (base + live/GET + action + isPending/latest)"],
     capMinified:
       floorMinified["page: live server components (base + live/GET + action + isPending/latest)"],
@@ -6139,8 +6146,9 @@ module.exports = [
     // #5460 (2026-12-18, carries #5332, +9 B minified; brotli +92 B over base is mangle-layout noise; CI size head job 155009722262 on ce7bb68): cap 36.47 -> 36.52 KB, recorded minified 109,267 -> 109,289 B, measured 36,507 B brotli.
     // 2026-12-19 (#5162: a first load under an open action waits for the commit while a render effect outside its boundary still shows the frame before the write (F-1, F-4); boundaries.ts shownOutside, carries #5227; Loading bundles only; growth accepted by the maintainer 2026-12-19, PR #5477): cap 36.52 -> 36.60 KB, recorded minified 109,289 -> 109,764 B, measured 36,581 B brotli.
     // 2026-12-21 (#5523 for #5517/#5519: an Errored keeps its fallback while the reader's source still shows the error (D-41), a Loading while a reader's first run is held (F-4, F-7); +30 B minified on every boundary bundle, brotli mostly layout; CI size head job 157103934420 on 7d2827d, over main @ 3ac4e7b; growth accepted by the maintainer 2026-12-21): cap 36.60 -> 36.67 KB, recorded minified 109,764 -> 109,802 B, measured 36,656 B brotli.
-    limit: "36.67 KB",
-    capMinified: 109802,
+    // 2026-12-25 (batch for #5633-#5639, #5651, #5652: optimistic updates beside held changes, refreshes and errors (#5641-#5647, #5654) and a held error kept past `equals` (#5655, the only one outside the optimistic code, +16 B minified); all nine merged over main @ 9f98d758a, 0 B brotli, +16 B minified; the rest is drift of earlier merges; growth accepted by the maintainer 2026-12-25): cap 36.67 -> 36.69 KB, recorded minified 109,802 -> 109,846 B, measured 36,677 B brotli.
+    limit: "36.69 KB",
+    capMinified: 109846,
     alias: pageAlias
   },
   {
@@ -6372,8 +6380,9 @@ module.exports = [
     // 2026-12-22 (#5092: a branch a read-ahead latest() opens waits with the hold when it mounted pending content, and only latest()'s own readers show ahead (D-25, S-46); lanes.ts laneStage + verdict.ts keepReaders, isPending/latest bundles only, +233 B minified over main @ 017ac72, CI size job 157908716700; growth accepted by the maintainer 2026-12-22, PR #5552): cap 46.68 -> 46.77 KB, recorded minified 135,875 -> 136,178 B, measured 46,758 B brotli (main was already 70 B over the recorded minified).
     // 2026-12-24 (#5588, #5578, #5577 and three audit leftovers, one record for the batch: a read-ahead reader does not keep a fallback (D-25), a guess shows beside another hold's request (F-6), a mount keeps its hold under a guess (F-7); boundaries.ts +22 B, lanes.ts/guesses.ts/scheduler.ts lane bundles only; measured locally on the four merged together over main @ 16fa309, minified corrected by CI's constant +37 B on this scenario; growth accepted by the maintainer 2026-12-24, PRs #5591, #5593, #5596, #5597): cap 46.77 -> 46.89 KB, recorded minified 136,178 -> 136,476 B, measured 46,866 B brotli.
     // 2026-12-24 (#5628 for #5622: content that waits only on another hold's request no longer blocks a guess (F-6, F-11); lanes.ts/scheduler.ts/async.ts lane bundles only; measured locally with #5625 and #5627 merged, over main @ 127f6d8, minified corrected by CI's constant +37 B on this scenario; growth accepted by the maintainer 2026-12-24): cap 46.89 -> 46.93 KB, recorded minified 136,476 -> 136,654 B, measured 46,913 B brotli.
-    limit: "46.93 KB",
-    capMinified: 136654,
+    // 2026-12-25 (batch for #5633-#5639, #5651, #5652: optimistic updates beside held changes, refreshes and errors (#5641-#5647, #5654) and a held error kept past `equals` (#5655, the only one outside the optimistic code, +16 B minified); all nine merged over main @ 9f98d758a, +63 B brotli, +104 B minified; the rest is drift of earlier merges; growth accepted by the maintainer 2026-12-25): cap 46.93 -> 47.00 KB, recorded minified 136,654 -> 136,773 B, measured 46,981 B brotli.
+    limit: "47.00 KB",
+    capMinified: 136773,
     alias: pageAlias
   },
   {
@@ -6610,8 +6619,9 @@ module.exports = [
     // Re-record after optimism batch 1 (2026-12-15: #5352, #5213, #5421, #5193, #5364, and #5422 carrying #5272 and #5333; CI size head job 152482524015 on 6e32771, over main @ 19c38aa; the maintainer agreed to the re-record 2026-12-15): cap 41.95 -> 42.03 KB, recorded minified 126,881 -> 126,976 B, measured 42,019 B brotli.
     // 2026-12-18 (#5461 for #5459: dispose() parks an owner its parent's running pass removes, until that pass commits; offset in the floor by creatorPass() and dropping GlobalQueue._dispose, so hello world stays under 10,000 B; CI size check job 155041181250 on 6d0d9ee, over main @ 3750297; the maintainer chose always-in-dispose with offsets, 2026-12-18): 42.03 KB -> 42.06 KB, recorded minified 126,976 -> 127,128 B, measured 42,042 B brotli. Cap at measured + 10 B rounded up to 0.01 KB; recorded minified = measured.
     // 2026-12-19 (#5162: a first load under an open action waits for the commit while a render effect outside its boundary still shows the frame before the write (F-1, F-4); boundaries.ts shownOutside, carries #5227; Loading bundles only; growth accepted by the maintainer 2026-12-19, PR #5477): cap 42.06 -> 42.22 KB, recorded minified 127,128 -> 127,483 B, measured 42,210 B brotli.
-    limit: "42.22 KB",
-    capMinified: 127483,
+    // 2026-12-25 (batch for #5633-#5639, #5651, #5652: optimistic updates beside held changes, refreshes and errors (#5641-#5647, #5654) and a held error kept past `equals` (#5655, the only one outside the optimistic code, +16 B minified); all nine merged over main @ 9f98d758a, +54 B brotli, +16 B minified; the rest is drift of earlier merges; growth accepted by the maintainer 2026-12-25): cap 42.22 -> 42.28 KB, recorded minified 127,483 -> 127,639 B, measured 42,267 B brotli.
+    limit: "42.28 KB",
+    capMinified: 127639,
     alias: pageAlias,
     conditions: solidConditions,
     compile: { hydratable: true }
@@ -6881,12 +6891,13 @@ module.exports = [
     // 2026-12-22 (#5092: a branch a read-ahead latest() opens waits with the hold when it mounted pending content, and only latest()'s own readers show ahead (D-25, S-46); lanes.ts laneStage + verdict.ts keepReaders, isPending/latest bundles only, +245 B minified over main @ 017ac72, CI size job 157908716700; growth accepted by the maintainer 2026-12-22, PR #5552): cap 52.39 -> 52.48 KB, recorded minified 153,489 -> 153,734 B, measured 52,462 B brotli.
     // 2026-12-24 (#5588, #5578, #5577 and three audit leftovers, one record for the batch: a read-ahead reader does not keep a fallback (D-25), a guess shows beside another hold's request (F-6), a mount keeps its hold under a guess (F-7); boundaries.ts +22 B, lanes.ts/guesses.ts/scheduler.ts lane bundles only; measured locally on the four merged together over main @ 16fa309, minified corrected by CI's constant +37 B on this scenario; growth accepted by the maintainer 2026-12-24, PRs #5591, #5593, #5596, #5597): cap 52.48 -> 52.63 KB, recorded minified 153,734 -> 154,012 B, measured 52,605 B brotli.
     // 2026-12-24 (#5628 for #5622: content that waits only on another hold's request no longer blocks a guess (F-6, F-11); lanes.ts/scheduler.ts/async.ts lane bundles only; measured locally with #5625 and #5627 merged, over main @ 127f6d8, minified corrected by CI's constant +37 B on this scenario; growth accepted by the maintainer 2026-12-24): cap 52.63 -> 52.68 KB, recorded minified 154,012 -> 154,189 B, measured 52,664 B brotli.
-    limit: "52.68 KB",
+    // 2026-12-25 (batch for #5633-#5639, #5651, #5652: optimistic updates beside held changes, refreshes and errors (#5641-#5647, #5654) and a held error kept past `equals` (#5655, the only one outside the optimistic code, +16 B minified); all nine merged over main @ 9f98d758a, +30 B brotli, +104 B minified; the rest is drift of earlier merges; growth accepted by the maintainer 2026-12-25): cap 52.68 -> 52.72 KB, recorded minified 154,189 -> 154,308 B, measured 52,701 B brotli.
+    limit: "52.72 KB",
     // An Errored heals when the last reader that caught its error is disposed (#4373, #4384, 2026-10-28, re-recorded over next @ cbc0eebd): recorded minified 140,451 -> 140,509 B (+58 B minified over next's record), measured locally (linux) at 47,516 B brotli. Recorded minified = measured; CI re-bases.
     // Boundary readers keyed by the source they wait on (#4373), with enterLane's tail folded into one else-chain as an offset (-29 B on lane pages) (#4384, 2026-10-28, re-recorded over next @ 1b32ff2e): recorded minified 140,463 -> 140,485 B (+22 B minified over next's record), measured locally (linux) at 47,547 B brotli. Recorded minified = measured; CI re-bases.
     // latest() read inline and through a memo show the same screen (#4284 through a memo; a plain write beside an async memo), 2026-10-29, over next @ 7ebd4a32: recorded minified 140,485 -> 140,983 B (+405 B minified over next), measured locally (linux) at 47,722 B brotli (+162 B over next). A render effect a verdict memo's change re-runs reads as its verdict reader for that pass (`laneDirty`), a pass that read a staging before the frame had a transaction re-derives once as a verdict reader only if the frame parks, `latest()` of a first load in flight in a verdict lane is loading (also through an identity memo, a derived store and `isPending`), a lane's dissolution leaves such a load and the nodes pending on it uninitialized instead of committing `undefined`, a verdict lane born at a seam is judged at it, a pass born in a staged reader stays the frame's on a verdict-memo read (C4, #4010), a plain write beside `latest()` computes once (the seam re-derives a pre-transaction staged reader only if the frame parks), a verdict reader's plain read of a staging in a transaction only a `latest()` opened is the frame's read, so a memo of `latest()` computes once too (D-22; not a pass with no value yet, D-6), and an error stays the display while the memo it came through re-asks, a Loading fallback behind it included (D-39, async-gen 91501 #1831). recompute's CONFIG_VERDICT clear now sits behind the lane engine: -21 B minified on every floor. Correctness; the maintainer: "only flag me if brotli goes more than 20kb" (2026-10-29). Cap unchanged; recorded minified = measured.
     // 2026-11-19 (#5055: markRaw accepts a class; CI size head job 135428351139 on 8d9bf2b, over main @ 7f86b2d): recorded minified 150,907 -> 150,927 B, measured 51,339 B brotli; cap unchanged. Recorded minified = measured.
-    capMinified: 154189,
+    capMinified: 154308,
     alias: pageAlias,
     conditions: solidConditions,
     compile: { hydratable: true }
