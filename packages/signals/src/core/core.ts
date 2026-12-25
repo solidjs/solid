@@ -164,6 +164,7 @@ import {
   insertSubs,
   joinFuture,
   passLane,
+  reasks,
   queuePendingNode,
   schedule,
   setPassLane,
@@ -2035,8 +2036,7 @@ export function read<T>(el: any): T {
       committed = observeFlightHook!(c as Computed<any>, el);
     else if (
       passLane !== null &&
-      (!((c as Computed<any> | null)?._statusFlags! & STATUS_UNINITIALIZED) ||
-        bornOfLaneRerun(c as Computed<any>))
+      (!((c as Computed<any> | null)?._statusFlags! & STATUS_UNINITIALIZED) || reasks(el))
     )
       // Lane work is served the committed value unless it read this flush's
       // staging (F-2, S-57).
@@ -2111,19 +2111,6 @@ export function read<T>(el: any): T {
     schedule();
   }
   return value;
-}
-
-/** A first pass a guess lane's re-run creates stands where the memo it
- * replaces stood, so lane work's read of a parent's flight is the screen's
- * for it too (#4824). A boundary's structure (F-7, #3835) and a mount a
- * display-ahead read opens (S-58, D-25) still see the flight. */
-function bornOfLaneRerun(c: Computed<any>): unknown {
-  const p = c._parent as Computed<any> | null;
-  return (
-    passLane!._parent?._verdict !== passLane &&
-    p?._fn &&
-    !((p._statusFlags & STATUS_UNINITIALIZED) | (p._config & CONFIG_FRAME))
-  );
 }
 
 /** A reader served the screen reads a shown error until its replacement
