@@ -236,3 +236,86 @@ describe("render(h(App), el)", () => {
     dispose();
   });
 });
+
+// The automatic JSX runtime calls h(type, { ...props, children: [...] }).
+describe("children passed as an array prop", () => {
+  test("an element keeps accessors reactive and their siblings in place", () => {
+    const [count, setCount] = createSignal(1);
+    const [open, setOpen] = createSignal(false);
+    for (const attrs of [{}, { title: () => `t${count()}` }]) {
+      setCount(1);
+      setOpen(false);
+      flush();
+      const children = [
+        "Count: ",
+        count,
+        false,
+        null,
+        h("input", {}),
+        () => h("textarea", {}),
+        h(Show, { when: open, children: "open" })
+      ];
+      const props = { ...attrs, children };
+      const el = document.createElement("div");
+      const dispose = render(h("p", props), el);
+      flush();
+      const p = el.firstChild;
+      const [input, textarea] = p.children;
+      expect(p.textContent).toBe("Count: 1");
+      setCount(2);
+      setOpen(true);
+      flush();
+      expect(p.textContent).toBe("Count: 2open");
+      expect(p.children[0]).toBe(input);
+      expect(p.children[1]).toBe(textarea);
+      expect(props.children).toBe(children);
+      expect(children[1]).toBe(count);
+      dispose();
+    }
+  });
+
+  test("a flow component creates its children once", () => {
+    const [on, setOn] = createSignal(false);
+    let created = 0;
+    const Toggle = () => (created++, h(Show, { when: on, fallback: "no", children: "yes" }));
+    const el = document.createElement("div");
+    const dispose = render(
+      h(Show, { when: () => true, children: [h(Toggle, {}), h("i", { children: "!" })] }),
+      el
+    );
+    expect(el.innerHTML).toBe("no<i>!</i>");
+    setOn(true);
+    flush();
+    expect(el.innerHTML).toBe("yes<i>!</i>");
+    expect(created).toBe(1);
+    dispose();
+  });
+
+  test("a component that forwards its props keeps every child in place", () => {
+    const [count, setCount] = createSignal(1);
+    const Button = props => h("button.btn", props);
+    const el = document.createElement("div");
+    const dispose = render(
+      h(Button, { type: "button", children: [h("i", {}), count, () => h("input", {})] }),
+      el
+    );
+    flush();
+    const [icon, input] = el.firstChild.children;
+    expect(el.textContent).toBe("1");
+    setCount(2);
+    flush();
+    expect(el.textContent).toBe("2");
+    expect(el.firstChild.children[0]).toBe(icon);
+    expect(el.firstChild.children[1]).toBe(input);
+    dispose();
+  });
+
+  test("a component gets an array without functions as passed", () => {
+    const children = ["a", ["b"], { id: 1 }];
+    let seen;
+    const List = props => ((seen = props.children), "ok");
+    const dispose = render(h(List, { children }), document.createElement("div"));
+    expect(seen).toBe(children);
+    dispose();
+  });
+});

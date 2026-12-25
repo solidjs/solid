@@ -46,6 +46,18 @@ function resolveThunks(value: any): any {
   return value;
 }
 
+// As compiled JSX passes an array of children: `insert` would call a raw function
+// in it again whenever another child changes (#5072).
+function resolveChildren(value: any): any {
+  if (Array.isArray(value)) return value.map(resolveChildren);
+  if (typeof value !== "function" || value.length) return value;
+  return (value as any)[$ELEMENT] ? resolveChildren(value()) : memo(() => resolveChildren(value()));
+}
+
+function hasFunction(list: any[]): boolean {
+  return list.some(v => (Array.isArray(v) ? hasFunction(v) : typeof v === "function" && !v.length));
+}
+
 // Common arities (1 and 2) are hand-shaped so the wrapped function has
 // the right native `length` without paying for `defineProperty`. 1-arity
 // covers most render-props and 1-arity event handlers; 2-arity covers
@@ -115,6 +127,11 @@ function componentProps(src: Props | undefined, children: any[], isFragment: boo
         configurable: true
       };
     }
+    rewritten = true;
+  }
+  const list = d.children?.value;
+  if (Array.isArray(list) && hasFunction(list)) {
+    d.children = { get: () => resolveChildren(list), enumerable: true, configurable: true };
     rewritten = true;
   }
   const getters: string[] = [];
@@ -192,9 +209,13 @@ function materialize(args: any[]): ExpandableNode | ExpandableNode[] {
         } else if (d[k].get) dynamic = true;
       }
       const props = rewritten || getters.length ? ownProps(d, getters) : l;
+      const list = d.children?.value;
+      const insertList = !args.length && Array.isArray(list);
+      const skipChildren = insertList || !!args.length;
       dynamic
-        ? spread(e as Element, props, !!args.length)
-        : assign(e as Element, props, !!args.length);
+        ? spread(e as Element, props, skipChildren)
+        : assign(e as Element, props, skipChildren);
+      if (insertList) insert(e as Element, resolveChildren(list));
     } else if ("function" === type) {
       if (!e) {
         const first = args[0];
