@@ -1,4 +1,5 @@
 /**
+ * @jsxImportSource @solidjs/web
  * @vitest-environment jsdom
  */
 // #5651: the detail of the selected card, once per list, while an accepted move
