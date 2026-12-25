@@ -61,6 +61,7 @@ import {
   schedule,
   txOf,
   reasks,
+  keeps,
   unhold,
   freshHook,
   holdWorkHook,
@@ -437,8 +438,18 @@ export function handleAsync<T>(
   ext(el)._inFlight = result as PromiseLike<T> | AsyncIterable<T>;
   // Upkept only with the verdict engine (`holdWorkHook`); see `holdWork` (D-25).
   if (holdWorkHook) el._config |= CONFIG_ASYNC;
-  // Provenance (D-34): the question this flight answers.
-  el._x!._q = question || MAINLINE_QUESTION;
+  // Provenance (D-34): the question this flight answers. A `refresh()` asks the
+  // same one again: it also answers the newer action that asked it before (#5638).
+  let q: number;
+  el._x!._q =
+    laneStageHook &&
+    el._flags & REACTIVE_REASK &&
+    !(el._config & CONFIG_GUESS) &&
+    question &&
+    (q = el._x!._q) > question &&
+    q < MAINLINE_QUESTION
+      ? q
+      : question || MAINLINE_QUESTION;
   // The asking pass read every input, so earlier propagated pending does not
   // describe this answer; left, it would hold the node past it (#3373).
   el._x!._pendingSources = undefined;
@@ -852,6 +863,7 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
         if (laneStageHook && (sub._config & (CONFIG_OVERRIDE | CONFIG_GUESS)) === CONFIG_OVERRIDE)
           // The frame has a flight to hold on (lanes.ts `lanesBlocked`).
           joinFuture(null);
+        if (guessing && pendingSource && !sub._statusFlags) keeps.set(sub, sub._depGen);
         // Pending enters a held memo's hold without re-running it, so the write that
         // started the flight is held with it (D-9). A render effect's membership is
         // its pass's.

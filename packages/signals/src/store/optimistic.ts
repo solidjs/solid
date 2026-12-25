@@ -430,14 +430,13 @@ export function makeOptimisticStore<T extends object = {}>(
     (derived ? third : second) as ProjectionOptions,
     true
   );
-  return [
-    store,
-    (fn: (draft: T) => T | void) => (
-      __DEV__ &&
-        derived &&
-        (devGuardOptimisticBeforeLoad((store as any)[$STORE]._fam.node),
-        devWarnOptimisticWhileLoading((store as any)[$STORE]._fam.node)),
-      settle(store, fn)
-    )
-  ];
+  const set = ((store as any)[$STORE]._fam.set = (at: any, fn: (draft: any) => any): void => {
+    if (__DEV__ && derived) {
+      const node = (store as any)[$STORE]._fam.node;
+      devGuardOptimisticBeforeLoad(node);
+      devWarnOptimisticWhileLoading(node);
+    }
+    settle(at, fn);
+  });
+  return [store, fn => set(store, fn)];
 }

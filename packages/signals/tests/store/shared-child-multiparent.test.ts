@@ -8,7 +8,14 @@
  * following.
  */
 import { describe, expect, it } from "vitest";
-import { createEffect, createRoot, createStore, flush, snapshot } from "../../src/index.js";
+import {
+  createEffect,
+  createRoot,
+  createStore,
+  flush,
+  markRaw,
+  snapshot
+} from "../../src/index.js";
 
 describe("shared child reachable via two parents", () => {
   it("write through path A is visible through path B: reads, snapshot, subscription", () => {
@@ -181,5 +188,91 @@ describe("shared child reachable via two parents", () => {
       if (item.next) expect(item.next.prev).toBe(item);
     }
     expect(ids).toEqual([10, 1, 2, 3, 4]);
+  });
+
+  describe("inside an object never read through the store", () => {
+    it("snapshot sees a write to a child shared with it", () => {
+      const shared = { count: 1 };
+      const raw = { a: { child: shared }, b: { child: shared }, c: { count: 1 } };
+      const [s, setS] = createStore(raw);
+      setS(d => {
+        d.a.child.count = 2;
+      });
+      flush();
+
+      const snap = snapshot(s);
+      expect(snap.b.child.count).toBe(2);
+      expect(snap.b.child).toBe(snap.a.child);
+      expect(snap.c).toBe(raw.c);
+      expect(raw.b.child.count).toBe(1);
+    });
+
+    it("snapshot points a sibling's back-reference at the copy", () => {
+      type Row = { count: number; list?: { rows: Row[] }; meta: { tag: string } };
+      const raw: { rows: Row[] } = { rows: [1, 2].map(count => ({ count, meta: { tag: "t" } })) };
+      raw.rows.forEach(row => (row.list = raw));
+      const [s, setS] = createStore(raw);
+      setS(d => {
+        d.rows[0].count = 10;
+      });
+      flush();
+
+      const snap = snapshot(s);
+      expect(snap.rows[1].list).toBe(snap);
+      expect(snap.rows[1].count).toBe(2);
+      expect(snap.rows[1].meta).toBe(raw.rows[1].meta);
+      expect(raw.rows[1].list).toBe(raw);
+    });
+
+    it("snapshot unwraps a store it holds", () => {
+      const [inner, setInner] = createStore({ count: 1 });
+      const [s] = createStore({ a: { inner } });
+      setInner(d => {
+        d.count = 2;
+      });
+      flush();
+
+      const snap = snapshot(s);
+      expect(snap.a.inner).not.toBe(inner);
+      expect(snap.a.inner).toEqual({ count: 2 });
+    });
+
+    it("snapshot copies frozen objects and accessors, and runs no getter", () => {
+      const shared = { count: 1 };
+      let runs = 0;
+      const holder = Object.freeze({
+        list: Object.freeze([shared]),
+        get total() {
+          runs++;
+          return 5;
+        }
+      });
+      const [s, setS] = createStore({ shared, holder });
+      setS(d => {
+        d.shared.count = 2;
+      });
+      flush();
+
+      const snap = snapshot(s);
+      expect(snap.holder.list).toEqual([{ count: 2 }]);
+      expect(snap.holder.list[0]).toBe(snap.shared);
+      expect(runs).toBe(0);
+      expect(snap.holder.total).toBe(5);
+    });
+
+    it("snapshot leaves a markRaw value and what it holds alone", () => {
+      const shared = { count: 1 };
+      const raw = markRaw({ shared });
+      const [s, setS] = createStore({ shared, raw });
+      setS(d => {
+        d.shared.count = 2;
+      });
+      flush();
+
+      const snap = snapshot(s);
+      expect(snap.shared.count).toBe(2);
+      expect(snap.raw).toBe(raw);
+      expect(snap.raw.shared).toBe(shared);
+    });
   });
 });
