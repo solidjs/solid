@@ -1,4 +1,4 @@
-import { createRoot, createSignal, flush, createMemo, Loading } from "solid-js";
+import { createRoot, createSignal, createStore, flush, createMemo, Loading } from "solid-js";
 import htmlTag from "../src/tagged-jsx.js";
 import { expect, it, describe, beforeEach, vi } from "vitest";
 import { insert, render, registerElementClaim, setTrustedTypesPolicy } from "@solidjs/web";
@@ -1297,6 +1297,93 @@ describe("Tagged JSX Integration Tests", () => {
         expect(select.value).toBe("updated");
         dispose();
       });
+
+      it("applies a static select value, as JSX does (#3167)", async () => {
+        const [plans, setPlans] = createSignal<string[]>([]);
+        let el!: HTMLElement;
+        const dispose = createRoot(d => {
+          el = html`<div>
+            <select value="pro">
+              <option value="free">Free</option>
+              <option value="pro">Pro</option>
+            </select>
+            <select multiple value="pro">
+              <option value="free">Free</option>
+              <option value="pro">Pro</option>
+            </select>
+            <select value="pro">
+              <${For} each=${plans}>${(p: string) => html`<option value=${p}>${p}</option>`}<//>
+            </select>
+          </div>` as HTMLElement;
+          return d;
+        });
+        setPlans(["free", "pro"]);
+        flush();
+        await Promise.resolve();
+        expect([...el.querySelectorAll("select")].map(s => s.value)).toEqual(["pro", "pro", "pro"]);
+        dispose();
+      });
+
+      it("keeps the user's choice over a static select value when another attribute updates", () => {
+        const [title, setTitle] = createSignal("a");
+        let select!: HTMLSelectElement;
+        const dispose = createRoot(d => {
+          select = html`<select value="pro" title=${title}>
+            <option value="free">Free</option>
+            <option value="pro">Pro</option>
+          </select>` as HTMLSelectElement;
+          return d;
+        });
+        expect(select.value).toBe("pro");
+        select.value = "free";
+        setTitle("b");
+        flush();
+        expect([select.title, select.value]).toEqual(["b", "free"]);
+        dispose();
+      });
+
+      it("keeps a static select value after a spread over the spread's value", () => {
+        const [props, setProps] = createStore({ value: "free", title: "a" });
+        let select!: HTMLSelectElement;
+        const dispose = createRoot(d => {
+          select = html`<select ...${props} value="pro">
+            <option value="free">Free</option>
+            <option value="pro">Pro</option>
+          </select>` as HTMLSelectElement;
+          return d;
+        });
+        setProps(p => {
+          p.title = "b";
+        });
+        flush();
+        expect([select.title, select.value]).toEqual(["b", "pro"]);
+        dispose();
+      });
+
+      it("renders a static textarea value as its text, over any children", () =>
+        createRoot(dispose => {
+          const form = html`<form>
+            <textarea value="Ada &amp; co" />
+            <textarea value="Ada &amp; co">${"child"}</textarea>
+          </form>` as HTMLFormElement;
+          const areas = [...form.querySelectorAll("textarea")];
+          expect(areas.map(t => t.value)).toEqual(["Ada & co", "Ada & co"]);
+
+          areas[0].value = "Edited";
+          form.reset();
+          expect(areas[0].value).toBe("Ada & co");
+          dispose();
+        }));
+
+      it("keeps a static textarea value as a prop next to a spread", () =>
+        createRoot(dispose => {
+          const form = html`<form>
+            <textarea value="Ada" ...${{ children: "child" }} />
+          </form>` as HTMLFormElement;
+          const area = form.querySelector("textarea")!;
+          expect([area.value, area.textContent]).toEqual(["Ada", "child"]);
+          dispose();
+        }));
 
       it("handles textarea with raw text content", () => {
         const [content, setContent] = createSignal("Initial content");

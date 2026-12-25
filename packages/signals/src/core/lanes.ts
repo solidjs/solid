@@ -781,8 +781,9 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
     return GlobalQueue._truth!(el);
   }
   const status = (el as Computed<any>)._statusFlags;
-  // An errored member's lane value predates its error; the error is the answer (#4106).
-  if (!guess && status & STATUS_ERROR) {
+  // An errored member's lane value predates its error; the error is the answer
+  // (#4106), also over a guess on it (D-41, #5639).
+  if (status & STATUS_ERROR) {
     // The error still belongs to this lane. A downstream memo must select
     // the same update before read() throws, as it does for a lane value.
     if (c !== null && tracking && !(c._config & CONFIG_CHILDREN_FORBIDDEN)) enterLane(l, c);
