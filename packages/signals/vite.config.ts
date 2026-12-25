@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 import codspeedPlugin from "@codspeed/vitest-plugin";
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -33,6 +33,15 @@ const DIST_ENTRY = {
   observe: "dist/observe/index.js",
   prod: "dist/prod/index.js"
 } as const;
+
+// CodSpeed jobs, balanced by duration; lane 2 runs every bench not listed here.
+const LANE_1_BENCHES = [
+  "**/utilities.bench.ts",
+  "**/reconcile-dbmon.bench.ts",
+  "**/reconcile-dbmon-ab.bench.ts",
+  "**/enumerate.bench.ts"
+];
+const BENCH_LANE = process.env.BENCH_LANE;
 
 function newestSource(dir: string): { path: string; mtimeMs: number } {
   let newest = { path: dir, mtimeMs: 0 };
@@ -93,6 +102,10 @@ export default defineConfig(({ mode }) => {
       // Benchmarks only (CodSpeed runs them in forks): unpinned tiering makes
       // some counts flip between two levels from run to run (#5141).
       ...(benchmark && { execArgv: ["--always-sparkplug"] }),
+      benchmark: {
+        ...(BENCH_LANE === "1" && { include: LANE_1_BENCHES }),
+        exclude: [...configDefaults.exclude, ...(BENCH_LANE === "2" ? LANE_1_BENCHES : [])]
+      },
       // Reader-seat shadow (S0): per-file mismatch report when
       // SEAT_SHADOW_REPORT=<file> is set (documentation/archive/plans/reader-seat-rebuild.md §4).
       setupFiles: process.env.SEAT_SHADOW_REPORT ? ["./tests/setup/seat-shadow-report.ts"] : [],

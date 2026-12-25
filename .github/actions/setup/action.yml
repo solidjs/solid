@@ -1,0 +1,64 @@
+name: Setup
+description: Installs Node and the dependencies, and puts the compiler binding in place.
+
+inputs:
+  directory:
+    description: Checkout to set up, with a trailing slash. Empty for the workspace root.
+    default: ""
+  compiler:
+    description: Whether the job loads @solidjs/compiler.
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version-file: ".nvmrc"
+        cache: "pnpm"
+
+    - name: Installing deps
+      shell: bash
+      working-directory: ./${{ inputs.directory }}
+      run: pnpm install --frozen-lockfile
+
+    # The binding links against the image's glibc, so the image is in the key.
+    - name: Resolving runner image
+      id: image
+      if: inputs.compiler == 'true'
+      shell: bash
+      run: echo "os=$ImageOS" >> "$GITHUB_OUTPUT"
+
+    # actions/cache keys on the path too, so every checkout directory shares one.
+    - name: Restoring compiler binding
+      id: binding
+      if: inputs.compiler == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/solid-compiler
+        key: compiler-binding-${{ steps.image.outputs.os }}-${{ runner.arch }}-${{ hashFiles(format('{0}packages/compiler/Cargo.toml', inputs.directory), format('{0}packages/compiler/Cargo.lock', inputs.directory), format('{0}packages/compiler/build.rs', inputs.directory), format('{0}packages/compiler/package.json', inputs.directory), format('{0}packages/compiler/src/**', inputs.directory)) }}
+
+    - uses: dtolnay/rust-toolchain@stable
+      if: inputs.compiler == 'true' && steps.binding.outputs.cache-hit != 'true'
+    - uses: Swatinem/rust-cache@v2
+      if: inputs.compiler == 'true' && steps.binding.outputs.cache-hit != 'true'
+      with:
+        workspaces: ${{ inputs.directory }}packages/compiler
+        shared-key: compiler
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+
+    - name: Building compiler binding
+      if: inputs.compiler == 'true' && steps.binding.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: ./${{ inputs.directory }}packages/compiler
+      run: |
+        pnpm run build
+        mkdir -p ~/.cache/solid-compiler
+        cp compiler.node index.d.ts ~/.cache/solid-compiler/
+
+    - name: Placing compiler binding
+      if: inputs.compiler == 'true' && steps.binding.outputs.cache-hit == 'true'
+      shell: bash
+      working-directory: ./${{ inputs.directory }}packages/compiler
+      run: cp ~/.cache/solid-compiler/* .

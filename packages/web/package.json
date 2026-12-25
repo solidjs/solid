@@ -366,6 +366,8 @@
     "types:web-performance-tracks": "tsc --project ./performance-tracks/tsconfig.build.json",
     "test": "vitest run && vitest run --config vite.config.server.mjs && vitest run --config vite.config.hydrate.mjs",
     "test:server": "vitest run --config vite.config.server.mjs",
+    "test:hydrate": "vitest run --config vite.config.hydrate.mjs",
+    "test:record": "vitest run --config vite.config.server.mjs $(grep -rlE 'artifact-recorder|__artifacts__' test/server --include='*.spec.tsx')",
     "consistency:fuzz": "CONSISTENCY_FUZZ=1 vitest run --config vite.config.hydrate.mjs test/consistency/harness",
     "async-gen": "ASYNC_GEN=1 vitest run test/async-gen",
     "async-gen:hydrate": "ASYNC_GEN_HY=1 vitest run --config vite.config.server.mjs test/server/async-gen.gen.spec.tsx && ASYNC_GEN_HY=1 vitest run --config vite.config.hydrate.mjs test/consistency/async-gen",
