@@ -24,11 +24,11 @@ const rootDir = resolve(__dirname);
 
 // CodSpeed jobs, balanced by duration; lane 3 runs every bench not listed here.
 const BENCH_LANES = {
-  1: ["test/frames-hydration-gather.bench.tsx"],
+  1: ["test/polymorphic-chain.bench.tsx", "test/reconcile-permute.bench.tsx"],
   2: [
-    "test/polymorphic-chain.bench.tsx",
-    "test/reconcile-permute.bench.tsx",
-    "test/mount-clear-cycle.bench.tsx"
+    "test/frames-hydration-gather.bench.tsx",
+    "test/dynamic-tag.bench.tsx",
+    "test/update-partial.bench.tsx"
   ]
 };
 const BENCH_LANE = process.env.BENCH_LANE;
