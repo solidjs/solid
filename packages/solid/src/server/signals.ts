@@ -2763,10 +2763,8 @@ export function createOptimistic<T>(
 // === Store (plain objects, no proxy) ===
 
 function setProperty(state: any, property: PropertyKey, value: any) {
-  if (state[property] === value) return;
-  if (value === undefined) {
-    delete state[property];
-  } else state[property] = value;
+  if (Object.hasOwn(state, property) && state[property] === value) return;
+  state[property] = value;
 }
 
 export function createStore<T extends object = {}>(
@@ -3506,7 +3504,8 @@ export function reconcile<T extends U, U extends object>(value: T): (state: U) =
       setProperty(state, key, value[key]);
     }
     for (let i = 0, len = previousKeys.length; i < len; i++) {
-      if (value[previousKeys[i]] === undefined) setProperty(state, previousKeys[i], undefined);
+      const key = previousKeys[i];
+      if (!Object.hasOwn(value, key)) delete (state as any)[key];
     }
     if (Array.isArray(state) && Array.isArray(value)) setProperty(state, "length", value.length);
   };
