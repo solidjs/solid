@@ -1233,7 +1233,13 @@ export class GlobalQueue implements IQueue {
           if (
             n._pendingValue === NOT_PENDING &&
             (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED &&
-            !(n as any)._type
+            // Nor is a render effect behind a fallback, on its first load: it
+            // holds nothing outside its boundary (F-4, #5610).
+            !(
+              (n as any)._type &&
+              (!hiddenHook?.(n as Computed<any>) ||
+                !((n as Computed<any>)._statusFlags & STATUS_PENDING))
+            )
           )
             continue;
           // A34 (2): a tick whose writes net to the committed value made no
