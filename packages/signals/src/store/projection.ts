@@ -20,6 +20,7 @@ import { attrHooks } from "../core/attribution-hooks.js";
 import {
   CONFIG_AUTO_DISPOSE,
   CONFIG_VERDICT,
+  CONFIG_HELD,
   STATUS_ERROR,
   REACTIVE_DISPOSED,
   STATUS_PENDING,
@@ -43,6 +44,7 @@ import {
   observeFlightHook,
   passLane,
   laneServedHook,
+  laneStageHook,
   setPassLane,
   question,
   schedule,
@@ -60,6 +62,7 @@ import {
   $STORE,
   isStoreProxy,
   chainStore,
+  holdWithDerive,
   listRoot,
   reconcileStore,
   storeRunDirect as runDirect,
@@ -360,6 +363,12 @@ export function runProjectionComputed<T extends object>(
                   ),
                   false
                 );
+                // The leaves the reconcile skipped as equal: store.ts `write` (F-6, #5636).
+                if (laneStageHook && passLane !== null)
+                  forEachFamilyNode(
+                    fam,
+                    n => n._config & CONFIG_HELD && holdWithDerive((n as any)._host, n)
+                  );
               } finally {
                 setQuestion(prevQ);
               }

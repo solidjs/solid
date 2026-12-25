@@ -438,8 +438,18 @@ export function handleAsync<T>(
   ext(el)._inFlight = result as PromiseLike<T> | AsyncIterable<T>;
   // Upkept only with the verdict engine (`holdWorkHook`); see `holdWork` (D-25).
   if (holdWorkHook) el._config |= CONFIG_ASYNC;
-  // Provenance (D-34): the question this flight answers.
-  el._x!._q = question || MAINLINE_QUESTION;
+  // Provenance (D-34): the question this flight answers. A `refresh()` asks the
+  // same one again: it also answers the newer action that asked it before (#5638).
+  let q: number;
+  el._x!._q =
+    laneStageHook &&
+    el._flags & REACTIVE_REASK &&
+    !(el._config & CONFIG_GUESS) &&
+    question &&
+    (q = el._x!._q) > question &&
+    q < MAINLINE_QUESTION
+      ? q
+      : question || MAINLINE_QUESTION;
   // The asking pass read every input, so earlier propagated pending does not
   // describe this answer; left, it would hold the node past it (#3373).
   el._x!._pendingSources = undefined;
