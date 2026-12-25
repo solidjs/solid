@@ -21,7 +21,7 @@ describe("binding loader", () => {
         ? `@solidjs/compiler-darwin-${process.arch}`
         : process.platform === "linux"
           ? `@solidjs/compiler-linux-${process.arch}-gnu`
-          : "@solidjs/compiler-win32-x64-msvc";
+          : `@solidjs/compiler-win32-${process.arch}-msvc`;
     const originalLoad = Module._load;
     Module._load = function (request, parent, isMain) {
       if (request === nativePackage) {
