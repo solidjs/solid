@@ -7,10 +7,12 @@ import {
   CONFIG_HELD,
   CONFIG_HELD_FRAME,
   CONFIG_INPUTS_PUBLISHED,
+  CONFIG_OPENED,
   CONFIG_PROBES,
   CONFIG_REDERIVE,
   CONFIG_STAGED,
   CONFIG_STAGED_ERROR,
+  CONFIG_WATCHED,
   EFFECT_RENDER,
   EFFECT_TRACKED,
   NOT_PENDING,
@@ -264,8 +266,14 @@ function leave(w: Wait): void {
     if (!b.size) backs.delete(n);
   }
 }
+let forks = 0;
+/** Whether anything is on screen ahead, or can be after this frame. */
+const busy = (): unknown =>
+  forks || transactions.length || waitOf.size || published.size || guesses.length || due.size;
 /** What `n` gives may have changed, or `n` itself. */
 function touch(n: Node): void {
+  if (!(n._config & (CONFIG_WATCHED | CONFIG_FORKED | CONFIG_PROBES | CONFIG_DISPLAY)) && !busy())
+    return;
   touched.add(n);
   if (waitOf.size) stir(n);
   if (!transactions.length) return;
@@ -419,7 +427,10 @@ function note(c: Node, el: Node, kind: number, plain?: unknown): [number, ...unk
     (s = (c as Fork)._seen = new Map() as Seen)._gen = c._depGen;
     touch(c);
   }
-  if (windows && kind !== PLAIN) c._config |= CONFIG_PROBES;
+  if (windows && kind !== PLAIN) {
+    c._config |= CONFIG_PROBES;
+    el._config |= CONFIG_WATCHED;
+  }
   let e = s!.get(el);
   if (!e) s!.set(el, (e = [plain ? PLAIN : 0]));
   e[0] |= kind;
@@ -569,6 +580,7 @@ function fork(n: Node): Fork {
   const f = clone(n);
   (ext(n) as any)._fork = f;
   n._config |= CONFIG_FORKED;
+  forks++;
   touch(n);
   return f;
 }
@@ -789,6 +801,7 @@ function drop(f: Fork): void {
   const n = f._base as any,
     e = f as any,
     same = !(f._statusFlags & (STATUS_PENDING | STATUS_ERROR)) && isSame(n, newest(f), newest(n));
+  if (n._config & CONFIG_FORKED) forks--;
   n._config &= ~(CONFIG_FORKED | CONFIG_GUESS);
   n._x._fork = null;
   for (let s = f._subs; s !== null; s = s._nextSub) {
@@ -818,7 +831,11 @@ function drop(f: Fork): void {
 /** core.ts `recompute`: a base pass that asks what its fork already asked takes
  * the fork's execution, its request and what it created with it (F-9). */
 function run(el: any, prev: any): any {
-  if (el._config & (CONFIG_FORKED | CONFIG_PROBES | CONFIG_DISPLAY) || waitOf.has(el)) touch(el);
+  if (
+    el._config & (CONFIG_FORKED | CONFIG_PROBES | CONFIG_DISPLAY) ||
+    (waitOf.size && waitOf.has(el))
+  )
+    touch(el);
   // What it read of a hold it may not read any more.
   if (transactions.length) {
     if (el._bounds) anew = true;
@@ -848,13 +865,15 @@ function run(el: any, prev: any): any {
   const f: any = forkOf(el);
   if (windows && !(el._config & (CONFIG_HELD | CONFIG_STAGED))) {
     // Only what derives from a window can open on a hold's proposal.
-    let opened = el._config & CONFIG_PROBES || before.has(el);
+    let opened = el._config & (CONFIG_PROBES | CONFIG_OPENED);
     for (let d = el._deps; d !== null && !opened; d = d._nextDep)
-      opened = d._dep._config & CONFIG_PROBES || before.has(d._dep);
+      opened = d._dep._config & (CONFIG_PROBES | CONFIG_OPENED);
     if (opened) {
       const deps = new Set<unknown>();
       for (let d = el._deps; d !== null; d = d._nextDep) deps.add(d._dep);
-      el._statusFlags & STATUS_UNINITIALIZED ? before.delete(el) : before.set(el, deps);
+      if (el._statusFlags & STATUS_UNINITIALIZED)
+        (before.delete(el), (el._config &= ~CONFIG_OPENED));
+      else (before.set(el, deps), (el._config |= CONFIG_OPENED));
     }
   }
   return f !== null && adoptable(el, f, prev) ? adopt(el, f) : el._fn(prev);
@@ -1760,6 +1779,7 @@ function landed(w: Transaction): void {
     }
     const old: any = forkOf(n);
     (ext(n) as any)._fork = p;
+    if (!(n._config & CONFIG_FORKED)) forks++;
     n._config |= CONFIG_FORKED;
     if (old) {
       if (old._ran) {

@@ -248,3 +248,7 @@ export const CONFIG_FORKED = 1 << 11;
 export const CONFIG_DISPLAY = 1 << 29;
 /** forks.ts: the last pass opened a window (`_x._probes`). */
 export const CONFIG_PROBES = 1 << 30;
+/** forks.ts: some pass has read this node through a window. */
+export const CONFIG_WATCHED = 1 << 15;
+/** forks.ts: `before` holds what this node's last pass read. */
+export const CONFIG_OPENED = 1 << 24;
