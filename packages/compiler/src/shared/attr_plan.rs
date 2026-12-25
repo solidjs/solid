@@ -587,8 +587,9 @@ impl<'a> AttrPlanner<'a, '_> {
     }
 
     /// Inline styles pass: string styles and confidently static object
-    /// properties merge into one static `style` attribute appended at the
-    /// end; the residual dynamic parts stay in place.
+    /// properties before the first spread merge into one static `style`
+    /// attribute appended at the end; the residual dynamic parts, and
+    /// properties that override a spread, stay in place.
     fn merge_static_styles(&self, plans: &mut std::vec::Vec<AttrPlan<'a>>) {
         if !plans.iter().any(|plan| plan.key == "style") {
             return;
@@ -620,12 +621,14 @@ impl<'a> AttrPlanner<'a, '_> {
                         unreachable!()
                     };
                     let mut retained = std::vec::Vec::new();
+                    let mut after_spread = false;
                     for property in object.properties.iter() {
                         let ObjectPropertyKind::ObjectProperty(property) = property else {
+                            after_spread = true;
                             retained.push(property.clone_in(self.allocator));
                             continue;
                         };
-                        if property.computed {
+                        if after_spread || property.computed {
                             // Computed keys can't inline (values were already
                             // folded by `fold_confident`).
                             retained.push(ObjectPropertyKind::ObjectProperty(

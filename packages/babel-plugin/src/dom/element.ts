@@ -649,6 +649,7 @@ function transformAttributes(
    * 2. When is an object, the key is a string, and value is string/numeric
    * 3. Remove properties from object when value is undefined/null
    * 4. When `value.evaluate().confident`
+   * 5. Only before the first spread, a later property overrides it
    *
    * Also, when `key` is computed value is also `value.evaluate().confident`
    */
@@ -685,6 +686,7 @@ function transformAttributes(
         for (let i = 0; i < properties.length; i++) {
           const property = properties[i];
 
+          if (t.isSpreadElement(property)) break;
           if (!t.isObjectProperty(property)) continue;
           if (property.computed) {
             /* { [computed]: `${1+1}px` } => { [computed]: `2px` } */
