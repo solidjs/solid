@@ -858,7 +858,10 @@ function pullFamily(t: Target): void {
   // reads the leaves as the derive last wrote them, like any signal. Pulling
   // or linking the derive from it would be a cycle.
   const c: any = context;
-  if (c?._subs && feeds(fw, c)) return;
+  // A lone terminal subscriber other than the derive rules out a cycle
+  // without scanning a wide derive's inputs for every leaf.
+  const sub = c?._subs;
+  if (sub && (sub._nextSub || sub._sub._subs || sub._sub === fw) && feeds(fw, c)) return;
   if (fw._statusFlags & (STATUS_PENDING | STATUS_ERROR) || fw._config & CONFIG_STAGED_ERROR) {
     // Guesses that stand in for the flight (A17) are the display: a reader
     // is served the leaves and does not suspend on the derive.

@@ -34,6 +34,7 @@ import {
   handleAsync,
   landBySetter,
   propagateStatus,
+  retryReaches,
   settlePendingSource
 } from "../core/async.js";
 import { enqueueSub } from "../core/heap.js";
@@ -50,7 +51,7 @@ import {
   schedule,
   setQuestion
 } from "../core/scheduler.js";
-import type { Computed, Signal } from "../core/types.js";
+import type { Computed, Link, Signal } from "../core/types.js";
 import type { Refreshable } from "../core/index.js";
 /** The optimistic engine's re-ask judgement (optimistic.ts installs it). */
 let storeAsk: ((fam: any) => ((n: any) => any) | void) | null = null;
@@ -231,8 +232,16 @@ function settleFamily(fam: StoreFamily): void {
   if (!fam._woke) return;
   fam._woke = false;
   const fw = fam.node!;
+  // Copies only retire during this walk. Resume at the last live path so
+  // a reader of many leaves scans each prefix just once.
+  const cursors = new Map<Computed<any>, Link>();
+  const reaches = (node: Computed<any>) => {
+    const link = retryReaches(node, fw, cursors.get(node));
+    if (link) cursors.set(node, link);
+    return link;
+  };
   forEachFamilyNode(fam, n => {
-    if (n._subs !== null) settlePendingSource(n as unknown as Computed<any>, fw);
+    if (n._subs !== null) settlePendingSource(n as unknown as Computed<any>, fw, reaches);
   });
   // The landing is the derive's change for a reader parked on the derive
   // itself, whatever status the landing pass began from (an errored derive
@@ -269,11 +278,12 @@ class Live extends Set<any> {
   }
 }
 function forEachFamilyNode(fam: StoreFamily, fn: (n: Signal<any>) => void): void {
-  for (const t of fam.live) {
-    const nodes = t.n;
+  const visit = (nodes: StoreTarget["n"]) => {
     if (nodes !== null) for (const key of Reflect.ownKeys(nodes)) fn(nodes[key as any]);
-    const has = t.h;
-    if (has !== null) for (const key of Reflect.ownKeys(has)) fn(has[key as any]);
+  };
+  for (const t of fam.live) {
+    visit(t.n);
+    visit(t.h);
     if (t.k !== null) fn(t.k);
   }
 }
