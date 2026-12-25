@@ -179,6 +179,7 @@ import {
   joinPassTx,
   stagedReaders,
   staleReader,
+  quietHook,
   laneDirty,
   externalUntrackHook,
   freshHook,
@@ -444,7 +445,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // #4467). `EFFECT_RENDER << 23` is CONFIG_FRAME.
       if (tx._lane || el._config & CONFIG_LAGS) {
       } else if (
-        !(el._config & (CONFIG_VERDICT | (EFFECT_RENDER << 23))) ||
+        !(el._config & (CONFIG_VERDICT | (EFFECT_RENDER << 23)) || quietHook?.(el, el)) ||
         (observeFlightHook && !(el._config & (EFFECT_RENDER << 23)) && bornInto(el, tx))
       )
         joinPassTx(tx, freshHook?.(el, el._statusFlags & STATUS_UNINITIALIZED));
@@ -1130,7 +1131,8 @@ function frameRead(c: Computed<any>, el: Signal<any> | Computed<any>): boolean {
       // effect sees (D-25, #5509).
       (!(
         c._config & (EFFECT_RENDER << 23) ||
-        (lane && (c._parent as any)?._type === EFFECT_RENDER)
+        (lane && (c._parent as any)?._type === EFFECT_RENDER) ||
+        quietHook?.(c, el)
       ) ||
         el._config & CONFIG_INPUTS_PUBLISHED)
     )

@@ -1,5 +1,6 @@
 import {
   CONFIG_ASYNC,
+  CONFIG_AUTHORITATIVE,
   CONFIG_SLOT_NODE,
   CONFIG_AHEAD,
   CONFIG_FRAME,
@@ -1680,6 +1681,21 @@ export function reasks(c: Computed<any>, seen: Set<Computed<any>> = new NewSet()
   return [...(c._x!._pendingSources ?? [c])].every(p =>
     p === c ? p._x!._reask : seen.has(p) || (seen.add(p), reasks(p, seen))
   );
+}
+/** Set by the first `refresh()`: whether the hold on `el` is only a re-ask of
+ * it, which holds nothing new (D-34, F-9). A memo that reads it is then a frame
+ * reader as a render effect is, so a write beside it shows (F-1, #5608). Not a
+ * waiter on the answer itself (`until`, `refresh`). */
+export let quietHook: ((c: Computed<any>, el: Signal<any>) => boolean) | null = null;
+export function armQuiet(): void {
+  quietHook ??= (c, el) =>
+    !(c._config & CONFIG_AUTHORITATIVE) &&
+    txOf(el) !== flushTransaction &&
+    !txOf(el)._acted &&
+    el._pendingValue === NOT_PENDING &&
+    ((el as Computed<any>)._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) ===
+      STATUS_PENDING &&
+    reasks(el as Computed<any>);
 }
 /** Lane work re-staged (lanes.ts; `recompute`): the node's subscribers are
  * notified (`insertSubs`), and the lane's members among them re-derive as
