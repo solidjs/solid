@@ -1089,7 +1089,7 @@ export function joinPass(c: Computed<any>, el: Signal<any> | Computed<any>): voi
 
 /** `joinPass` into hold `t` (a folded guess, D-34); never a render effect. */
 export function joinPassAt(c: Computed<any>, t: Transaction): void {
-  c._flags |= REACTIVE_JOINED;
+  c._flags |= REACTIVE_JOINED | REACTIVE_STAGED_READ;
   if (__TEST__) shadowExternalRaise(c, RAISE_H);
   joinPassTx(t, (!(c as any)._type && c._statusFlags & STATUS_UNINITIALIZED) || freshHook?.(c));
 }
