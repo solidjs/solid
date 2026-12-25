@@ -1971,11 +1971,18 @@ export function read<T>(el: any): T {
           !(el._statusFlags & STATUS_ERROR)
       );
     // A node born into the future has no committed value: every reader derives
-    // from the future, a render effect included (D-1, F-7).
+    // from the future, a render effect included (D-1, F-7). A claim read served
+    // from the snapshot below is the server's frame and joins nothing (F-1).
     if (
       el._config & CONFIG_HELD &&
       !(el._config & CONFIG_OVERRIDE) &&
-      !(c._config & CONFIG_CHILDREN_FORBIDDEN)
+      !(c._config & CONFIG_CHILDREN_FORBIDDEN) &&
+      !(
+        snapshotCaptureActive &&
+        (c as Computed<any>)._config & CONFIG_IN_SNAPSHOT_SCOPE &&
+        el._x?._snapshotValue !== undefined &&
+        !(el._statusFlags & STATUS_ERROR)
+      )
     ) {
       if (el._statusFlags & STATUS_UNINITIALIZED) joinPass(c as Computed<any>, el);
       else committed = frameRead(c as Computed<any>, el);
