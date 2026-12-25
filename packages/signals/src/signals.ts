@@ -37,6 +37,7 @@ import {
   GlobalQueue,
   joinFuture,
   passTx,
+  armQuiet,
   resolveTx,
   schedule,
   staleReader,
@@ -962,6 +963,7 @@ export function refresh<T>(
   // "first settled value", not "next quiescent state".
   // The transaction `refresh()` is called in (an action's slice): the
   // waiter, created on the microtask below, is its reader (`watch`).
+  armQuiet();
   const own = flushTransaction;
   // A re-ask while the same question's answer is out waits for that answer,
   // then re-asks once: the answer is a valid value (D-34, F-9). Superseding

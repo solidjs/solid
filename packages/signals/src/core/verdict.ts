@@ -801,11 +801,14 @@ function seat(r: Computed<any>, t: Transaction): void {
 function leave(c: Computed<any>, l: Transaction): void {
   const x = c._x!;
   left.add(c);
-  x._shown = false;
-  x._transaction = null;
   x._parked = undefined;
-  c._pendingValue = NOT_PENDING;
-  c._config &= ~(CONFIG_OVERRIDE | CONFIG_VERDICT);
+  // A guess stays in the lane, on screen: only its question is the frame's (F-6, #5118).
+  if (!(guessing && c._config & CONFIG_GUESS)) {
+    x._shown = false;
+    x._transaction = null;
+    c._pendingValue = NOT_PENDING;
+    c._config &= ~(CONFIG_OVERRIDE | CONFIG_VERDICT);
+  }
   c._flags |= REACTIVE_DIRTY;
   enqueueSub(c);
   for (let d = c._deps; d; d = d._nextDep) {
