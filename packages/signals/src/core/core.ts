@@ -490,8 +490,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   // Capture error and pending before the compute clears them: a dropped source
   // can leave blocked dependents outside its settle walk.
   const outgoingError = el._statusFlags & STATUS_ERROR && el._x?._error;
-  const wasPending = (el._statusFlags & STATUS_PENDING) !== 0;
-  const outgoingPendingSources = wasPending && el._x?._pendingSources;
+  const outgoingPendingSources = el._statusFlags & STATUS_PENDING && el._x?._pendingSources;
   // A node whose own flight parked dependents, superseded and settled
   // synchronously here, settles them here: its landing never will (#3181).
   const wasPendingSource = el._x?._pendingSources?.has(el);
@@ -815,10 +814,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // so its landing walk would miss them, re-run or not (F-2, #5547). Lane work
       // leaves the frame's sources to the frame.
       // Self-registration is the #3181 sweep's below.
-      if (outgoingPendingSources)
+      if (outgoingPendingSources && !(valueChanged && (lane || isEffect)))
         for (const source of outgoingPendingSources)
-          if (source !== el && !(valueChanged && (lane || isEffect)))
-            settlePendingSource(el, source);
+          if (source !== el) settlePendingSource(el, source);
     }
 
     // A synchronous settle supersedes the old landing callback, so this pass
