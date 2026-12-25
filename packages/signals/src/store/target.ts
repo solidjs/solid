@@ -39,10 +39,8 @@ export interface StoreFamily {
   map: WeakMap<object, StoreTarget>;
   /** The projection computed — the firewall. Assigned after creation. */
   node: Computed<any> | null;
-  /** Targets of the family that carry nodes: the derive's pending wakes
-   * their readers (A9) — the family's enumerable index, in place of a
-   * per-leaf chain; a target leaves it with its last node. */
-  live: Set<StoreTarget>;
+  live: Set<Signal<any>>;
+  g?: Set<Signal<any>>;
   /** A source's status reaching the derive by propagation (`familyStatus`). */
   st?: (status: number, error?: unknown) => void;
   _shallow?: boolean;

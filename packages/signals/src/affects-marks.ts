@@ -52,10 +52,7 @@ export function repoll(
     // A derived store's derive: its leaves' readers derive from it too
     // (store/projection.ts; a live target's property, has and keys nodes).
     const fam = (sub as any)._fam;
-    if (fam)
-      for (const t of fam.live)
-        for (const o of [t.n, t.h, { k: t.k, d: t.dk }])
-          if (o) for (const k of Reflect.ownKeys(o)) o[k] && repoll(o[k], seen, CONFIG_VERDICT);
+    if (fam) for (const n of fam.live) repoll(n, seen, CONFIG_VERDICT);
   }
 }
 

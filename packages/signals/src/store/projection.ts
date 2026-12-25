@@ -48,7 +48,8 @@ import {
   setPassLane,
   question,
   schedule,
-  setQuestion
+  setQuestion,
+  transactions
 } from "../core/scheduler.js";
 import type { Computed, Signal } from "../core/types.js";
 import type { Refreshable } from "../core/index.js";
@@ -192,8 +193,8 @@ function wakeFamily(fam: StoreFamily): void {
   fam._woke = true;
   // A leaf the optimistic engine keeps off the wake (`ask`).
   const skip = storeAsk?.(fam);
-  forEachFamilyNode(fam, n => {
-    if (n._subs === null || skip?.(n)) return;
+  for (const n of fam.live) {
+    if (skip?.(n)) continue;
     // The leaf carries the derive's pending as a propagated copy, as a memo
     // between them would: a dependent recovering one branch stays pending
     // through a leaf it still reads (core `retryReaches`), and the landing's
@@ -204,7 +205,7 @@ function wakeFamily(fam: StoreFamily): void {
     // queued for the frame (held with it: the frame waits on the flight
     // through them, `blocked`).
     propagateStatus(n as unknown as Computed<any>, STATUS_PENDING, error);
-  });
+  }
 }
 
 /** The derive's flight rejected: every live reader of the family
@@ -215,12 +216,11 @@ function wakeFamily(fam: StoreFamily): void {
  * re-run of the derive meets an upstream error again, the same object, when
  * a held error's commit dirties it (#4457). */
 function errorFamily(fam: StoreFamily, error?: unknown): void {
-  forEachFamilyNode(fam, n => {
-    if (n._subs === null) return;
+  for (const n of fam.live) {
     forEachDependent(n as unknown as Computed<any>, sub => {
       (sub._statusFlags & STATUS_ERROR && sub._x!._error === error) || enqueueSub(sub);
     });
-  });
+  }
   schedule();
 }
 
@@ -231,9 +231,7 @@ function settleFamily(fam: StoreFamily): void {
   if (!fam._woke) return;
   fam._woke = false;
   const fw = fam.node!;
-  forEachFamilyNode(fam, n => {
-    if (n._subs !== null) settlePendingSource(n as unknown as Computed<any>, fw);
-  });
+  for (const n of fam.live) settlePendingSource(n as unknown as Computed<any>, fw);
   // The landing is the derive's change for a reader parked on the derive
   // itself, whatever status the landing pass began from (an errored derive
   // re-asked: a reader that met the error has no leaf to learn it from).
@@ -254,28 +252,6 @@ function familyStatus(this: StoreFamily, status: number, error?: unknown): void 
   // The error rides along: a reader the derive's own pass already handed it
   // (a sync derive re-run in the same flush) is not handed it again.
   else if (status & STATUS_ERROR) errorFamily(this, error);
-}
-
-/** The family's targets with a node. A write leaves a node where the deep
- * store mutates the raw, so `size` (core `observeFlight`, #4479: an unread
- * store's derive holds nothing, F-3, D-11) counts only a target a reader
- * holds a node of. */
-class Live extends Set<any> {
-  get size(): number {
-    const read = (n: any) => n?._subs != null;
-    for (const t of this)
-      if (read(t.k) || [t.n, t.h].some(m => m && Object.values(m).some(read))) return 1;
-    return 0;
-  }
-}
-function forEachFamilyNode(fam: StoreFamily, fn: (n: Signal<any>) => void): void {
-  for (const t of fam.live) {
-    const nodes = t.n;
-    if (nodes !== null) for (const key of Reflect.ownKeys(nodes)) fn(nodes[key as any]);
-    const has = t.h;
-    if (has !== null) for (const key of Reflect.ownKeys(has)) fn(has[key as any]);
-    if (t.k !== null) fn(t.k);
-  }
 }
 
 /** The derive's pass: run `fn` against a draft of the store; commit its
@@ -363,12 +339,12 @@ export function runProjectionComputed<T extends object>(
                   ),
                   false
                 );
-                // The leaves the reconcile skipped as equal: store.ts `write` (F-6, #5636).
+                // An equal leaf skipped by reconcile can be held without a reader (F-6).
                 if (laneStageHook && passLane !== null)
-                  forEachFamilyNode(
-                    fam,
-                    n => n._config & CONFIG_HELD && holdWithDerive((n as any)._host, n)
-                  );
+                  for (const tx of transactions)
+                    for (const n of tx._nodes)
+                      if (n._config & CONFIG_HELD && (n as any)._host?._fam === fam)
+                        holdWithDerive((n as any)._host, n);
               } finally {
                 setQuestion(prevQ);
               }
@@ -468,7 +444,7 @@ export function createProjectionInternal<T extends object = {}>(
   const fam: StoreFamily = {
     map: new WeakMap(),
     node: null,
-    live: new Live(),
+    live: new Set(),
     st: familyStatus,
     _shallow: !!options?.shallow,
     opt,
