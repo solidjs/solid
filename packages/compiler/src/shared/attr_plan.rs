@@ -589,7 +589,9 @@ impl<'a> AttrPlanner<'a, '_> {
     /// Inline styles pass: string styles and confidently static object
     /// properties before the first spread merge into one static `style`
     /// attribute appended at the end; the residual dynamic parts, and
-    /// properties that override a spread, stay in place.
+    /// properties that override a spread, stay in place. One of the latter
+    /// with `!important` is also merged, because `setProperty()` ignores such
+    /// a value.
     fn merge_static_styles(&self, plans: &mut std::vec::Vec<AttrPlan<'a>>) {
         if !plans.iter().any(|plan| plan.key == "style") {
             return;
@@ -628,7 +630,7 @@ impl<'a> AttrPlanner<'a, '_> {
                             retained.push(property.clone_in(self.allocator));
                             continue;
                         };
-                        if after_spread || property.computed {
+                        if property.computed {
                             // Computed keys can't inline (values were already
                             // folded by `fold_confident`).
                             retained.push(ObjectPropertyKind::ObjectProperty(
@@ -642,6 +644,18 @@ impl<'a> AttrPlanner<'a, '_> {
                             ));
                             continue;
                         };
+                        if after_spread {
+                            if let Some(ConfidentValue::Str(value)) =
+                                self.evaluate_confident(&property.value)
+                                && value.contains('!')
+                            {
+                                inlined_style.push_str(&format!("{key}:{value};"));
+                            }
+                            retained.push(ObjectPropertyKind::ObjectProperty(
+                                property.clone_in(self.allocator),
+                            ));
+                            continue;
+                        }
                         match &property.value {
                             Expression::StringLiteral(value) => {
                                 inlined_style.push_str(&format!("{key}:{};", value.value.as_str()));

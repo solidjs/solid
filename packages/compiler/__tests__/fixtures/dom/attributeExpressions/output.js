@@ -78,6 +78,7 @@ var _tmpl$58 = /* @__PURE__ */ _$template(`<input>`);
 var _tmpl$59 = /* @__PURE__ */ _$template(`<input type=Checkbox>`);
 var _tmpl$60 = /* @__PURE__ */ _$template(`<input type=email>`);
 var _tmpl$61 = /* @__PURE__ */ _$template(`<div style=margin:0>`);
+var _tmpl$62 = /* @__PURE__ */ _$template(`<div style="display:none !important">`);
 import * as styles from "./styles.module.css";
 import { binding } from "somewhere";
 function refFn() {}
@@ -791,4 +792,13 @@ _$effect(() => ({
 	_$style(_el$139, _v$, _$p);
 });
 const template113 = _el$139;
+var _el$140 = _tmpl$62();
+_$effect(() => ({
+	...props.style,
+	color: "red",
+	display: "none !important"
+}), (_v$, _$p) => {
+	_$style(_el$140, _v$, _$p);
+});
+const template114 = _el$140;
 _$delegateEvents(["click", "input"]);
