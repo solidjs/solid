@@ -1717,11 +1717,10 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
       !(c._config & CONFIG_OVERRIDE) &&
       ((c._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) !== STATUS_PENDING
         ? !c._statusFlags &&
-          (c._config & CONFIG_STAGED_ERROR
-            ? (c._pendingValue as any).source._x?._reask
-            : guessing &&
-              !(c as any)._type &&
-              !(c._config & (CONFIG_ASYNC | CONFIG_HELD | CONFIG_VERDICT)))
+          !(c._config & CONFIG_STAGED_ERROR) &&
+          guessing &&
+          !(c as any)._type &&
+          !(c._config & (CONFIG_ASYNC | CONFIG_HELD | CONFIG_VERDICT))
         : reasks(c) ||
           (!(c as any)._type &&
             (!(c._config & CONFIG_ASYNC) ||
