@@ -170,8 +170,13 @@ export interface AheadHooks {
   /** A node a hold removes missed a pass that the hold keeps. */
   _gone(n: Computed<any>): void;
   _pending(owner: Owner, fn: (n: Computed<any>) => void): void;
-  // For lists (rows.ts).
-  _busy(): unknown;
+}
+export let ahead: AheadHooks | null = null;
+export function installAheadHooks(h: AheadHooks): void {
+  ahead = h;
+}
+/** What lists ask of the engine. */
+export interface ListEngine {
   /** The other executions of a list with an arrangement of their own. */
   _besides(n: Computed<any>): any[];
   _stood(x: any): boolean;
@@ -180,19 +185,18 @@ export interface AheadHooks {
   _drop(f: any): void;
   _subtree(n: Computed<any>): Computed<any>[];
   _slot(s: Computed<any>, x: any, make?: boolean): any;
-}
-export let ahead: AheadHooks | null = null;
-export function installAheadHooks(h: AheadHooks): void {
-  ahead = h;
+  _landing(n: Computed<any>): boolean;
+  _differs(f: any): void;
 }
 /** What the engine asks of lists (rows.ts), where a bundle has both. */
 export interface ListHooks {
+  /** Before a list runs. */
+  _use(e: ListEngine): void;
   /** The signals of list `n`'s rows. */
   _slots(n: Computed<any>): Computed<any>[];
-  /** The lists in `t` commit: a row they let go stays where another execution has it. */
-  _rescue(t: Transaction | null): void;
-  /** The pass about to run takes the rows of `p`. */
-  _adopts(p?: unknown): void;
+  /** `n` commits: a row a list let go stays where another execution has it. */
+  _rescue(n: Computed<any>): void;
+  /** The display phase is over. */
   _done(): void;
   _end(x: unknown): void;
 }

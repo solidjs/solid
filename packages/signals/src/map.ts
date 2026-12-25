@@ -12,7 +12,7 @@ import {
   type Root,
   type Signal
 } from "./core/index.js";
-import { arrange, beside, keepWindow } from "./core/rows.js";
+import { arrange, beside, useLists } from "./core/rows.js";
 import { ahead } from "./core/scheduler.js";
 import { accessor, type Accessor } from "./signals.js";
 import { attrHooks } from "./core/attribution-hooks.js";
@@ -102,6 +102,7 @@ export function mapArray<Item, MappedItem>(
     _byIndex: options?.keyed === false,
     _fallback: options?.fallback
   };
+  if (ahead !== null) useLists();
   const node = computed(
     updateKeyedMap.bind(data as MapData<unknown, unknown>),
     __OBSERVE__ && options?.name ? { name: options.name } : undefined
@@ -355,8 +356,6 @@ function commitWindow<Item>(
   rows: Signal<Item>[] | undefined,
   indexes: Signal<number>[] | undefined
 ): void {
-  // The screen still has the old window if this frame is held (rows.ts).
-  if (ahead !== null) keepWindow(data as any);
   const nodes = data._nodes;
   const liveRows = data._rows;
   const liveIndexes = data._indexes;
@@ -755,6 +754,7 @@ export function repeat(
     _from: options?.from,
     _fallback: options?.fallback
   };
+  if (ahead !== null) useLists();
   const node = computed(updateRepeat.bind(data));
   node._config &= ~CONFIG_AUTO_DISPOSE;
   return accessor(node);

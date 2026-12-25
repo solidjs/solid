@@ -71,6 +71,7 @@ import {
   txOf,
   liveTx,
   type AheadHooks,
+  type ListEngine,
   type QueueItem,
   type Transaction
 } from "./scheduler.js";
@@ -664,7 +665,7 @@ function subtree(n: Node, out: Node[] = [n]): Node[] {
     if (o._fn) out.push(o);
     subtree(o, out);
   }
-  const d = lists !== null && (n as Fork)._list;
+  const d: Rows | false = lists !== null && ((n as Fork)._list ?? (n as any)._data);
   if (d) for (const r of d._nodes) if (r._parentComputed === n) subtree(r as any, out);
   return out;
 }
@@ -738,7 +739,10 @@ function publish(n: Node): void {
     if (!(n._statusFlags & (STATUS_ERROR | STATUS_PENDING))) (n as any)._tells = null;
   }
   // What a list wrote to its rows shows with it.
-  if (lists !== null) for (const s of lists._slots(n)) if (heldBy(s)) publish(s);
+  if (lists !== null) {
+    lists._rescue(n);
+    for (const s of lists._slots(n)) if (heldBy(s)) publish(s);
+  }
   // An error is published by the pass itself: its readers have not been looked at.
   if (!shows) return void (n._statusFlags & STATUS_ERROR && differs(n));
   if (t !== null) {
@@ -855,6 +859,7 @@ function drop(f: Fork, agreed?: boolean): void {
 /** core.ts `recompute`: a base pass that asks what its fork already asked takes
  * the fork's execution, its request and what it created with it (F-9). */
 function run(el: any, prev: any): any {
+  if (lists !== null) lists._use(engine);
   if (
     el._config & (CONFIG_FORKED | CONFIG_PROBES | CONFIG_DISPLAY) ||
     (waitOf.size && waitOf.has(el))
@@ -878,16 +883,16 @@ function run(el: any, prev: any): any {
   }
   if (el._adopts) {
     const p = el._adopts;
-    el._adopts = null;
     // A list takes the rows, and says itself which.
-    if (lists === null || !p._list) return adopt(el, p);
-    lists._adopts(p);
-    try {
-      return el._fn(prev);
-    } finally {
-      lists._adopts();
-      end(p);
-    }
+    if (lists !== null && p._list)
+      try {
+        return el._fn(prev);
+      } finally {
+        el._adopts = null;
+        end(p);
+      }
+    el._adopts = null;
+    return adopt(el, p);
   }
   gone.delete(el);
   if (settling && !due.has(el)) late.add(el);
@@ -985,7 +990,7 @@ let frame: Transaction | null = null;
 /** Before the frame's verdict: display work is not the frame's. */
 function opening(t: Transaction | null): Transaction | null {
   const mine = (n: any): boolean => isDisplay(n) || published.has(n);
-  if (t === null && lists !== null) lists._rescue(t);
+  if (t === null && lists !== null) for (const n of pendingNodes as Node[]) lists._rescue(n);
   let k = 0;
   for (const n of pendingNodes as Node[]) {
     if (worldOf(n)) {
@@ -1797,7 +1802,7 @@ const planned = (n: Node, t: Transaction | null): boolean => {
 };
 /** `w` lands: its executions are the screen's. */
 function landed(w: Transaction): void {
-  if (lists !== null) lists._rescue(w);
+  if (lists !== null) for (const n of w._nodes as Node[]) lists._rescue(n);
   for (const n of w._nodes as Node[]) touch(n);
   for (const n of deriving(w)) moves.add(n);
   if (guessing) {
@@ -1833,6 +1838,9 @@ function landed(w: Transaction): void {
     }
     if (n._statusFlags & STATUS_PENDING) owing.add(n);
     differs(p);
+    // A row the hold made is on screen with it.
+    if (lists !== null && p._list)
+      for (const r of p._list._nodes) for (const o of subtree(r as any).slice(1)) owe(o);
     due.set(n, false);
     touch(n);
     if ((p as any)._type && (p as any)._modified) runs.push(p);
@@ -1901,6 +1909,17 @@ function end(x: Fork): void {
   if (lists !== null) lists._end(x);
   dispose(x);
 }
+/** Here, not on `hooks`: a bundle without lists has none of it. */
+const engine: ListEngine = {
+  _besides: besides,
+  _stood: x => stands(x, ALL),
+  _missed: n => gone.delete(n),
+  _drop: drop,
+  _subtree: subtree,
+  _slot: slot,
+  _landing: n => worldOf(n) !== null,
+  _differs: differs
+};
 const hooks: AheadHooks & { shown?: unknown } = {
   _planned: planned,
   _landed: landed,
@@ -1963,13 +1982,6 @@ const hooks: AheadHooks & { shown?: unknown } = {
     );
   },
   _run: run,
-  _busy: busy,
-  _besides: besides,
-  _stood: x => stands(x, ALL),
-  _missed: n => gone.delete(n),
-  _drop: drop,
-  _subtree: subtree,
-  _slot: slot,
   _differs: differs,
   _parked: n => isDisplay(n) || staged.includes(n) || waitOf.has(n)
 };

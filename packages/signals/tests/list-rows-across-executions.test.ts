@@ -771,6 +771,45 @@ describe("several holds and guesses over one list", () => {
     expect(k.screen()).toBe("b#3@0 a#2@1 d#1@2 e#4@3");
   });
 
+  it("a row a hold made shows its content when the guess hiding it ends", async () => {
+    const k = kit();
+    let texts: string[] = [];
+    let set: any, setQ: any, hide: any;
+    k.root(() => {
+      const [list, s] = createSignal(["c", "a"]);
+      const [out, o] = createOptimistic("");
+      [set, hide] = [s, o];
+      setQ = holder(k);
+      const items = createMemo(() => latest(list).filter(v => v !== out()));
+      const rows = mapArray(
+        items,
+        (x: any) => {
+          const o = { text: "never" };
+          createRenderEffect(x, (v: any) => void (o.text = v));
+          return o;
+        },
+        { keyed: false } as any
+      );
+      createRenderEffect(rows as any, (v: any[]) => void (texts = v as any));
+    });
+    await k.answer("q0");
+    const screen = () => (texts as any[]).map(o => o.text).join();
+    const g = gate(() => hide("a"));
+    g.start();
+    set(["c", "a", "b", "d"]);
+    setQ(1);
+    flush();
+    expect(screen()).toBe("c,b,d");
+    set(["b", "e"]);
+    await tick();
+    set(["a", "b", "c"]);
+    setQ(2);
+    await tick();
+    expect(screen()).toBe("b,c");
+    await g.end();
+    expect(screen()).toBe("a,b,c");
+  });
+
   it("latest of a held list by position shows its items", async () => {
     const k = kit();
     const texts: string[] = [];
