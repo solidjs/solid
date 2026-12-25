@@ -16,6 +16,7 @@ import {
 } from "./parse.js";
 import { tokenize } from "./tokenize.js";
 import {
+  DOMWithState,
   insert,
   spread,
   createComponent,
@@ -154,8 +155,23 @@ function createHtml() {
         // claimed by `setAttribute`'s own recheck.
         const claimAttr = node.name === "a" ? "href" : node.name === "form" ? "action" : undefined;
         decodeStaticProps(node);
+        const spreads = node.props.some(p => p.type === SPREAD_PROP);
+        const state = DOMWithState[elem.nodeName];
+        const hasDefaultValue =
+          state?.defaultValue &&
+          node.props.some(p => p.type !== SPREAD_PROP && p.name === "defaultValue");
         // Props located after spread need to be applied after spread for possible overrides.
         node.props = node.props.filter(prop => {
+          if (prop.type === STATIC_PROP || prop.type === BOOLEAN_PROP) {
+            // As in the compilers, a form default is written as the attribute it
+            // stands for, and a `value` beside it is a property. Next to a spread
+            // both stay props, for the two to merge.
+            const isDefault = state?.[prop.name] === 2;
+            if (isDefault || (prop.name === "value" && hasDefaultValue)) {
+              if (spreads) return true;
+              prop.name = isDefault ? prop.name.slice(7).toLowerCase() : "prop:value";
+            }
+          }
           if (prop.type === STATIC_PROP) {
             // <select> and <textarea> have no `value` attribute. As in the
             // compilers, a textarea's value is its text and a select's is a
@@ -163,7 +179,7 @@ function createHtml() {
             // another attribute keeps the user's choice. Next to a spread it stays
             // a prop, for the two to merge.
             if (prop.name === "value" && (node.name === "select" || node.name === "textarea")) {
-              if (node.props.some(p => p.type === SPREAD_PROP)) return true;
+              if (spreads) return true;
               if (node.name === "textarea") {
                 elem.textContent = prop.value;
                 node.children = [];

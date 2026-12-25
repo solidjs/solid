@@ -1385,6 +1385,81 @@ describe("Tagged JSX Integration Tests", () => {
           dispose();
         }));
 
+      it("applies static form defaults, as JSX does", () =>
+        createRoot(dispose => {
+          const form = html`<form>
+            <input name="text" defaultValue="Ada &amp; co" />
+            <input name="box" type="checkbox" defaultChecked />
+            <select name="plan">
+              <option value="free">Free</option>
+              <option value="pro" defaultSelected>Pro</option>
+            </select>
+            <textarea name="note" defaultValue="Ada &amp; co">${"child"}</textarea>
+            <video defaultMuted />
+          </form>` as HTMLFormElement;
+          const entries = [
+            ["text", "Ada & co"],
+            ["box", "on"],
+            ["plan", "pro"],
+            ["note", "Ada & co"]
+          ];
+          expect([...new FormData(form)]).toEqual(entries);
+          expect(form.querySelector("video")!.defaultMuted).toBe(true);
+
+          const [text, box] = form.querySelectorAll("input");
+          text.value = "Edited";
+          box.checked = false;
+          form.querySelector("select")!.value = "free";
+          form.querySelector("textarea")!.value = "Edited";
+          form.reset();
+          expect([...new FormData(form)]).toEqual(entries);
+          dispose();
+        }));
+
+      it("shows a static value over the default beside it, and resets to the default", () =>
+        createRoot(dispose => {
+          const form = html`<form>
+            <input value="Bob" defaultValue="Ada" />
+            <input defaultValue="Ada" value="Bob" />
+            <textarea value="Bob" defaultValue="Ada" />
+          </form>` as HTMLFormElement;
+          const values = () =>
+            [...form.querySelectorAll<HTMLInputElement>("input, textarea")].map(el => el.value);
+          expect(values()).toEqual(["Bob", "Bob", "Bob"]);
+          form.reset();
+          expect(values()).toEqual(["Ada", "Ada", "Ada"]);
+          dispose();
+        }));
+
+      it("merges static form defaults with a spread in source order", () => {
+        const [props, setProps] = createStore({ defaultValue: "Bob", title: "a" });
+        let form!: HTMLFormElement;
+        const dispose = createRoot(d => {
+          form = html`<form>
+            <input defaultValue="Ada" ...${{ title: "a" }} />
+            <input ...${props} defaultValue="Ada" />
+            <input defaultValue="Ada" ...${props} />
+            <input type="checkbox" defaultChecked ...${props} />
+          </form>` as HTMLFormElement;
+          return d;
+        });
+        flush();
+        const inputs = [...form.querySelectorAll("input")];
+        expect(inputs.slice(0, 3).map(el => el.value)).toEqual(["Ada", "Ada", "Bob"]);
+        expect(inputs[1].getAttributeNames().sort()).toEqual(["title", "value"]);
+        expect(inputs[3].checked).toBe(true);
+
+        inputs[1].value = "Edited";
+        inputs[3].checked = false;
+        setProps(p => {
+          p.title = "b";
+        });
+        flush();
+        expect([inputs[1].title, inputs[1].value]).toEqual(["b", "Edited"]);
+        expect([inputs[3].title, inputs[3].checked]).toEqual(["b", false]);
+        dispose();
+      });
+
       it("handles textarea with raw text content", () => {
         const [content, setContent] = createSignal("Initial content");
         const container = document.createElement("div");
