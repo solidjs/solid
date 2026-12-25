@@ -170,16 +170,35 @@ export interface AheadHooks {
   /** A node a hold removes missed a pass that the hold keeps. */
   _gone(n: Computed<any>): void;
   _pending(owner: Owner, fn: (n: Computed<any>) => void): void;
-  /** Runs a list's pass over the running execution's arrangement of its rows (map.ts). */
-  _arrange(list: any, pass: (...args: any[]) => void, a: any, b: number): any[];
-  /** The list's pass edits its bookkeeping in place. */
-  _window_(list: any): void;
-  /** Whether the running list pass lets go of row `r`, which is not its to dispose. */
-  _kept(r: Owner): boolean;
+  // For lists (rows.ts).
+  _busy(): unknown;
+  /** The other executions of a list with an arrangement of their own. */
+  _besides(n: Computed<any>): any[];
+  _stood(x: any): boolean;
+  /** Whether `n` missed a pass a hold did without; it no longer has. */
+  _missed(n: Computed<any>): boolean;
+  _drop(f: any): void;
+  _subtree(n: Computed<any>): Computed<any>[];
+  _slot(s: Computed<any>, x: any, make?: boolean): any;
 }
 export let ahead: AheadHooks | null = null;
 export function installAheadHooks(h: AheadHooks): void {
   ahead = h;
+}
+/** What the engine asks of lists (rows.ts), where a bundle has both. */
+export interface ListHooks {
+  /** The signals of list `n`'s rows. */
+  _slots(n: Computed<any>): Computed<any>[];
+  /** The lists in `t` commit: a row they let go stays where another execution has it. */
+  _rescue(t: Transaction | null): void;
+  /** The pass about to run takes the rows of `p`. */
+  _adopts(p?: unknown): void;
+  _done(): void;
+  _end(x: unknown): void;
+}
+export let lists: ListHooks | null = null;
+export function installListHooks(h: ListHooks): void {
+  lists = h;
 }
 /** External-source bridge (wired by enableExternalSource(); undefined while
  * no config is active — including after _resetExternalSourceConfig()). */

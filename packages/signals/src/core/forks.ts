@@ -44,7 +44,7 @@ import { deleteFromHeap, enqueueSub, runHeap } from "./heap.js";
 import { NotReadyError } from "./error.js";
 import { isThenable } from "./async.js";
 import { link } from "./graph.js";
-import { dispose, linkChild, markDisposal, unlink } from "./owner.js";
+import { dispose } from "./owner.js";
 import {
   commitPendingNode,
   dirtyQueue,
@@ -56,6 +56,7 @@ import {
   holdNode,
   unhold,
   installAheadHooks,
+  lists,
   merge,
   newTransaction,
   nextQuestion,
@@ -73,7 +74,8 @@ import {
   type QueueItem,
   type Transaction
 } from "./scheduler.js";
-import type { Computed, Link, Owner, Root, Signal } from "./types.js";
+import type { Rows } from "./rows.js";
+import type { Computed, Owner, Signal } from "./types.js";
 
 /**
  * The base graph always computes the landing state: what the screen shows once
@@ -85,7 +87,7 @@ import type { Computed, Link, Owner, Root, Signal } from "./types.js";
  * fork is dropped when nothing it read differs any more.
  */
 type Node = Computed<any>;
-type Fork = Node & {
+export type Fork = Node & {
   _base: Node;
   _hold?: Transaction | null;
   _ran?: boolean;
@@ -662,7 +664,7 @@ function subtree(n: Node, out: Node[] = [n]): Node[] {
     if (o._fn) out.push(o);
     subtree(o, out);
   }
-  const d = (n as Fork)._list;
+  const d = lists !== null && (n as Fork)._list;
   if (d) for (const r of d._nodes) if (r._parentComputed === n) subtree(r as any, out);
   return out;
 }
@@ -736,10 +738,7 @@ function publish(n: Node): void {
     if (!(n._statusFlags & (STATUS_ERROR | STATUS_PENDING))) (n as any)._tells = null;
   }
   // What a list wrote to its rows shows with it.
-  for (const d of lists)
-    if (d._node === n)
-      for (const s of [...(d._rows ?? []), ...(d._indexes ?? [])] as Node[])
-        if (heldBy(s)) publish(s);
+  if (lists !== null) for (const s of lists._slots(n)) if (heldBy(s)) publish(s);
   // An error is published by the pass itself: its readers have not been looked at.
   if (!shows) return void (n._statusFlags & STATUS_ERROR && differs(n));
   if (t !== null) {
@@ -777,7 +776,7 @@ function look(n: Node, changed: boolean): void {
   let f = forkOf(n);
   if (n._flags & REACTIVE_DISPOSED) return void (f && drop(f));
   // A slot's value ends with the arrangement it is of (`end`).
-  if (f?._maker) return;
+  if (lists !== null && f?._maker) return;
   if (isDisplay(n)) {
     if (!changed) return;
     if (waiting.size && follows(n)) moved.add(n);
@@ -880,13 +879,13 @@ function run(el: any, prev: any): any {
   if (el._adopts) {
     const p = el._adopts;
     el._adopts = null;
-    if (!p._list) return adopt(el, p);
     // A list takes the rows, and says itself which.
-    adopted = p;
+    if (lists === null || !p._list) return adopt(el, p);
+    lists._adopts(p);
     try {
       return el._fn(prev);
     } finally {
-      adopted = null;
+      lists._adopts();
       end(p);
     }
   }
@@ -916,7 +915,7 @@ function adoptable(n: Node, f: any, prev: unknown): boolean {
   if (
     f._config & CONFIG_GUESS ||
     !("_from" in f) ||
-    f._list ||
+    (lists !== null && f._list) ||
     !Object.is(f._from, prev) ||
     due.get(n) ||
     f._flags & (REACTIVE_DIRTY | REACTIVE_IN_HEAP) ||
@@ -986,7 +985,7 @@ let frame: Transaction | null = null;
 /** Before the frame's verdict: display work is not the frame's. */
 function opening(t: Transaction | null): Transaction | null {
   const mine = (n: any): boolean => isDisplay(n) || published.has(n);
-  if (t === null) for (const d of lists) if (!heldBy(d._node!)) rescue(d);
+  if (t === null && lists !== null) lists._rescue(t);
   let k = 0;
   for (const n of pendingNodes as Node[]) {
     if (worldOf(n)) {
@@ -1098,12 +1097,7 @@ function phase(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | nul
     setFlushTransaction(outer);
   }
   own = [];
-  for (const d of lists)
-    if (!(d._node!._config & (CONFIG_HELD | CONFIG_STAGED)))
-      (lists.delete(d), (d._was = undefined));
-  for (const n of doubled) enqueueSub(n);
-  if (doubled.size) schedule();
-  doubled.clear();
+  if (lists !== null) lists._done();
   for (const n of next) touch(n);
   next.clear();
   return out;
@@ -1451,7 +1445,7 @@ function cell(w: Transaction | null, el: Node): Node {
   const f = forkOf(el);
   if (w === null) return f ?? (late.has(el) ? demand(el) : null) ?? el;
   if (worldOf(el)) return (renew(w, el), el);
-  const list = (el as any)._by;
+  const list = lists !== null && (el as any)._by;
   if (list) {
     const x = cell(w, list);
     return (x === list ? null : worldOf(x) ? landings.get(w)!._plans.get(el) : f) ?? el;
@@ -1724,7 +1718,7 @@ function landingBlocks(w: Transaction, mine: Set<Node>): boolean {
   }
   const used = new Set(l._now.values());
   for (const [n, p] of l._plans)
-    if (!used.has(p._maker ?? p)) {
+    if (!used.has((lists !== null && p._maker) || p)) {
       l._plans.delete(n);
       end(p);
     } else
@@ -1803,7 +1797,7 @@ const planned = (n: Node, t: Transaction | null): boolean => {
 };
 /** `w` lands: its executions are the screen's. */
 function landed(w: Transaction): void {
-  for (const d of lists) if (heldBy(d._node!) === w) rescue(d);
+  if (lists !== null) lists._rescue(w);
   for (const n of w._nodes as Node[]) touch(n);
   for (const n of deriving(w)) moves.add(n);
   if (guessing) {
@@ -1879,6 +1873,34 @@ function unready(owner: any, fn: (n: Node) => void): void {
       fn(n);
   }
 }
+/** The other executions of the list `n` with an arrangement of their own. */
+function besides(n: Node): Fork[] {
+  const out: Fork[] = [];
+  const f = forkOf(n);
+  if (f?._list) out.push(f);
+  for (const l of landings.values()) {
+    const p = l._plans.get(n);
+    if (p?._list) out.push(p);
+  }
+  return out;
+}
+/** The value slot signal `s` has in list execution `x`; made if `make`. */
+function slot(s: Node, x: Fork, make?: boolean): Fork | null {
+  const w = worldOf(x),
+    plans = w && landings.get(w)!._plans;
+  if (!make) return (plans ? plans.get(s) : forkOf(s)) ?? null;
+  const f = plans ? clone(s) : fork(s);
+  if (plans) {
+    f._world = w;
+    plans.set(s, f);
+  }
+  return f;
+}
+/** An execution ends, and its arrangement of a list with it. */
+function end(x: Fork): void {
+  if (lists !== null) lists._end(x);
+  dispose(x);
+}
 const hooks: AheadHooks & { shown?: unknown } = {
   _planned: planned,
   _landed: landed,
@@ -1941,392 +1963,14 @@ const hooks: AheadHooks & { shown?: unknown } = {
     );
   },
   _run: run,
-  _arrange: arrange,
-  _window_(d) {
-    if (d._beside) return;
-    d._nodes = d._nodes.slice();
-    if (d._rows) d._rows = d._rows.slice();
-    if (d._indexes) d._indexes = d._indexes.slice();
-  },
-  _kept: r =>
-    arranging !== null &&
-    (r._parent === arranging._owner ||
-      // Let go by the base graph, and still on screen.
-      (!!(r._flags & REACTIVE_ZOMBIE) && r._parent === arranging._node)),
+  _busy: busy,
+  _besides: besides,
+  _stood: x => stands(x, ALL),
+  _missed: n => gone.delete(n),
+  _drop: drop,
+  _subtree: subtree,
+  _slot: slot,
   _differs: differs,
   _parked: n => isDisplay(n) || staged.includes(n) || waitOf.has(n)
 };
-// ---- lists ---------------------------------------------------------------
-
-/** map.ts's bookkeeping of a list. A list has one row per key; each execution of
- * it has its own arrangement of those rows: which, in what order, with what item
- * and index each. The list's own object is the base graph's. */
-interface Rows {
-  _owner: Root;
-  _len: number;
-  _mappings: any[];
-  _nodes: Root[];
-  _items?: any[];
-  _key?: (item: any) => unknown;
-  _byIndex?: boolean;
-  _rows?: Signal<any>[];
-  _indexes?: Signal<number>[];
-  _offset?: number;
-  _beside?: boolean;
-  /** The base graph's: the list's node, and what it committed last. */
-  _node?: Node;
-  _was?: Rows;
-  /** The base graph's arrangement. */
-  _of?: Rows;
-}
-type Row = [node: Root, mapping: any, row?: Signal<any>, index?: Signal<number>, item?: any];
-
-/** Lists that ran since they last committed. */
-const lists = new Set<Rows>();
-/** The list whose pass is running beside others. */
-let arranging: Rows | null = null;
-/** A landed execution whose rows the running pass takes. */
-let adopted: Fork | null = null;
-
-function put(to: Rows, from: Rows, own?: unknown): Rows {
-  to._len = from._len;
-  to._mappings = from._mappings;
-  to._nodes = own ? from._nodes.slice() : from._nodes;
-  if (from._items) {
-    to._items = from._items;
-    if (from._rows) to._rows = own ? from._rows.slice() : from._rows;
-    if (from._indexes) to._indexes = own ? from._indexes.slice() : from._indexes;
-  } else to._offset = from._offset;
-  return to;
-}
-/** The other executions of the list `n` with an arrangement of their own. */
-function besides(n: Node): Fork[] {
-  const out: Fork[] = [];
-  const f = forkOf(n);
-  if (f?._list) out.push(f);
-  for (const l of landings.values()) {
-    const p = l._plans.get(n);
-    if (p?._list) out.push(p);
-  }
-  return out;
-}
-const FALLBACK = {};
-/** The rows of `d` by key, in order. */
-function byKey(d: Rows): Map<unknown, Row[]> {
-  const m = new Map<unknown, Row[]>();
-  // An aborted fallback leaves its owner without a value.
-  for (let i = 0; i < d._mappings.length; i++) {
-    const k = d._len ? keyAt(d, d._items, i) : FALLBACK;
-    const r: Row = [d._nodes[i], d._mappings[i], d._rows?.[i], d._indexes?.[i], d._items?.[i]];
-    const at = m.get(k);
-    at ? at.push(r) : m.set(k, [r]);
-  }
-  return m;
-}
-const keyAt = (d: Rows, items: any[] | undefined, i: number): unknown =>
-  !items ? d._offset! + i : d._byIndex ? i : d._key ? d._key(items[i]) : items[i];
-
-/** What `own`'s pass starts from: its rows, and after them those of `from` it
- * would otherwise make. A row on screen replaces one no screen has shown. */
-function supply(
-  data: Rows,
-  own: Rows,
-  from: Rows[],
-  screen: Rows | null,
-  a: any,
-  len: number
-): Rows {
-  const d = put({ ...data, _was: undefined, _of: data }, own, true);
-  d._mappings = d._mappings.slice();
-  const items = d._items && (d._items = d._items.slice(0, d._len));
-  const seen = new Set(d._nodes),
-    pool = new Map<unknown, Row[]>();
-  const set = (i: number, r: Row): void => {
-    d._nodes[i] = r[0];
-    d._mappings[i] = r[1];
-    // A fallback has neither.
-    if (r[2]) d._rows![i] = r[2];
-    if (r[3]) d._indexes![i] = r[3];
-  };
-  if (screen) {
-    const shows = new Set(screen._nodes);
-    const at = byKey(screen);
-    for (let i = 0; i < d._nodes.length; i++)
-      if (!shows.has(d._nodes[i])) {
-        const r = at.get(d._len ? keyAt(d, items, i) : FALLBACK)?.find(r => !seen.has(r[0]));
-        if (r) (set(i, r), seen.add(r[0]));
-      }
-  }
-  const have = byKey(d);
-  for (const o of from)
-    for (const [k, rs] of byKey(o))
-      for (const r of rs)
-        if (!seen.has(r[0])) {
-          seen.add(r[0]);
-          const at = pool.get(k);
-          at ? at.push(r) : pool.set(k, [r]);
-        }
-  if (!pool.size) return d;
-  if (!items) {
-    // A window is one run of indexes: from the first there is, as far as it goes.
-    const [n, first] = [a as number, len],
-      all: Row[] = [];
-    let start = 0;
-    if (n > 0) {
-      for (let i = first; i < first + n; i++) {
-        const r = have.get(i)?.[0] ?? pool.get(i)?.[0];
-        if (r) (all.length || (start = i), all.push(r));
-        else if (all.length) break;
-      }
-      if (!all.length) return d;
-    } else {
-      const r = have.get(FALLBACK)?.[0] ?? pool.get(FALLBACK)?.[0];
-      if (!r) return d;
-      all.push(r);
-    }
-    d._nodes = all.map(r => r[0]);
-    d._mappings = all.map(r => r[1]);
-    d._offset = start;
-    d._len = n > 0 ? all.length : 0;
-    return d;
-  }
-  if (!len) {
-    const r = d._len ? pool.get(FALLBACK)?.[0] : null;
-    if (r) {
-      d._len = 0;
-      d._items = [];
-      d._nodes = [r[0]];
-      d._mappings = [r[1]];
-      if (d._rows) d._rows = [];
-      if (d._indexes) d._indexes = [];
-    }
-    return d;
-  }
-  const next: Row[] = [];
-  for (let i = 0; i < len; i++) {
-    const k = keyAt(d, a, i);
-    if (d._len && have.get(k)?.shift()) continue;
-    const r = pool.get(k)?.shift();
-    if (r) next.push(r);
-  }
-  if (!next.length) return d;
-  if (!d._len) {
-    d._nodes = [];
-    d._mappings = [];
-  }
-  for (const r of next) {
-    items.push(r[4]);
-    set(d._len++, r);
-  }
-  return d;
-}
-
-/** What the screen has of a list whose base pass is not committed. */
-const committed = (d: Rows, n: Node): Rows | undefined =>
-  n._config & (CONFIG_HELD | CONFIG_STAGED) ? d._was : undefined;
-/** Runs a list's pass over the running execution's arrangement. */
-function arrange(data: Rows, pass: (...args: any[]) => void, a: any, b: number): any[] {
-  const c = context as Node as Fork,
-    n = (c._base ?? c) as Node,
-    beside = !!c._base,
-    run = (d: Rows): any => runWithOwner(data._owner, pass.bind(d, a, b)),
-    on = committed(data, n);
-  data._node = n;
-  // Created outside a flush, it is on screen at once.
-  if (!on && !beside && (globalQueue._running || !(n._statusFlags & STATUS_UNINITIALIZED))) {
-    data._was = put({ _key: data._key, _byIndex: data._byIndex } as Rows, data);
-    lists.add(data);
-  }
-  const others = busy() || adopted ? besides(n) : [];
-  if (!beside && !on && !others.length && !adopted) {
-    run(data);
-    return data._mappings;
-  }
-  const shows = on ?? data,
-    f = forkOf(n)?._list,
-    own = beside ? (c._list ?? (!worldOf(c) && shows)) || (f ?? shows) : data,
-    from = others.filter(x => x !== c).map(x => x._list!),
-    screen = beside && !worldOf(c) ? null : (adopted?._list ?? f ?? on ?? null);
-  if (adopted) from.unshift(adopted._list!);
-  // The screen takes no row that no screen has shown (F-7).
-  const work = supply(
-    data,
-    own,
-    beside && !worldOf(c) ? [shows] : [shows, ...from, data],
-    screen,
-    a,
-    b
-  );
-  work._beside = beside;
-  const was = arranging;
-  arranging = data;
-  try {
-    run(work);
-  } catch (e) {
-    const r: any = !work._mappings.length && work._nodes[0];
-    if (r && !own._nodes.includes(r)) dispose(r);
-    throw e;
-  } finally {
-    arranging = was;
-    data._owner._parentComputed = n;
-  }
-  const old = new Set(own === data || c._list ? own._nodes : []);
-  if (beside) c._list = work;
-  else put(data, work);
-  work._nodes.forEach((r, i) => {
-    if (old.delete(r) || beside) return;
-    // Taken where it was already due, the pass saw no move.
-    if (i < work._len && work._indexes) setSignal(work._indexes[i], i);
-    enroll(data, r);
-  });
-  for (const r of old) release(data, r, beside ? c : null);
-  settle(data);
-  if (beside && !worldOf(c)) double(data, work);
-  return work._mappings;
-}
-
-/** The base graph takes row `r`: one it had let go, or one another execution made. */
-function enroll(data: Rows, r: Root): void {
-  const n = data._node!,
-    nodes = subtree(r as any).slice(1),
-    again = new Set<Node>();
-  if (r._flags & REACTIVE_ZOMBIE) {
-    unpark(data, r);
-    // What it missed while the hold did without it.
-    for (const o of nodes) {
-      if (gone.delete(o)) again.add(o);
-      for (let d = o._deps; d; d = d._nextDep) if (d._dep._config & CONFIG_HELD) again.add(o);
-    }
-  }
-  const made = isDisplay(n) ? [] : nodes.filter(o => isDisplay(o) && !(o as Fork)._base);
-  for (const o of made) if (!stands(o as Fork, ALL)) again.add(o);
-  for (const o of made) {
-    o._config &= ~CONFIG_DISPLAY;
-    for (let d = o._deps; d; d = d._nextDep) {
-      const b = (d._dep as Fork)._base;
-      if (b) repoint(d, b);
-    }
-  }
-  r._parentComputed = n;
-  for (const o of again) enqueueSub(o);
-  if (again.size) schedule();
-}
-/** Link `d` reads `b`. */
-function repoint(d: Link, b: Node): void {
-  const s = d._dep as any;
-  if (d._prevSub) d._prevSub._nextSub = d._nextSub;
-  else s._subs = d._nextSub;
-  if (d._nextSub) d._nextSub._prevSub = d._prevSub;
-  else s._subsTail = d._prevSub;
-  d._dep = b;
-  d._nextSub = null;
-  d._prevSub = b._subsTail;
-  if (b._subsTail === null) b._subs = d;
-  else b._subsTail._nextSub = d;
-  b._subsTail = d;
-}
-function unpark(data: Rows, r: Root): void {
-  const x = data._node!._x!;
-  if (x._pendingFirstChild === r) x._pendingFirstChild = r._nextSibling;
-  else
-    for (let o = x._pendingFirstChild; o; o = o._nextSibling)
-      if (o._nextSibling === r) {
-        o._nextSibling = r._nextSibling;
-        break;
-      }
-  const clear = (o: any): void => {
-    o._flags &= ~REACTIVE_ZOMBIE;
-    for (let k = o._firstChild; k; k = k._nextSibling) clear(k);
-  };
-  clear(r);
-  r._parent = data._owner;
-  linkChild(data._owner, r);
-}
-/** An execution lets go of row `r` (`x`, or the base graph's): it goes with the
- * last arrangement that has it. */
-function release(data: Rows, r: Root, x: Node | null): void {
-  if (r._flags & REACTIVE_DISPOSED) return;
-  const n = data._node!;
-  if (x) {
-    if (r._flags & REACTIVE_ZOMBIE) return;
-    if (data._nodes.includes(r)) return;
-    for (const o of besides(n))
-      if (o !== x && o._list!._nodes.includes(r)) {
-        if (r._parentComputed === x) r._parentComputed = o;
-        return;
-      }
-    if (!committed(data, n)?._nodes.includes(r)) return ((r._parentComputed = x), r.dispose());
-  }
-  // On screen until the base graph's pass commits.
-  unlink(r);
-  r._flags |= REACTIVE_ZOMBIE;
-  r._parent = n;
-  markDisposal(r);
-  const e = ext(n) as any;
-  r._nextSibling = e._pendingFirstChild;
-  e._pendingFirstChild = r;
-}
-/** The base graph's pass commits: a row it let go stays where another execution
- * has it. */
-function rescue(data: Rows): void {
-  for (const x of besides(data._node!))
-    for (const r of x._list!._nodes) if (r._flags & REACTIVE_ZOMBIE) unpark(data, r);
-  data._was = undefined;
-}
-/** An execution ends, and its arrangement with it. */
-function end(x: Fork): void {
-  const d = x._list;
-  if (d) {
-    x._list = undefined;
-    for (const s of x._slots ?? []) {
-      const f = forkOf(s);
-      if (f?._maker === x) drop(f);
-    }
-    for (const r of d._nodes) release(d._of!, r, x);
-  }
-  dispose(x);
-}
-/** What a row's item and index signals give in each execution is their place in
- * its arrangement. */
-function settle(data: Rows): void {
-  for (const x of besides(data._node!)) {
-    const d = x._list!;
-    for (let i = 0; i < d._len; i++) {
-      if (d._rows) slot(data, x, d._rows[i], d._items![i]);
-      if (d._indexes) slot(data, x, d._indexes[i], i);
-    }
-  }
-}
-/** Lists whose base graph has a row beside the one on screen: it takes that one. */
-const doubled = new Set<Node>();
-function double(data: Rows, screen: Rows): void {
-  const at = byKey(data),
-    has = new Set(data._nodes),
-    shows = new Set(screen._nodes);
-  for (const [k, rs] of byKey(screen))
-    if (rs.some(r => !has.has(r[0])) && at.get(k)?.some(r => !shows.has(r[0])))
-      doubled.add(data._node!);
-}
-function slot(data: Rows, x: Fork, s: Signal<any>, v: unknown): void {
-  const el = s as Node,
-    w = worldOf(x),
-    plans = w && landings.get(w)!._plans,
-    has = plans ? plans.get(el) : forkOf(el);
-  if (!has) {
-    if (el._pendingValue === NOT_PENDING && isSame(el, el._value, v)) return;
-    (el as any)._by = data._node;
-    const f = plans ? clone(el) : fork(el);
-    f._value = v;
-    f._maker = x;
-    (x._slots ??= new Set()).add(el);
-    if (plans) {
-      f._world = w;
-      plans.set(el, f);
-    } else differs(f);
-  } else {
-    if (has._maker !== x) ((has._maker = x), (x._slots ??= new Set()).add(el));
-    if (!isSame(el, newest(has), v)) setSignal(has, v);
-  }
-}
-
 installAheadHooks(hooks);

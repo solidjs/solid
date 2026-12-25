@@ -428,7 +428,7 @@ function park(r: Root): unknown {
 }
 
 function disposeRootSelf(this: Root, self: boolean = true): void {
-  if (self && ((ahead !== null && ahead._kept(this)) || park(this))) return;
+  if (self && park(this)) return;
   disposeChildren(this, self);
   // Outside a flush the dispose call rethrows; inside one, the flush does.
   // Kept out of `disposeChildren`, whose hot path it slows.

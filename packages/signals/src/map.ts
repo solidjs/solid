@@ -12,6 +12,7 @@ import {
   type Root,
   type Signal
 } from "./core/index.js";
+import { arrange, beside, keepWindow } from "./core/rows.js";
 import { ahead } from "./core/scheduler.js";
 import { accessor, type Accessor } from "./signals.js";
 import { attrHooks } from "./core/attribution-hooks.js";
@@ -354,8 +355,8 @@ function commitWindow<Item>(
   rows: Signal<Item>[] | undefined,
   indexes: Signal<number>[] | undefined
 ): void {
-  // The screen still has the old window if this frame is held (forks.ts).
-  if (ahead !== null) ahead._window_(data);
+  // The screen still has the old window if this frame is held (rows.ts).
+  if (ahead !== null) keepWindow(data as any);
   const nodes = data._nodes;
   const liveRows = data._rows;
   const liveIndexes = data._indexes;
@@ -385,21 +386,22 @@ function commitWindow<Item>(
   }
   for (j = start; j <= newEnd; j++) {
     nodes[j] = tempNodes[j - start];
-    if (liveRows) writeSlot(data, (liveRows[j] = rows![j - start]), newItems[j]);
-    if (liveIndexes) writeSlot(data, (liveIndexes[j] = indexes![j - start]), j);
+    if (liveRows) writeRow((liveRows[j] = rows![j - start]), newItems[j]);
+    if (ahead !== null && beside && liveIndexes) liveIndexes[j] = indexes![j - start];
+    else if (liveIndexes) setSignal((liveIndexes[j] = indexes![j - start]), j);
   }
   for (j = newEnd + 1; j < newLen; j++) {
-    if (liveRows) writeSlot(data, liveRows[j], newItems[j]);
-    if (liveIndexes && dif !== 0) writeSlot(data, liveIndexes[j], j);
+    if (liveRows) writeRow(liveRows[j], newItems[j]);
+    if (liveIndexes && dif !== 0 && !(ahead !== null && beside)) setSignal(liveIndexes[j], j);
   }
 }
 
-// Checks the signal itself, not `_items`: an aborted pass can leave a row written or
-// staged. What the screen's or a landing's pass writes is its arrangement's (forks.ts).
-const writeSlot = <T>(data: MapData<any, any>, s: Signal<T>, v: T) =>
-  (s._value === v && s._pendingValue === NOT_PENDING) ||
-  (ahead !== null && data._beside) ||
-  setSignal(s, v);
+// Checks the row itself, not `_items`: an aborted pass can leave a row written or staged.
+// What the screen's or a landing's pass writes is its arrangement's (rows.ts).
+const writeRow = <Item>(row: Signal<Item>, v: Item) =>
+  (row._value === v && row._pendingValue === NOT_PENDING) ||
+  (ahead !== null && beside) ||
+  setSignal(row, v);
 
 function updateKeyedMap<Item, MappedItem>(this: MapData<Item, MappedItem>): any[] {
   // Untracked reads inside the internal owner resolve via _parentComputed:
@@ -412,7 +414,7 @@ function updateKeyedMap<Item, MappedItem>(this: MapData<Item, MappedItem>): any[
   let newItems = this._list() || [];
   (newItems as any)[$TRACK]; // top level tracking (a store array's container node)
   const newLen = newItems.length;
-  if (ahead !== null) return ahead._arrange(this, updateKeyedRows, newItems, newLen);
+  if (ahead !== null) return arrange(this as any, updateKeyedRows, newItems, newLen);
   runWithOwner(this._owner, (updateKeyedRows<Item, MappedItem>).bind(this, newItems, newLen));
 
   return this._mappings;
@@ -552,7 +554,7 @@ function updateKeyedRows<Item, MappedItem>(
         (this._rows && compare(this._key, this._items[start], newItems[start])));
       start++
     ) {
-      if (this._rows) writeSlot(this, this._rows[start], newItems[start]);
+      if (this._rows) writeRow(this._rows[start], newItems[start]);
     }
 
     // skip common suffix — counted only; retained entries land in one pass
@@ -770,7 +772,7 @@ function updateRepeat<MappedItem>(this: RepeatData<MappedItem>): any[] {
   (this._owner as Root)._parentComputed = getOwner() as Root["_parentComputed"];
   const newLen = this._count();
   const from = this._from?.() || 0;
-  if (ahead !== null) return ahead._arrange(this, updateRepeatRows, newLen, from);
+  if (ahead !== null) return arrange(this as any, updateRepeatRows, newLen, from);
   runWithOwner(this._owner, (updateRepeatRows<MappedItem>).bind(this, newLen, from));
   return this._mappings;
 }
@@ -868,6 +870,6 @@ interface MapData<Item = any, MappedItem = any> {
   _indexes?: Signal<number>[];
   _byIndex: boolean;
   _fallback?: Accessor<any>;
-  /** The arrangement of an execution beside the base graph's (forks.ts). */
-  _beside?: boolean;
+  /** A lane pass has run over this map: its slot signals may carry a lane's
+   * derived override, so every slot write routes through the engine (F1). */
 }
