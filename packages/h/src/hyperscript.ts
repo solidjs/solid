@@ -5,6 +5,7 @@ import {
   insert,
   MathMLElements,
   memo,
+  mergeProps,
   Namespaces,
   spread,
   SVGElements,
@@ -130,10 +131,6 @@ function componentProps(src: Props | undefined, children: any[], isFragment: boo
     rewritten = true;
   }
   const list = d.children?.value;
-  if (Array.isArray(list) && hasFunction(list)) {
-    d.children = { get: () => resolveChildren(list), enumerable: true, configurable: true };
-    rewritten = true;
-  }
   const getters: string[] = [];
   for (const k in d) {
     const v = d[k].value;
@@ -147,7 +144,14 @@ function componentProps(src: Props | undefined, children: any[], isFragment: boo
       rewritten = true;
     }
   }
-  return rewritten || getters.length ? ownProps(d, getters) : src!;
+  const props = rewritten || getters.length ? ownProps(d, getters) : src!;
+  if (!Array.isArray(list) || !hasFunction(list)) return props;
+  // A view, not a copy: `src` may be a store.
+  return mergeProps(props, {
+    get children() {
+      return resolveChildren(children.length ? list : src!.children);
+    }
+  });
 }
 
 // Inspired by https://github.com/hyperhype/hyperscript
@@ -215,7 +219,8 @@ function materialize(args: any[]): ExpandableNode | ExpandableNode[] {
       dynamic
         ? spread(e as Element, props, skipChildren)
         : assign(e as Element, props, skipChildren);
-      if (insertList) insert(e as Element, resolveChildren(list));
+      if (insertList)
+        insert(e as Element, dynamic ? () => resolveChildren(l.children) : resolveChildren(list));
     } else if ("function" === type) {
       if (!e) {
         const first = args[0];

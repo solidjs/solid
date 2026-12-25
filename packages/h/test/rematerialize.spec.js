@@ -7,7 +7,7 @@
  * component's output changes.
  */
 
-import { createMemo, createSignal, flush, Loading, Show } from "solid-js";
+import { createMemo, createSignal, createStore, flush, Loading, Show } from "solid-js";
 import { render } from "@solidjs/web";
 import h from "../src/hyperscript.js";
 
@@ -307,6 +307,45 @@ describe("children passed as an array prop", () => {
     expect(el.textContent).toBe("2");
     expect(el.firstChild.children[0]).toBe(icon);
     expect(el.firstChild.children[1]).toBe(input);
+    dispose();
+  });
+
+  test("an element follows a store used as its props", () => {
+    const [count, setCount] = createSignal(1);
+    const [props, setProps] = createStore({
+      get title() {
+        return `t${count()}`;
+      },
+      children: ["a", count]
+    });
+    const el = document.createElement("div");
+    const dispose = render(h("p", props), el);
+    flush();
+    expect(el.innerHTML).toBe('<p title="t1">a1</p>');
+    setProps(p => {
+      p.children = ["b", count];
+    });
+    setCount(2);
+    flush();
+    expect(el.innerHTML).toBe('<p title="t2">b2</p>');
+    dispose();
+  });
+
+  test("a component follows a store used as its props", () => {
+    const [count, setCount] = createSignal(1);
+    const [props, setProps] = createStore({ title: "t", children: ["a", count] });
+    const Text = props => h("p", { title: () => props.title }, () => props.children);
+    const el = document.createElement("div");
+    const dispose = render(h(Text, props), el);
+    flush();
+    expect(el.innerHTML).toBe('<p title="t">a1</p>');
+    setProps(p => {
+      p.title = "u";
+      p.children = ["b", count];
+    });
+    setCount(2);
+    flush();
+    expect(el.innerHTML).toBe('<p title="u">b2</p>');
     dispose();
   });
 
