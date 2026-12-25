@@ -2950,7 +2950,78 @@ export function getProjectionTrace(value: unknown): ProjectionTrace | undefined 
 // shallow store (its leaves are raw references by contract, #3498), the whole
 // tree otherwise. Twin of the client's `cloneState` (store/next/projection.ts).
 function cloneState<T extends object>(v: T, shallow?: boolean): T {
-  return shallow ? (Array.isArray(v) ? (v.slice() as T) : { ...v }) : JSON.parse(JSON.stringify(v));
+  return shallow
+    ? Array.isArray(v)
+      ? (v.slice() as T)
+      : { ...v }
+    : (cloneValue(v, new Map()) as T);
+}
+
+function cloneValue(value: unknown, seen: Map<object, unknown>): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  if (seen.has(value)) return seen.get(value);
+  let source: unknown = value;
+  // The hydration codec refuses most class instances, so a class's own
+  // `toJSON` form is what crosses; Date and URL it encodes itself.
+  if (
+    "toJSON" in value &&
+    typeof value.toJSON === "function" &&
+    !(value instanceof Date || value instanceof URL)
+  )
+    source = value.toJSON();
+  if (typeof source !== "object" || source === null) return source;
+  if (Array.isArray(source)) {
+    const copy: unknown[] = new Array(source.length);
+    seen.set(value, copy);
+    for (let i = 0; i < source.length; i++) {
+      const child = cloneValue(source[i], seen);
+      copy[i] = isCodecData(child) ? child : null;
+    }
+    return copy;
+  }
+  if (isWrappable(source as unknown)) {
+    const copy: Record<string, unknown> = {};
+    seen.set(value, copy);
+    for (const key of Object.keys(source)) {
+      const child = cloneValue((source as Record<string, unknown>)[key], seen);
+      if (!isCodecData(child)) continue;
+      // Assigning `__proto__` would set the prototype; defining every key costs 3x.
+      if (key !== "__proto__") copy[key] = child;
+      else
+        Object.defineProperty(copy, key, {
+          value: child,
+          writable: true,
+          enumerable: true,
+          configurable: true
+        });
+    }
+    return copy;
+  }
+  // Mutable built-ins are copied too: a later draft write must not reach this snapshot.
+  if (source instanceof Map) {
+    const copy = new Map<unknown, unknown>();
+    seen.set(value, copy);
+    for (const [key, entry] of source) {
+      const child = cloneValue(entry, seen);
+      if (isCodecData(key) && isCodecData(child)) copy.set(cloneValue(key, seen), child);
+    }
+    return copy;
+  }
+  if (source instanceof Set) {
+    const copy = new Set<unknown>();
+    seen.set(value, copy);
+    for (const entry of source) if (isCodecData(entry)) copy.add(cloneValue(entry, seen));
+    return copy;
+  }
+  const copy =
+    source instanceof Date ? new Date(source) : source instanceof URL ? new URL(source) : source;
+  seen.set(value, copy);
+  return copy;
+}
+
+// The codec rejects the whole snapshot over one function or symbol.
+function isCodecData(value: unknown): boolean {
+  return typeof value !== "function" && typeof value !== "symbol";
 }
 
 // Settles-once projections (promise-driven retry, thenable derives, hybrid
