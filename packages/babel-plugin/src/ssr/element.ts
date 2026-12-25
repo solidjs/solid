@@ -250,7 +250,7 @@ export function transformElement(
         ? t.isJSXEmptyExpression(v.expression)
           ? undefined
           : (v.expression as babelTypes.Expression)
-        : (v as babelTypes.StringLiteral | null) || t.stringLiteral("");
+        : (decodedAttrValue(v) as babelTypes.StringLiteral | null) || t.stringLiteral("");
       attr.remove();
       if (expr) {
         select = path.scope.generateUidIdentifier("s$");

@@ -1068,7 +1068,9 @@ function transformAttributes(
       ) {
         // A valueless `prop:x` means `prop:x={true}`, like a bare plain
         // attribute (#4180).
-        node.value = value = t.jsxExpressionContainer(value || t.booleanLiteral(true));
+        node.value = value = t.jsxExpressionContainer(
+          (decodedAttrValue(value) as babelTypes.StringLiteral | null) || t.booleanLiteral(true)
+        );
       }
       if (
         t.isJSXExpressionContainer(value) &&
@@ -1360,10 +1362,15 @@ function transformAttributes(
         ) {
           results.exprs.push(
             t.expressionStatement(
-              setAttr(attribute, elem, key, staticValue as babelTypes.Expression, {
-                tagName,
-                checkableInput
-              })
+              setAttr(
+                attribute,
+                elem,
+                key,
+                decodedAttrValue(
+                  staticValue as babelTypes.JSXAttribute["value"]
+                ) as babelTypes.Expression,
+                { tagName, checkableInput }
+              )
             )
           );
         } else {
