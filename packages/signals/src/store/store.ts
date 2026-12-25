@@ -237,8 +237,8 @@ interface Target {
   /** this target or one below it (through `u`) ever had a node: reconcile
    * descends only here (#2902; sticky, as store.ts's STORE_DESC was) */
   d: boolean;
-  /** the source object the last keyed reconcile merged in, while no write
-   * since touched this target or one below it (cleared up `u`) */
+  /** the source object this target and all below it still say: its raw, or
+   * the one last merged in; null once a write touched one (cleared up `u`) */
   sv: any;
 }
 /** A chained target's key with no own value reads the chained store. */
@@ -255,17 +255,28 @@ let writing = 0;
 let guess: ((n: Signal<any>, v: any) => void) | null = null;
 let guessed: ((n: Signal<any>) => any) | null = null;
 let under: ((n: Signal<any>) => any) | null = null;
-let echo: ((a: any, b: any) => boolean) | null = null;
+let echo: ((a: any, b: any, fam?: StoreFamily | null) => boolean) | null = null;
 export function installGuesses(
   w: typeof guess,
   g: typeof guessed,
   u: typeof under,
-  e: typeof echo
-): void {
-  echo = e;
+  e: NonNullable<typeof echo>
+): NonNullable<typeof echo> {
   guess = w;
   guessed = g;
   under = u;
+  return (echo = (a, b, fam) => {
+    // Reads in here see the truth beneath the setter's own guesses.
+    const prev = userWrite;
+    userWrite = false;
+    try {
+      return e(a, b, fam);
+    } catch {
+      return false; // a cycle is not plain data
+    } finally {
+      userWrite = prev;
+    }
+  });
 }
 /** The open setter is a user's (not the derive's draft or landing). */
 let userWrite = false;
@@ -322,7 +333,7 @@ export function wrapStore(v: any, fam: StoreFamily | null = null, u: Target | nu
       lg: null,
       u,
       d: false,
-      sv: null
+      sv: v
     };
     const shell: any = r ? [] : {};
     shell[$S] = t;
@@ -395,7 +406,8 @@ function inDraft(t: Target): boolean {
     if (scopes[0] === s || scopes.includes(s) || (t._fam === null && t.ws === session)) return true;
     // A store with a setter is written from any store's open setter; an
     // optimistic setter's writes are its own store's guesses.
-    if (userWrite && t._fam?.ow && !(scopes[scopes.length - 1] as StoreFamily).opt) return true;
+    if (userWrite && t._fam?.set === storeSetter && !(scopes[scopes.length - 1] as StoreFamily).opt)
+      return true;
   }
   return writeOverride && t._fam !== null;
 }
@@ -677,7 +689,10 @@ export function track(t: Target): void {
 /** One node write: core stages it. A derive's own write is its derive's
  * (held with it, or a lane's work) — `holdWithDerive`, as in store.ts. */
 function put(t: Target, node: Signal<any>, v: any): void {
-  for (let p: Target | null = t; p !== null && p.sv !== null; p = p.u) p.sv = null;
+  // Neither `t` nor what holds it says its source any more. (Inline: a call
+  // here costs a plain write a tenth on Node 24.)
+  for (let p: Target | null = t; p !== null && p.sv !== null; p = p.u)
+    if (p.sv !== pass) p.sv = null;
   if (directCommit) {
     node._value = typeof v === "function" ? v(node._value) : v;
     return;
@@ -744,7 +759,7 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
   // its end compares against the truth's live value, not a copy's identity.
   if (echo !== null && userWrite && t._fam?.opt && isWrappable(v)) {
     const u = node._config & CONFIG_GUESS ? under!(node) : node._value;
-    if (u !== v && echo(u, v)) v = u;
+    if (u !== v && echo(u, v, t._fam)) v = u;
   }
   // A derive's landing on a guess is its truth even when the truth beneath
   // was already this (A18): the guess is judged with the rest of the
@@ -754,6 +769,9 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
     // guess: the setter depends on it landing (D-33).
     if (userWrite && guessed !== null && node._config & CONFIG_GUESS && context === null)
       read(node);
+    // A hold staged this leaf at the value a lane's pass answers: it is the
+    // lane's too, as a memo's staging is (F-6, #5636).
+    if (laneStageHook && !userWrite && node._config & CONFIG_HELD) holdWithDerive(t, node);
     return;
   }
   if (__DEV__ && DEV.hooks.onStoreNodeUpdate && !(t.r && key === "length"))
@@ -890,7 +908,7 @@ function pullFamily(t: Target): void {
 }
 
 /** store.ts `holdWithDerive`: a derive's staging is its derive's. */
-function holdWithDerive(t: Target, node: Signal<any>): void {
+export function holdWithDerive(t: Target, node: Signal<any>): void {
   const fw = t._fam!.node;
   if (
     laneStageHook &&
@@ -966,7 +984,9 @@ function pairLate(t: Target, node: Signal<any>): void {
  * under `node`'s hold. Another store's row is not this store's to stage on:
  * the write stays in the view (CS-R4). */
 function stageRow(fam: StoreFamily, ov: any, nv: any, node: Signal<any>): boolean {
-  const ct: Target = wrap(ov, fam)[$STORE];
+  // A `markRaw` value has no row to stage on: the slot carries the change.
+  if (isRawValue(ov) || isRawValue(nv)) return false;
+  const ct: Target = wrap(ov, fam, (node as any)._host)[$STORE];
   if (ct._fam !== fam) return false;
   const x = node._x!;
   for (const k of Reflect.ownKeys({ ...ov, ...nv })) {
@@ -979,6 +999,7 @@ function stageRow(fam: StoreFamily, ov: any, nv: any, node: Signal<any>): boolea
     }
   }
   ct.w = ct.gone = true;
+  for (let p: Target | null = ct; p !== null; p = p.u) p.sv = null;
   return true;
 }
 
@@ -1487,6 +1508,11 @@ function subChain(t: Target, key: PropertyKey, iv: any): any {
   let e = rows !== undefined ? rows.get(iv) : m.get(key);
   // A guessed row of the source row's key becomes its view (#5136).
   if (!e && t.l && rows) e = L!.pair(t, iv, rows);
+  // A source object that holds one of its ancestors: so does the view, also
+  // where that is a list the user's write made its own (`privatize`).
+  if (!e || (e.c !== iv && (e.c || !e.w)))
+    for (let p: Target | null = t; p; p = p.u)
+      if ((p.c ?? overlays(t._fam).get(p)) === iv) return p.p;
   if (e === undefined || e.r !== r) {
     const raw = r ? [] : {};
     chainRaws.add(raw);
@@ -1618,7 +1644,15 @@ function unchain(
 function replace(t: Target, next: any): void {
   if (next === t.v && t.n === null && t.k === null) return;
   for (const key of keysOf(t)) if (!hasOwn.call(next, key)) write(t, key, ABSENT);
-  for (const key of ownOf(next)) write(t, key, t.s ? next[key] : held(t, next[key]));
+  const map: any = t._fam?.map ?? targets;
+  for (const key of ownOf(next)) {
+    const nv = next[key];
+    write(
+      t,
+      key,
+      t.s ? nv : isStoreProxy(nv) ? held(t, nv) : merge(t, next, map, t._fam?.key ?? null, nv, nv)
+    );
+  }
 }
 
 const ASYNC_SETTER =
@@ -1783,11 +1817,21 @@ let heldHit: Computed<any> | null = null;
 let landed: (() => void) | null = null;
 export const installLanded = (fn: () => void): void => void (landed = fn);
 
+/** A projection has no setter: its draft here is an empty store's, which
+ * cannot write it. (Apart, so a plain store's setter closes over its proxy
+ * alone.) */
+const familyStore = (value: any, fam: StoreFamily): [any, (fn: (draft: any) => any) => void] => [
+  value,
+  fn => (fam.set ? fam.set(value, fn) : storeSetter(wrap({}), () => void fn(value)))
+];
 export function makeStore<T extends object>(
   value: T,
   shallow?: boolean,
   options?: { name?: string; loc?: string }
 ): [T, (fn: (draft: T) => T | void) => void] {
+  // A store is that store, as a plain one is (#5600).
+  const fam = isStoreProxy(value) && (value as any)[$STORE]._fam;
+  if (fam) return familyStore(value, fam);
   const raw = unwrapStore(value);
   if (shallow) {
     if (Array.isArray(raw)) for (const v of raw) rawStore(v);
@@ -1828,6 +1872,7 @@ export function reconcileStore(
   keyFn: ((v: any) => any) | null,
   root: 0 | 1 | 2 = 1 // nested | root (a different entity swaps) | user root (throws)
 ): void {
+  pass = {};
   if (!__OBSERVE__) return reconcileTarget(proxy[$STORE], next, keyFn, root);
   obsReconciling++;
   try {
@@ -1872,6 +1917,9 @@ function keyAt(keyFn: (v: any) => any, pt: Target): any {
   }
   return keyFn(pt.p);
 }
+/** The mark (`sv`) of a row being merged: a loop leads to it again. One per
+ * pass, so a pass that threw leaves none standing. */
+let pass: any = {};
 /** The source last merged into a plain store's row, re-sent and nothing
  * written since: the row stays, with nothing to diff. */
 const kept = (t: Target, next: any, map: WeakMap<object, any>, pv: any, nv: any): boolean =>
@@ -1885,45 +1933,54 @@ function merge(
   nv: any,
   paired?: boolean
 ): any {
-  // The same raw re-sent over a row a write moved off it: back to the raw.
-  if (pv === nv) {
-    if (isWrappable(nv)) {
-      const pt = map.get(pv);
-      if (pt?.w) ((pt.ws = t.ws), reconcileTarget(pt, nv, keyFn, 0), (pt.w = false));
-    }
-    return nv;
-  }
   if (typeof nv !== "object" || nv === null) return nv;
-  // A row nothing ever wrapped has no identity or readers to keep.
-  if (t._fam === null && map.get(pv) === undefined && !isStoreProxy(nv)) return nv;
-  if (kept(t, next, map, pv, nv)) return pv;
-  // A store inside a derive's value: the slot chains to it (#2864).
-  if (t._fam !== null && isStoreProxy(nv) && nv[$STORE]._fam !== t._fam) return chainSlot(t, nv);
-  if (isStoreProxy(nv) && isStoreProxy((nv = held(t, nv)))) return nv;
-  if (pv === nv || !isWrappable(pv) || !isWrappable(nv) || Array.isArray(pv) !== Array.isArray(nv))
-    return nv;
-  const pt = map.get(pv);
-  // A raw already wrapped, or re-sent at another slot, is its own row:
-  // identity travels with the raw (#4001).
-  // (A row chained to a store is that store's alias, never a plain row's.)
-  if (pt === undefined || pt.c !== null || map.has(nv) || resent(t, next, pv)) return nv;
-  // A keyed diff of a plain store does not walk a value nothing below ever
-  // read through a node (a proxy alone, read untracked): the slot takes the
-  // new raw whole and a capture may detach (#2902, the pruning contract).
-  // A list row matched by key keeps its proxy and is merged one level; its
-  // node-less children are still swapped whole (#5220). Positional and
-  // derived diffs adopt.
-  if (!pt.d && keyFn !== null && t._fam === null && !paired) return nv;
-  // `paired`: the list pass already matched the two rows' keys.
-  if (keyFn !== null && !paired) {
-    const pk = pt.w || pt.c !== null ? keyAt(keyFn, pt) : keyFn(pv);
-    if (pk !== undefined && pk !== keyFn(nv)) return nv;
+  let pt: Target | undefined = map.get(pv);
+  const row = pv !== nv && isStoreProxy(nv);
+  if (row) {
+    // A store inside a derive's value: the slot chains to it (#2864).
+    if (t._fam !== null && nv[$STORE]._fam !== t._fam) return chainSlot(t, nv);
+    if (isStoreProxy((nv = held(t, nv)))) return nv;
   }
-  // The same source re-sent over a row it was merged into, untouched since:
-  // nothing to diff (the identity skip a written row lost its raw for).
-  pt.ws = t.ws;
-  reconcileTarget(pt, nv, keyFn, 0);
-  if (t._fam === null) pt.sv = nv;
+  // A row nothing ever wrapped has no identity or readers to keep. A raw
+  // already wrapped, or re-sent at another slot, is its own row: identity
+  // travels with the raw (#4001).
+  // (A row chained to a store is that store's alias, never a plain row's.)
+  if (
+    pv === nv ||
+    !pt ||
+    pt.c ||
+    !isWrappable(nv) ||
+    pt.r !== Array.isArray(nv) ||
+    map.has(nv) ||
+    resent(t, next, pv)
+  ) {
+    // It takes the slot as itself, so if its row left it (another source
+    // merged in, a write below) the row goes back to it (#5374). A proxy
+    // handed back is its row as it stands.
+    if (pv !== nv) pt = map.get(nv);
+    if (row || !pt || pt.c || pt.sv === nv) return nv;
+    pv = nv;
+  } else {
+    if (pt.sv === nv) return pv;
+    // A keyed diff of a plain store does not walk a value nothing below ever
+    // read through a node (a proxy alone, read untracked): the slot takes the
+    // new raw whole and a capture may detach (#2902, the pruning contract).
+    // A list row matched by key keeps its proxy and is merged one level; its
+    // node-less children are still swapped whole (#5220). Positional and
+    // derived diffs adopt.
+    if (!pt.d && keyFn !== null && t._fam === null && !paired) return nv;
+    // `paired`: the list pass already matched the two rows' keys.
+    if (keyFn !== null && !paired) {
+      const pk = pt.w ? keyAt(keyFn, pt) : keyFn(pv);
+      if (pk !== undefined && pk !== keyFn(nv)) return nv;
+    }
+  }
+  if (pt.sv !== pass) {
+    pt.sv = pass;
+    pt.ws = t.ws;
+    reconcileTarget(pt, nv, keyFn, 0);
+    pt.sv = nv;
+  }
   return pv;
 }
 function reconcileTarget(
@@ -1939,7 +1996,8 @@ function reconcileTarget(
     if (t.c !== null) unchain(t);
   }
   next = unwrapStore(next);
-  if (next === t.v && t.n === null && !(t.l && (t.k !== null || t.da !== null))) return;
+  if (next === t.v && t.sv === next && t.n === null && !(t.l && (t.k !== null || t.da !== null)))
+    return;
   if (root && keyFn !== null) {
     const k = keyFn(proxy);
     if (k !== undefined && k !== keyFn(next)) {
@@ -1982,7 +2040,11 @@ function reconcileTarget(
       let pv = i < len ? cur : undefined;
       // The same raw at the same slot, its row unmoved by a write: the
       // write would be a no-op and there is nothing below to diff.
-      if (pv === nv && (typeof nv !== "object" || nv === null || !map.get(nv)?.w)) continue;
+      if (
+        pv === nv &&
+        (typeof nv !== "object" || nv === null || !map.has(nv) || map.get(nv).sv === nv)
+      )
+        continue;
       // The source last merged into the row at this slot, re-sent and
       // nothing written since: no pairing or diff (`merge`'s identity skip,
       // and the slot keeps its row, so the write is a no-op).
@@ -2065,10 +2127,11 @@ function reconcileTarget(
         );
     } else if (typeof nv !== "object" || nv === null) {
       if (pv !== nv) write(t, key, nv, t._fam === null ? pv : write);
-    } else if (pv !== nv || map.get(nv)?.w) {
+    } else {
       const m = merge(t, next, map, keyFn, pv === ABSENT ? undefined : pv, nv);
-      if (t._fam !== null) write(t, key, m);
-      else if (!Object.is(pv, m)) write(t, key, m, pv);
+      if (t._fam === null) {
+        if (pv !== m) write(t, key, m, pv);
+      } else if (pv !== nv) write(t, key, m);
     }
   }
   const np = protoOf(next);
@@ -2087,88 +2150,115 @@ function setProp(copy: any, raw: any, k: PropertyKey, v: any): void {
   else if (typeof k === "symbol" && !d.enumerable) return;
   else Object.defineProperty(copy, k, { ...d, value: v, configurable: true });
 }
-/** Plain copy of the reader's frame; untouched subtrees keep source identity. */
-export function storeSnapshot(
-  value: any,
-  seen = new Map<object, any>(),
-  fam: StoreFamily | null = isStoreProxy(value) ? value[$STORE]._fam : null
-): any {
-  // A store held inside another's value is read as its own family's.
-  if (isStoreProxy(value)) fam = value[$STORE]._fam;
-  const raw = unwrapStore(value);
-  if (raw === null || typeof raw !== "object") return raw;
-  const t: Target | undefined = ((fam?.map as any) ?? targets).get(raw);
-  if (t === undefined) return raw;
-  if (seen.has(raw)) return seen.get(raw);
-  if (t.c !== null) {
-    const it: Target = t.c[$STORE];
-    const copy: any = t.r ? [] : Object.create(Object.getPrototypeOf(raw));
-    seen.set(raw, copy);
-    if (t.r) copy.length = valueOf(t, "length");
-    for (const k of keysOf(t)) {
-      if (t.r && k === "length") continue;
-      if (t.l && L!.ix(k) !== -2) {
-        copy[k] = storeSnapshot(valueOf(t, k), seen, fam);
-        continue;
-      }
-      const node = t.n?.[k as any];
-      const own = node !== undefined && peek(node, t) !== DELEGATE;
-      const iv = own ? undefined : valueOf(it, k);
-      // A child read through the chain is this family's sub-chain: its
-      // guesses are part of the frame (#2932).
-      const sc = own
-        ? undefined
-        : t.r && isObj(iv)
-          ? rowChains.get(t)?.get((((it._fam?.map as any) ?? targets).get(iv) as Target)?.p)
-          : subChains.get(t)?.get(k);
-      copy[k] = own
-        ? storeSnapshot(valueOf(t, k), seen, fam)
-        : sc !== undefined && unwrapStore(sc.c) === iv
-          ? storeSnapshot(sc.p, seen, fam)
-          : storeSnapshot(iv, seen, it._fam);
-    }
-    return copy;
+/** The target a family reads `v` through, if there is one yet: a store in its
+ * value has its own view (`chainSlot`). */
+function targetAt(v: any, fam: StoreFamily | null): Target | undefined {
+  if (isStoreProxy(v)) {
+    const view = (fam as any)?.cm?.get(v);
+    if (!view) return v[$STORE];
+    v = view;
   }
-  seen.set(raw, raw);
-  let copy: any = null;
-  const keys = keysOf(t);
-  // A raw of plain data copies by assignment: no descriptor per key.
-  if ((t.pl ??= plainData(raw, t.r))) {
-    const w = t.w;
-    if (w) copy = copyOf(t, raw, keys, seen, 0); // unwritten: every node holds the raw
-    for (let i = 0; i < keys.length; i++) {
-      const k = keys[i];
-      if (t.r && k === "length") continue;
-      const v = w ? valueOf(t, k) : raw[k];
-      if (v instanceof Box) {
-        if (copy === null) copy = copyOf(t, raw, keys, seen, i);
-        setProp(copy, raw, k, v);
-        continue;
+  return ((fam?.map as any) ?? targets).get(v);
+}
+/** What `t` shows at `k`, as a reader gets it, without asking the derive: a
+ * child read through a chain is this family's view of the source's. */
+function shownAt(t: Target, k: PropertyKey): any {
+  const node = t.n?.[k as any];
+  if (
+    t.c === null ||
+    (t.l && L!.ix(k) !== -2) ||
+    (node !== undefined && peek(node, t) !== DELEGATE)
+  )
+    return child(t, valueOf(t, k));
+  const v = shownAt(t.c[$STORE], k);
+  return isStoreProxy(v) && v[$STORE]._fam !== t._fam ? subChain(t, k, v) : v;
+}
+/** Plain copy of the reader's frame; untouched subtrees keep source identity. */
+export function storeSnapshot(value: any): any {
+  const seen = new Map<object, any>();
+  // Objects met again while they stood as their own raw.
+  const met = new Map<object, any>();
+  const walk = (value: any, fam: StoreFamily | null): any => {
+    if (!isObj(value)) return value;
+    // None for an object never read: it is its raw, but may hold one a write
+    // reached another way, or a store.
+    const t = targetAt(value, fam);
+    const raw = t ? t.v : value;
+    if (t) fam = t._fam;
+    else if (!isWrappable(raw) || isRawValue(raw)) return raw;
+    // Two families can read one raw differently.
+    const id = t ?? raw;
+    const prior = seen.get(id);
+    if (prior !== undefined) {
+      if (prior === raw) met.set(id, raw);
+      return prior;
+    }
+    if (t?.c) {
+      const copy: any = t.r ? [] : Object.create(Object.getPrototypeOf(raw));
+      seen.set(id, copy);
+      if (t.r) copy.length = valueOf(t, "length");
+      for (const k of keysOf(t)) if (!t.r || k !== "length") copy[k] = walk(shownAt(t, k), t._fam);
+      return copy;
+    }
+    if (t) seen.set(id, raw);
+    let copy: any = null;
+    const keys = t ? keysOf(t) : ownOf(raw);
+    const w = t?.w || met.has(id); // neither: every node holds the raw
+    // A raw of plain data copies by assignment: no descriptor per key.
+    if (t && (t.pl ??= plainData(raw, t.r))) {
+      if (w) copy = copyOf(t, raw, keys, seen, 0);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (t.r && k === "length") continue;
+        const v = w ? valueOf(t, k) : raw[k];
+        if (v instanceof Box) {
+          if (copy === null) copy = copyOf(t, raw, keys, seen, i);
+          setProp(copy, raw, k, v);
+          continue;
+        }
+        const c = v !== null && typeof v === "object" ? walk(v, fam) : v;
+        if (copy === null && c !== v) copy = copyOf(t, raw, keys, seen, i);
+        if (copy !== null) copy[k] = c;
       }
-      const c = v !== null && typeof v === "object" ? storeSnapshot(v, seen, fam) : v;
-      if (copy === null && c !== v) copy = copyOf(t, raw, keys, seen, i);
-      if (copy !== null) copy[k] = c;
+      return copy ?? raw;
+    }
+    const r = Array.isArray(raw);
+    const start = () => {
+      if (copy === null) {
+        copy = r ? [] : Object.create(t ? protoNow(t) : protoOf(raw));
+        seen.set(id, copy);
+        if (r) copy.length = t ? valueOf(t, "length") : raw.length;
+        for (const k of keys)
+          if (k !== "length" || !r)
+            setProp(
+              copy,
+              raw,
+              k,
+              t ? valueOf(t, k) : new Box(Object.getOwnPropertyDescriptor(raw, k)!)
+            );
+      }
+    };
+    if (w) start();
+    for (const k of keys) {
+      if (r && k === "length") continue;
+      const from = copy ?? raw;
+      const v = lookupGetter.call(from, k) === undefined ? from[k] : null;
+      if (!isObj(v)) continue;
+      if (!seen.has(id)) seen.set(id, raw); // an unread leaf needs no entry
+      const c = walk(v, fam);
+      if (c !== v) (start(), Object.defineProperty(copy, k, { value: c }));
     }
     return copy ?? raw;
-  }
-  const start = () => {
-    if (copy === null) {
-      copy = t.r ? [] : Object.create(protoNow(t));
-      seen.set(raw, copy);
-      if (t.r) copy.length = valueOf(t, "length");
-      for (const k of keys) if (k !== "length" || !t.r) setProp(copy, raw, k, valueOf(t, k));
-    }
   };
-  if (t.w) start(); // unwritten: every node holds the raw
-  for (const k of keys) {
-    if (t.r && k === "length") continue;
-    const d = Object.getOwnPropertyDescriptor(copy ?? raw, k);
-    if (d === undefined || d.get || d.set) continue;
-    const v = d.value;
-    const s = storeSnapshot(v, seen, fam);
-    if (s !== v) (start(), Object.defineProperty(copy, k, { ...d, value: s }));
-  }
-  return copy ?? raw;
+  const result = walk(value, null);
+  // One of them copied after that, for a write below it, left its raw in the
+  // copy (#5560): walk once more, copying each before descent.
+  for (const [id, raw] of met)
+    if (seen.get(id) !== raw) {
+      seen.clear();
+      return walk(value, null);
+    }
+  return result;
 }
 /** Every own property of `o` is plain data (an array's `length` aside). */
 function plainData(o: any, r: boolean): boolean {
@@ -2183,7 +2273,7 @@ function plainData(o: any, r: boolean): boolean {
  * from the raw (the ones the walk passed unchanged). */
 function copyOf(t: Target, raw: any, keys: PropertyKey[], seen: Map<object, any>, n: number): any {
   const copy: any = t.r ? [] : Object.create(protoNow(t));
-  seen.set(raw, copy);
+  seen.set(t, copy);
   if (t.r) copy.length = valueOf(t, "length");
   for (let i = 0; i < n; i++) {
     const k = keys[i];

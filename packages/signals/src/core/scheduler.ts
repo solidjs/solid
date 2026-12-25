@@ -1,4 +1,5 @@
 import {
+  CONFIG_ASYNC,
   CONFIG_SLOT_NODE,
   CONFIG_AHEAD,
   CONFIG_FRAME,
@@ -647,11 +648,15 @@ function blockedBy(
       n._config & CONFIG_GUESS ||
       (n._x!._transaction !== null && txOf(n) !== owner) ||
       (own && !own(n, owner)) ||
+      // Waiting only on this lane's reveal: it waits on the lane, not the lane on it (S-30).
+      (guessing && !n._x!._pendingSources?.size && owner._lane && owner._reruns.includes(n)) ||
       // A guess lane's member waiting on re-asks only (`reasks`) keeps what
       // it shows, and a `refresh()` holds nothing new (D-34 ¶3): it does not
       // keep the lane's other work off the screen (#4834: a memo over the
       // shown guess and a fresh answer stayed on its stale committed value).
-      (guessing && owner._lane && n._x!._pendingSources && reasks(n))
+      // Nor one that already showed when another hold asked: it keeps the
+      // answer on screen (F-6, #5622).
+      (guessing && owner._lane && n._x!._pendingSources && (reasks(n) || keepsAnswer(n, owner)))
     )
       continue;
     // The frame's own pending observer (off screen: this one holds nothing;
@@ -696,6 +701,19 @@ function blockedBy(
   }
   return false;
 }
+/** The pass that `c` had finished when a flight it read was asked again, outside
+ * any lane: until its next pass it shows that pass's answer (#5622). */
+export const keeps = /* @__PURE__ */ new WeakMap<Computed<any>, number>();
+/** Lane `l`'s member `n` waits only on what other holds asked since its pass. */
+export function keepsAnswer(n: Computed<any>, l: Transaction): boolean {
+  return (
+    keeps.get(n) === n._depGen &&
+    [...n._x!._pendingSources!].every(s => {
+      const u = s._x?._transaction;
+      return u && !u._lane && resolveTx(u) !== resolveTx(l._parent!);
+    })
+  );
+}
 /** A frame reader whose say counts for `t`'s hold — `t` the transaction
  * being judged: not a zombie whose removal `t` stages (A15 #3463: a re-ask
  * in the unmount frame lands its pending on the zombie it unmounts — the
@@ -712,10 +730,11 @@ function onScreen(r: Computed<any>, t: Transaction): boolean {
  * except the transaction staging its removal: for that one its say is moot
  * (done, and the commit disposes it; not done, and it stays parked). The
  * staging transaction is the one holding the pass that parked the frame:
- * the nearest non-zombie ancestor. */
+ * the nearest non-zombie ancestor. A guess's lane that replaced the frame
+ * likewise: its reveal disposes it. */
 function removalStagedBy(o: any, t: Transaction): boolean {
   while (o?._flags & REACTIVE_ZOMBIE) o = o._parent;
-  return ((o?._config as number) & CONFIG_HELD &&
+  return (((o?._config as number) & CONFIG_HELD || (guessing && o?._x?._transaction?._lane)) &&
     (o as any)._x?._transaction != null &&
     txOf(o as any) === resolveTx(t)) as boolean;
 }
@@ -1686,8 +1705,10 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
     // A reader waiting only on re-asks follows the guess, as the lane's
     // work, seated before its pass: a re-ask asks no new question and holds
     // nothing new (D-34), so the guess shows beside it at once (F-11, F-1).
-    // One waiting on a new question stays with the hold that asked it
-    // (D-33): seated, it would ask over the screen's input. A memo the
+    // One that asked a new question stays with the hold that asked it (D-33):
+    // seated, it would ask over the screen's input. A sync memo asks nothing:
+    // it reads the screen's answer beside the guess (F-6), and a held change it
+    // reads first does not take this flush into that hold. A memo the
     // guess's own hold holds is that hold's question either way. A reader
     // holding a re-ask's error (staged until its hold lands, D-41) follows
     // the guess too, or its pass would throw that error before the guess's
@@ -1696,10 +1717,15 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
       !(c._config & CONFIG_OVERRIDE) &&
       ((c._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) !== STATUS_PENDING
         ? !c._statusFlags &&
-          c._config & CONFIG_STAGED_ERROR &&
-          (c._pendingValue as any).source._x?._reask
+          (c._config & CONFIG_STAGED_ERROR
+            ? (c._pendingValue as any).source._x?._reask
+            : guessing &&
+              !(c as any)._type &&
+              !(c._config & (CONFIG_ASYNC | CONFIG_HELD | CONFIG_VERDICT)))
         : reasks(c) ||
-          (!(c as any)._type && t && !t._lane && resolveTx(t) === resolveTx(l._parent!)))
+          (!(c as any)._type &&
+            (!(c._config & CONFIG_ASYNC) ||
+              (t && !t._lane && resolveTx(t) === resolveTx(l._parent!)))))
     )
       list(c, (t = l));
     if (render && node._config & CONFIG_VERDICT)

@@ -12,12 +12,12 @@
     "minified": 54811
   },
   "page: base server components (hydrating + dynamic + frames + sf reference)": {
-    "cap": "34.73 KB",
-    "minified": 103489
+    "cap": "34.77 KB",
+    "minified": 103532
   },
   "page: live server components (base + live/GET + action + isPending/latest)": {
-    "cap": "42.63 KB",
-    "minified": 127574
+    "cap": "42.77 KB",
+    "minified": 127978
   },
   "server: floor (getRequestEvent + isServer)": {
     "cap": "1.33 KB",

@@ -488,7 +488,9 @@ export function clientOnly<T extends Component<any>>(
     }
     // Deliberately untracked fast path: an already-loaded module (fresh
     // render after the import settled) skips the gate machinery entirely.
-    if ((Comp = untrack(comp)) && !sharedConfig.hydrating) return Comp(rest);
+    // Hydration skips the read so it cannot mark the enclosing pass stale
+    // against the snapshot (#5592).
+    if (!sharedConfig.hydrating && (Comp = untrack(comp))) return Comp(rest);
     // This hand-rolled gate is NOT replaceable with `ssrSource: "client"`
     // (the Portal pattern): that defers the compute past hydration, so the
     // fallback would first evaluate with hydration over and its compiled

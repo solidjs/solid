@@ -43,11 +43,13 @@ import {
   resolveTx,
   schedule,
   staleReader,
+  transactions,
   txOf,
   type Transaction
 } from "./scheduler.js";
 import {
   armGuessed,
+  askStaged,
   dissolveLane,
   guessFlights,
   inFlight,
@@ -290,14 +292,19 @@ installGuessHooks(
     // built, as a held memo's frame is: a guess re-running it later does
     // not carry it out to the screen (F-7, #5531: a lowered `<Show>`).
     // The run of one another hold built, kept out of a guess's lane, is that
-    // hold's: here it would wait with this one while that lands (F-7, #5543).
-    if (j !== null && !j._lane)
+    // hold's: here it would wait with this one while that lands (F-7, #5543),
+    // or, with no hold here, show at once (#5577).
+    if (j ? !j._lane : transactions.length)
       for (let i = 0; i < 2; i++)
         globalQueue._queues[i] = globalQueue._queues[i].filter(e => {
           const c = e as Computed<any>;
           if (!c._fn) return true;
-          if (c._flags & REACTIVE_LANE_READ && c._config & CONFIG_HELD)
+          if (
+            c._config & CONFIG_HELD &&
+            (c._flags & REACTIVE_LANE_READ || c._config & CONFIG_HELD_FRAME)
+          )
             return void txOf(c)._queues[i].push(e);
+          if (!j) return true;
           // A first run waiting here, of an effect a held pass mounted, is
           // the hold's too: a list's rows are not under the list's own node,
           // where `holdFrame` finds them (D-25, #5546).
@@ -312,5 +319,5 @@ installGuessHooks(
           return true;
         });
   },
-  () => lanes.length !== 0 && laneCorrections()
+  () => lanes.length !== 0 && (askStaged(), laneCorrections())
 );
