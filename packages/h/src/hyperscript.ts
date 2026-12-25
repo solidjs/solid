@@ -214,7 +214,7 @@ function materialize(args: any[]): ExpandableNode | ExpandableNode[] {
       }
       const props = rewritten || getters.length ? ownProps(d, getters) : l;
       const list = d.children?.value;
-      const insertList = !args.length && Array.isArray(list);
+      const insertList = !args.length && Array.isArray(list) && hasFunction(list);
       const skipChildren = insertList || !!args.length;
       dynamic
         ? spread(e as Element, props, skipChildren)

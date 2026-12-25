@@ -349,6 +349,14 @@ describe("children passed as an array prop", () => {
     dispose();
   });
 
+  test("an element's innerHTML still replaces forwarded text", () => {
+    const Code = props => h("code", { ...props, innerHTML: `<em>${props.children.join("")}</em>` });
+    const el = document.createElement("div");
+    const dispose = render(h(Code, { children: ["let ", "a"] }), el);
+    expect(el.innerHTML).toBe("<code><em>let a</em></code>");
+    dispose();
+  });
+
   test("a component gets an array without functions as passed", () => {
     const children = ["a", ["b"], { id: 1 }];
     let seen;
