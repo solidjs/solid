@@ -583,11 +583,14 @@ function slot<V>(t: Target, v: V, eq: (a: V, b: V) => boolean, key: PropertyKey)
   if (affectsHooks !== null) affectsHooks._born(t as any, s, key);
   return s;
 }
+function propertyNode(t: Target, key: PropertyKey): Signal<any> {
+  return t.l && L!.ix(key) !== -2 ? keyNode(t) : nodeOf(t, key);
+}
 /** The engine's half of `affects(store)`: store/affects.ts walks with it,
  * so a program with stores that declares no mark carries no walk. A Box
  * value is not wrappable, so `target` drops it. */
 GlobalQueue._storeEngine = {
-  node: (t: Target, key: PropertyKey) => (t.l && L!.ix(key) !== -2 ? keyNode(t) : nodeOf(t, key)),
+  node: propertyNode,
   target: (v: any, fam: StoreFamily | null): Target | undefined =>
     isStoreProxy(v)
       ? v[$STORE]
@@ -964,21 +967,20 @@ function pairLate(t: Target, node: Signal<any>): void {
   const ov = node._value;
   const nv = node._pendingValue;
   const fam = t._fam!;
-  const keyFn = t.r ? fam.key : null;
+  const keyFn = t.r && fam.key;
   if (
     t.s ||
-    keyFn === undefined ||
     !isWrappable(ov) ||
     !isWrappable(nv) ||
     Array.isArray(ov) !== Array.isArray(nv) ||
     protoOf(ov) !== protoOf(nv) ||
-    (keyFn !== null && keyFn(ov) !== keyFn(nv)) ||
+    (keyFn && keyFn(ov) !== keyFn(nv)) ||
     fam.map.has(ov) ||
     fam.map.has(nv)
   )
     return;
   // A raw in both frames (rows swapped or reordered) is its own row.
-  for (const k of Reflect.ownKeys({ ...t.v, ...t.n })) {
+  for (const k of ownOf({ ...t.v, ...t.n })) {
     const m = t.n![k as any];
     const c = m ? m._value : t.v[k];
     if (c === nv || (m && m._pendingValue !== NOT_PENDING ? m._pendingValue : c) === ov) return;
@@ -997,11 +999,13 @@ function stageRow(fam: StoreFamily, ov: any, nv: any, node: Signal<any>): boolea
   const ct: Target = wrap(ov, fam, (node as any)._host)[$STORE];
   if (ct._fam !== fam) return false;
   const x = node._x!;
-  for (const k of Reflect.ownKeys({ ...ov, ...nv })) {
+  const keys = ownOf({ ...ov, ...nv });
+  if (ct.r) keys.push("length");
+  for (const k of keys) {
     const v = hasOwn.call(nv, k) ? nv[k] : ABSENT;
-    if (!Object.is(hasOwn.call(ov, k) ? ov[k] : ABSENT, v)) {
-      const m = nodeOf(ct, k);
-      m._pendingValue = v;
+    if (!Object.is(seed(ct, k), v)) {
+      const m = propertyNode(ct, k);
+      m._pendingValue = m === ct.k ? nv : v;
       holdNode(m, x._transaction!);
       m._x!._reask = x._reask;
     }
