@@ -649,8 +649,11 @@ function blockedBy(
       n._config & CONFIG_GUESS ||
       (n._x!._transaction !== null && txOf(n) !== owner) ||
       (own && !own(n, owner)) ||
-      // Waiting only on this lane's reveal: it waits on the lane, not the lane on it (S-30).
-      (guessing && !n._x!._pendingSources?.size && owner._lane && owner._reruns.includes(n)) ||
+      // Waiting only on this lane's reveal, or a linked one's: it waits on the lane, not the lane on it (S-30).
+      (guessing &&
+        !n._x!._pendingSources?.size &&
+        owner._lane &&
+        (owner._links || [owner]).some(l => l._reruns.includes(n))) ||
       // A guess lane's member waiting on re-asks only (`reasks`) keeps what
       // it shows, and a `refresh()` holds nothing new (D-34 ¶3): it does not
       // keep the lane's other work off the screen (#4834: a memo over the
