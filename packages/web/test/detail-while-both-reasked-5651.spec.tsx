@@ -11,6 +11,7 @@ import {
   createMemo,
   createOptimistic,
   createSignal,
+  Errored,
   flush,
   For,
   refresh,
@@ -51,11 +52,18 @@ const forms: Record<string, (p: any) => any> = {
   )
 };
 
-for (const form in forms)
+const cases = [
+  ...Object.keys(forms).map(form => ({ form, errored: false, inAction: false })),
+  { form: "memo", errored: false, inAction: true },
+  { form: "memo", errored: true, inAction: false },
+  { form: "memo", errored: true, inAction: true }
+];
+
+for (const { form, errored, inAction } of cases)
   for (const doneFirst of [false, true])
     for (const both of [true, false])
       for (const landDoneFirst of [false, true])
-        test(`${form}, ${doneFirst ? "done, todo" : "todo, done"}, ${both ? "both" : "done"} re-asked, ${landDoneFirst ? "done" : "todo"} lands first`, async () => {
+        test(`${form}${errored ? " in Errored" : ""}, ${inAction ? "action" : "setter"}, ${doneFirst ? "done, todo" : "todo, done"}, ${both ? "both" : "done"} re-asked, ${landDoneFirst ? "done" : "todo"} lands first`, async () => {
           const waits: Record<string, (v?: any) => void> = {};
           const ask = (key: string) => new Promise<any>(r => (waits[key] = r));
           const land = (key: string, value?: any) => (waits[key](value), tick());
@@ -66,28 +74,28 @@ for (const form in forms)
             const [done] = createSignal<any>(() => ask("done"), { loadingValue: [] } as any);
             const [todo, setTodo] = createOptimistic<any[]>(() => todoAnswer());
             const [selected, setSelected] = createSignal<number | null>(null);
-            select = setSelected;
+            select = inAction
+              ? action(function* (id: number) {
+                  setSelected(id);
+                })
+              : setSelected;
             move = action(function* () {
               setTodo(l => [l[1], l[0]]);
               yield ask("move");
               if (both) refresh(todoAnswer);
               refresh(done);
             });
+            const detail = (rows: () => any[], column: string) => {
+              const pane = () => <Pane id={selected()} rows={rows()} column={column} />;
+              return errored ? <Errored fallback={column + " failed"}>{pane()}</Errored> : pane();
+            };
             return (
               <main>
                 <For each={selected() === null ? [] : [selected()]}>
                   {() =>
-                    doneFirst ? (
-                      <>
-                        <Pane id={selected()} rows={done()} column="done" />
-                        <Pane id={selected()} rows={todo()} column="todo" />
-                      </>
-                    ) : (
-                      <>
-                        <Pane id={selected()} rows={todo()} column="todo" />
-                        <Pane id={selected()} rows={done()} column="done" />
-                      </>
-                    )
+                    doneFirst
+                      ? [detail(done, "done"), detail(todo, "todo")]
+                      : [detail(todo, "todo"), detail(done, "done")]
                   }
                 </For>
               </main>
