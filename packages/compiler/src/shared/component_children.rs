@@ -357,6 +357,9 @@ fn incoming_coverage_pragma_span(element_start: u32) -> Option<Span> {
 /// starts at — so only the pragmas print, ahead of the getter spanned there.
 pub(crate) fn anchor_coverage_pragmas(program: &mut Program<'_>, source: &str) {
     INCOMING_COVERAGE_PRAGMAS.with(|map| map.borrow_mut().clear());
+    if program.comments.is_empty() {
+        return;
+    }
 
     struct Collector<'s> {
         source: &'s str,

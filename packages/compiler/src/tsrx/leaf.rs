@@ -111,6 +111,65 @@ impl<'a> LeafProgram<'a> {
         self.program
     }
 
+    pub fn index(&self) -> LeafIndex<'_, 'a> {
+        LeafIndex::new(self)
+    }
+
+    /// Clone the expression corresponding to `authored`, including authored
+    /// parentheses removed before lowering.
+    #[cfg(test)]
+    pub fn expression(
+        &self,
+        allocator: &'a Allocator,
+        authored: AuthoredSpan,
+    ) -> Option<Expression<'a>> {
+        self.index().expression(allocator, authored)
+    }
+
+    #[cfg(test)]
+    pub fn statement(
+        &self,
+        allocator: &'a Allocator,
+        authored: AuthoredSpan,
+    ) -> Option<Statement<'a>> {
+        self.index().statement(allocator, authored)
+    }
+}
+
+/// Prebuilt single-pass index over a `LeafProgram`'s current AST, replacing
+/// repeated full-tree walks for `expression`, `binding_pattern`, and
+/// `statement` lookups while preserving exact preorder and `template_root`
+/// matching semantics.
+pub(super) struct LeafIndex<'p, 'a> {
+    leaves: &'p LeafProgram<'a>,
+    expressions_by_extent: HashMap<AuthoredSpan, (usize, *const Expression<'a>)>,
+    jsx_by_start: HashMap<u32, (usize, *const Expression<'a>)>,
+    binding_patterns: HashMap<AuthoredSpan, *const BindingPattern<'a>>,
+    statements: HashMap<AuthoredSpan, *const Statement<'a>>,
+    _program: std::marker::PhantomData<&'p Program<'a>>,
+}
+
+impl<'p, 'a> LeafIndex<'p, 'a> {
+    pub fn new(leaves: &'p LeafProgram<'a>) -> Self {
+        let mut builder = LeafIndexBuilder {
+            map: &leaves.map,
+            order: 0,
+            expressions_by_extent: HashMap::new(),
+            jsx_by_start: HashMap::new(),
+            binding_patterns: HashMap::new(),
+            statements: HashMap::new(),
+        };
+        builder.visit_program(&leaves.program);
+        Self {
+            leaves,
+            expressions_by_extent: builder.expressions_by_extent,
+            jsx_by_start: builder.jsx_by_start,
+            binding_patterns: builder.binding_patterns,
+            statements: builder.statements,
+            _program: std::marker::PhantomData,
+        }
+    }
+
     /// Clone the expression corresponding to `authored`, including authored
     /// parentheses removed before lowering.
     pub fn expression(
@@ -118,18 +177,36 @@ impl<'a> LeafProgram<'a> {
         allocator: &'a Allocator,
         authored: AuthoredSpan,
     ) -> Option<Expression<'a>> {
-        let mut finder = ExpressionFinder {
-            allocator,
-            map: &self.map,
-            target: self
-                .parenthesized
-                .get(&authored)
-                .copied()
-                .unwrap_or(authored),
-            found: None,
+        let target = self
+            .leaves
+            .parenthesized
+            .get(&authored)
+            .copied()
+            .unwrap_or(authored);
+        let ptr = match (
+            self.expressions_by_extent.get(&target),
+            self.jsx_by_start.get(&target.start),
+        ) {
+            (Some(&(o1, p1)), Some(&(o2, p2))) => {
+                if o1 <= o2 {
+                    p1
+                } else {
+                    p2
+                }
+            }
+            (Some(&(_, p)), None) | (None, Some(&(_, p))) => p,
+            (None, None) => return None,
         };
-        finder.visit_program(&self.program);
-        finder.found
+        // SAFETY: Every pointer was recorded from a `&Expression<'a>` inside
+        // `self.leaves.program`, which is immutably borrowed for `'p` and
+        // cannot move or mutate while `self` is alive; `oxc_ast_visit::walk`
+        // only borrows fields of the existing AST.
+        let mut expression = unsafe { &*ptr }.clone_in(allocator);
+        SpanRebaser {
+            map: &self.leaves.map,
+        }
+        .visit_expression(&mut expression);
+        Some(expression)
     }
 
     pub fn binding_pattern(
@@ -137,14 +214,16 @@ impl<'a> LeafProgram<'a> {
         allocator: &'a Allocator,
         authored: AuthoredSpan,
     ) -> Option<BindingPattern<'a>> {
-        let mut finder = BindingPatternFinder {
-            allocator,
-            map: &self.map,
-            target: authored,
-            found: None,
-        };
-        finder.visit_program(&self.program);
-        finder.found
+        let &ptr = self.binding_patterns.get(&authored)?;
+        // SAFETY: Every pointer was recorded from a `&BindingPattern<'a>` inside
+        // `self.leaves.program`, which is immutably borrowed for `'p` and
+        // cannot move or mutate while `self` is alive.
+        let mut pattern = unsafe { &*ptr }.clone_in(allocator);
+        SpanRebaser {
+            map: &self.leaves.map,
+        }
+        .visit_binding_pattern(&mut pattern);
+        Some(pattern)
     }
 
     pub fn statement(
@@ -152,14 +231,66 @@ impl<'a> LeafProgram<'a> {
         allocator: &'a Allocator,
         authored: AuthoredSpan,
     ) -> Option<Statement<'a>> {
-        let mut finder = StatementFinder {
-            allocator,
-            map: &self.map,
-            target: authored,
-            found: None,
-        };
-        finder.visit_program(&self.program);
-        finder.found
+        let &ptr = self.statements.get(&authored)?;
+        // SAFETY: Every pointer was recorded from a `&Statement<'a>` inside
+        // `self.leaves.program`, which is immutably borrowed for `'p` and
+        // cannot move or mutate while `self` is alive.
+        let mut statement = unsafe { &*ptr }.clone_in(allocator);
+        SpanRebaser {
+            map: &self.leaves.map,
+        }
+        .visit_statement(&mut statement);
+        Some(statement)
+    }
+}
+
+struct LeafIndexBuilder<'p, 'a> {
+    map: &'p LeafMap,
+    order: usize,
+    expressions_by_extent: HashMap<AuthoredSpan, (usize, *const Expression<'a>)>,
+    jsx_by_start: HashMap<u32, (usize, *const Expression<'a>)>,
+    binding_patterns: HashMap<AuthoredSpan, *const BindingPattern<'a>>,
+    statements: HashMap<AuthoredSpan, *const Statement<'a>>,
+}
+
+impl<'a> Visit<'a> for LeafIndexBuilder<'_, 'a> {
+    fn visit_expression(&mut self, expression: &Expression<'a>) {
+        let order = self.order;
+        self.order += 1;
+        let span = expression.span();
+        if let Some(extent) = self.map.authored_extent(span) {
+            self.expressions_by_extent
+                .entry(extent)
+                .or_insert((order, std::ptr::from_ref(expression)));
+        }
+        if matches!(
+            expression,
+            Expression::JSXElement(_) | Expression::JSXFragment(_)
+        ) && let Some(start) = self.map.authored_endpoint(span.start, true)
+        {
+            self.jsx_by_start
+                .entry(start)
+                .or_insert((order, std::ptr::from_ref(expression)));
+        }
+        walk::walk_expression(self, expression);
+    }
+
+    fn visit_binding_pattern(&mut self, pattern: &BindingPattern<'a>) {
+        if let Some(authored) = self.map.authored_span(pattern.span()) {
+            self.binding_patterns
+                .entry(authored)
+                .or_insert(std::ptr::from_ref(pattern));
+        }
+        walk::walk_binding_pattern(self, pattern);
+    }
+
+    fn visit_statement(&mut self, statement: &Statement<'a>) {
+        if let Some(authored) = self.map.authored_extent(statement.span()) {
+            self.statements
+                .entry(authored)
+                .or_insert(std::ptr::from_ref(statement));
+        }
+        walk::walk_statement(self, statement);
     }
 }
 
@@ -299,79 +430,6 @@ impl<'a> VisitMut<'a> for ParenthesesNormalizer<'a, '_> {
             }
             *expression = parenthesized.expression.take_in(&self.allocator);
         }
-    }
-}
-
-struct ExpressionFinder<'a, 'm> {
-    allocator: &'a Allocator,
-    map: &'m LeafMap,
-    target: AuthoredSpan,
-    found: Option<Expression<'a>>,
-}
-
-impl<'a> Visit<'a> for ExpressionFinder<'a, '_> {
-    fn visit_expression(&mut self, expression: &Expression<'a>) {
-        if self.found.is_some() {
-            return;
-        }
-        let span = expression.span();
-        let exact = self.map.authored_extent(span) == Some(self.target);
-        let template_root = matches!(
-            expression,
-            Expression::JSXElement(_) | Expression::JSXFragment(_)
-        ) && self.map.authored_endpoint(span.start, true)
-            == Some(self.target.start);
-        if exact || template_root {
-            let mut expression = expression.clone_in(self.allocator);
-            SpanRebaser { map: self.map }.visit_expression(&mut expression);
-            self.found = Some(expression);
-            return;
-        }
-        walk::walk_expression(self, expression);
-    }
-}
-
-struct BindingPatternFinder<'a, 'm> {
-    allocator: &'a Allocator,
-    map: &'m LeafMap,
-    target: AuthoredSpan,
-    found: Option<BindingPattern<'a>>,
-}
-
-impl<'a> Visit<'a> for BindingPatternFinder<'a, '_> {
-    fn visit_binding_pattern(&mut self, pattern: &BindingPattern<'a>) {
-        if self.found.is_some() {
-            return;
-        }
-        if self.map.authored_span(pattern.span()) == Some(self.target) {
-            let mut pattern = pattern.clone_in(self.allocator);
-            SpanRebaser { map: self.map }.visit_binding_pattern(&mut pattern);
-            self.found = Some(pattern);
-            return;
-        }
-        walk::walk_binding_pattern(self, pattern);
-    }
-}
-
-struct StatementFinder<'a, 'm> {
-    allocator: &'a Allocator,
-    map: &'m LeafMap,
-    target: AuthoredSpan,
-    found: Option<Statement<'a>>,
-}
-
-impl<'a> Visit<'a> for StatementFinder<'a, '_> {
-    fn visit_statement(&mut self, statement: &Statement<'a>) {
-        if self.found.is_some() {
-            return;
-        }
-        if self.map.authored_extent(statement.span()) == Some(self.target) {
-            let mut statement = statement.clone_in(self.allocator);
-            SpanRebaser { map: self.map }.visit_statement(&mut statement);
-            self.found = Some(statement);
-            return;
-        }
-        walk::walk_statement(self, statement);
     }
 }
 
