@@ -40,20 +40,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: ".nvmrc"
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # The examples' builds load the workspace @solidjs/compiler through the
-      # vite plugin; the root build skips the Rust build, so build the binding.
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: packages/compiler
-      - run: pnpm --filter @solidjs/compiler run build
-      - run: pnpm build
+      # Scenarios written as JSX are compiled with the workspace compiler.
+      - uses: ./.github/actions/setup
+      - run: pnpm turbo run build --filter=./packages/* --filter=!@solidjs/compiler
       - run: npm ci --no-audit --no-fund
         working-directory: scripts/size
       # size.mjs prints the lazy chunks and per-package minified bytes for
@@ -84,20 +73,10 @@ jobs:
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           path: base
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup
         with:
-          node-version-file: ".nvmrc"
-          cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: base/packages/compiler
-      - run: pnpm install --frozen-lockfile
-        working-directory: base
-      - run: pnpm --filter @solidjs/compiler run build
-        working-directory: base
-      - run: pnpm build
+          directory: base/
+      - run: pnpm turbo run build --filter=./packages/* --filter=!@solidjs/compiler
         working-directory: base
       - run: npm ci --no-audit --no-fund
         working-directory: scripts/size
