@@ -4,6 +4,7 @@
  */
 import { describe, expect, test } from "vitest";
 import { createRoot, createSignal, flush } from "solid-js";
+import { render, type JSX } from "@solidjs/web";
 
 describe("dynamic select multiple (#3179)", () => {
   test("initially true dynamic multiple preserves statically selected options", () => {
@@ -108,5 +109,94 @@ describe("dynamic select multiple (#3179)", () => {
     flush();
 
     expect(Array.from(select.options, option => option.selected)).toEqual([false, true]);
+  });
+});
+
+describe("array value written before a dynamic multiple", () => {
+  const picked = (select: HTMLSelectElement) =>
+    Array.from(select.selectedOptions, option => option.value);
+
+  const mount = (code: () => JSX.Element) => {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const dispose = render(code, root);
+    flush();
+    return {
+      select: root.querySelector("select")!,
+      dispose() {
+        dispose();
+        root.remove();
+      }
+    };
+  };
+
+  test("selects every option when value comes before multiple", async () => {
+    const [multiple] = createSignal(true);
+    const [value, setValue] = createSignal(["a", "b"]);
+    const { select, dispose } = mount(() => (
+      <select value={value()} multiple={multiple()}>
+        <option value="a">A</option>
+        <option value="b">B</option>
+        <option value="c">C</option>
+      </select>
+    ));
+
+    expect(picked(select)).toEqual(["a", "b"]);
+    await Promise.resolve();
+    expect(picked(select)).toEqual(["a", "b"]);
+
+    setValue(["b", "c"]);
+    flush();
+    expect(picked(select)).toEqual(["b", "c"]);
+    dispose();
+  });
+
+  test("selects every option when multiple comes from a later spread", () => {
+    const props = { multiple: true };
+    const { select, dispose } = mount(() => (
+      <select value={["a", "b"]} {...props}>
+        <option value="a">A</option>
+        <option value="b">B</option>
+        <option value="c">C</option>
+      </select>
+    ));
+
+    expect(picked(select)).toEqual(["a", "b"]);
+    dispose();
+  });
+
+  test("selects the remaining options when multiple is turned on later", () => {
+    const [multiple, setMultiple] = createSignal(false);
+    const { select, dispose } = mount(() => (
+      <select value={["a", "b"]} multiple={multiple()}>
+        <option value="a">A</option>
+        <option value="b">B</option>
+        <option value="c">C</option>
+      </select>
+    ));
+    expect(picked(select)).toEqual(["b"]);
+
+    setMultiple(true);
+    flush();
+    expect(picked(select)).toEqual(["a", "b"]);
+    dispose();
+  });
+
+  test("turning multiple on keeps a selection the user changed", () => {
+    const [multiple, setMultiple] = createSignal(false);
+    const { select, dispose } = mount(() => (
+      <select value={["a", "b"]} multiple={multiple()}>
+        <option value="a">A</option>
+        <option value="b">B</option>
+        <option value="c">C</option>
+      </select>
+    ));
+
+    select.value = "c";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    setMultiple(true);
+    flush();
+    expect(picked(select)).toEqual(["c"]);
+    dispose();
   });
 });
