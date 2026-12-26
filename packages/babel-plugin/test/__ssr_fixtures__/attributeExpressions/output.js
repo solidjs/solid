@@ -190,7 +190,7 @@ var _ref$4 = refFactory();
 const template10 = _$ssr(_tmpl$9);
 const template12 = _$ssr(_tmpl$0);
 const template13 = _$ssr(_tmpl$1);
-var _v$9 = () => _$ssrAttribute("checked", _$escape(state.visible, true));
+var _v$9 = () => _$ssrAttribute("checked", !!state.visible);
 const template14 = _$ssr(_tmpl$10, _v$9);
 const template15 = _$ssr(_tmpl$11);
 const template16 = _$ssr(
@@ -237,7 +237,7 @@ var _g$3 = _$ssrGroup(
     2
   ),
   _v$10 = () => _$ssrAttribute("value", _$escape(s(), true)),
-  _v$13 = () => _$ssrAttribute("checked", _$escape(s2(), true));
+  _v$13 = () => _$ssrAttribute("checked", !!s2());
 const template20 = _$ssr(
   _tmpl$15,
   _v$10,
@@ -632,7 +632,7 @@ var _v$57 = () => _$escape(dynamicProperty()),
   _v$59 = () => _$escape(dynamicContent()),
   _v$60 = () => _$escape(dynamicContent());
 const template94 = _$ssr(_tmpl$50, _v$57, _v$58, _v$59, _v$60);
-var _v$61 = () => _$ssrAttribute("muted", _$escape(dynamicAttribute(), true));
+var _v$61 = () => _$ssrAttribute("muted", !!dynamicAttribute());
 const template95 = _$ssr(_tmpl$51, _v$61);
 var _v$62 = _$ssrElement(
     "textarea",

@@ -5545,6 +5545,7 @@ export function ssrElement(tag, props, children, needsId, skip, attrs) {
       // write, a handler and a ref have no server side.
       if (value == undefined || prop.startsWith("prop:") || prop === "ref" || isEventName(prop))
         continue;
+      if (!value && key === prop && info.formDefaults?.[prop] !== undefined) continue;
       if (link !== null && LinkAttributes.has(prop)) link[prop] = value;
       if (info.sel === 2) {
         if (prop === "value") optValue = value;

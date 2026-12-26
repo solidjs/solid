@@ -207,7 +207,7 @@ const template12 = _$ssr(_tmpl$0, _v$15);
 var _v$16 = _$ssrHydrationKey();
 const template13 = _$ssr(_tmpl$1, _v$16);
 var _v$17 = _$ssrHydrationKey(),
-  _v$18 = () => _$ssrAttribute("checked", _$escape(state.visible, true));
+  _v$18 = () => _$ssrAttribute("checked", !!state.visible);
 const template14 = _$ssr(_tmpl$10, _v$17, _v$18);
 var _v$19 = _$ssrHydrationKey();
 const template15 = _$ssr(_tmpl$11, _v$19);
@@ -261,7 +261,7 @@ var _v$25 = _$ssrHydrationKey(),
     2
   ),
   _v$26 = () => _$ssrAttribute("value", _$escape(s(), true)),
-  _v$29 = () => _$ssrAttribute("checked", _$escape(s2(), true));
+  _v$29 = () => _$ssrAttribute("checked", !!s2());
 const template20 = _$ssr(
   _tmpl$15,
   _v$25,
@@ -663,7 +663,7 @@ var _v$127 = _$ssrHydrationKey(),
   _v$128 = () => _$ssrAttribute("data-test", _$escape(state.flag || undefined, true));
 const template90 = _$ssr(_tmpl$14, _v$127, _v$128);
 var _v$129 = _$ssrHydrationKey(),
-  _v$130 = () => _$ssrAttribute("muted", _$escape(dynamicAttribute(), true));
+  _v$130 = () => _$ssrAttribute("muted", !!dynamicAttribute());
 const template91 = _$ssr(_tmpl$47, _v$129, _v$130);
 function MyVideo() {
   var _v$131 = _$ssrHydrationKey();
@@ -690,7 +690,7 @@ const template97 = _$ssrElement(
 var _v$132 = _$ssrHydrationKey(),
   _v$133 = () => createIcon(props.radius),
   _v$134 = () => _$escape(`${getLabel(props.id) ?? ""}` || " "),
-  _v$135 = () => _$ssrAttribute("checked", _$escape(checked(), true));
+  _v$135 = () => _$ssrAttribute("checked", !!checked());
 const template98 = _$ssr(_tmpl$49, _v$132, _v$133, _v$134, _v$135);
 
 // solidjs/solid#3691: a textarea's dynamic value/defaultValue folds into its
