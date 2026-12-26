@@ -305,7 +305,7 @@ const template21 = _$ssr(_tmpl$18, _v$34, _v$35);
 var _v$36 = _$ssrHydrationKey();
 const template22 = _$ssr(_tmpl$19, _v$36);
 var _v$37 = _$ssrHydrationKey(), _v$38 = () => {
-	return _$ssrAttribute("disabled", "t" in _$escape(test, true));
+	return _$ssrAttribute("disabled", "t" in test);
 }, _v$39 = () => {
 	return "t" in test && "true";
 };
