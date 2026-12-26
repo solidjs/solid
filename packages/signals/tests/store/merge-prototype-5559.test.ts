@@ -196,4 +196,60 @@ describe("#5559 merge views keep Object.prototype members and own precedence", (
     expect(c.method).toBeUndefined();
     expect("method" in c).toBe(false);
   });
+  it("a plain-classified proxy's synthesized value is not an own key", () => {
+    const proxy: any = new Proxy(
+      { a: 1 },
+      {
+        get(target, key, receiver) {
+          return key === "fallback" ? "D" : Reflect.get(target, key, receiver);
+        }
+      }
+    );
+    const m: any = merge(proxy, { b: 2 });
+    expect(m.fallback).toBeUndefined();
+    expect("fallback" in m).toBe(false);
+    expect(Object.getOwnPropertyDescriptor(m, "fallback")).toBeUndefined();
+    expect(Object.keys(m)).toEqual(["a", "b"]);
+    expect(m.fallback).toBeUndefined();
+    const own: any = merge({ fallback: "own" }, proxy);
+    expect(own.fallback).toBe("own");
+    expect(own.fallback).toBe("own");
+  });
+
+  it("an Object.prototype accessor reads once with the view as receiver", () => {
+    let calls = 0;
+    Object.defineProperty(Object.prototype, "__viewThis", {
+      configurable: true,
+      get() {
+        calls++;
+        return this;
+      }
+    });
+    Object.defineProperty(Object.prototype, "__viewValue", {
+      configurable: true,
+      get() {
+        calls++;
+        return this === Object.prototype ? "proto" : "view";
+      }
+    });
+    try {
+      const m: any = merge({ a: 1 }, { b: 2 });
+      expect(m.__viewThis).toBe(m);
+      expect(m.__viewValue).toBe("view");
+      expect(calls).toBe(2);
+      calls = 0;
+      Object.keys(m);
+      expect(m.__viewThis).toBe(m);
+      expect(m.__viewValue).toBe("view");
+      expect(calls).toBe(2);
+      const own: any = merge({ __viewThis: "own" }, { b: 2 });
+      expect(own.__viewThis).toBe("own");
+      expect(own.__viewThis).toBe("own");
+      const omitted: any = omit(merge({ a: 1 }, { b: 2 }), "a");
+      expect(omitted.__viewThis).toBe(omitted);
+    } finally {
+      delete (Object.prototype as any).__viewThis;
+      delete (Object.prototype as any).__viewValue;
+    }
+  });
 });
