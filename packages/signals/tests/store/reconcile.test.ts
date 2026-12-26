@@ -12,6 +12,38 @@ import {
 } from "../../src/index.js";
 
 describe("setState with reconcile", () => {
+  test("a wide chained record combines source and local keys once across reconciles", () => {
+    const meta = Symbol("meta");
+    const extra = Symbol("meta");
+    const fields = Array.from({ length: 128 }, (_, i) => `field${i}`);
+    const record = (offset: number): Record<PropertyKey, number> =>
+      Object.fromEntries(fields.map((key, i) => [key, i + offset]));
+    const { source, view, setView, dispose } = createRoot(dispose => {
+      const [source] = createStore<Record<PropertyKey, number>>({ ...record(0), [meta]: 1 });
+      const [view, setView] = createStore(() => source);
+      return { source, view, setView, dispose };
+    });
+    try {
+      flush();
+      const next = record(1);
+      delete next.field0;
+      setView(reconcile({ ...next, local: 1, [meta]: 2, [extra]: 3 }, null));
+      flush();
+      expect(Object.keys(view)).toEqual([...fields.slice(1), "local"]);
+      expect(Object.getOwnPropertySymbols(view)).toEqual([meta, extra]);
+      expect(view[meta]).toBe(2);
+      expect(source[meta]).toBe(1);
+
+      setView(reconcile({ ...record(2), [meta]: 4 }, null));
+      flush();
+      expect(Reflect.ownKeys(view)).toEqual([...fields, meta]);
+      expect(view.field0).toBe(2);
+      expect(source.field0).toBe(0);
+    } finally {
+      dispose();
+    }
+  });
+
   test("Reconcile a simple object", () => {
     const [state, setState] = createStore<{ data: number; missing?: string }>({
       data: 2,
