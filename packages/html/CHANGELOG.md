@@ -1,5 +1,21 @@
 # @solidjs/html
 
+## 2.0.5
+
+### Patch Changes
+
+- 613da76: A static `value` on a `<select>` or `<textarea>` now applies, as it does in JSX (#3167). A template like `<select value="pro">` set a `value` attribute, which browsers ignore, so the first option was selected and a `<textarea value="Hello" />` was empty.
+- b442408: Static `xlink:` and `xml:` attributes on SVG and MathML elements now get their namespaces, as the HTML parser gives them. A template like `<svg><use xlink:href="#icon" /></svg>` set a plain `xlink:href` attribute, which browsers ignore, so the icon never rendered.
+- 348742e: A valueless `prop:` attribute (`<input prop:checked />`) now sets the property to `true`, as JSX does since #4180, instead of writing a literal `prop:checked` attribute and leaving the property unset.
+- Updated dependencies [2d1ae78]
+- Updated dependencies [f790b0b]
+- Updated dependencies [e71dffc]
+- Updated dependencies [5699300]
+- Updated dependencies [768682a]
+- Updated dependencies [ffd5493]
+- Updated dependencies [7f2adf9]
+  - @solidjs/web@2.0.7
+
 ## 2.0.4
 
 ### Patch Changes
