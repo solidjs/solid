@@ -100,38 +100,49 @@ describe("async store settlement (#5670)", () => {
     });
   }
 
-  it("reads a nested projection through a memo without rescanning its inputs", async ({
-    onTestFinished
-  }) => {
-    let derive!: Computed<unknown>;
-    let shown = 0;
-    let version = 0;
-    const { store, dispose } = createRoot(dispose => {
-      const [store] = createStore<Row[]>(async () => {
-        const n = ++version;
-        return Array.from({ length: N }, (_, id) => ({ id, n }));
-      }, []);
-      const data = createProjection<Row[]>(() => {
-        derive = getOwner() as Computed<unknown>;
-        return store.map(r => ({ id: r.id, n: r.n }));
-      }, []);
-      const total = createMemo(() => data.reduce((sum, row) => sum + row.n, 0));
-      createEffect(total, value => {
-        shown = value;
+  it.for([
+    [1, 1],
+    [2, 1],
+    [2, 2]
+  ])(
+    "a memo with %i readers scans the inputs of %i nested projections once",
+    async ([readers, projections], { onTestFinished }) => {
+      let derive!: Computed<unknown>;
+      let shown = 0;
+      let version = 0;
+      const { store, dispose } = createRoot(dispose => {
+        const [store] = createStore<Row[]>(async () => {
+          const n = ++version;
+          return Array.from({ length: N }, (_, id) => ({ id, n }));
+        }, []);
+        const data = Array.from({ length: projections }, () =>
+          createProjection<Row[]>(() => {
+            derive = getOwner() as Computed<unknown>;
+            return store.map(r => ({ id: r.id, n: r.n }));
+          }, [])
+        );
+        // Row by row across the projections, so their reads alternate.
+        const total = createMemo(() =>
+          data[0].reduce((sum, _, i) => sum + data.reduce((n, d) => n + d[i].n, 0), 0)
+        );
+        for (let i = 0; i < readers; i++)
+          createEffect(total, value => {
+            shown = value;
+          });
+        return { store, dispose };
       });
-      return { store, dispose };
-    });
-    onTestFinished(dispose);
-    flush();
-    await tick();
-    expect(shown).toBe(N);
-    const reads = countReads(derive);
-    refresh(store);
-    flush();
-    await tick();
-    expect(shown).toBe(2 * N);
-    expect(reads()).toBeLessThan(64 * N);
-  });
+      onTestFinished(dispose);
+      flush();
+      await tick();
+      expect(shown).toBe(projections * N);
+      const reads = countReads(derive);
+      refresh(store);
+      flush();
+      await tick();
+      expect(shown).toBe(2 * projections * N);
+      expect(reads()).toBeLessThan(64 * N);
+    }
+  );
 
   it("settles a synchronous replacement in linear work", ({ onTestFinished }) => {
     const [version, setVersion] = createSignal(1);

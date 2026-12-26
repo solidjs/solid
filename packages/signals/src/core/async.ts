@@ -269,7 +269,7 @@ export function settlePendingSource(
       seen ||
       // Another dependency may still carry the source. Not marked visited: that
       // dependency may be a later branch of this walk.
-      (reaches && (!node._x?._pendingSources?.has(source) || reaches(node, source))) ||
+      (reaches && node._x?._pendingSources?.has(source) && reaches(node, source)) ||
       !removePendingSource(node, source)
     )
       // A verdict reader holds no pending of its own: the source settling is its
