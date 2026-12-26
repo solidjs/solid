@@ -43,7 +43,7 @@ const plugins = [
     presets: ["@babel/preset-typescript"]
   }),
   cleanup({
-    comments: ["some", /PURE/],
+    comments: ["some", /PURE/, /@vite-ignore/],
     extensions: [".js", ".ts"]
   })
 ];
