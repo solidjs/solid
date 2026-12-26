@@ -1133,7 +1133,17 @@ function ownKeysOf(t: Target): (string | symbol)[] {
   track(t);
   return keysOf(t);
 }
-installStoreKeys(ownKeysOf);
+installStoreKeys(
+  ownKeysOf,
+  (t: Target) =>
+    t.n === null &&
+    !t.r &&
+    t.c === null &&
+    t._fam === null &&
+    verdict === null &&
+    !writing &&
+    (t.pl ??= plainData(t.v, false))
+);
 const BASE: ProxyHandler<any> = {
   get(_, key, receiver) {
     const t: Target = _[$S];
