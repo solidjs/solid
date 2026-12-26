@@ -158,8 +158,14 @@ function observeFlight(c: Computed<any>, el: Computed<any>): boolean {
     return false;
   // A derived store's derive with no reader is no display (F-3).
   if (globalQueue._running && (c as any)._fam?.live.size !== 0) {
-    joinFuture(null);
-    if (!(el._config & CONFIG_HELD)) queuePendingNode(el);
+    // A flight a lane took over is its hold's: read plainly, it is
+    // that hold's again, and this pass shows beside it (D-25). A hold of its
+    // own would land at once and re-run this reader, every round.
+    joinFuture(el._x?._transaction?._parent || null);
+    if (!(el._config & CONFIG_HELD)) {
+      list(el, flushTransaction!);
+      queuePendingNode(el);
+    }
     ahead.splice(ahead.indexOf(c) >>> 0, 1);
     verdictRead(c, flushTransaction!, true);
   }
@@ -807,7 +813,7 @@ function leave(c: Computed<any>, l: Transaction): void {
     x._shown = false;
     x._transaction = null;
     c._pendingValue = NOT_PENDING;
-    c._config &= ~(CONFIG_OVERRIDE | CONFIG_VERDICT);
+    c._config &= ~(CONFIG_OVERRIDE | CONFIG_VERDICT | CONFIG_HELD);
   }
   c._flags |= REACTIVE_DIRTY;
   enqueueSub(c);
