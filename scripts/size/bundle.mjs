@@ -139,6 +139,9 @@ export async function bundle(scenario) {
     // the specifier or prefixes it at a `/` wins, so scenarios list subpath
     // aliases before the bare package.
     resolve: { alias, ...(scenario.conditions && { conditionNames: scenario.conditions }) },
+    // `SIZE_DEFINE` (JSON) measures every scenario under an app's defines,
+    // such as `{"__SOLID_ASYNC__":"false"}` for the build without async.
+    ...(process.env.SIZE_DEFINE && { transform: { define: JSON.parse(process.env.SIZE_DEFINE) } }),
     plugins: [
       {
         name: "scenario-entry",
