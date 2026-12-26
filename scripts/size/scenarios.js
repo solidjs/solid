@@ -4571,8 +4571,9 @@ module.exports = [
     // 2026-11-26 (re-record on main @ 5420b4a, after the 11-24 fix batch and 2.0.4): measured 33,083 B brotli / 101,333 B minified (was over its cap with the minified allowance nearly spent). Cap at measured + 10 B; recorded minified reset to the measure.
     // 2026-12-25 (batch for #5633-#5639, #5651, #5652: optimistic updates beside held changes, refreshes and errors (#5641-#5647, #5654) and a held error kept past `equals` (#5655, the only one outside the optimistic code, +16 B minified); all nine merged over main @ 9f98d758a, -5 B brotli, +16 B minified; the rest is drift of earlier merges; growth accepted by the maintainer 2026-12-25): cap 33.10 -> 33.14 KB, recorded minified 101,333 -> 100,042 B, measured 33,129 B brotli.
     // 2026-12-25 (batch for #5547, #5118, #5608, #5610, #5614 and two linked guesses in one action (#5657-#5660, #5615, #5611): most of it is the re-ask check that refresh() loads (#5659) and the hydration snapshot read (#5615); measured locally on all six merged together over main @ f3aaac803, -99 B brotli, +65 B minified; growth accepted by the maintainer 2026-12-25): cap 33.14 -> 33.16 KB, recorded minified 100,042 -> 100,094 B, measured 33,143 B brotli.
-    limit: "33.16 KB",
-    capMinified: 100094,
+    // 2026-12-26 (#5561 for #5559: merge views keep Object.prototype members and own-key precedence over plain sources, so store/utils.ts keeps the plain-source prototype classification and inlined own-key walk; measured locally on the PR merged over main @ 46286ec0): cap 33.16 -> 33.43 KB, recorded minified 100,094 -> 101,136 B, measured 33,412 B brotli (+1,042 B minified / +252 B brotli over the old record).
+    limit: "33.43 KB",
+    capMinified: 101136,
     alias
   },
   {
