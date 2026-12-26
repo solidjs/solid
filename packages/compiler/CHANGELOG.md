@@ -1,5 +1,11 @@
 # @solidjs/compiler
 
+## 2.0.6
+
+### Patch Changes
+
+- cef2569: Client-rendered `<pre>` and `<listing>` keep a line break that follows a leading dynamic child. `<pre>{title()}{"\n"}{line()}</pre>` lost the break, and an element with a handler or binding after it threw on mount.
+
 ## 2.0.5
 
 ### Patch Changes

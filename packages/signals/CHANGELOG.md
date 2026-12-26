@@ -1,5 +1,78 @@
 # @solidjs/signals
 
+## 2.0.7
+
+### Patch Changes
+
+- 16fa309: Assigning a list or object in an optimistic store now shows at once when the new value happens to equal what the store held before its first answer (#5590). `rows = []` on a store seeded with an empty list used to be dropped, leaving the old rows on screen until the action ended.
+- f3aaac8: fix(signals): keep a held memo's error when its `equals` calls it equal to the old value (#5652)
+- 6553ab7: Two overlapping guesses on a nested field of an optimistic store derived from another store no longer make its readers re-run each other forever (#5574).
+- b2ed9fd: An optimistic list derived from another store shows writes to that store while another action's guess on the list is out: replaced, added and removed rows now land beneath the guess, as they do for a list derived from a plain array (#5575).
+- 017ac72: An action started in a cleanup or an effect callback no longer reaches into later work: a guess it leaves is dropped when it holds nothing instead of showing under the next action (#5239), and its waiting holds back neither a later action's writes (#5251) nor an effect's write or a guess's correction from the same landing (#5257).
+- ecc348e: `createStore(x)` gives back `x` when `x` is a derived, async or optimistic store, with a setter that writes it, as it does for a plain store. Since 2.0.5 it made an unconnected copy of `x`'s seed. Over a projection it gives back the projection, whose setter cannot write it.
+- a878b8d: A derived store over a store whose objects point back at each other, such as a tree with parent links, follows the loop to the same object again. Since 2.0.5 each lap made new objects: `deep()` overflowed the stack, and a write through the link did not show on the parent.
+- bd73eb8: Disposing the previous run's child root from an effect's compute cleans it up once and returns from the flush instead of hanging (#5649).
+- 7bec64f: fix(signals): show an action's write when a memo stops reading a projection that is being refreshed (#5547)
+- 1a58521: A `createEffect` that reads an optimistic store list's rows sees the list on screen while another action's change to it is still out (#5637).
+- ec97192: An `Errored` fallback now stays up when its reader recovers by reading an answer that an action still holds, until that hold commits, instead of showing the content before its effects apply (#5517).
+- 98cf0d2: Fix content inside `<Errored>` missing a guess while a failed refresh was still held (#5580).
+- 10d7538: Fix an `<Errored>` section staying on its error after a retry succeeded, when a held refresh failed first and `<Show>` or `<For>` content inside it was replaced (#5579).
+- e024e16: Reading a failed async source no longer requests it again. A memo or effect re-run by its own inputs, such as a summary's filter, sees the source's error. The source is asked again when its own inputs change, when it is refreshed, or when an `Errored` that caught it is reset (#5566).
+- 7acee31: An `<Errored>` section that reads a list through `latest()` shows the error when the list's refresh fails while optimistic updates are out (#5633).
+- 2004968: fix(signals): `<Loading>` content no longer waits for an unrelated action that starts while it loads (#5610)
+- 5346819: A `createEffect` over an async memo's first answer now waits for the action that changed the memo's input, and runs once when that action ends (#5330). A write made during a first load is held the same way whether the pending value is read directly or through a memo.
+- a2959b9: Allow plain signal writes to publish immediately when a memo reads both the signal and a source undergoing an unrelated `refresh()`
+- 1a776b8: Avoid remounting a `Show` child that writes an async memo's dependency during error recovery when the memo's staged value has not changed.
+- 46286ec: An optimistic write over a value derived through `latest()` no longer drops the other `latest()` readers waiting beside it: a render effect could stay blank for good, and a wrong guess could fall back to an older value than the one written (#5118).
+- 717bd80: A change that opens content waits for that content's request when an optimistic value is read beside it, whichever came first (#5618).
+- 463e74e: A guess read by a `<Show>` or `<Switch>` condition no longer opens a panel before its content is ready: the guess shows at once, and the panel opens when its content arrives (#5581).
+- 3a0dcbf: A row mounted by a held change no longer shows empty when another action's optimistic guess re-runs its content; the content shows with the row (#5543, a regression from #5533).
+- 1ebbd25: fix(signals): a second write no longer crashes when an optimistic value's request reads `latest()` (#5118)
+- 1161941: A condition that turns to another list on an optimistic update shows the update while that list is being refreshed (#5634).
+- 5979c73: A reader that mounts while an optimistic value's last answer has failed shows the error, as the readers already on screen do (#5639).
+- 056a1d8: An optimistic update shows at once in a condition or list that reads it while another change is held (#5623).
+- edc8f0c: A component mounted under one action's held change no longer shows early when another action's optimistic guess re-runs one of its memos; it stays with the change that mounted it (#5531, a regression from #5521).
+- 3f71998: A memo that shows a placeholder while `isPending` is true and requests otherwise (`busy() ? "…" : fetchDetail(id(), extra())`) now requests again when one of the request's inputs changes while it is out. Before, the change was lost and the old answer could show beside the new input.
+- fad4151: A `createEffect` in a list row that an action or a pending read still holds no longer runs when an optimistic write changes what it reads. It runs when the row shows (#5546).
+- 793f3f6: A hydration claim now reads the server's snapshot even while a client write is held, instead of joining that hold and rendering next to the server-rendered page (#5614).
+- 127f6d8: `isPending` of a memo stays `true` when an optimistic update re-runs the memo while its new question is still in flight (#5621).
+- 342eba0: Content a keyed `<Show>` mounts for the next key no longer appears beside the previous key's data while an optimistic update on that data is out (#5577).
+- 4f080ec: fix(signals): a derivation whose lane staging is voided re-derives, held lane or not (#5499)
+- 27da372: A memo created inside a render effect that a guess mounts now reads another hold's flight the way the effect does, so a compiled `a() ? x : y` prop no longer leaves the new element without its attributes (#5509).
+- 278e2f9: A guess on an optimistic store no longer stays hidden when its lane's only wait is an outstanding `refresh()` re-ask: a re-ask holds nothing new, so the lane no longer waits for it.
+- 4e7ab53: A branch opened by `latest()` whose content is still loading keeps its fallback until the pending write lands, while other `latest()` reads beside it update at once. `<Show>` now gives the same screen whether or not the compiler lowers it (#5092).
+- 4a36957: `latest()` of an optimistic value keeps the guess until its action's changes show. Before, when the action had finished and its data had answered, a new branch that asked for more data kept those changes back, but a label reading `latest(saving)` already dropped the flag beside the old content.
+- 0f7af14: Make refreshing an async store linear in the number of rows when one computation reads them all (#5670).
+- 4227fb8: An action that guesses a value and another value requested from it no longer hangs, overflows the stack or leaves the guess on screen when an input changes or another save overlaps it.
+- 12369f2: A field guess on a keyed optimistic store row is no longer lost when a later setter returns a list that moves another row. The setter's carried-over row stays the store's own row, with its fields' guesses, instead of being swapped for the server's copy of that key.
+- ec97192: A `Loading` fallback now stays up while a reader's first run is still held by an action, instead of showing the content with that reader's text still empty (#5519).
+- 6c92954: A `<Loading>` mounted while an action is out shows its content when the answer it waits on arrives, instead of keeping its fallback until the action ends, when the content reads `latest()` or a guess (#5588).
+- da4c99a: Content mounted for a new key waits for that key's answer while a guess is still out on one of the previous key's rows, so a `<Loading on={key}>` around it shows its fallback. It read the optimistic store's previous value instead (#5548).
+- 889e768: A newly created render effect that reads an optimistic store whose async source another action still holds now waits under its `Loading` instead of showing the store's stale contents (#5532).
+- b894f3b: A memo that reads a request and an optimistic value now shows the optimistic value while another change waits on that request; it used to keep the old one when it read the request first. Content written as a function in a template that reads both also shows the request's new answer as soon as it lands, instead of when the optimistic update ends.
+- cf25d12: A list mounted while an optimistic keyed list's guess is folded over a newer answer now shows the guess, like the rest of the screen, instead of waiting on the action's hold (or, under an `Errored`, showing a blank row from the held answer) (#5520).
+- 6ef8a69: Content that opens while two lists are being refreshed no longer shows the previous selection's answer (#5635).
+- e657e47: Three `createOptimisticStore` list regressions from 2.0.5 are fixed. An async derive that moves its draft's rows after an `await` (`reverse()`, `unshift()`, `sort()`, a swap) no longer duplicates or loses rows. A row the derive puts back in its slot under a pending guess keeps the field values it just wrote. A row moved in from another optimistic store no longer shows twice when an older action's answer lands.
+- e5d97ba: Fix memos in outgoing content missing a guess while its replacement loads (#5576).
+- ffca28f: Overlapping optimistic actions whose values one memo reads no longer take about n^4 time (#5444).
+- be3c7da: Keep row references stable within a derived store's draft so methods like `indexOf` find the intended row (#5526).
+- 6e8b098: A projection or derived store over an optimistic value shows each guess on it, as memos do, while an earlier answer is still held (#5636).
+- e71dffc: fix(signals): keep a new selection's content together while it waits for a re-asked list beside an optimistic update (#5651)
+- a54dbe1: `createReaction`'s tracking effect no longer takes a hydration id. The server's reaction creates no node, so calling `track()` while hydrating shifted every later sibling's id.
+- bd817ce: An added row's placeholder no longer shows beside the server's row when an action that started earlier refreshes the list again (#5638).
+- 5387ef4: fix(signals): a reader holding a failed re-ask's error follows a later guess, as a reader waiting on a re-ask does (#5505)
+- ab9f59d: A row that changed while in a projection or derived store is garbage collected once it is removed. Since 2.0.5 the store kept it for as long as the store itself lived (#5669).
+- ecc348e: Show a value that a projection, derived store or `reconcile()` had shown before when it is sent again. Going from A to B and back to A kept B's nested values since 2.0.5. A `markRaw` value replaced by an async answer updates again too.
+- a362d58: A second optimistic update shows at once while content already on screen waits for another change's request (#5622).
+- e69263d: An optimistic update now shows at once when a reader of the same list is also waiting on another change's request (#5578); it used to stay hidden until that request answered. That other change also no longer lands before its request answers when the only reader of the request also reads the optimistic value.
+- e918d6d: Preserve circular references when snapshot copies a parent because of a nested store write.
+- 9affe81: `snapshot()` and `deep()` include writes made through a derived store to another store it reads: one held in its initial value, or a list in one its function returns. They were missing from the copy since 2.0.5.
+- ebf96ff: `snapshot()` looks inside objects the app never read. A write to something they share or point back to, or a store they hold, was missing from the copy since 2.0.5.
+- ca37537: `setStore(storePath(nextArray))` on a root array store now drops trailing items when `nextArray` is shorter, matching `storePath("items", nextArray)` on a nested array.
+- 3ac4e7b: The `StoreNode` type comment no longer points at `store[$TARGET]`: detect a store with `value?.[$PROXY] === value` and compare proxies for identity (#5512).
+- b61eb18: A memo created while an optimistic store's `refresh()` is out, before any guess on that store, now re-runs when a later guess lands on it, so it agrees with the lists that already show that guess (#5514).
+- b58aa5c: `createTrackedEffect` and `onSettled` no longer take a hydration id, on the client or the server. They are leaves the server never runs and that serialize nothing, so a primitive can call them after an `isServer` early return without shifting later hydration ids. Signals created inside a tracked-effect body are left out of deferred hydration's signal naming. Hydration keys after these calls shift by one slot on both sides.
+
 ## 2.0.6
 
 ### Patch Changes

@@ -1,5 +1,19 @@
 # @solidjs/h
 
+## 2.0.4
+
+### Patch Changes
+
+- 677d3e5: Keep a single function child reactive in hyperscript and automatic JSX fragments.
+- Updated dependencies [2d1ae78]
+- Updated dependencies [f790b0b]
+- Updated dependencies [e71dffc]
+- Updated dependencies [5699300]
+- Updated dependencies [768682a]
+- Updated dependencies [ffd5493]
+- Updated dependencies [7f2adf9]
+  - @solidjs/web@2.0.7
+
 ## 2.0.3
 
 ### Patch Changes

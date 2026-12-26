@@ -1,5 +1,26 @@
 # @solidjs/web
 
+## 2.0.7
+
+### Patch Changes
+
+- 2d1ae78: `clientOnly` keeps the server-rendered layout when its module resolves during hydration before a lazy page chunk: the unused fast-path read no longer marks the enclosing pass stale and replays it over the claimed DOM (#5592).
+- f790b0b: Frames: a server component's root-level stylesheets (registered with `useHead` or as a module's CSS before its first flush) are now inserted into the head when the component mounts from a frame stream, such as on client navigation, and the root content waits for them before it shows, as a `<Loading>` segment's content already does (#5282).
+- e71dffc: fix(signals): keep a new selection's content together while it waits for a re-asked list beside an optimistic update (#5651)
+- 5699300: A large object passed to a server component slot is no longer read in full to compare it when nothing replaced it.
+- 768682a: A server component slot argument that builds a new object per read (`row={{ id: r.id }}`) no longer halts the page. It is compared by its contents, so an unchanged object is sent once instead of on every commit, and an object that changes in the response's last flush now arrives with its data.
+- ffd5493: Preserve the server-rendered selection of spread options with synchronous dynamic or numeric text children.
+- 7f2adf9: Preserve textarea default content when an SSR spread supplies an undefined value.
+- Updated dependencies [7b675b6]
+- Updated dependencies [6cae1f5]
+- Updated dependencies [2e15576]
+- Updated dependencies [21b3c46]
+- Updated dependencies [9f98d75]
+- Updated dependencies [7aaf2da]
+- Updated dependencies [c1a54a6]
+- Updated dependencies [b58aa5c]
+  - solid-js@2.0.7
+
 ## 2.0.6
 
 ### Patch Changes
