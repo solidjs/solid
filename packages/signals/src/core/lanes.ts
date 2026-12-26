@@ -543,7 +543,8 @@ export function laneStage(
       // stays on the screen (D-33, D-34).
       const h = resolveTx(el._x!._transaction!._parent!);
       merge(resolveTx(l._parent!), h);
-      l.over = resolveTx(h);
+      // Not a verdict lane: the hold waits on it, never it on the hold (F-6, #5118).
+      if (!isVerdict(l)) l.over = resolveTx(h);
       l._held = true;
       return false;
     } else if (!errored && el._flags & REACTIVE_LANE_READ) {
