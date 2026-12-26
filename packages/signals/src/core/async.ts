@@ -100,16 +100,15 @@ function clearPendingSources(el: Computed<any>): void {
 // subscribers, so it can retry only when a live dep is the source or carries
 // it. A disposed dep is unlinked and holds nothing (F-3, #5003). A source that
 // has settled has no walk to come: linked directly, it holds nothing (F-2).
-export function retryReaches(el: Computed<any>, source: any): boolean {
-  for (let d = el._deps; d; d = d._nextDep) {
+export function retryReaches(el: Computed<any>, source: any, d = el._deps): Link | undefined {
+  for (; d; d = d._nextDep) {
     const dep = d._dep as Computed<any>;
     if (
       !(dep._flags & REACTIVE_DISPOSED) &&
       (dep === source ? dep._statusFlags & STATUS_PENDING : dep._x?._pendingSources?.has(source))
     )
-      return true;
+      return d;
   }
-  return false;
 }
 
 /** Park a loading-window node on an unready source: registered for the
@@ -225,7 +224,11 @@ export function settleErroredDependents(el: Computed<any>, error: any): void {
 // Retire `source` from pending along the dependents of `el`. With a distinct
 // `source`, `el` recovered without it, so dependents with another path to it
 // stay pending.
-export function settlePendingSource(el: Computed<any>, source: Computed<any> = el): void {
+export function settlePendingSource(
+  el: Computed<any>,
+  source: Computed<any> = el,
+  reaches = source !== el && retryReaches
+): void {
   // Dev invariant: a settle needs an answer. An uninitialized root with no
   // staged value and no error announces a settle that never happened, and its
   // readers would wake into nothing (#3648).
@@ -266,7 +269,7 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
       seen ||
       // Another dependency may still carry the source. Not marked visited: that
       // dependency may be a later branch of this walk.
-      (source !== el && retryReaches(node, source)) ||
+      (reaches && node._x?._pendingSources?.has(source) && reaches(node, source)) ||
       !removePendingSource(node, source)
     )
       // A verdict reader holds no pending of its own: the source settling is its
@@ -278,11 +281,11 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
         false
       );
     node._time = clock;
-    const remaining = node._x?._pendingSources?.values().next().value;
+    const x = node._x!;
     // An errored loading-window park keeps its error through the settle (#2989).
     const errored = node._statusFlags & STATUS_ERROR;
-    if (remaining) {
-      if (!errored) setPendingError(node, remaining);
+    if (x._pendingSources) {
+      if (!errored) setPendingError(node, x._pendingSources.values().next().value);
     } else {
       node._statusFlags &= ~STATUS_PENDING;
       if (!errored) setPendingError(node);
@@ -291,13 +294,13 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
       // stopped carrying it joins nothing (F-2).
       if (node._config & CONFIG_HELD && !(source._statusFlags & STATUS_PENDING))
         joinFuture(txOf(node));
-      if (node._x?._blocked) {
+      if (x._blocked) {
         enqueueSub(node);
         scheduled = true;
       }
       // A derived store's readers wait on the derive itself, so they settle with it (F-9).
       else if (storeParkHook) (node as any)._fam?.st();
-      if (node._x !== null) node._x._blocked = false;
+      x._blocked = false;
       // Settled with no subscribers: released after the walk (#2934).
       if (!node._subs && node._config & CONFIG_AUTO_DISPOSE) (released ??= []).push(node);
       // A chain's single arrival marks what a diamond's second does: graph shape

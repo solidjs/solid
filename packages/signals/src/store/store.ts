@@ -851,14 +851,23 @@ export function installStands(fn: typeof stands, inFn: typeof stoodIn): void {
   stoodIn = inFn;
 }
 function pullFamily(t: Target): void {
-  const fw = t._fam!.node;
+  const fam = t._fam!;
+  const fw = fam.node;
   if (fw === null || inDraft(t)) return;
   // A reader the derive itself reads through (its row handed back into its
   // own source, #4970 / #4972) is the derive's input, not its reader: it
   // reads the leaves as the derive last wrote them, like any signal. Pulling
   // or linking the derive from it would be a cycle.
   const c: any = context;
-  if (c?._subs && feeds(fw, c)) return;
+  // One scan a pass, not one a leaf (#5670), unless the derive ran since: it may read `c` now.
+  if (
+    c?._subs &&
+    (fam._reader !== c || fam._readerGen !== c._depGen || fam._nodeGen !== fw._depGen)
+  ) {
+    if (feeds(fw, c)) return;
+    fam._readerGen = (fam._reader = c)._depGen;
+    fam._nodeGen = fw._depGen;
+  }
   if (fw._statusFlags & (STATUS_PENDING | STATUS_ERROR) || fw._config & CONFIG_STAGED_ERROR) {
     // Guesses that stand in for the flight (A17) are the display: a reader
     // is served the leaves and does not suspend on the derive.
@@ -899,7 +908,6 @@ function pullFamily(t: Target): void {
       !(fw._flags & (EFFECT_RENDER << 21)) &&
       tracking
     ) {
-      const fam = t._fam!;
       fam.w = 0;
       for (let l = fw._deps; l; l = l._nextDep)
         if ((l._dep as Computed<any>)._statusFlags & STATUS_PENDING) ((fam.w = 1), read(l._dep));

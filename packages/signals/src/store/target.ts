@@ -54,6 +54,11 @@ export interface StoreFamily {
    * the committed value of (store.ts `pullFamily`, #4491): the derive's next
    * pass reads plainly (projection.ts). */
   w?: number;
+  /** The last reader found not to feed the derive, its pass and the derive's
+   * (store.ts `pullFamily`). */
+  _reader?: Computed<any>;
+  _readerGen?: number;
+  _nodeGen?: number;
 }
 
 /** One setter's written keys; `u` is the batch's earlier setters' (the
