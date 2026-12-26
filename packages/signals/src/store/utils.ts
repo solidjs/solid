@@ -54,24 +54,23 @@ export const SOURCE_OMIT = 1; // an `OmitView` record (only as a merge entry)
 export const SOURCE_PROXY = 2; // a store or foreign proxy: everything is a trap
 export const SOURCE_MEMO = 3; // a function source (merge's memo): swaps objects
 export const SOURCE_MERGE = 4; // a `MergeView` record (only as an omit's source)
-export type SourceKind = 0 | 1 | 2 | 3 | 4;
+// A plain object whose prototype is neither Object.prototype nor null: its
+// inherited members are not Object.prototype's, so own keys need `Object.hasOwn`.
+const SOURCE_PLAIN_CUSTOM = 5;
+export type SourceKind = 0 | 1 | 2 | 3 | 4 | 5;
 
 const EMPTY = Object.freeze({});
+const hasOwn = Object.hasOwn;
+const proto = Object.prototype;
 // A view inherits from Object.prototype for keys no source defines.
 function protoGet(property: PropertyKey, receiver: any): any {
-  return Reflect.get(Object.prototype, property, receiver);
+  return Reflect.get(proto, property, receiver);
 }
 function protoHas(property: PropertyKey): boolean {
-  return property in Object.prototype;
+  return property in proto;
 }
 function protoOf() {
-  return Object.prototype;
-}
-// An own key of a plain source whose prototype is Object.prototype or null:
-// `in` answers without the prototype walk unless the key is one of
-// Object.prototype's own.
-function plainOwns(s: any, property: PropertyKey): boolean {
-  return property in s && (!(property in Object.prototype) || Object.hasOwn(s, property));
+  return proto;
 }
 // The object behind a LEAF entry (any kind but OMIT): a memo is read
 // (tracked, as merge's own reads are) and a nullish result has no keys.
@@ -179,7 +178,7 @@ export function omitView(o: any): OmitView | undefined {
 // trap per key); a plain object its enumerable string keys. What a memo
 // holds is only known once read.
 function leafKeys(leaf: any, kind: SourceKind): (string | symbol)[] {
-  if (kind === SOURCE_PLAIN) return Object.keys(leaf);
+  if (kind === SOURCE_PLAIN || kind === SOURCE_PLAIN_CUSTOM) return Object.keys(leaf);
   if (kind === SOURCE_PROXY || leaf[$PROXY] === leaf) {
     // A store's trap answers directly: the Proxy `ownKeys` invariant checks
     // cost twice the trap.
@@ -209,9 +208,13 @@ export function sourceHas(s: any, kind: SourceKind, key: PropertyKey): boolean {
   if (kind === SOURCE_OMIT) {
     if (isHidden(s, key)) return false;
     if (s.kind === SOURCE_MERGE) return mergeOwns(s.source, key);
-    return s.kind === SOURCE_PLAIN ? Object.hasOwn(s.source, key) : key in viewSource(s);
+    return s.kind === SOURCE_PLAIN || s.kind === SOURCE_PLAIN_CUSTOM
+      ? hasOwn(s.source, key)
+      : key in viewSource(s);
   }
-  return kind === SOURCE_PLAIN ? Object.hasOwn(s, key) : key in leafOf(s, kind);
+  return kind === SOURCE_PLAIN || kind === SOURCE_PLAIN_CUSTOM
+    ? hasOwn(s, key)
+    : key in leafOf(s, kind);
 }
 
 /** @internal `entry[key]` — the source's getter runs once, here. */
@@ -230,9 +233,9 @@ export function sourceGet(s: any, kind: SourceKind, key: PropertyKey): any {
 // `$PROXY in s` — a frames slot proxy answers `has` for every key and lists
 // none, so only the `in` walk is right for it.
 function entryHasStaticKeys(s: any, kind: SourceKind): boolean {
-  if (kind === SOURCE_PLAIN) return true;
+  if (kind === SOURCE_PLAIN || kind === SOURCE_PLAIN_CUSTOM) return true;
   if (kind !== SOURCE_OMIT) return false;
-  if (s.kind === SOURCE_PLAIN) return true;
+  if (s.kind === SOURCE_PLAIN || s.kind === SOURCE_PLAIN_CUSTOM) return true;
   return s.kind === SOURCE_MERGE && mergeHasStaticKeys(s.source);
 }
 
@@ -368,8 +371,8 @@ export class MergeView {
   /** see `tableOwnKeys` / `tableDescriptor` */
   keys: (string | symbol)[] | undefined = undefined;
   descs: Map<PropertyKey, PropertyDescriptor> | undefined = undefined;
-  /** see `mergeFastMask` */
-  declare fast?: number;
+  /** whether plain kinds are classified (see `mergePlainKinds`) */
+  declare fast?: boolean;
   constructor(
     public sources: any[],
     /** `kinds[i]` is what `sources[i]` is (see `SourceKind`). */
@@ -377,28 +380,29 @@ export class MergeView {
   ) {}
 }
 
-// Bit i is set when `sources[i]` is a plain object (or an omit over one)
-// whose prototype is Object.prototype or null, so `plainOwns` is its own-key
-// test. Computed on the first read: a getPrototypeOf per source at merge()
-// time would cost the view's build, and a view read a few times does not
-// need the shortcut.
-function mergeFastMask(view: MergeView): number {
+// Plain entries whose prototype is Object.prototype or null keep
+// SOURCE_PLAIN: `property in s` answers for an own key unless the key is one
+// of Object.prototype's own. Any other plain source becomes
+// SOURCE_PLAIN_CUSTOM and uses `Object.hasOwn`. Run once per view on its
+// first walk: a getPrototypeOf per source at merge() time would cost the
+// view's build.
+function mergePlainKinds(view: MergeView) {
   const f = view.sources,
     k = view.kinds;
-  let mask = 0;
-  if (f.length <= 30) {
-    for (let i = 0; i < f.length; i++) {
-      const kind = k[i];
-      let s: any;
-      if (kind === SOURCE_PLAIN) s = f[i];
-      else if (kind === SOURCE_OMIT && (f[i] as OmitView).kind === SOURCE_PLAIN)
-        s = (f[i] as OmitView).source;
-      else continue;
-      const p = Object.getPrototypeOf(s);
-      if (p === Object.prototype || p === null) mask |= 1 << i;
+  for (let i = 0; i < f.length; i++) {
+    const kind = k[i];
+    let s: any;
+    if (kind === SOURCE_PLAIN) s = f[i];
+    else if (kind === SOURCE_OMIT && (f[i] as OmitView).kind === SOURCE_PLAIN)
+      s = (f[i] as OmitView).source;
+    else continue;
+    const p = Object.getPrototypeOf(s);
+    if (p !== proto && p !== null) {
+      if (kind === SOURCE_PLAIN) k[i] = SOURCE_PLAIN_CUSTOM;
+      else (f[i] as OmitView).kind = SOURCE_PLAIN_CUSTOM;
     }
   }
-  return (view.fast = mask);
+  view.fast = true;
 }
 
 /** @internal The `MergeView` behind a `merge()` proxy — its flattened
@@ -461,6 +465,7 @@ function mergeTable(view: MergeView): Map<PropertyKey, any> | undefined {
       k = view.kinds;
     for (let i = 0; i < f.length; i++) {
       if (!entryHasStaticKeys(f[i], k[i])) {
+        if (view.fast === undefined) mergePlainKinds(view);
         view.table = null;
         return undefined;
       }
@@ -542,7 +547,7 @@ function omitTable(view: OmitView): Map<PropertyKey, any> | undefined {
       }
       table = new Map();
       collectTable(table, src, [view]);
-    } else if (view.kind === SOURCE_PLAIN) {
+    } else if (view.kind === SOURCE_PLAIN || view.kind === SOURCE_PLAIN_CUSTOM) {
       table = new Map();
       const keys = Reflect.ownKeys(src);
       for (let j = 0; j < keys.length; j++) {
@@ -563,7 +568,7 @@ function omitTable(view: OmitView): Map<PropertyKey, any> | undefined {
 // on the leaf that owns them (`Object.keys(merged)`, #2769). Fixed, like the
 // table, so it is built once per view: an `ownKeys` trap may hand back the
 // same array every time (the engine copies it).
-const propertyIsEnumerable = Object.prototype.propertyIsEnumerable;
+const propertyIsEnumerable = proto.propertyIsEnumerable;
 function tableOwnKeys(view: MergeView | OmitView, table: Map<PropertyKey, any>) {
   let keys = view.keys;
   if (keys === undefined) {
@@ -663,23 +668,31 @@ const MISSING = Symbol();
 // presence and value together, so a chain of layers is walked once per read,
 // not once per layer per level.
 function mergeLookup(view: MergeView, property: PropertyKey): any {
-  const table = tableOf(view);
-  if (table !== undefined) {
-    const leaf = table.get(property);
+  const t = view.table;
+  if (t !== null && typeof t === "object") {
+    const leaf = t.get(property);
     return leaf === undefined ? MISSING : leaf[property];
   }
   const f = view.sources,
     k = view.kinds;
-  let mask = view.fast;
-  if (mask === undefined) mask = mergeFastMask(view);
+  if (view.fast === undefined) mergePlainKinds(view);
   for (let i = f.length - 1; i >= 0; i--) {
     const kind = k[i];
     // The common leaf first, read in place: a component's props view is a
     // few plain objects, read once per key on the server.
     if (kind === SOURCE_PLAIN) {
       const s = f[i];
-      if ((mask & (1 << i)) !== 0 ? plainOwns(s, property) : Object.hasOwn(s, property))
-        return s[property];
+      if (property in s && (!(property in proto) || hasOwn(s, property))) return s[property];
+      continue;
+    }
+    if (kind === SOURCE_PLAIN_CUSTOM) {
+      const s = f[i];
+      if (hasOwn(s, property)) return s[property];
+      continue;
+    }
+    if (kind === SOURCE_PROXY) {
+      const s = f[i];
+      if (property in s) return s[property];
       continue;
     }
     if (kind === SOURCE_OMIT) {
@@ -693,16 +706,16 @@ function mergeLookup(view: MergeView, property: PropertyKey): any {
       const s = viewSource(v);
       if (
         v.kind === SOURCE_PLAIN
-          ? (mask & (1 << i)) !== 0
-            ? plainOwns(s, property)
-            : Object.hasOwn(s, property)
-          : property in s
+          ? property in s && (!(property in proto) || hasOwn(s, property))
+          : v.kind === SOURCE_PLAIN_CUSTOM
+            ? hasOwn(s, property)
+            : property in s
       )
         return s[property];
-    } else {
-      const s = leafOf(f[i], kind);
-      if (property in s) return s[property];
+      continue;
     }
+    const s = leafOf(f[i], kind);
+    if (property in s) return s[property];
   }
   return MISSING;
 }
@@ -872,33 +885,54 @@ const mergeTraps: ProxyHandler<MergeView> = {
       if (property === $TARGET || property === $STORE) return undefined;
     }
     // A trap read counts toward the table (see `mergeReadTable`); the walk
-    // itself is the record's. `mergeReadTable` and the plain walk of
-    // `mergeLookup` are inlined here: a trap is entered from the runtime, so
-    // nothing below it is inlined for it, and a component's props view is a
-    // few plain objects read once per key on the server — the walk is the
-    // whole read. A leaf that is not plain hands the walk to `mergeGet`,
-    // which starts over (a plain leaf walked twice is two checks).
+    // itself is the record's. The plain and proxy walk is inlined in both
+    // walk states: a trap is entered from the runtime, so nothing below it
+    // is inlined for it, and a component's props view is a few plain objects
+    // read once per key on the server — the walk is the whole read. Any
+    // other entry (omit, memo, a nested merge) hands the read to
+    // `mergeGet`. A null table was set by `mergeTable`, which also
+    // classified the plain kinds (`mergePlainKinds`).
     const state = view.table;
     let table: Map<PropertyKey, any> | undefined;
-    if (typeof state !== "object") {
+    if (state === null) {
+      const f = view.sources,
+        k = view.kinds;
+      for (let i = f.length - 1; i >= 0; i--) {
+        const kind = k[i];
+        if (kind === SOURCE_PLAIN) {
+          const s = f[i];
+          if (property in s && (!(property in proto) || hasOwn(s, property))) return s[property];
+          continue;
+        }
+        if (kind === SOURCE_PROXY) {
+          const s = f[i];
+          if (property in s) return s[property];
+          continue;
+        }
+        const value = mergeLookup(view, property);
+        return value !== MISSING
+          ? value
+          : receiver === undefined
+            ? undefined
+            : protoGet(property, receiver);
+      }
+      return receiver === undefined ? undefined : protoGet(property, receiver);
+    } else if (typeof state !== "object") {
       if (state + 1 < READS_FOR_TABLE) {
         view.table = state + 1;
         const f = view.sources,
           k = view.kinds;
-        let mask = view.fast;
-        if (mask === undefined) mask = mergeFastMask(view);
+        if (view.fast === undefined) mergePlainKinds(view);
         for (let i = f.length - 1; i >= 0; i--) {
           if (k[i] !== SOURCE_PLAIN) return mergeGet(view, property, receiver);
           const s = f[i];
-          if ((mask & (1 << i)) !== 0 ? plainOwns(s, property) : Object.hasOwn(s, property))
-            return s[property];
+          if (property in s && (!(property in proto) || hasOwn(s, property))) return s[property];
         }
         return protoGet(property, receiver);
       }
       table = mergeTable(view);
       if (table === undefined) return mergeGet(view, property, receiver);
-    } else if (state === null) return mergeGet(view, property, receiver);
-    else table = state;
+    } else table = state;
     const leaf = table.get(property);
     return leaf === undefined ? protoGet(property, receiver) : leaf[property];
   },

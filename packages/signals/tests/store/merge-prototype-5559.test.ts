@@ -10,7 +10,7 @@
  * omit() over a merge answers the same.
  */
 import { describe, expect, it } from "vitest";
-import { merge, omit, viewOf } from "../../src/index.js";
+import { createStore, merge, omit, viewOf } from "../../src/index.js";
 
 const custom = () => "custom";
 
@@ -196,6 +196,37 @@ describe("#5559 merge views keep Object.prototype members and own precedence", (
     expect(c.method).toBeUndefined();
     expect("method" in c).toBe(false);
   });
+
+  it("keeps custom-prototype members hidden through omit and with a store source", () => {
+    const proto = { method: () => "m" };
+    const source: any = Object.assign(Object.create(proto), { a: 1, b: 2 });
+    const omitted: any = merge(omit(source, "b"), { c: 3 });
+    expect(omitted.a).toBe(1);
+    expect(omitted.b).toBeUndefined();
+    expect(omitted.method).toBeUndefined();
+    expect("method" in omitted).toBe(false);
+    expect(omitted.toString).toBe(Object.prototype.toString);
+    expect(Object.keys(omitted)).toEqual(["a", "c"]);
+    expect(omitted.method).toBeUndefined();
+    expect("method" in omitted).toBe(false);
+
+    const [store] = createStore({ s: 1 });
+    const withStore: any = merge(source, store);
+    expect(withStore.a).toBe(1);
+    expect(withStore.s).toBe(1);
+    expect(withStore.method).toBeUndefined();
+    expect("method" in withStore).toBe(false);
+    expect(Object.keys(withStore)).toEqual(["a", "b", "s"]);
+    for (let i = 0; i < 16; i++) void withStore.a;
+    expect(withStore.method).toBeUndefined();
+    expect("method" in withStore).toBe(false);
+    expect(withStore.toString).toBe(Object.prototype.toString);
+
+    const own: any = merge(Object.assign(Object.create(proto), { toString: custom }), { x: 1 });
+    expect(own.toString).toBe(custom);
+    expect(own.method).toBeUndefined();
+  });
+
   it("a plain-classified proxy's synthesized value is not an own key", () => {
     const proxy: any = new Proxy(
       { a: 1 },
