@@ -1348,7 +1348,10 @@ function setupComputedNode<T>(self: Computed<T>, options: NodeOptions<T> | undef
   wireExternalSourceHook?.(self);
   !options?.lazy && recompute(self, true);
   if (snapshotCaptureActive && !options?.lazy) {
-    if (!(self._statusFlags & STATUS_PENDING) && !(self._config & CONFIG_NO_SNAPSHOT))
+    if (
+      !(self._statusFlags & (STATUS_PENDING | STATUS_ERROR)) &&
+      !(self._config & CONFIG_NO_SNAPSHOT)
+    )
       takeSnapshot(self, self._value);
   }
 }
@@ -1967,12 +1970,10 @@ export function read<T>(el: any): T {
         spectating,
         snapshotCaptureActive &&
           ((c as Computed<any>)._config & CONFIG_IN_SNAPSHOT_SCOPE) !== 0 &&
-          el._x?._snapshotValue !== undefined &&
-          !(el._statusFlags & STATUS_ERROR)
+          el._x?._snapshotValue !== undefined
       );
-    // A node born into the future has no committed value: every reader derives
-    // from the future, a render effect included (D-1, F-7). A claim read served
-    // from the snapshot below is the server's frame and joins nothing (F-1).
+    // A reader joins the future if its source has no commit (D-1, F-7).
+    // A claim needs the server frame even after a client error (F-1).
     if (
       el._config & CONFIG_HELD &&
       !(el._config & CONFIG_OVERRIDE) &&
@@ -1980,8 +1981,7 @@ export function read<T>(el: any): T {
       !(
         snapshotCaptureActive &&
         (c as Computed<any>)._config & CONFIG_IN_SNAPSHOT_SCOPE &&
-        el._x?._snapshotValue !== undefined &&
-        !(el._statusFlags & STATUS_ERROR)
+        el._x?._snapshotValue !== undefined
       )
     ) {
       if (el._statusFlags & STATUS_UNINITIALIZED) joinPass(c as Computed<any>, el);
@@ -2003,16 +2003,17 @@ export function read<T>(el: any): T {
       nodeName: (el as any)?._name
     });
 
-  // A hydration claim is served the value the server rendered with, and
-  // replays at the scope's release. An errored node still throws below.
   if (snapshotCaptureActive && c && (c as Computed<any>)._config & CONFIG_IN_SNAPSHOT_SCOPE) {
     const sv = el._x?._snapshotValue;
-    if (sv !== undefined && !(el._statusFlags & STATUS_ERROR)) {
+    if (sv !== undefined) {
       const snapshot = sv === NO_SNAPSHOT ? undefined : sv;
       const current = el._pendingValue !== NOT_PENDING ? el._pendingValue : el._value;
       // A ref's own read is one-shot: re-running its creating pass would
       // rebuild the served node (#5232).
-      if (current !== snapshot && (context !== refOwner || tracking))
+      if (
+        (current !== snapshot || el._statusFlags & STATUS_ERROR) &&
+        (context !== refOwner || tracking)
+      )
         (c as Computed<any>)._flags |= REACTIVE_SNAPSHOT_STALE;
       if (__TEST__) shadowActual(SLOT_SNAPSHOT);
       return snapshot as T;

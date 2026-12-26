@@ -352,7 +352,6 @@ export function markTopLevelSnapshotScope() {
   if (!owner) return;
   while (owner._parent) owner = owner._parent;
   markSnapshotScope(owner);
-  openLiveScope(owner);
   _snapshotRootOwner = owner;
 }
 
@@ -815,16 +814,21 @@ export function readSerializedOrCompute(
     // release.
     if (value && initP?.then) initP.then((v: any) => markSnapshotScope(o, v), noop);
   }
-  return readHydratedValue(
+  let streamScope: Owner | null | undefined;
+  const answer = readHydratedValue(
     initP,
     () => {
       const traced = subFetch(compute, prev);
-      if (options?.ssrSource !== "hybrid" && traced != null && traced[LIVE_SOURCE])
-        armLiveTakeover(o, !hasLoadingWindow(options) && initP?.then && !initP.s);
+      if (options?.ssrSource !== "hybrid" && traced != null && traced[LIVE_SOURCE]) {
+        if (!hasLoadingWindow(options) && initP?.then && !initP.s) streamScope = value ? o : null;
+        armLiveTakeover(o, streamScope);
+      }
       return traced;
     },
     options
   );
+  // An early takeover would discard the server value before commit (#3819).
+  return streamScope ? adoptedAnswerStream(answer, () => releaseLiveScope(o), noop) : answer;
 }
 
 /**
@@ -891,63 +895,32 @@ const LIVE_RESUME_FROM = Symbol.for("solid.LiveResumeFrom");
  */
 const LIVE_LOCAL = Symbol.for("solid.LiveLocal");
 
-// Takeover gates, one per hydration scope: nodes that trace-detected a live
-// compute (or diverged while latched) read their scope's gate (tracked);
-// the scope's release flips it, recomputing exactly those nodes — whose
-// compute wrapper then runs the real compute, reconnecting. The stale
-// adopted value serves until the reconnect's first yield lands (pending
-// recomputes serve prev), so takeover is seam-free.
-//
-// The scope is the nearest open snapshot scope above the node — the root
-// pass, or the boundary whose resume window created it — so a live node in
-// the shell takes over when the root pass ends, not when the last boundary
-// lands, and a node under a boundary takes over when THAT boundary
-// hydrates (D8). A node armed with no scope open (re-entered between
-// streamed chunks) falls back to a gate hydration's end flips, and so does
-// one whose serialized value is still in flight unless it serves a loading
-// value (#3764: a boundary claims against that value). An entry is
-// discarded on flip so a later hydration pass (islands) arms a fresh one;
-// `nodeGate` outlives it so a taken-over node keeps computing.
-const openScopes = new Set<Owner>();
+// Each scope has its own gate (D8). A store without a snapshot needs
+// the hydration-end gate so late readers can claim its server value.
 const liveGates = new Map<Owner | null, [() => boolean, (v: boolean) => void]>();
 const nodeGate = new WeakMap<Owner, () => boolean>();
 const TAKEN = () => true;
-function liveScopeOf(o: Owner): Owner | null {
-  if (openScopes.size === 0) return null;
-  let owner: Owner | null = o;
-  while (owner) {
-    if (openScopes.has(owner)) return owner;
-    owner = owner._parent;
-  }
-  return null;
+function liveScopeOf(owner: Owner | null): Owner | null {
+  if (!_snapshotRootOwner) return null;
+  while (owner && owner !== _snapshotRootOwner) owner = owner._parent;
+  return owner;
 }
-function armLiveTakeover(o: Owner, streaming?: boolean) {
+function armLiveTakeover(o: Owner, scope = liveScopeOf(o)) {
   let gate = nodeGate.get(o);
   if (!gate) {
-    // a still-streaming value is what some pending boundary will claim
-    // against, wherever it sits: wait for hydration's end (#3764)
-    const scope = streaming ? null : liveScopeOf(o);
     let entry = liveGates.get(scope);
     if (!entry) {
       // A boundary's cleanup can end hydration, and write this (dev: `ownedWrite`).
       entry = IS_DEV ? coreSignal(false, { ownedWrite: true }) : coreSignal(false);
       liveGates.set(scope, entry);
-      if (scope === null)
-        onHydrationEnd(() => {
-          liveGates.delete(null);
-          entry![1](true);
-        });
+      if (scope === null || scope === o) onHydrationEnd(() => releaseLiveScope(scope));
     }
     gate = entry[0];
     nodeGate.set(o, gate);
   }
   gate();
 }
-function openLiveScope(scope: Owner) {
-  openScopes.add(scope);
-}
-function releaseLiveScope(scope: Owner) {
-  openScopes.delete(scope);
+function releaseLiveScope(scope: Owner | null) {
   const entry = liveGates.get(scope);
   if (!entry) return;
   liveGates.delete(scope);
@@ -2378,7 +2351,6 @@ function hydrateWindow<T>(
     if (own) {
       if (capture) setSnapshotCapture(true);
       markSnapshotScope(own);
-      openLiveScope(own);
       _snapshotRootOwner = own;
     }
     return fn();
