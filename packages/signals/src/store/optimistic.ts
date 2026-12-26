@@ -94,15 +94,12 @@ function echoes(a: any, b: any, fam?: StoreFamily | null): boolean {
     if (!Object.prototype.hasOwnProperty.call(b, k) || !echoes(a[k], b[k], fam)) return false;
   return true;
 }
-const guessing = new Set<Set<Signal<any>>>();
+/** Families with a guess out: a commit drops the ones that ended (#5669). */
+const guessing = new Set<StoreFamily>();
 const echo = (GlobalQueue._echoes = installGuesses(
   (n, v) => {
-    const before = guessesWaiting();
     optimisticWrite(n, v);
-    if (guessesWaiting() === before) return;
-    const fam: StoreFamily = (n as any)._host._fam;
-    (fam.g ??= new Set()).add(n);
-    guessing.add(fam.g);
+    guessing.add((n as any)._host._fam);
   },
   guessedValueOf,
   underOf,
@@ -124,17 +121,16 @@ function settle(store: any, fn: (draft: any) => any): void {
 }
 /** The family's guesses still in a lane. */
 function live(fam: StoreFamily): Signal<any>[] {
-  if (!fam.g) return [];
-  prune(fam.g);
-  return [...fam.g];
-}
-function prune(nodes: Set<Signal<any>>): void {
-  for (const n of nodes)
-    if (!(n._config & CONFIG_OVERRIDE) && pendingGuessOf(n) === NOT_PENDING) {
-      nodes.delete(n);
-      const t = (n as any)._host;
-      if (t.k === n) t.lg = null;
-    }
+  const out: Signal<any>[] = [];
+  if (fam.g)
+    for (const n of fam.g)
+      if (n._config & CONFIG_OVERRIDE || pendingGuessOf(n) !== NOT_PENDING) out.push(n);
+      else {
+        fam.g.delete(n);
+        const t = (n as any)._host;
+        if (t.k === n) t.lg = null;
+      }
+  return out;
 }
 /** store/optimistic.ts `reasked`: the open question re-asks the same one (D-34 ¶3). */
 function reasked(d: Computed<any>): boolean {
@@ -305,11 +301,7 @@ installStoreHooks(
   },
   () => {
     prevCommit?.();
-    if (guessing.size)
-      for (const nodes of guessing) {
-        prune(nodes);
-        if (!nodes.size) guessing.delete(nodes);
-      }
+    for (const fam of guessing) if (!live(fam).length) guessing.delete(fam);
     releaseSettled(
       n =>
         pendingGuessOf(n) !== NOT_PENDING ||

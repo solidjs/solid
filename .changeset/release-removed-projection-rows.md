@@ -2,4 +2,4 @@
 "@solidjs/signals": patch
 ---
 
-Allow removed rows to be garbage collected after their properties change in a projection or derived store.
+A row that changed while in a projection or derived store is garbage collected once it is removed. Since 2.0.5 the store kept it for as long as the store itself lived (#5669).

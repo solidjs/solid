@@ -701,6 +701,7 @@ function put(t: Target, node: Signal<any>, v: any): void {
   // the truth beneath.
   if (guess !== null && userWrite && t._fam?.opt) {
     guess(node, v);
+    (t._fam.g ??= new Set()).add(node);
   } else {
     // A34 (3), #3612: a user write to a derivation another transaction
     // holds is the draft's prior state; the hold re-derives over it.
