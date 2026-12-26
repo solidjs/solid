@@ -2,12 +2,12 @@
  * #4405's one-hop shape (S-58): a keyed remount and a poisoning write in one
  * tick, then an action whose write `m0` reads through `latest`. The old
  * content is a zombie until the hold lands; its gate reads the errored `m0`
- * as the new content's gate does. An errored node retries on a later
- * cycle's pull (PJ-R35), so with one memo between `m0` and the branch the
+ * as the new content's gate does. An errored node used to retry on a later
+ * cycle's pull (removed, #5566), so with one memo between `m0` and the branch the
  * zombie's retry of `m0` (a fresh error) re-derived the new content's
  * verdict reader, whose retry next round re-derived the zombie: "Potential
- * Infinite Loop Detected" in dev, a hang in prod. A zombie's fate is the
- * seam's (L2): it does not retry. Every hop count shows the same screen
+ * Infinite Loop Detected" in dev, a hang in prod. A read
+ * never retries (D-41). Every hop count shows the same screen
  * (S-58).
  */
 import { expect, it } from "vitest";

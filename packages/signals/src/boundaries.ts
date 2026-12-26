@@ -30,7 +30,9 @@ import {
   CONFIG_STAGED_ERROR,
   CONFIG_FRAME,
   CONFIG_HELD,
+  CONFIG_HELD_FRAME,
   CONFIG_OVERRIDE,
+  NOT_PENDING,
   CONFIG_VERDICT,
   EFFECT_RENDER,
   EFFECT_TRACKED,
@@ -275,6 +277,10 @@ function flip(b: Boundary): void {
     laneStageHook(b._output, b._lane, true, false);
 }
 
+/** A node's staged value, else its committed one. */
+const staged = (n: Computed<any>): unknown =>
+  n._pendingValue !== NOT_PENDING ? n._pendingValue : n._value;
+
 export function redraw(b: Boundary): void {
   if (b._output !== null && !(b._output._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE))) {
     enqueueSub(b._output);
@@ -310,10 +316,14 @@ function catchStatus(
       for (let b: Boundary | null | undefined = boundaryOf(node), s: any; b; b = b._parent)
         if (
           // A reader whose first run is still held has nothing on screen yet:
-          // the fallback stays until that run commits (F-4, F-7, #5519).
+          // the fallback stays until that run commits (F-4, F-7, #5519). One that
+          // reads ahead outside a held frame shows at its answer (D-25, #5588).
           !(
             ((s = b._readers.get(node))?._statusFlags as number) &
-            (keeps(b, node) | STATUS_UNINITIALIZED)
+            (keeps(b, node) |
+              ((node._config & (CONFIG_VERDICT | CONFIG_HELD_FRAME)) ^ CONFIG_VERDICT
+                ? STATUS_UNINITIALIZED
+                : 0))
           ) &&
           // A reader that recovers by reading an answer while its source still
           // shows the error keeps the fallback until that commit (D-41, #5517).
@@ -881,17 +891,19 @@ function createBoundary<T>(
           return fallback(b);
         }
       }
-      // A tree carrying a status is not read: an errored memo's re-read retries
-      // it (F-9), and a pending one read as lane work would serve its committed
-      // value (D-25) where the swap must still be the fallback. Linked, so its
+      // A tree carrying a status is not read: a pending one read as lane work
+      // would serve its committed value (D-25) where the swap must still be the
+      // fallback. Linked, so its
       // recovery re-derives this pass. A swap to the fallback staged in a hold
       // leaves the content on screen: a lane pass derives it with its guesses
-      // (D-17, D-33, F-1, #4999).
+      // (D-17, D-33, F-1, #4999), an error's too (D-41, #5580).
       const shown =
         laneStageHook &&
-        !b._initialized &&
-        self._config & CONFIG_HELD &&
-        self._value !== b._fb?._value;
+        b._fallback &&
+        (b._error || self._config & CONFIG_HELD) &&
+        self._value !== b._fb?._value &&
+        // A lane's own swap is that lane's display (D-41, F-11, #5633).
+        !(self._config & CONFIG_OVERRIDE && b._fb && staged(self) === staged(b._fb));
       const status = tree._statusFlags & (STATUS_PENDING | STATUS_ERROR);
       if (status !== 0) {
         link(tree, self);
@@ -911,7 +923,7 @@ function createBoundary<T>(
         // when the loading boundary above has not shown content (fresh, or
         // behind an error fallback, #4627): this fallback was never on
         // screen, and that boundary catches the pending (F-4, #4926).
-        if (type === STATUS_ERROR && b._fallback && !freshAbove(b)) return fallback(b);
+        if (type === STATUS_ERROR && b._fallback && !shown && !freshAbove(b)) return fallback(b);
         // A pending passes an error boundary by (D-38); an error, a loading one; a
         // loading boundary showing content forwards its pending.
         throw tree._x!._error;

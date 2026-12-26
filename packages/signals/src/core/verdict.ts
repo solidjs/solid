@@ -244,6 +244,17 @@ function heldBeneath(el: Computed<any>, staged?: boolean): boolean {
   }
   return false;
 }
+/** The hold whose new question a lane's memo still shows the old answer of
+ * (D-23, #5621), through the lane's other memos. */
+function askedBeneath(el: Computed<any>): Transaction | undefined {
+  const all = new Set([el]);
+  for (const n of all)
+    for (let d = n._deps; d; d = d._nextDep) {
+      const dep = d._dep as Computed<any>;
+      if (dep._config & CONFIG_OVERRIDE) dep._config & CONFIG_GUESS || all.add(dep);
+      else if (dep._config & CONFIG_HELD && heldNotFinal(dep)) return txOf(dep);
+    }
+}
 function pendingVerdict(c: Computed<any> | null, el: Computed<any>): void {
   if (probing && (!quietPending(el) || heldBeneath(el))) probeFound = true;
   if (c && tracking) {
@@ -472,6 +483,12 @@ function verdictValue(el: Signal<any> | Computed<any>, c: Computed<any> | null):
       ) {
         probeFound = true;
         if (tracked) staleReader(c!, l);
+      } else if (guessed && probing && l._parent!._verdict !== l) {
+        const t = askedBeneath(owner);
+        if (t) {
+          probeFound = true;
+          if (tracked) staleReader(c!, t);
+        }
       }
       if (__TEST__) shadowActual(latestActive && !flying ? SLOT_LV : SLOT_DV);
       return v;
@@ -784,11 +801,14 @@ function seat(r: Computed<any>, t: Transaction): void {
 function leave(c: Computed<any>, l: Transaction): void {
   const x = c._x!;
   left.add(c);
-  x._shown = false;
-  x._transaction = null;
   x._parked = undefined;
-  c._pendingValue = NOT_PENDING;
-  c._config &= ~(CONFIG_OVERRIDE | CONFIG_VERDICT);
+  // A guess stays in the lane, on screen: only its question is the frame's (F-6, #5118).
+  if (!(guessing && c._config & CONFIG_GUESS)) {
+    x._shown = false;
+    x._transaction = null;
+    c._pendingValue = NOT_PENDING;
+    c._config &= ~(CONFIG_OVERRIDE | CONFIG_VERDICT);
+  }
   c._flags |= REACTIVE_DIRTY;
   enqueueSub(c);
   for (let d = c._deps; d; d = d._nextDep) {

@@ -1,16 +1,21 @@
 import { targetOf } from "../_store/target.js";
 import { describe, expect, it } from "vitest";
 import {
-  $TARGET,
+  action,
+  affects,
   createEffect,
   createMemo,
+  createOptimisticStore,
   createProjection,
   createRenderEffect,
   createRoot,
   createSignal,
   createStore,
   flush,
-  mapArray
+  isPending,
+  latest,
+  mapArray,
+  refresh
 } from "../../src/index.js";
 
 /**
@@ -31,30 +36,147 @@ import {
 type Row = { id: string; pos: { x: number; y: number } };
 const row = (i: number): Row => ({ id: "n" + i, pos: { x: i, y: 0 } });
 
-/** Nodes linked into a projection's firewall child chain. */
-/** Every live node of the projection's family (L2, §31 S3: the family's
- * live index of targets replaces the per-leaf firewall child chain — a
- * released node leaves its target's table, a target with no node leaves the
- * index). */
-function chain(proj: any): any[] {
-  const out: any[] = [];
-  for (const t of targetOf(proj)._fam.live as Set<any>) {
-    if (t.n) for (const k of Reflect.ownKeys(t.n)) out.push(t.n[k]);
-    if (t.h) for (const k of Reflect.ownKeys(t.h)) out.push(t.h[k]);
-    if (t.k) out.push(t.k);
-    if (t.dk) out.push(t.dk);
-  }
-  return out;
-}
-/** An unread node of a written key is the value's storage, not a reader
- * slot (ruled 2026-11-14): not counted. */
-const chainLength = (proj: any) => chain(proj).filter(n => n._subs !== null).length;
+const chainLength = (proj: any) => targetOf(proj)._fam.live.size;
 /** Cached value/presence nodes on a target. */
 const nodeKeys = (target: any) => (target.n ? Object.keys(target.n) : []);
 /** A written key's value lives in its node (the raw is never written), so
  * a key the app wrote keeps that node: the reader slots of removed rows are
  * what this pins (ruled 2026-11-14). */
 const hasKeys = (target: any) => (target.h ? Object.keys(target.h) : []);
+
+describe("written projection slots (#5669)", () => {
+  type Item = { id: number; count: number };
+
+  it("a new reader of a written slot sees marks, pending, settlement and rejection (D-23, D-30, D-41)", async () => {
+    const [step, advance] = createSignal(0);
+    const load = Promise.withResolvers<Item[]>();
+    const fail = Promise.withResolvers<Item[]>();
+    const { store, dispose } = createRoot(dispose => {
+      const store = createProjection<Item[]>(
+        () =>
+          step() === 2 ? load.promise : step() === 3 ? fail.promise : [{ id: 1, count: step() }],
+        []
+      );
+      return { store, dispose };
+    });
+    const item = store[0];
+    const read = () => item.count;
+    const stop = createRoot(dispose => {
+      createEffect(read, () => {});
+      return dispose;
+    });
+    advance(1);
+    flush();
+    stop();
+    expect(read()).toBe(1);
+    expect(chainLength(store)).toBe(0);
+    const pending: boolean[] = [];
+    const log: unknown[] = [];
+    const stopNext = createRoot(dispose => {
+      createRenderEffect(
+        () => isPending(read),
+        v => void pending.push(v)
+      );
+      createEffect(read, { effect: v => void log.push(v), error: e => void log.push(e) });
+      return dispose;
+    });
+    try {
+      flush();
+      expect(chainLength(store)).toBe(1);
+      const gate = Promise.withResolvers<void>();
+      const done = action(function* () {
+        affects(step);
+        yield gate.promise;
+      })();
+      flush();
+      expect(pending).toEqual([false, true]);
+      gate.resolve();
+      await done;
+      flush();
+      expect(pending).toEqual([false, true, false]);
+
+      advance(2);
+      flush();
+      expect(pending.at(-1)).toBe(true);
+      load.resolve([{ id: 1, count: 1 }]);
+      await load.promise;
+      flush();
+      expect(pending.at(-1)).toBe(false);
+      expect(log).toEqual([1]);
+
+      advance(3);
+      flush();
+      const error = new Error("rejected");
+      fail.reject(error);
+      await Promise.resolve();
+      flush();
+      expect(log).toEqual([1, error]);
+    } finally {
+      stopNext();
+      dispose();
+    }
+  });
+
+  it("an unread field keeps its held write until commit (F-6, F-10)", async () => {
+    const [source, setSource] = createSignal([{ id: 1, count: 0 }]);
+    const { store, dispose } = createRoot(dispose => ({
+      store: createProjection<Item[]>(source, []),
+      dispose
+    }));
+    const item = store[0];
+    const gate = Promise.withResolvers<void>();
+    const done = action(function* () {
+      setSource([{ id: 1, count: 1 }]);
+      yield gate.promise;
+    })();
+    flush();
+    expect(item.count).toBe(0);
+    expect(latest(() => item.count)).toBe(1);
+    gate.resolve();
+    await done;
+    flush();
+    expect(store[0]).toBe(item);
+    expect(item.count).toBe(1);
+    dispose();
+  });
+
+  for (const mode of ["return", "draft"] as const)
+    it(`pairs an unread guessed row by key when it returns via ${mode} (D-33, D-34)`, async () => {
+      let answer = [{ id: 1, count: 0 }];
+      const { store, setStore, dispose } = createRoot(dispose => {
+        const [store, setStore] = createOptimisticStore<Item[]>(d => {
+          if (mode === "return") return answer;
+          d.length = 0;
+          d.push(...answer);
+        }, []);
+        return { store, setStore, dispose };
+      });
+      const item = store[0];
+      const gate = Promise.withResolvers<void>();
+      const done = action(function* () {
+        setStore(d => {
+          d[0].count = 1;
+        });
+        yield gate.promise;
+      })();
+      flush();
+      expect(item.count).toBe(1);
+      answer = [];
+      refresh(store);
+      flush();
+      expect(store.length).toBe(0);
+      answer = [{ id: 1, count: 2 }];
+      refresh(store);
+      flush();
+      expect(store[0]).toBe(item);
+      expect(item.count).toBe(1);
+      gate.resolve();
+      await done;
+      flush();
+      expect(item.count).toBe(2);
+      dispose();
+    });
+});
 
 describe("projection leaf release (#3351)", () => {
   it("a keyed record releases every slot of a deleted key once its readers let go", () => {
@@ -113,7 +235,7 @@ describe("projection leaf release (#3351)", () => {
     expect(hasKeys(recordTarget)).toEqual([]);
     expect(chainLength(record)).toBe(baseline);
     // Nothing left in the chain points at a deleted row's objects.
-    for (const node of chain(record)) {
+    for (const node of recordTarget._fam.live) {
       const v = node._value;
       expect(v !== null && typeof v === "object" && "pos" in v).toBe(false);
     }

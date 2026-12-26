@@ -223,21 +223,33 @@ export function createHydrationSerializer(options: HydrationSerializerOptions): 
 // `onError` seroval throws out of the write, as before; the write still
 // settles, so a later `flush()` completes. `onError` also gets the key of
 // the write that failed.
-function createKeyedSerializer(serialize, onError, onDone) {
+//
+// `onSettle` (the renderer's, for a sink with a last sweep) runs before that
+// `onDone` and may write again, so writes stay open until `onDone`.
+function createKeyedSerializer(serialize, onError, onDone, onSettle?) {
   const cancels = new Set();
   let pendingWrites = 0;
   let flushed = false;
   let done = false;
   let closed = false;
+  let settling = false;
   const maybeDone = () => {
-    if (flushed && pendingWrites === 0 && !done) {
-      done = true;
-      onDone && onDone();
+    if (!flushed || pendingWrites || done || settling) return;
+    if (onSettle) {
+      settling = true;
+      try {
+        onSettle();
+      } finally {
+        settling = false;
+      }
+      if (pendingWrites || done) return;
     }
+    done = true;
+    onDone && onDone();
   };
   return {
     write(key, value) {
-      if (flushed) return;
+      if (done || (flushed && !onSettle)) return;
       pendingWrites++;
       // Sync values settle inside the serialize call, before the cancel
       // function exists — track with a flag instead of the handle.
@@ -551,8 +563,9 @@ export function createJSONSerializer({
   plugins,
   disabledFeatures,
   depthLimit,
-  serializeErrorStacks
-}) {
+  serializeErrorStacks,
+  onSettle
+}: any) {
   const resolved = resolveCodecOptions({
     plugins,
     disabledFeatures,
@@ -573,6 +586,7 @@ export function createJSONSerializer({
         ...callbacks
       }),
     onError,
-    onDone
+    onDone,
+    onSettle
   );
 }

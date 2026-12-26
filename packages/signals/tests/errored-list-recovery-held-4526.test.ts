@@ -1,7 +1,7 @@
 /**
  * #4526: a keyed optimistic list under an error boundary. A new question
  * (`filter`) rejects and the boundary shows the error; an action then
- * guesses on the store (a removal), which re-asks. The re-ask's answer lands
+ * guesses on the store (a removal) and re-asks. The re-ask's answer lands
  * held with the action (the guess's hold, D-34): the list's re-map is a
  * parked pass, and it disposes the old rows' effects — readers the boundary
  * caught the error on. The boundary revealed anyway, at the seam: the
@@ -39,6 +39,7 @@ it("#4526: an errored list's held recovery keeps the error until its frame revea
   const ask = (key: string) => new Promise<any>((res, rej) => asks.push({ key, res, rej }));
   const settle = async (key: string, f: (a: (typeof asks)[number]) => void) => {
     const i = asks.findIndex(a => a.key === key);
+    if (i < 0) throw new Error(`nothing asked ${key}`);
     f(asks.splice(i, 1)[0]);
     await tick();
   };
@@ -62,6 +63,7 @@ it("#4526: an errored list's held recovery keeps the error until its frame revea
         const i = list.findIndex(t => t.id === id);
         if (i >= 0) list.splice(i, 1);
       });
+      refresh(store);
       yield ask(`close:${id}`);
       refresh(store);
     });
