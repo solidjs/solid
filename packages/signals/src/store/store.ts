@@ -2174,15 +2174,26 @@ function shownAt(t: Target, k: PropertyKey): any {
   return isStoreProxy(v) && v[$STORE]._fam !== t._fam ? subChain(t, k, v) : v;
 }
 /** Plain copy of the reader's frame; untouched subtrees keep source identity. */
-export function storeSnapshot(value: any): any {
+export function storeSnapshot(
+  value: any,
+  subscribe?: (v: any, parent?: Target) => Target | undefined
+): any {
+  let on = subscribe !== undefined;
   const seen = new Map<object, any>();
   // Objects met again while they stood as their own raw.
   const met = new Map<object, any>();
-  const walk = (value: any, fam: StoreFamily | null): any => {
+  const walk = (value: any, fam: StoreFamily | null, parent?: Target): any => {
     if (!isObj(value)) return value;
+    const sub = on ? subscribe!(value, parent) : undefined;
+    if (on && sub === undefined) {
+      on = false; // `subscribe` covered everything below
+      const copy = untrack(() => walk(value, fam));
+      on = true;
+      return copy;
+    }
     // None for an object never read: it is its raw, but may hold one a write
     // reached another way, or a store.
-    const t = targetAt(value, fam);
+    const t = sub ?? targetAt(value, fam);
     const raw = t ? t.v : value;
     if (t) fam = t._fam;
     else if (!isWrappable(raw) || isRawValue(raw)) return raw;
@@ -2202,7 +2213,7 @@ export function storeSnapshot(value: any): any {
     }
     if (t) seen.set(id, raw);
     let copy: any = null;
-    const keys = t ? keysOf(t) : ownOf(raw);
+    const keys = !t ? ownOf(raw) : t.r || t.gone || t.x || t.mk === null ? keysOf(t) : t.mk;
     const w = t?.w || met.has(id); // neither: every node holds the raw
     // A raw of plain data copies by assignment: no descriptor per key.
     if (t && (t.pl ??= plainData(raw, t.r))) {
@@ -2216,7 +2227,7 @@ export function storeSnapshot(value: any): any {
           setProp(copy, raw, k, v);
           continue;
         }
-        const c = v !== null && typeof v === "object" ? walk(v, fam) : v;
+        const c = v !== null && typeof v === "object" ? walk(v, fam, t) : v;
         if (copy === null && c !== v) copy = copyOf(t, raw, keys, seen, i);
         if (copy !== null) copy[k] = c;
       }
@@ -2256,6 +2267,7 @@ export function storeSnapshot(value: any): any {
   for (const [id, raw] of met)
     if (seen.get(id) !== raw) {
       seen.clear();
+      on = false;
       return walk(value, null);
     }
   return result;
@@ -2315,9 +2327,29 @@ export function storeDeep(value: any): any {
     const shell = { [$S]: t };
     for (const k of ownKeysOf(t)) walk(BASE.get!(shell, k, t.p));
   };
-  walk(value);
-  // One untracked frame for the copy, not one per value read.
-  return untrack(() => storeSnapshot(value));
+  if (writing || getObserver() === null) {
+    walk(value);
+    return untrack(() => storeSnapshot(value));
+  }
+  return storeSnapshot(value, (v, parent) => {
+    // Dev needs child() to register the diagnostic root.
+    const t: Target | undefined =
+      parent === undefined
+        ? v[$STORE]
+        : (!__DEV__ && isWrappable(v) && !isRawValue(v) && targets.get(v)) ||
+          child(parent, v)[$STORE];
+    if (t === undefined) return;
+    // A shallow or chained view can track different children from the ones
+    // its snapshot copies. Only fuse the walks where both follow the raw.
+    if (t._fam === null && t.c === null && !t.s && (t.pl ??= plainData(t.v, t.r))) {
+      if (!seen.has(t)) {
+        seen.add(t);
+        read((t.dv ??= slot(t, 0, isEqual, $DEEP)) as any);
+      }
+      return t;
+    }
+    walk(t.p);
+  });
 }
 
 // Devtools `DEV.setSignal` on a store slot node goes through the setter.
