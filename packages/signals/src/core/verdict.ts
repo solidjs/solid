@@ -920,17 +920,16 @@ function r5(r: Computed<any> | null, t: Transaction | null): unknown {
  * extra arm in the setter cost it its inlining. */
 function revert(): void {
   for (const n of pendingNodes)
-    // Netting writes are staged as the committed value itself, so only those
-    // reach the comparator. A derivation's staging is an answer, not a write.
-    if (
-      n._pendingValue === n._value &&
-      (!(n as Partial<Computed<any>>)._fn || (n as Computed<any>)._flags & REACTIVE_MANUAL_WRITE)
-    )
-      unwake(n);
+    // Netting writes are staged as the committed value itself (D-8).
+    if (n._pendingValue === n._value) unwake(n);
   // Held slots rewritten since the last flush are not in `pendingNodes` (F-10).
   if (heldRewrites.length !== 0) for (const n of heldRewrites.splice(0)) unwake(n);
 }
 function unwake(n: Signal<any>): void {
+  // A held derivation's answer can release a first render even when it
+  // equals the previous staging (D-6, D-8).
+  if ((n as Partial<Computed<any>>)._fn && !((n as Computed<any>)._flags & REACTIVE_MANUAL_WRITE))
+    return;
   if (n._pendingValue === NOT_PENDING || !isSame(n, tickBase(n), n._pendingValue)) return;
   for (let s = n._subs; s !== null; s = s._nextSub) {
     const sub = s._sub;
