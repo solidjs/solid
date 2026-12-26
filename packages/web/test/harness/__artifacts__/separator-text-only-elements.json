@@ -1,0 +1,5 @@
+{
+  "name": "separator-text-only-elements",
+  "shell": "<div _hk=0><!--$--><title _hk=1>Inbox (3) - Mail</title><!--/--><!--$--><textarea _hk=3>Dear 3, hi</textarea><!--/--><svg><title _hk=5>Icon 3 on</title></svg></div>",
+  "rest": ""
+}

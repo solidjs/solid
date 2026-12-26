@@ -3999,6 +3999,7 @@ function buildAsyncWrap(err, node) {
   if (node.$lhInTag) fn.$lhInTag = true;
   if (node.$lhAttr) fn.$lhAttr = node.$lhAttr;
   if (node.$lhBinding) fn.$lhBinding = node.$lhBinding;
+  if (node.$lhStrip) fn.$lhStrip = node.$lhStrip;
   return { fn, p };
 }
 
@@ -4014,7 +4015,7 @@ function ssrFirstGroupHit(hole) {
   }
 }
 
-function tryResolveFunctionHole(hole) {
+function tryResolveFunctionHole(hole, template = [], next?) {
   let value;
   try {
     value = hole();
@@ -4025,7 +4026,7 @@ function tryResolveFunctionHole(hole) {
   if (t === "string") return value;
   if (t === "number") return "" + value;
   if (value == null || t === "boolean") return "";
-  return tryResolveString(value);
+  return tryResolveHole(value, template, next);
 }
 
 // Cold-path: splice a nested `{ t, h, p }` template into `result` at
@@ -5094,6 +5095,8 @@ export function ssr(t) {
   for (let i = 1; i < len; i++) {
     const hole = arguments[i];
     const ht = typeof hole;
+    const seg = result === null ? 0 : result.t.length - 1;
+    const off = (result === null ? s : result.t[seg]).length;
     if (ht === "string") {
       if (result === null) s += hole;
       else result.t[result.t.length - 1] += hole;
@@ -5174,7 +5177,7 @@ export function ssr(t) {
         } else if (result !== null) {
           resolveSSRNode(value, result);
         } else {
-          const rs = tryResolveString(value);
+          const rs = tryResolveHole(value, t, i);
           if (typeof rs === "string") {
             s += rs;
           } else {
@@ -5197,9 +5200,8 @@ export function ssr(t) {
       // nested resolve, hence the suppression around that route.
       let liveNode = null;
       if (live && hp.pos[i - 1] && (liveNode = live.content(hole)) !== null) {
-        if (typeof liveNode === "string") {
-          if (result === null) s += liveNode;
-          else result.t[result.t.length - 1] += liveNode;
+        if (typeof liveNode === "string" && result === null) {
+          s += tryResolveHole(liveNode, t, i);
         } else {
           if (result === null) {
             result = { t: [s], h: [], p: [], $: SSR_NODE };
@@ -5234,7 +5236,7 @@ export function ssr(t) {
         const capturing = live && !hp.pos[i - 1] && captureStart(hole);
         // An unminted content hole keeps its occurrence scope (`nest`).
         const scope = live && hp.pos[i - 1] && live.nest(hole);
-        const r = tryResolveFunctionHole(hole);
+        const r = tryResolveFunctionHole(hole, t, i);
         if (scope) live.scope = scope;
         if (typeof r === "string") {
           s += r;
@@ -5256,7 +5258,7 @@ export function ssr(t) {
     } else if (result !== null) {
       resolveSSRNode(hole, result);
     } else {
-      const r = tryResolveString(hole);
+      const r = tryResolveHole(hole, t, i);
       if (typeof r === "string") {
         s += r;
       } else {
@@ -5267,6 +5269,7 @@ export function ssr(t) {
         appendResolvedNode(result, r);
       }
     }
+    if (result !== null && ht !== "string") stripHole(result, seg, off, textOnlyMarkers(t, i));
     const next = t[i];
     if (live) {
       // Segment bookkeeping: close the active capture at the tag's `>`
@@ -6401,8 +6404,10 @@ function replacePlaceholder(html, key, value) {
   const first = html.indexOf(marker);
   if (first === -1) return html;
   const last = html.indexOf(close, first + marker.length);
+  const rest = html.slice(last + close.length);
+  const markers = textOnlyMarkers([rest], 0);
 
-  return html.slice(0, first) + value + html.slice(last + close.length);
+  return html.slice(0, first) + (markers ? value.replace(markers, "") : value) + rest;
 }
 
 function classListToObject(classList) {
@@ -6564,6 +6569,8 @@ export function resolveSSRNode(node, result = { t: [""], h: [], p: [], $: SSR_NO
     // open windows all defer here via a null return.
     const live = sharedConfig.context && sharedConfig.context.liveHoles;
     let liveNode = null;
+    const seg = result.t.length - 1;
+    const off = result.t[seg].length;
     if (live && (liveNode = live.content(node)) !== null) {
       if (typeof liveNode === "string") {
         // Engine-rendered hole text: content of unknown shape, treated like
@@ -6583,6 +6590,7 @@ export function resolveSSRNode(node, result = { t: [""], h: [], p: [], $: SSR_NO
         if (scope) live.scope = scope;
       }
     }
+    stripHole(result, seg, off, node.$lhStrip);
   }
   return result;
 }
@@ -6596,6 +6604,39 @@ function pushSSRAsyncHole(result, err, node) {
     result.p.push(wrap.p);
     result.t.push("");
     ssrTextTail = true;
+  }
+}
+
+// The parser reads a comment in these elements as text.
+// Other pending <Loading> placeholders can stand before the closing tag.
+const TEXT_ONLY_CLOSE =
+  /<(?:\/(title|textarea|style|script)>|(?!template id="pl-|\/template>|!--pl-)[a-zA-Z\/!])/;
+const SEPARATORS = /<!--!\$-->/g;
+const TEXTAREA_MARKERS = /<!--(?:!\$|lr|lh:\/?\d+)-->/g;
+
+// Live-hole markers go in <textarea> alone: the other names also exist in SVG,
+// where the client updates through them.
+function textOnlyMarkers(t, i) {
+  for (; i < t.length; i++) {
+    const m = TEXT_ONLY_CLOSE.exec(t[i]);
+    if (m) return m[1] && (m[1] === "textarea" ? TEXTAREA_MARKERS : SEPARATORS);
+  }
+}
+
+function tryResolveHole(value, t, i) {
+  const r = tryResolveString(value);
+  // A string `t` is an element: skipping the lookup keeps element holes cheap.
+  const markers = typeof r === "string" && typeof value.t !== "string" && textOnlyMarkers(t, i);
+  return markers ? r.replace(markers, "") : r;
+}
+
+// An async hole keeps `markers`: its retry can run with no template around it.
+function stripHole(result, seg, off, markers) {
+  if (!markers) return;
+  for (let i = seg; i < result.t.length; i++) {
+    result.t[i] = result.t[i].replace(markers, (m, at) => (at < off ? m : ""));
+    off = 0;
+    if (i < result.h.length) result.h[i].$lhStrip = markers;
   }
 }
 

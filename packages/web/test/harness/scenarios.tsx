@@ -2644,6 +2644,26 @@ function MixedMemoResults() {
   return <div>{items.map(f => createMemo(f))}</div>;
 }
 
+// The parser reads a separator inside these elements as text, so the server sends
+// their items as one text node. No `adoptAll`: the first item claims that node and
+// the others get client nodes at the first update.
+let setTextOnlyCount!: (v: number) => void;
+const TextOnlyTitle = (props: { children?: JSX.Element }) => <title>{props.children}</title>;
+const TextOnlyArea = (props: { children?: JSX.Element }) => <textarea>{props.children}</textarea>;
+function TextOnlyElements() {
+  const [n, set] = createSignal(3);
+  setTextOnlyCount = set;
+  return (
+    <div>
+      <TextOnlyTitle>Inbox ({n()}) - Mail</TextOnlyTitle>
+      <TextOnlyArea>Dear {n()}, hi</TextOnlyArea>
+      <svg>
+        <TextOnlyTitle>Icon {n()} on</TextOnlyTitle>
+      </svg>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // ssrElement's multi-source form: the server serializes `<span>` straight from
 // two prop sources (no merged intermediate object) while the client compiles
@@ -4269,6 +4289,15 @@ export const scenarios: Scenario[] = [
     update: () => setSepMixed("C"),
     expectedTextAfterUpdate: "a1Cd25",
     stableSelector: "div, b, i"
+  },
+  {
+    name: "separator-text-only-elements",
+    App: TextOnlyElements,
+    expectedText: "Inbox (3) - MailDear 3, hiIcon 3 on",
+    noSeparators: true,
+    update: () => setTextOnlyCount(4),
+    expectedTextAfterUpdate: "Inbox (4) - MailDear 4, hiIcon 4 on",
+    stableSelector: "div, title, textarea, svg"
   },
   {
     name: "ssr-element-sources",
