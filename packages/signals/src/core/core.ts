@@ -429,7 +429,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       const prevInFlight = el._x?._inFlight;
       const fnResult = ahead !== null ? ahead._run(el, value) : el._fn(value);
       const isAsyncResult = typeof fnResult === "object" && fnResult !== null;
-      const selfRegistered = el._x?._inFlight !== prevInFlight;
+      // Loose: `_x` can be made during the pass, and has none yet either.
+      const selfRegistered = el._x?._inFlight != prevInFlight;
       // Dev: a body that returned after a read threw into it caught the throw,
       // unless it returned the flight the throw became (D-42).
       if (__DEV__) checkCaughtRead(el, selfRegistered ? el._x!._inFlight : fnResult);
@@ -442,10 +443,11 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
         el._loading = false;
       }
     }
-    // No `_x` means no status to clear. Lane work served the committed value of a
+    // No `_x`, or an `_error` never set, means no status to clear. Lane work served the committed value of a
     // flight in the air keeps its pending, so a boundary keeps its fallback
     // (F-4, #4862).
-    if (el._statusFlags !== 0 || el._x !== null) clearStatus(el, create);
+    if (el._statusFlags !== 0 || (ahead !== null ? el._x?._error !== undefined : el._x !== null))
+      clearStatus(el, create);
   } catch (e) {
     const notReady = e instanceof NotReadyError;
     // An error or a loading window's unready read answers: no flight is its own

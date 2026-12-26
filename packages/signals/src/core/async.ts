@@ -316,11 +316,7 @@ export function releaseFlightTeardown(el: Computed<any>): void {
 export function onSupersede(fn: () => void): void {
   const el = context as Computed<any> | null;
   if (el === null || el._fn === undefined || !(el._flags & REACTIVE_RECOMPUTING_DEPS)) return;
-  const fresh = el._x === null;
   const x = ext(el);
-  // Allocating `_x` mid-run turns `_inFlight` from undefined to null, which
-  // `recompute` would read as a flight this body registered.
-  if (fresh) x._inFlight = undefined as any;
   const prev = x._flightTeardown;
   x._flightTeardown =
     prev === null

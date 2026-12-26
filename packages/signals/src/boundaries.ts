@@ -358,8 +358,8 @@ function shared(node: Computed<any>, flags: number): Boundary | undefined {
   for (let b = node._context[BOUNDARY] as Boundary | null | undefined; b; b = b._parent) {
     // What the boundary waits on has an answer on screen (a guess): its output has
     // an execution there too (F-11).
-    if ((answers &&= b._fallback && b._readers.has((node as any)._base)))
-      at(b, node, true)._readers.delete((node as any)._base);
+    const n = (node as any)._x?._side?._base;
+    if ((answers &&= b._fallback && b._readers.has(n))) at(b, node, true)._readers.delete(n);
     if (b._output) {
       // What a boundary shows depends on its readers, which are not its inputs.
       ahead!._touch(b._output);

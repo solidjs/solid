@@ -9,7 +9,7 @@ import {
   STATUS_UNINITIALIZED
 } from "./constants.js";
 import { context, isSame, runWithOwner, setSignal } from "./core.js";
-import type { Fork } from "./forks.js";
+import type { Fork, Side } from "./forks.js";
 import { unlinkSubs } from "./graph.js";
 import { enqueueSub } from "./heap.js";
 import { dispose, linkChild } from "./owner.js";
@@ -27,7 +27,8 @@ import type { Computed, Link, Root, Signal } from "./types.js";
 // Lists under the display-ahead engine (forks.ts). Only map.ts imports this, and
 // uses it only where that engine is: a bundle with one of the two has none of it.
 type Node = Computed<any>;
-const forkOf = (n: any): Fork | null => (n._config & CONFIG_FORKED ? n._x._fork : null);
+const side = (n: any): Side => n._x?._side;
+const forkOf = (n: any): Fork | null => (n._config & CONFIG_FORKED ? side(n)._fork : null);
 const isDisplay = (n: Node): boolean => (n._config & CONFIG_DISPLAY) !== 0;
 const newest = (n: Node): any => (n._pendingValue !== NOT_PENDING ? n._pendingValue : n._value);
 
@@ -137,8 +138,8 @@ function runAs(data: Rows, as: boolean, d: Rows, pass: any, a: any, b: number): 
 /** Runs a list's pass over the running execution's arrangement. */
 export function arrange(data: Rows, pass: (...args: any[]) => void, a: any, b: number): any[] {
   const c = context as Node as Fork,
-    n = (c._base ?? c) as Node,
-    mine = !!c._base,
+    mine = isDisplay(c) && !!side(c)?._base,
+    n = mine ? side(c)._base! : (c as Node),
     on = committed(data, n);
   data._node = n;
   (n as any)._data = data;
@@ -151,19 +152,19 @@ export function arrange(data: Rows, pass: (...args: any[]) => void, a: any, b: n
     if (data._indexes) data._indexes = data._indexes.slice();
   }
   const others = engine._besides(n),
-    from = (n as any)._adopts?._list as Rows | undefined;
+    from = (side(n)?._adopts && side(side(n)._adopts)._list) as Rows | undefined;
   if (!mine && !on && !others.length && !from) {
     runAs(data, false, data, pass, a, b);
     return data._mappings;
   }
   const onScreen = mine && !engine._landing(c),
     shows = on ?? data,
-    had = mine ? c._list : data;
+    had = mine ? side(c)._list : data;
   // The screen takes no row that no screen has shown (F-7).
   const work = supply(
     data,
-    onScreen ? [had, shows] : [had, from, shows, ...others.map(x => x._list!), data],
-    onScreen ? undefined : (from ?? forkOf(n)?._list ?? on),
+    onScreen ? [had, shows] : [had, from, shows, ...others.map(x => side(x)._list!), data],
+    onScreen ? undefined : (from ?? (forkOf(n) && side(forkOf(n))._list) ?? on),
     a,
     b
   );
@@ -177,14 +178,14 @@ export function arrange(data: Rows, pass: (...args: any[]) => void, a: any, b: n
     data._owner._parentComputed = n;
   }
   const old = new Set(had?._nodes);
-  if (mine) c._list = work;
+  if (mine) side(c)._list = work;
   else put(data, work);
   work._nodes.forEach((r, i) => {
     // The pass had it in place, wherever it was.
     if (!mine && i < work._len && work._indexes) setSignal(work._indexes[i], i);
     if (!old.delete(r) && !mine) enroll(data, r);
   });
-  release(data, old, mine);
+  if (old.size) release(data, old, mine);
   settle(data);
   if (onScreen) double(data, work);
   return work._mappings;
@@ -200,10 +201,10 @@ function enroll(data: Rows, r: Root): void {
   for (const o of nodes) {
     // What it missed while the hold did without it.
     let again = engine._missed(o);
-    const made = isDisplay(o) && !(o as Fork)._base && !isDisplay(n);
+    const made = isDisplay(o) && !side(o)?._base && !isDisplay(n);
     if (made && !engine._stood(o as Fork)) again = true;
     for (let d = o._deps; d; d = d._nextDep) {
-      const b = (d._dep as Fork)._base;
+      const b = isDisplay(d._dep as Node) && side(d._dep)?._base;
       if (back && d._dep._config & CONFIG_HELD) again = true;
       if (made && b) repoint(d, b);
     }
@@ -245,7 +246,8 @@ function release(data: Rows, rows: Iterable<Root>, mine: boolean): void {
     has = new Map<Root, Node>();
   if (mine) {
     // The screen's comes first in `_besides`, and last here.
-    for (const x of engine._besides(n).reverse()) for (const r of x._list!._nodes) has.set(r, x);
+    for (const x of engine._besides(n).reverse())
+      for (const r of side(x)._list!._nodes) has.set(r, x);
     for (const r of data._nodes) has.set(r, n);
   }
   for (const r of rows) {
@@ -259,14 +261,14 @@ function release(data: Rows, rows: Iterable<Root>, mine: boolean): void {
  * has it. */
 function rescue(data: Rows): void {
   for (const x of engine._besides(data._node!))
-    for (const r of x._list!._nodes) if (r._flags & REACTIVE_ZOMBIE) unpark(data, r);
+    for (const r of side(x)._list!._nodes) if (r._flags & REACTIVE_ZOMBIE) unpark(data, r);
   data._was = undefined;
 }
 /** What a row's item and index signals give in each execution is their place in
  * its arrangement. */
 function settle(data: Rows): void {
   for (const x of engine._besides(data._node!)) {
-    const d = x._list!;
+    const d = side(x)._list!;
     for (let i = 0; i < d._len; i++) {
       if (d._rows) slot(data, x, d._rows[i], d._items![i]);
       if (d._indexes) slot(data, x, d._indexes[i], i);
@@ -277,8 +279,9 @@ function settle(data: Rows): void {
  * flush after this one's display phase. */
 const doubled = new Set<Node>();
 function double(data: Rows, screen: Rows): void {
-  const has = new Set(data._nodes),
-    shows = new Set(screen._nodes),
+  const has = new Set(data._nodes);
+  if (screen._nodes.every(r => has.has(r))) return;
+  const shows = new Set(screen._nodes),
     at = byKey(data, [data]);
   for (const [k, rs] of byKey(data, [screen]))
     if (rs.some(r => !has.has(r[0])) && at.get(k)?.some(r => !shows.has(r[0])))
@@ -289,13 +292,12 @@ function slot(data: Rows, x: Fork, s: Signal<any>, v: unknown): void {
   let f: Fork | null = engine._slot(el, x);
   if (!f) {
     if (el._pendingValue === NOT_PENDING && isSame(el, el._value, v)) return;
-    (el as any)._by = data._node;
     f = engine._slot(el, x, true) as Fork;
     f._value = v;
     if (!engine._landing(x)) engine._differs(f);
   } else if (!isSame(el, newest(f), v)) setSignal(f, v);
-  f._maker = x;
-  (x._slots ??= new Set()).add(el);
+  side(f)._maker = x;
+  (side(x)._slots ??= new Set()).add(el);
 }
 
 /** What the engine asks of lists. */
@@ -315,14 +317,14 @@ const hooks: ListHooks = {
   },
   _end(o) {
     const x = o as Fork,
-      d = x._list;
+      d = side(x)._list;
     if (!d) return;
-    x._list = undefined;
-    for (const s of x._slots ?? []) {
+    side(x)._list = undefined;
+    for (const s of side(x)._slots ?? []) {
       const f = forkOf(s);
-      if (f?._maker === x) engine._drop(f);
+      if (f && side(f)._maker === x) engine._drop(f);
     }
-    release((x._base as any)._data, d._nodes, true);
+    release((side(x)._base as any)._data, d._nodes, true);
   }
 };
 export const useLists = (): void => installListHooks(hooks);
