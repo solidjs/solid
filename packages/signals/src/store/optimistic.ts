@@ -94,8 +94,13 @@ function echoes(a: any, b: any, fam?: StoreFamily | null): boolean {
     if (!Object.prototype.hasOwnProperty.call(b, k) || !echoes(a[k], b[k], fam)) return false;
   return true;
 }
+/** Families with a guess out: a commit drops the ones that ended (#5669). */
+const guessing = new Set<StoreFamily>();
 const echo = (GlobalQueue._echoes = installGuesses(
-  optimisticWrite as any,
+  (n, v) => {
+    optimisticWrite(n, v);
+    guessing.add((n as any)._host._fam);
+  },
   guessedValueOf,
   underOf,
   echoes
@@ -115,13 +120,16 @@ function settle(store: any, fn: (draft: any) => any): void {
   }
 }
 /** The family's guesses still in a lane. */
-function live(fam: any): Signal<any>[] {
+function live(fam: StoreFamily): Signal<any>[] {
   const out: Signal<any>[] = [];
   if (fam.g)
     for (const n of fam.g)
-      n._config & CONFIG_OVERRIDE || pendingGuessOf(n) !== NOT_PENDING
-        ? out.push(n)
-        : fam.g.delete(n);
+      if (n._config & CONFIG_OVERRIDE || pendingGuessOf(n) !== NOT_PENDING) out.push(n);
+      else {
+        fam.g.delete(n);
+        const t = (n as any)._host;
+        if (t.k === n) t.lg = null;
+      }
   return out;
 }
 /** store/optimistic.ts `reasked`: the open question re-asks the same one (D-34 ¶3). */
@@ -293,6 +301,7 @@ installStoreHooks(
   },
   () => {
     prevCommit?.();
+    for (const fam of guessing) if (!live(fam).length) guessing.delete(fam);
     releaseSettled(
       n =>
         pendingGuessOf(n) !== NOT_PENDING ||

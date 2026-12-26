@@ -102,7 +102,12 @@ export { $STORE };
 const $S = Symbol();
 /** The key of a plain target's deep() node (`dv`). */
 const $DEEP = Symbol();
-setSlotUnobserved(release as any);
+// A written slot can outlive all its readers. Only readers need the derive's wake (D-30).
+export function observeSlot<T>(node: Signal<T>): Signal<T> {
+  if (node._subs === null) (node as any)._host._fam?.live.add(node);
+  return node;
+}
+setSlotUnobserved(release);
 let staged: Set<any> | null = null;
 // The commit seam (core `storeCommitHook`, once per flush): the nodes a
 // staged write kept try again; one still uncommitted goes back in the set.
@@ -118,10 +123,11 @@ installStoreHooks(
 );
 /** A node whose last reader let go leaves its target when the raw already
  * says what it says (#3351): nothing is lost, the next read re-creates it
- * from the seed. A target with no node leaves its family's live index. A
- * written node, or one a frame still carries, stays. */
+ * from the seed. A written node, or one a frame still carries, stays. */
 function release(node: any, settled?: boolean): void {
   if (node._subs !== null) return;
+  const t: Target = node._host;
+  t._fam?.live.delete(node);
   // A staged write or a guess the node still carries: released at its
   // commit.
   if (
@@ -131,8 +137,11 @@ function release(node: any, settled?: boolean): void {
     return void (staged ??= new Set()).add(node);
   // One a lane carried may come back while anything is still out (a
   // revert's kept guess, #4336): released once everything settled (S7).
-  if (node._x !== null && !settled) return void (laneCarried ??= new Set()).add(node);
-  const t: Target = node._host;
+  if (node._x !== null && !settled) {
+    const derive = t._fam?.node;
+    if (derive && !(derive._flags & REACTIVE_DISPOSED)) return;
+    return void (laneCarried ??= new Set()).add(node);
+  }
   const key = node._key;
   if (key === $TRACK) {
     if (t.k !== node || (t.l && node._value !== t.v)) return;
@@ -152,12 +161,9 @@ function release(node: any, settled?: boolean): void {
   } else return;
   // A count, not an enumeration: a wide map deleted key by key goes
   // dictionary-mode, and a `for…in` per release was quadratic (clear).
-  if (t.q === 0) {
-    // Emptied dictionaries are dropped (#5024): the target outlives its
-    // readers while the app holds the raw.
-    t.n = t.h = null;
-    if (t._fam !== null && t.k === null) t._fam.live.delete(t as any);
-  }
+  // Emptied dictionaries are dropped (#5024): the target outlives its
+  // readers while the app holds the raw.
+  if (t.q === 0) t.n = t.h = null;
 }
 let laneCarried: Set<any> | null = null;
 /** At a commit: release the lane-carried nodes nobody reads that no live
@@ -167,12 +173,7 @@ export function releaseSettled(live: (n: any) => boolean): void {
   const s = laneCarried;
   if (s !== null) {
     laneCarried = null;
-    for (const n of s) {
-      const derive = n._host._fam?.node;
-      live(n) || (derive && !(derive._flags & REACTIVE_DISPOSED))
-        ? (laneCarried ??= new Set()).add(n)
-        : release(n, true);
-    }
+    for (const n of s) live(n) ? (laneCarried ??= new Set()).add(n) : release(n, true);
   }
 }
 const ABSENT: any = Symbol(__DEV__ ? "ABSENT" : 0);
@@ -487,7 +488,6 @@ function nodeOf(t: Target, key: PropertyKey, init: any = seed(t, key)): Signal<a
     node = n[key] = slot(t, init, t.c !== null ? chainEq(t, key) : Object.is, key);
     t.q = (t.q || 0) + 1;
     if (!hasOwn.call(t.v, key)) t.x = true;
-    if (t._fam !== null) t._fam.live.add(t as any);
   }
   return node;
 }
@@ -673,14 +673,13 @@ function keyNode(t: Target): Signal<any> {
     t.k = t.l
       ? slot(t, t.c !== null ? CHAINED : t.v, L!.eq(t), $TRACK)
       : slot(t, 0, isEqual, $TRACK);
-    if (t._fam !== null) t._fam.live.add(t as any);
   }
   return t.k!;
 }
 /** An index (>= 0), "length" (-1), or neither (-2). */
 export function track(t: Target): void {
   if (!inDraft(t) && getObserver() !== null) {
-    read(keyNode(t));
+    read(observeSlot(keyNode(t)));
     if (t.ks)
       for (const [q, o] of t.ks)
         o._config & (CONFIG_GUESS | CONFIG_OVERRIDE) || q === question ? read(o) : t.ks.delete(q);
@@ -702,7 +701,7 @@ function put(t: Target, node: Signal<any>, v: any): void {
   // the truth beneath.
   if (guess !== null && userWrite && t._fam?.opt) {
     guess(node, v);
-    ((t._fam as any).g ??= new Set()).add(node);
+    (t._fam.g ??= new Set()).add(node);
   } else {
     // A34 (3), #3612: a user write to a derivation another transaction
     // holds is the draft's prior state; the hold re-derives over it.
@@ -783,6 +782,7 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
     );
   if (__OBSERVE__ && attrHooks !== null && userWrite && obsReconciling === 0)
     noteWrite(t, key, prev, v);
+  if ((node as any).pxv !== undefined) (node as any).px = (node as any).pxv = undefined;
   // A function value is set as itself, not run as an updater.
   put(t, node, typeof v === "function" ? () => v : v);
   t.w = true;
@@ -1034,7 +1034,7 @@ function writeSlot(t: Target, key: PropertyKey, v: any): void {
   write(t, key, v);
 }
 /** An optimistic family with a guess out. */
-function famGuessing(fam: any): boolean {
+function famGuessing(fam: StoreFamily): boolean {
   if (fam.g) for (const n of fam.g) if (carries(n)) return true;
   return false;
 }
@@ -1043,11 +1043,6 @@ class Box {
   constructor(public d: PropertyDescriptor) {}
 }
 const carries = (n: any): boolean => n != null && (n._config & CONFIG_OVERRIDE) !== 0;
-function hasGuess(t: Target): boolean {
-  if (carries(t.k)) return true;
-  if (t.n !== null) for (const k of Reflect.ownKeys(t.n)) if (carries(t.n[k as any])) return true;
-  return false;
-}
 /** Pollution guard; `constructor` withheld from drafts only (#4670). */
 const polluting = (t: Target, key: PropertyKey): boolean =>
   key === "__proto__" || key === "prototype" || (key === "constructor" && inDraft(t));
@@ -1097,6 +1092,7 @@ function storeSlice(this: any, s?: number, e?: number): any[] {
   return c;
 }
 function frameRead(t: Target, node: Signal<any>, tracked: boolean): any {
+  if (tracked && t._fam !== null) observeSlot(node);
   let v: any;
   // A pass a refresh's re-ask holds while guesses stand in (D-34 ¶3, A17)
   // sees the screen plus the guesses: a leaf another write holds is its
@@ -1232,8 +1228,11 @@ const BASE: ProxyHandler<any> = {
     const p = child(t, v);
     if (__DEV__ && p?.[$STORE]?.c) subKeys!.set(p[$STORE], key);
     if ((__OBSERVE__ && attrHooks !== null) || signalHook !== null) noteParent(p, t, key);
-    (node as any).px = p;
-    (node as any).pxv = v;
+    // A held removal can still serve the old row until commit (F-1).
+    if (t._fam === null || node._pendingValue === NOT_PENDING) {
+      (node as any).px = p;
+      (node as any).pxv = v;
+    }
     return p;
   },
   has(_, key) {
@@ -1271,9 +1270,8 @@ const BASE: ProxyHandler<any> = {
           else queuePendingNode(p);
         }
         t.q = (t.q || 0) + 1;
-        if (t._fam !== null) t._fam.live.add(t as any);
       }
-      return read(h[key]);
+      return read(observeSlot(h[key]));
     }
     if (t.n?.[key] === undefined) return key in t.v;
     const v = valueOf(t, key, 2);
@@ -1362,11 +1360,13 @@ const BASE: ProxyHandler<any> = {
         // (#4329, store/optimistic.ts `pairRows`).
         pt = undefined;
         if (k !== undefined)
-          for (const c of t._fam.live as unknown as Set<Target>)
-            if (c !== t && c.r === Array.isArray(v) && hasGuess(c) && kf!(c.p) === k) {
+          for (const n of t._fam.g ?? []) {
+            const c: Target = (n as any)._host;
+            if (c !== t && c.r === Array.isArray(v) && carries(n) && kf!(c.p) === k) {
               pt = c;
               break;
             }
+          }
       }
       if (pt !== undefined) {
         reconcileStore(pt.p, v, t._fam.key ?? null, 0);
@@ -1428,7 +1428,7 @@ function chainHas(t: Target, key: PropertyKey): boolean {
   }
   let node = t.n?.[key];
   if (node === undefined && tr) node = nodeOf(t, key);
-  const v = node === undefined ? DELEGATE : tr ? read(node) : peek(node, t);
+  const v = node === undefined ? DELEGATE : tr ? read(observeSlot(node)) : peek(node, t);
   return v === DELEGATE ? inner(t, () => key in t.c) : v !== ABSENT;
 }
 function chainGet(t: Target, key: PropertyKey, receiver: any): any {
@@ -1448,7 +1448,7 @@ function chainGet(t: Target, key: PropertyKey, receiver: any): any {
   if (node === undefined && !hasOwn.call(it.v, key) && it.n?.[key] === undefined && key in it.v)
     return t.c[key];
   if (node === undefined && tr) node = nodeOf(t, key);
-  const v = node === undefined ? DELEGATE : tr ? read(node) : peek(node, t);
+  const v = node === undefined ? DELEGATE : tr ? read(observeSlot(node)) : peek(node, t);
   // A guess over the chain: its reader also hears the chain, so a guess
   // that ends silently (equal through the chain, A17) leaves it listening.
   if (tr && v !== DELEGATE && node!._config & CONFIG_GUESS) inner(t, () => t.c[key]);
@@ -2081,12 +2081,14 @@ function reconcileTarget(
           // A returned answer pairs a row the list no longer holds with the
           // guessed target of its key, as a draft's write does (#4907, the
           // set trap's keyed pairing): the row keeps its guess.
-          if (guessed !== null && t._fam?.opt && famGuessing(t._fam))
-            for (const c of t._fam.live as unknown as Set<Target>)
-              if (c !== t && hasGuess(c)) {
+          if (guessed !== null && t._fam?.g)
+            for (const n of t._fam.g) {
+              const c: Target = (n as any)._host;
+              if (c !== t && carries(n)) {
                 const k = keyOf(map, keyFn!, c.v);
                 if (k !== undefined && !byKey.has(k)) byKey.set(k, c.v);
               }
+            }
         }
         pv = byKey.get(nk);
       }

@@ -31,6 +31,7 @@ import {
   isStoreProxy,
   keyNode,
   noteParent,
+  observeSlot,
   placed,
   stageRow,
   subChain,
@@ -153,7 +154,7 @@ function shown(t: Target, i: number, v: any): any {
   return p;
 }
 function has(t: Target, i: number, tracked: boolean): boolean {
-  return i < 0 || rowAt(t, tracked ? read(keyNode(t)) : rowsOf(t), i) !== ABSENT;
+  return i < 0 || rowAt(t, tracked ? read(observeSlot(keyNode(t))) : rowsOf(t), i) !== ABSENT;
 }
 
 /** A user's guess on a list (optimistic.ts keeps its edit, D-34). */
@@ -193,7 +194,7 @@ function write(t: Target, i: number, v: any): void {
         if (Object.is(c !== undefined ? peek(c, t, 1) : p, v)) return;
         if (c === undefined) {
           c = nodeOf(t, i, DELEGATE);
-          if (k !== null) forEachDependent(k as any, sub => link(c!, sub));
+          if (k !== null) forEachDependent(k as any, sub => link(observeSlot(c!), sub));
         }
         return put(t, c, () => (Object.is(v, p) ? DELEGATE : v));
       }
@@ -372,7 +373,8 @@ function pair(
       c._equals = chainEq(e, key);
       for (let s = c._subs; s !== null; s = s._nextSub)
         if (!(s._sub._flags & REACTIVE_RECOMPUTING_DEPS))
-          for (let p = row; isStoreProxy(p); p = p[$STORE].c) link(nodeOf(p[$STORE], key), s._sub);
+          for (let p = row; isStoreProxy(p); p = p[$STORE].c)
+            link(observeSlot(nodeOf(p[$STORE], key)), s._sub);
     }
   chainStore(e.p, row);
   return e;
