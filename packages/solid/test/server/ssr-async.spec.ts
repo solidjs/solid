@@ -4213,6 +4213,22 @@ describe("createDeepProxy unit tests", () => {
     expect(target.items).toEqual(["a", "x", "y", "d"]);
   });
 
+  test("array splice removes the suffix only when deleteCount is omitted", async () => {
+    const { createDeepProxy: deepProxy } = await import("../../src/server/signals.js");
+    type P = import("../../src/server/signals.js").PatchOp;
+    const patches: P[] = [];
+    const target = { items: ["a", "b", "c"] };
+    const proxy = deepProxy(target, patches);
+
+    expect(proxy.items.splice(1, undefined)).toEqual([]);
+    expect(target.items).toEqual(["a", "b", "c"]);
+    expect(patches).toEqual([]);
+
+    expect(proxy.items.splice(1)).toEqual(["b", "c"]);
+    expect(target.items).toEqual(["a"]);
+    expect(patches).toEqual([[["items", 1]], [["items", 1]]]);
+  });
+
   test("array pop uses raw set traps", async () => {
     const { createDeepProxy: deepProxy } = await import("../../src/server/signals.js");
     type P = import("../../src/server/signals.js").PatchOp;
@@ -4367,6 +4383,50 @@ describe("Asset Manifest + lazy()", () => {
       { id: "t" }
     );
     expect(rendered.map(node => (node as () => string)())).toEqual(["Home Ada", "About Lin"]);
+  });
+
+  test("lazy() renders nothing once its module loads without the export", async () => {
+    const { lazy } = await import("../../src/server/component.js");
+
+    const { context } = createMockSSRContext();
+    context.resolveAssets = () => ({ js: ["/assets/pages.js"], css: [] });
+    context.registerAsset = () => {};
+    sharedConfig.context = context;
+
+    const pages = Promise.resolve({ Other: () => "Other" } as any);
+    const NoDefault = lazy(() => pages, undefined, "./pages.tsx");
+    const NoNamed = lazy(() => pages, { export: "Missing" }, "./pages.tsx");
+    await NoDefault.preload();
+    await NoNamed.preload();
+
+    let rendered: unknown[] = [];
+    createRoot(
+      () => {
+        rendered = [NoDefault({}), NoNamed({})];
+      },
+      { id: "t" }
+    );
+    expect(rendered.map(node => (node as () => string)())).toEqual(["", ""]);
+  });
+
+  test("lazy() is still not ready while its module loads", async () => {
+    const { lazy } = await import("../../src/server/component.js");
+
+    const { context } = createMockSSRContext();
+    context.resolveAssets = () => ({ js: ["/assets/pages.js"], css: [] });
+    context.registerAsset = () => {};
+    sharedConfig.context = context;
+
+    const LazyComp = lazy(() => new Promise<any>(() => {}), undefined, "./pages.tsx");
+
+    let result: any;
+    createRoot(
+      () => {
+        result = LazyComp({});
+      },
+      { id: "t" }
+    );
+    expect(() => result()).toThrow(NotReadyError);
   });
 
   test("lazy() throws when no manifest is set (no resolveAssets on context)", async () => {

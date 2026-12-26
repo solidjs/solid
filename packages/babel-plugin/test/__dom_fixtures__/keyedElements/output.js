@@ -1,8 +1,8 @@
 import { template as _$template } from "r-dom";
 import { spread as _$spread } from "r-dom";
 import { createComponent as _$createComponent } from "r-dom";
-import { className as _$className } from "r-dom";
 import { readShallow as _$readShallow } from "r-dom";
+import { className as _$className } from "r-dom";
 import { effect as _$effect } from "r-dom";
 import { insert as _$insert } from "r-dom";
 var _tmpl$ = /*#__PURE__*/ _$template(`<ul><li>Apple`),

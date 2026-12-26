@@ -37,6 +37,7 @@ import {
   GlobalQueue,
   joinFuture,
   passTx,
+  armQuiet,
   resolveTx,
   schedule,
   staleReader,
@@ -774,7 +775,9 @@ export function createReaction(
         {
           ...options,
           user: true,
-          defer: true
+          defer: true,
+          // Client-only: the server's reaction creates no node.
+          transparent: true
         }
       );
     });
@@ -960,6 +963,7 @@ export function refresh<T>(
   // "first settled value", not "next quiescent state".
   // The transaction `refresh()` is called in (an action's slice): the
   // waiter, created on the microtask below, is its reader (`watch`).
+  armQuiet();
   const own = flushTransaction;
   // A re-ask while the same question's answer is out waits for that answer,
   // then re-asks once: the answer is a valid value (D-34, F-9). Superseding
@@ -1249,6 +1253,11 @@ export function onSettled(callback: () => void | (() => void)): void {
         // attach to. Reject it in dev; in production the return is simply
         // dropped — never bound to an unrelated owner or run eagerly.
         const cleanup = callback();
+        if (__DEV__ && cleanup !== undefined && typeof cleanup !== "function") {
+          throw new Error(
+            "onSettled callback returned an invalid cleanup value. Return a cleanup function or undefined."
+          );
+        }
         if (__DEV__ && cleanup !== undefined) {
           const message =
             "[SETTLED_CLEANUP_UNOWNED] onSettled returned a cleanup in an unowned scope; a cleanup can only be honored under an owner. Call your setup helper from an owned scope (e.g. the component body) instead of from inside an event handler, tracked effect, or another onSettled.";

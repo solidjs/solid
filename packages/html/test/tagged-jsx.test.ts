@@ -1,4 +1,4 @@
-import { createRoot, createSignal, flush, createMemo, Loading } from "solid-js";
+import { createRoot, createSignal, createStore, flush, createMemo, Loading } from "solid-js";
 import htmlTag from "../src/tagged-jsx.js";
 import { expect, it, describe, beforeEach, vi } from "vitest";
 import { insert, render, registerElementClaim, setTrustedTypesPolicy } from "@solidjs/web";
@@ -142,6 +142,46 @@ describe("Tagged JSX Integration Tests", () => {
         dispose();
       }));
 
+    const falsySpreads = [undefined, null, false, 0, ""];
+
+    it.each(falsySpreads)("preserves native attributes around an empty spread of %j", props => {
+      const [label, setLabel] = createSignal("Help");
+      let link!: HTMLAnchorElement;
+      const dispose = createRoot(d => {
+        link = html`<a
+          aria-label=${label}
+          title=${() => "first"}
+          ...${props}
+          title="last"
+        />` as HTMLAnchorElement;
+        return d;
+      });
+
+      expect(link.title).toBe("last");
+      expect(link.getAttribute("aria-label")).toBe("Help");
+      setLabel("Guide");
+      flush();
+      expect(link.getAttribute("aria-label")).toBe("Guide");
+      expect(link.title).toBe("last");
+      dispose();
+    });
+
+    it.each(falsySpreads)("preserves component props around an empty spread of %j", spreadProps =>
+      createRoot(dispose => {
+        const Link = (props: { href: string; title: string }) =>
+          html`<a href=${() => props.href} title=${() => props.title}>Help</a>`;
+        const link = html`<${Link}
+          href="/help"
+          ...${spreadProps}
+          title="Guide"
+        />` as HTMLAnchorElement;
+
+        expect(link.getAttribute("href")).toBe("/help");
+        expect(link.title).toBe("Guide");
+        dispose();
+      })
+    );
+
     it("renders spread children when native elements have no template children", () => {
       const [child, setChild] = createSignal("first");
       const props = {
@@ -245,6 +285,19 @@ describe("Tagged JSX Integration Tests", () => {
       expect(input.value).toBe("updated");
       dispose();
     });
+
+    it("sets a valueless prop: attribute to true, as JSX does (#4180)", () =>
+      createRoot(dispose => {
+        const box = html`<input type="checkbox" prop:checked />` as HTMLInputElement;
+        const el = html`<div><x-term prop:active ...${{ title: "t" }} /></div>` as HTMLDivElement;
+        const term = el.firstChild as HTMLElement & { active?: boolean };
+
+        expect(box.checked).toBe(true);
+        expect(box.hasAttribute("prop:checked")).toBe(false);
+        expect(term.active).toBe(true);
+        expect(term.getAttributeNames()).toEqual(["title"]);
+        dispose();
+      }));
 
     it("handles mixed static and dynamic attribute parts", () =>
       createRoot(dispose => {
@@ -797,6 +850,24 @@ describe("Tagged JSX Integration Tests", () => {
         dispose();
       }));
 
+    it("puts static xlink: and xml: attributes in their namespaces", () =>
+      createRoot(dispose => {
+        const svg = html`<svg xml:lang="en">
+          <use xlink:href="#icon" />
+          <use xlink:href="#before" ...${{ width: "10" }} />
+        </svg>` as SVGSVGElement;
+        const [use, before] = Array.from(svg.querySelectorAll("use"));
+
+        expect(svg.getAttributeNS("http://www.w3.org/XML/1998/namespace", "lang")).toBe("en");
+        expect(use.getAttributeNS("http://www.w3.org/1999/xlink", "href")).toBe("#icon");
+        expect(before.getAttributeNS("http://www.w3.org/1999/xlink", "href")).toBe("#before");
+        expect(before.getAttribute("width")).toBe("10");
+
+        const div = html`<div xml:lang="en"></div>` as HTMLDivElement;
+        expect(div.attributes[0].namespaceURI).toBeNull();
+        dispose();
+      }));
+
     it("keeps an ambiguous tag outside <svg> in the HTML namespace (#5057)", () =>
       createRoot(dispose => {
         const div = html`<div><a href="#x">link</a></div>` as HTMLDivElement;
@@ -1226,6 +1297,93 @@ describe("Tagged JSX Integration Tests", () => {
         expect(select.value).toBe("updated");
         dispose();
       });
+
+      it("applies a static select value, as JSX does (#3167)", async () => {
+        const [plans, setPlans] = createSignal<string[]>([]);
+        let el!: HTMLElement;
+        const dispose = createRoot(d => {
+          el = html`<div>
+            <select value="pro">
+              <option value="free">Free</option>
+              <option value="pro">Pro</option>
+            </select>
+            <select multiple value="pro">
+              <option value="free">Free</option>
+              <option value="pro">Pro</option>
+            </select>
+            <select value="pro">
+              <${For} each=${plans}>${(p: string) => html`<option value=${p}>${p}</option>`}<//>
+            </select>
+          </div>` as HTMLElement;
+          return d;
+        });
+        setPlans(["free", "pro"]);
+        flush();
+        await Promise.resolve();
+        expect([...el.querySelectorAll("select")].map(s => s.value)).toEqual(["pro", "pro", "pro"]);
+        dispose();
+      });
+
+      it("keeps the user's choice over a static select value when another attribute updates", () => {
+        const [title, setTitle] = createSignal("a");
+        let select!: HTMLSelectElement;
+        const dispose = createRoot(d => {
+          select = html`<select value="pro" title=${title}>
+            <option value="free">Free</option>
+            <option value="pro">Pro</option>
+          </select>` as HTMLSelectElement;
+          return d;
+        });
+        expect(select.value).toBe("pro");
+        select.value = "free";
+        setTitle("b");
+        flush();
+        expect([select.title, select.value]).toEqual(["b", "free"]);
+        dispose();
+      });
+
+      it("keeps a static select value after a spread over the spread's value", () => {
+        const [props, setProps] = createStore({ value: "free", title: "a" });
+        let select!: HTMLSelectElement;
+        const dispose = createRoot(d => {
+          select = html`<select ...${props} value="pro">
+            <option value="free">Free</option>
+            <option value="pro">Pro</option>
+          </select>` as HTMLSelectElement;
+          return d;
+        });
+        setProps(p => {
+          p.title = "b";
+        });
+        flush();
+        expect([select.title, select.value]).toEqual(["b", "pro"]);
+        dispose();
+      });
+
+      it("renders a static textarea value as its text, over any children", () =>
+        createRoot(dispose => {
+          const form = html`<form>
+            <textarea value="Ada &amp; co" />
+            <textarea value="Ada &amp; co">${"child"}</textarea>
+          </form>` as HTMLFormElement;
+          const areas = [...form.querySelectorAll("textarea")];
+          expect(areas.map(t => t.value)).toEqual(["Ada & co", "Ada & co"]);
+
+          areas[0].value = "Edited";
+          form.reset();
+          expect(areas[0].value).toBe("Ada & co");
+          dispose();
+        }));
+
+      it("keeps a static textarea value as a prop next to a spread", () =>
+        createRoot(dispose => {
+          const form = html`<form>
+            <textarea value="Ada" ...${{ children: "child" }} />
+          </form>` as HTMLFormElement;
+          const area = form.querySelector("textarea")!;
+          expect([area.value, area.textContent]).toEqual(["Ada", "child"]);
+          dispose();
+        }));
 
       it("handles textarea with raw text content", () => {
         const [content, setContent] = createSignal("Initial content");

@@ -30,7 +30,9 @@ import {
   CONFIG_STAGED_ERROR,
   CONFIG_FRAME,
   CONFIG_HELD,
+  CONFIG_HELD_FRAME,
   CONFIG_OVERRIDE,
+  NOT_PENDING,
   CONFIG_VERDICT,
   EFFECT_RENDER,
   EFFECT_TRACKED,
@@ -131,6 +133,9 @@ interface Boundary {
    * child: instantiated once per show and kept across the output's
    * re-derives while it shows (#3991). */
   _fb: Computed<unknown> | null;
+  /** Held writes a first load waits on only while a render effect outside
+   * shows the frame before them (`shownOutside`): re-checked each seam. */
+  _outside?: Set<Computed<any>>;
 }
 
 /** Context key: the nearest boundary of a node, inherited at creation. */
@@ -272,6 +277,10 @@ function flip(b: Boundary): void {
     laneStageHook(b._output, b._lane, true, false);
 }
 
+/** A node's staged value, else its committed one. */
+const staged = (n: Computed<any>): unknown =>
+  n._pendingValue !== NOT_PENDING ? n._pendingValue : n._value;
+
 export function redraw(b: Boundary): void {
   if (b._output !== null && !(b._output._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE))) {
     enqueueSub(b._output);
@@ -304,9 +313,21 @@ function catchStatus(
     // and left for the seam, they revealed the stale content outside the
     // hold (#4526).
     if (collecting.size)
-      for (let b: Boundary | null | undefined = boundaryOf(node); b; b = b._parent)
+      for (let b: Boundary | null | undefined = boundaryOf(node), s: any; b; b = b._parent)
         if (
-          !((b._readers.get(node)?._statusFlags as number) & keeps(b, node)) &&
+          // A reader whose first run is still held has nothing on screen yet:
+          // the fallback stays until that run commits (F-4, F-7, #5519). One that
+          // reads ahead outside a held frame shows at its answer (D-25, #5588).
+          !(
+            ((s = b._readers.get(node))?._statusFlags as number) &
+            (keeps(b, node) |
+              ((node._config & (CONFIG_VERDICT | CONFIG_HELD_FRAME)) ^ CONFIG_VERDICT
+                ? STATUS_UNINITIALIZED
+                : 0))
+          ) &&
+          // A reader that recovers by reading an answer while its source still
+          // shows the error keeps the fallback until that commit (D-41, #5517).
+          (s === node || !s?._x?._shownError) &&
           b._readers.delete(node) &&
           !prune(b, 0)
         ) {
@@ -390,9 +411,7 @@ function release(b: Boundary): void {
     const type = (n as any)._type;
     globalQueue.enqueue(
       type === EFFECT_TRACKED ? EFFECT_USER : type,
-      type === EFFECT_TRACKED
-        ? (n as any)._run
-        : ((n as any)._boundRunEffect ??= GlobalQueue._runEffect.bind(null, n))
+      type === EFFECT_TRACKED ? (n as any)._run : n
     );
   }
   b._runs = null;
@@ -435,7 +454,15 @@ function reads(n: Computed<any>, s: Computed<any>, seen?: Set<any>): any {
 export function prune(b: Boundary, pass?: boolean | 0): number {
   const mask = b._type | STATUS_PENDING;
   for (const [r, s] of b._readers) {
-    if (!((r._flags | s._flags) & REACTIVE_DISPOSED)) {
+    // A parked reader (zombie) was replaced by the pass that parked it: it
+    // waits on nothing that pass shows, as if disposed (#4526, #5459). An
+    // error it read stays the display until that pass commits (D-41).
+    if (
+      !(
+        (r._flags | s._flags) & REACTIVE_DISPOSED ||
+        (r._flags & REACTIVE_ZOMBIE && !(mask & STATUS_ERROR))
+      )
+    ) {
       const k = keeps(b, r);
       // An error staged on its source is not settled: it publishes with the
       // commit (D-41, #4364). Nor a verdict reader queued to re-derive: its pass,
@@ -488,6 +515,27 @@ export function ready(b: Boundary): boolean {
   );
 }
 
+/** A render effect outside `b` shows the frame before `t`'s writes: its run
+ * waits for `t` (`_queues`) or it re-runs at the landing (`_reruns`), so
+ * content `t` holds would show beside that frame (F-1). Display-ahead
+ * readers (F-6), readers behind a fallback and what `b`'s fallback owns are
+ * not that frame (F-3). */
+const shownOutside = (b: Boundary, t: Transaction): unknown =>
+  [...t._queues[0], ...t._reruns].some((r: any, o: any) => {
+    if (
+      r._type !== EFFECT_RENDER ||
+      r._flags & REACTIVE_DISPOSED ||
+      r._config & CONFIG_VERDICT ||
+      hiddenBy(r)
+    )
+      return;
+    for (o = boundaryOf(r); o && o !== b; ) o = o._parent;
+    if (o) return;
+    for (o = r._deps; o; o = o._nextDep) if (o._dep === b._output) return;
+    for (o = r._parent; o && o !== b._fb; ) o = o._parent;
+    return !o;
+  });
+
 /** `boundarySeamHook` (scheduler.ts), end of the seam: readers that settled, died,
  * or landed and committed are dropped; a fallback with none left reveals
  * next round. An arm resolves: nothing collected, nothing happened. */
@@ -511,14 +559,24 @@ function boundarySeam(): void {
     // hold keeps on screen (F-1, #4593); under an open action it still
     // reveals at its landing (#2937). Not a held reader: it reveals with its
     // own commit.
-    if (!b._initialized)
+    if (!b._initialized) {
+      // A wait an open action's write owes only to a reader outside ends
+      // when that reader no longer shows the frame (F-3); re-derived below.
+      if (b._outside)
+        for (const h of b._outside)
+          if (!(h._config & CONFIG_HELD) || !shownOutside(b, txOf(h)))
+            (b._outside.delete(h), b._readers.delete(h));
       for (const [r] of b._readers)
         for (const n of r._statusFlags & STATUS_PENDING ? r._x?._pendingSources || [] : [r])
           if (!(n._config & CONFIG_HELD))
             for (let d = n._deps; d; d = d._nextDep) {
               const h = d._dep as Computed<any>;
-              if (h._config & CONFIG_HELD && (n === r || !txOf(h)._open)) record(b, h);
+              if (h._config & CONFIG_HELD)
+                if (n === r || !txOf(h)._open) record(b, h);
+                else if (shownOutside(b, txOf(h)))
+                  (record(b, h), (b._outside ||= new Set()).add(h));
             }
+    }
     prune(b);
     const o = b._output!;
     // A fallback staged into the very hold its readers landed in folds back:
@@ -541,6 +599,7 @@ function boundarySeam(): void {
     b._armed = false;
     if (b._readers.size === 0) {
       collecting.delete(b);
+      b._outside = undefined;
       if (b._fallback) redraw(b);
       if (revealHooks && b._reveal !== null) revealHooks._changed(b._reveal);
     }
@@ -832,17 +891,19 @@ function createBoundary<T>(
           return fallback(b);
         }
       }
-      // A tree carrying a status is not read: an errored memo's re-read retries
-      // it (F-9), and a pending one read as lane work would serve its committed
-      // value (D-25) where the swap must still be the fallback. Linked, so its
+      // A tree carrying a status is not read: a pending one read as lane work
+      // would serve its committed value (D-25) where the swap must still be the
+      // fallback. Linked, so its
       // recovery re-derives this pass. A swap to the fallback staged in a hold
       // leaves the content on screen: a lane pass derives it with its guesses
-      // (D-17, D-33, F-1, #4999).
+      // (D-17, D-33, F-1, #4999), an error's too (D-41, #5580).
       const shown =
         laneStageHook &&
-        !b._initialized &&
-        self._config & CONFIG_HELD &&
-        self._value !== b._fb?._value;
+        b._fallback &&
+        (b._error || self._config & CONFIG_HELD) &&
+        self._value !== b._fb?._value &&
+        // A lane's own swap is that lane's display (D-41, F-11, #5633).
+        !(self._config & CONFIG_OVERRIDE && b._fb && staged(self) === staged(b._fb));
       const status = tree._statusFlags & (STATUS_PENDING | STATUS_ERROR);
       if (status !== 0) {
         link(tree, self);
@@ -862,7 +923,7 @@ function createBoundary<T>(
         // when the loading boundary above has not shown content (fresh, or
         // behind an error fallback, #4627): this fallback was never on
         // screen, and that boundary catches the pending (F-4, #4926).
-        if (type === STATUS_ERROR && b._fallback && !freshAbove(b)) return fallback(b);
+        if (type === STATUS_ERROR && b._fallback && !shown && !freshAbove(b)) return fallback(b);
         // A pending passes an error boundary by (D-38); an error, a loading one; a
         // loading boundary showing content forwards its pending.
         throw tree._x!._error;

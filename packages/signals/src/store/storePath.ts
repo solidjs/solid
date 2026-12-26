@@ -100,6 +100,7 @@ function updatePath(current: any, args: any[], i = 0) {
       if (desc.get || desc.set) Object.defineProperty(target, key, desc);
       else target[key] = desc.value;
     }
+    if (Array.isArray(target) && Array.isArray(value)) target.length = value.length;
   } else {
     current[part] = value;
   }

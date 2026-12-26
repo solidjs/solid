@@ -7,7 +7,7 @@ use oxc_span::Span;
 use crate::dom::element::AstDomTransform;
 use crate::dom::set_attr::SetAttrOptions;
 use crate::dom::template::BindingLabel;
-use crate::shared::constants::{DomPropertyState, dom_with_state};
+use crate::shared::constants::{DomPropertyState, child_properties, dom_with_state};
 use crate::shared::utils::get_numbered_id;
 
 /// One deferred dynamic attribute binding, mirroring Babel's
@@ -24,6 +24,19 @@ pub(crate) struct DynamicSlot<'a> {
     pub(crate) style_property: bool,
     pub(crate) class_property: bool,
     pub(crate) checkable_input: bool,
+}
+
+/// Mirrors Babel's `skipsEqualWrite` (dom/template.ts).
+fn skips_equal_write(slot: &DynamicSlot<'_>) -> bool {
+    slot.class_property
+        || !(slot.style_property
+            || matches!(
+                slot.key.as_str(),
+                "class" | "style" | "open" | "hidden" | "multiple"
+            )
+            || slot.key.starts_with("prop:")
+            || child_properties(&slot.key)
+            || dom_with_state(&slot.tag_name, &slot.key).is_some())
 }
 
 /// What one template root folds into its single binding effect
@@ -127,7 +140,8 @@ impl<'a> AstDomTransform<'a, '_> {
         if dynamics.len() == 1 {
             let slot = dynamics.pop().expect("single dynamic slot exists");
             let span = slot.span;
-            let use_prev = slot.key == "class" || slot.key == "style";
+            let guarded = skips_equal_write(&slot);
+            let use_prev = guarded || slot.key == "class" || slot.key == "style";
 
             let value = if slot.class_property
                 && !matches!(
@@ -158,7 +172,19 @@ impl<'a> AstDomTransform<'a, '_> {
                     checkable_input: slot.checkable_input,
                 },
             );
-            let statement = self.ast().statement_expression(span, set_attr);
+            let write = if guarded {
+                let changed = self.ast().expression_binary(
+                    span,
+                    self.identifier_expression(span, "_v$"),
+                    BinaryOperator::StrictInequality,
+                    self.identifier_expression(span, "_$p"),
+                );
+                self.ast()
+                    .expression_logical(span, changed, LogicalOperator::And, set_attr)
+            } else {
+                set_attr
+            };
+            let statement = self.ast().statement_expression(span, write);
             let params = if use_prev {
                 vec!["_v$", "_$p"]
             } else {

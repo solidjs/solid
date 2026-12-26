@@ -278,7 +278,7 @@ export default {
         {
           after: 4,
           screen: "—",
-          note: "a second action re-asks `detail` through `latest(s1)`; the remounted gate's old content is a zombie until the hold lands and reads the same errored memo. It settles in every hop count: before this case was built the one-hop gate looped (\"Potential Infinite Loop Detected\") — the zombie retried the errored memo every round (a later cycle's retry, PJ-R35), and the fresh error re-derived the live gate, whose retry next round re-derived the zombie"
+          note: "a second action re-asks `detail` through `latest(s1)`; the remounted gate's old content is a zombie until the hold lands and reads the same errored memo. It settles in every hop count: before this case was built the one-hop gate looped (\"Potential Infinite Loop Detected\") — the zombie retried the errored memo every round (a read's retry, removed by #5566), and the fresh error re-derived the live gate, whose retry next round re-derived the zombie"
         }
       ]
     }

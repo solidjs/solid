@@ -14,7 +14,7 @@
 //
 // This suite imports source (the dev tier), so the dev checks are live.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { Loading, renderToStream } from "@solidjs/web";
+import { Errored, Loading, renderToStream } from "@solidjs/web";
 import { OBSERVE, createMemo, lazy } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
@@ -181,4 +181,50 @@ describe("SSR_BOUNDARY_WATERFALL judges waits by when their work started", () =>
         expect(event.data).toMatchObject({ parallelWaits: 1 });
       }
     });
+
+  test("preloaded data behind nested Errored boundaries is not a waterfall", async () => {
+    const flights = [0, 1, 2].map(i => delay(6 + i * 3).then(() => `level-${i}`));
+    for (const flight of flights) OBSERVE!.attribution.markFlight(flight);
+
+    function Level(props: { depth: number }): JSX.Element {
+      const data = createMemo(() => flights[props.depth]);
+      const content = (
+        <section>
+          {data() ? props.depth > 0 ? <Level depth={props.depth - 1} /> : <b>leaf</b> : null}
+        </section>
+      );
+      return <Errored fallback={<i>error</i>}>{content}</Errored>;
+    }
+
+    const html = await stream(() => (
+      <Loading fallback={<i>loading</i>}>
+        <Level depth={flights.length - 1} />
+      </Loading>
+    ));
+    expect(html).toMatch(/<b[^>]*>leaf<\/b>/);
+    expect(waterfalls()).toHaveLength(0);
+  });
+
+  test("an unstamped chain behind Errored boundaries is still a waterfall", async () => {
+    function Level(props: { depth: number }): JSX.Element {
+      const flight = delay(6).then(() => `level-${props.depth}`);
+      const data = createMemo(() => flight);
+      const content = (
+        <section>
+          {data() ? props.depth > 0 ? <Level depth={props.depth - 1} /> : <b>leaf</b> : null}
+        </section>
+      );
+      return <Errored fallback={<i>error</i>}>{content}</Errored>;
+    }
+
+    const html = await stream(() => (
+      <Loading fallback={<i>loading</i>}>
+        <Level depth={2} />
+      </Loading>
+    ));
+    expect(html).toContain("leaf");
+    const [event, ...rest] = waterfalls();
+    expect(rest).toHaveLength(0);
+    expect(event.severity).toBe("warn");
+  });
 });

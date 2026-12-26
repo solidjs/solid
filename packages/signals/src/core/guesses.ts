@@ -6,21 +6,29 @@
 import {
   CONFIG_GUESS,
   CONFIG_HELD,
+  CONFIG_HELD_FRAME,
   CONFIG_INPUTS_PUBLISHED,
   CONFIG_OVERRIDE,
   CONFIG_SLOT_NODE,
+  CONFIG_STAGED,
   NOT_PENDING,
+  REACTIVE_LANE_READ,
+  REACTIVE_CHECK,
+  REACTIVE_OWNER_READS,
   REACTIVE_ZOMBIE
 } from "./constants.js";
 import { attrHooks } from "./attribution-hooks.js";
-import { ext } from "./core.js";
+import { creatorPass, ext } from "./core.js";
 import { devWarnOptimisticWhileLoading } from "./dev.js";
+import { enqueueSub, markNode } from "./heap.js";
 import { covers, latestOf, underOf } from "./truth.js";
 import {
   armGuessing,
   clock,
   flushTransaction,
   GlobalQueue,
+  globalQueue,
+  holdFrame,
   holdNode,
   insertSubs,
   installGuessHooks,
@@ -35,11 +43,13 @@ import {
   resolveTx,
   schedule,
   staleReader,
+  transactions,
   txOf,
   type Transaction
 } from "./scheduler.js";
 import {
   armGuessed,
+  askStaged,
   dissolveLane,
   guessFlights,
   inFlight,
@@ -60,8 +70,6 @@ import type { Computed, Signal } from "./types.js";
 const pendingGuesses: any[] = [];
 /** How many guesses wait for the seam (a setter that wrote none: store/optimistic.ts). */
 export const guessesWaiting = (): number => pendingGuesses.length;
-/** The lanes this seam's guesses read from (D-33). */
-const readFrom: Transaction[] = [];
 /** What an optimistic updater composes on (F-10: the writer sees its own
  * unflushed writes). */
 export function guessedValueOf<T>(n: Signal<T> | Computed<T>): T {
@@ -80,11 +88,15 @@ export function optimisticWrite<T>(n: Signal<T> | Computed<T>, v: T | ((prev: T)
   const prev = guessedValueOf(n);
   if (typeof v === "function") v = (v as (prev: T) => T)(prev);
   // Equal is no guess, unless the node carries one: re-asking renews its question (#3347).
-  if (n._equals && n._equals(prev, v) && !(n._config & CONFIG_GUESS)) return v;
+  // A shown guess a correction kept (D-34) is one too: an equal guess joins its
+  // hold, so the slot reverts only when the last of them settles (D-33, #5472).
+  if (n._equals && n._equals(prev, v) && !(n._config & CONFIG_GUESS || marked.has(n))) return v;
   pendingGuesses.push(n, v, question || nextQuestion());
   if (__OBSERVE__ && attrHooks !== null) attrHooks.staged(n);
+  // A guess written after reading another hold's guess entangles the holds (D-33).
   for (let i = 0; i < readGuesses.length; i += 2)
-    if (readGuesses[i + 1] === question) readFrom.push(readGuesses[i] as Transaction);
+    if (readGuesses[i + 1] === question && lanes.includes(readGuesses[i] as Transaction))
+      joinFuture((readGuesses[i] as Transaction)._parent);
   armGuessing();
   armGuessed();
   schedule();
@@ -115,8 +127,12 @@ function applyGuesses(parent: Transaction | null): void {
       let l: Transaction;
       // Over a held node the guess composes on the held value, so it lives
       // until both holds end (F-11).
-      if (n._config & CONFIG_HELD) l = newLane((holder = txOf(n)));
-      else {
+      if (n._config & CONFIG_HELD) {
+        holder = txOf(n);
+        // An earlier guess may have moved `n` to its own lane; lanes never nest.
+        if (holder._lane) holder = resolveTx(holder._parent!);
+        l = newLane(holder);
+      } else {
         if (parent === null && inFlight(n)) parent = newTransaction(false);
         if (parent === null) continue;
         l = lane ??= newLane(parent);
@@ -140,19 +156,27 @@ function applyGuesses(parent: Transaction | null): void {
 /** `markJudged` first: a lane born at this seam has no work to judge yet. */
 const applyGuessesAt = (parent: Transaction | null): void => {
   markJudged();
-  if (pendingGuesses.length !== 0) {
-    // A guess written after reading another hold's guess entangles the holds (D-33).
-    if (parent !== null) for (const r of readFrom) if (lanes.includes(r)) merge(parent, r._parent!);
-    applyGuesses(parent);
-  }
+  if (pendingGuesses.length !== 0) applyGuesses(parent);
   // Keep reads of live lanes: the reading action may guess after a yield.
   let k = 0;
   for (let i = 0; i < readGuesses.length; i += 2)
     if (lanes.includes(readGuesses[i] as Transaction))
       ((readGuesses[k++] = readGuesses[i]), (readGuesses[k++] = readGuesses[i + 1]));
-  readFrom.length = 0;
   readGuesses.length = k;
 };
+
+/** `n`'s guess was corrected: its readers re-derive. A pass `latest` served
+ * the shown guess keeps it until the commit (D-34) and re-runs at the landing
+ * (`endLanes`): now, it would ask an answered question again (F-9). */
+function corrected(n: Signal<any> | Computed<any>): void {
+  if (!marked.has(n)) return insertSubs(n);
+  for (let s = n._subs; s; s = s._nextSub)
+    if (s._keptGen !== s._sub._depGen) {
+      enqueueSub(s._sub);
+      if (s._sub._flags & REACTIVE_OWNER_READS)
+        markNode(s._sub._parent as Computed<any>, REACTIVE_CHECK);
+    }
+}
 
 /** A guess's truth arrived: a different one corrects, an equal one confirms
  * (F-11, D-34). The truth is held by the guess's hold, not by the tick that
@@ -180,7 +204,7 @@ export function supersede(n: Signal<any> | Computed<any>, value: unknown, change
     // it, or it keeps showing the guess (#5077).
     for (let s = n._subs; s; s = s._nextSub)
       if (s._sub._flags & REACTIVE_ZOMBIE) staleReader(s._sub, parent);
-    if (n._subs !== null) insertSubs(n);
+    corrected(n);
   } else {
     landBeneath(n, value);
     GlobalQueue._confirmed?.(l);
@@ -213,7 +237,7 @@ function laneCorrections(): boolean {
 }
 
 /** A write landing on a guess: its truth, judged or held beneath (D-34). */
-function guessWrite(el: Signal<any> | Computed<any>, v: unknown): void {
+export function guessWrite(el: Signal<any> | Computed<any>, v: unknown): void {
   GlobalQueue._slotMerge?.(el);
   // Provenance (D-34): an older question's answer is held beneath, not judged.
   const older = stale(el, question);
@@ -225,7 +249,14 @@ function guessWrite(el: Signal<any> | Computed<any>, v: unknown): void {
 /** A guess's own pass finished: whatever recomputes the node is its
  * source (D-34). An errored pass stages nothing; a stale answer is held
  * beneath (provenance, D-34). */
-function laneOutcome(el: Computed<any>, value: unknown, errored: boolean): boolean {
+function laneOutcome(
+  el: Computed<any>,
+  value: unknown,
+  errored: boolean,
+  refreshed: number
+): boolean {
+  // An input change under a guess holds with the guess's hold; a refresh does not (D-34).
+  if (!refreshed) joinFuture(txOf(el)._parent);
   if (errored) return true;
   // A re-ask in a hold over a guess merges the holds (D-31, D-33).
   if (flushTransaction !== null) joinFuture(txOf(el)._parent);
@@ -252,5 +283,41 @@ function answered(el: Computed<any>): number {
   return q;
 }
 
-installGuessLayer(guessWrite);
-installGuessHooks(laneOutcome, applyGuessesAt, () => lanes.length !== 0 && laneCorrections());
+installGuessLayer(guessWrite, corrected);
+installGuessHooks(
+  laneOutcome,
+  j => {
+    applyGuessesAt(j);
+    // A render effect's run that waits with the frame holds what its pass
+    // built, as a held memo's frame is: a guess re-running it later does
+    // not carry it out to the screen (F-7, #5531: a lowered `<Show>`).
+    // The run of one another hold built, kept out of a guess's lane, is that
+    // hold's: here it would wait with this one while that lands (F-7, #5543),
+    // or, with no hold here, show at once (#5577).
+    if (j ? !j._lane : transactions.length)
+      for (let i = 0; i < 2; i++)
+        globalQueue._queues[i] = globalQueue._queues[i].filter(e => {
+          const c = e as Computed<any>;
+          if (!c._fn) return true;
+          if (
+            c._config & CONFIG_HELD &&
+            (c._flags & REACTIVE_LANE_READ || c._config & CONFIG_HELD_FRAME)
+          )
+            return void txOf(c)._queues[i].push(e);
+          if (!j) return true;
+          // A first run waiting here, of an effect a held pass mounted, is
+          // the hold's too: a list's rows are not under the list's own node,
+          // where `holdFrame` finds them (D-25, #5546).
+          if (c._depGen === 1 && !(c._config & CONFIG_HELD))
+            for (let p: Computed<any> | null = c; (p = creatorPass(p._parent)); )
+              if (p._config & (CONFIG_HELD | CONFIG_STAGED)) {
+                holdNode(c, resolveTx(j));
+                c._config |= CONFIG_HELD_FRAME;
+                break;
+              }
+          holdFrame(c, resolveTx(j));
+          return true;
+        });
+  },
+  () => lanes.length !== 0 && (askStaged(), laneCorrections())
+);

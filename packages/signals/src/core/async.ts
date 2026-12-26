@@ -10,6 +10,7 @@ import {
   CONFIG_STAGED_ERROR,
   CONFIG_SYNC,
   CONFIG_VERDICT,
+  EFFECT_RENDER,
   EFFECT_USER,
   NOT_PENDING,
   REACTIVE_DIRTY,
@@ -60,6 +61,7 @@ import {
   schedule,
   txOf,
   reasks,
+  keeps,
   unhold,
   freshHook,
   holdWorkHook,
@@ -436,8 +438,18 @@ export function handleAsync<T>(
   ext(el)._inFlight = result as PromiseLike<T> | AsyncIterable<T>;
   // Upkept only with the verdict engine (`holdWorkHook`); see `holdWork` (D-25).
   if (holdWorkHook) el._config |= CONFIG_ASYNC;
-  // Provenance (D-34): the question this flight answers.
-  el._x!._q = question || MAINLINE_QUESTION;
+  // Provenance (D-34): the question this flight answers. A `refresh()` asks the
+  // same one again: it also answers the newer action that asked it before (#5638).
+  let q: number;
+  el._x!._q =
+    laneStageHook &&
+    el._flags & REACTIVE_REASK &&
+    !(el._config & CONFIG_GUESS) &&
+    question &&
+    (q = el._x!._q) > question &&
+    q < MAINLINE_QUESTION
+      ? q
+      : question || MAINLINE_QUESTION;
   // The asking pass read every input, so earlier propagated pending does not
   // describe this answer; left, it would hold the node past it (#3373).
   el._x!._pendingSources = undefined;
@@ -774,7 +786,14 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
   // new question, held with that hold (D-34, #4336); a `refresh()` opens no
   // hold of its own, and joins a running hold at the seam (D-31, D-33).
   if (guessing && status === STATUS_PENDING && el._config & CONFIG_GUESS) {
-    if (passLane === null && !(el._flags & REACTIVE_REASK)) joinFuture(txOf(el)._parent);
+    if (passLane === null && !(el._flags & REACTIVE_REASK)) {
+      joinFuture(txOf(el)._parent);
+      // A new question: its own probes (`isPending` readers) learn of it now
+      // (F-9, D-23, S-44); its other readers stay with the guess (#5255).
+      forEachDependent(el, (sub, l) => {
+        if (l._probeGen === sub._depGen) (enqueueSub(sub), schedule());
+      });
+    }
     return;
   }
 
@@ -793,8 +812,8 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
   forEachDependent(el, (sub, link) => {
     sub._time = clock;
     // Re-derive instead of marking when:
-    // - a pending mark arrives on a kept-tail link: it is a question for the next
-    //   pass, not this one (#3494);
+    // - the mark arrives on a kept-tail link: it is a question for the next pass,
+    //   not this one (#3494), or the error of a frame this pass replaced (D-41, #5579);
     // - the subscriber is a verdict reader or a boundary's output: its pass
     //   decides what the change means (D-23, D-25);
     // - it carries a staged error: the source asks again (#4109).
@@ -805,7 +824,7 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
       (holdWorkHook &&
         (sub._config & CONFIG_VERDICT || (pendingSource && sub._config & CONFIG_STAGED_ERROR)) &&
         !(pendingSource && holdWorkHook(sub, el))) ||
-      (status === STATUS_PENDING && link._gen !== sub._depGen)
+      link._gen !== sub._depGen
     ) {
       // A re-derived subscriber no longer waits on a settled source: retire the
       // entry there and on its dependents, or the subscriber stays pending on a
@@ -816,8 +835,14 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
       return;
     }
     // Already pending on this source: nothing re-notifies, but the re-asking
-    // write is held with the flight the observer waits on (D-9).
-    if (pendingSource && sub._x?._pendingSources?.has(pendingSource)) {
+    // write is held with the flight the observer waits on (D-9). One still on
+    // its first load is queued again: the hold the re-ask joins is its too, and
+    // its own readers' (D-25, #5330).
+    if (
+      pendingSource &&
+      sub._x?._pendingSources?.has(pendingSource) &&
+      ((sub as any)._type === EFFECT_RENDER || !(sub._statusFlags & STATUS_UNINITIALIZED))
+    ) {
       if (
         passLane === null &&
         (sub._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD &&
@@ -835,6 +860,10 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
       if (laneStageHook && passLane !== null) laneStageHook(sub, passLane, true, el);
       else {
         queuePendingNode(sub);
+        if (laneStageHook && (sub._config & (CONFIG_OVERRIDE | CONFIG_GUESS)) === CONFIG_OVERRIDE)
+          // The frame has a flight to hold on (lanes.ts `lanesBlocked`).
+          joinFuture(null);
+        if (guessing && pendingSource && !sub._statusFlags) keeps.set(sub, sub._depGen);
         // Pending enters a held memo's hold without re-running it, so the write that
         // started the flight is held with it (D-9). A render effect's membership is
         // its pass's.

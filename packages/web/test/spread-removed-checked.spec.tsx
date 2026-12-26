@@ -176,3 +176,48 @@ test("preserves a chosen option after a spread removes selected", () => {
     dispose();
   }
 });
+
+test("preserves named form defaults beside reactive spreads through edits and reset", () => {
+  const form = document.createElement("form");
+  const [attrs, setAttrs] = createSignal({ title: "initial" });
+  const dispose = render(
+    () => (
+      <>
+        <input type="checkbox" name="choice" defaultChecked {...attrs()} />
+        <input name="text" {...attrs()} defaultValue="Ada" />
+        <textarea name="notes" defaultValue="Saved note" {...attrs()} />
+        <select name="city">
+          <option value="ber">Berlin</option>
+          <option value="par" {...attrs()} defaultSelected>
+            Paris
+          </option>
+        </select>
+      </>
+    ),
+    form
+  );
+  const [checkbox, text] = form.querySelectorAll("input");
+  const notes = form.querySelector("textarea")!;
+  const city = form.querySelector("select")!;
+  const submitted = () => Object.fromEntries(new FormData(form));
+  const defaults = { choice: "on", text: "Ada", notes: "Saved note", city: "par" };
+
+  try {
+    expect(submitted()).toEqual(defaults);
+
+    checkbox.click();
+    text.value = "Edited";
+    notes.value = "Draft";
+    city.value = "ber";
+    setAttrs({ title: "updated" });
+    flush();
+
+    expect(text.title).toBe("updated");
+    expect(submitted()).toEqual({ text: "Edited", notes: "Draft", city: "ber" });
+
+    form.reset();
+    expect(submitted()).toEqual(defaults);
+  } finally {
+    dispose();
+  }
+});

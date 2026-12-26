@@ -13,6 +13,7 @@ import {
   createOptimisticStore,
   createProjection,
   createRoot,
+  createTrackedEffect,
   createSignal,
   createStore,
   flush,
@@ -164,5 +165,27 @@ describe("plain-signal identities", () => {
       { id: "w" }
     );
     expect(reads).toEqual(["w~0"]);
+  });
+});
+
+describe("tracked-effect bodies", () => {
+  test("a tracked effect takes no name slot, and a signal made in its body stays unnamed", () => {
+    setSignalIdentities(true);
+    const writes = hookedWrites();
+    let inner!: (v: number) => void;
+    let after!: (v: number) => void;
+    createRoot(
+      () => {
+        createTrackedEffect(() => {
+          inner = createSignal(0)[1];
+        });
+        after = createSignal(0)[1];
+      },
+      { id: "r" }
+    );
+    flush();
+    inner(1);
+    after(1);
+    expect(writes).toEqual([undefined, "r~0"]);
   });
 });

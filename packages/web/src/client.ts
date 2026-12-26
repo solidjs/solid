@@ -1360,8 +1360,8 @@ export function spread(node, props, skipChildren, skip, name, loc) {
   };
   effect(read(collect), apply);
   if ("_SOLID_DEV_") unscopedByDesign = node;
-  if (!skipChildren && !(skip !== undefined && skip("children"))) {
-    if (typeof props !== "function" && props != null && hasStaticKeys(props)) {
+  if (!skipChildren && !(skip !== undefined && skip("children")) && props) {
+    if (typeof props !== "function" && hasStaticKeys(props)) {
       // A plain object's key set can't change reactively — nor can a
       // merge/omit view's over plain objects, and its descriptor trap tells
       // the truth about the owning leaf: no `children` key means nothing to
@@ -3633,7 +3633,8 @@ function gatherHydratable(element, root) {
     const node = templates[i];
     if (inFrame !== undefined && inFrame(node)) continue;
     const key = node.getAttribute("_hk");
-    if (!registry.has(key)) registry.set(key, node);
+    // Live node wins over a detached fallback gathered earlier (#5411).
+    if (!registry.get(key)?.isConnected) registry.set(key, node);
   }
 } /** Hydration-walk primitive; not for hand-written code. @internal */
 export function getHydrationKey(): string | undefined;

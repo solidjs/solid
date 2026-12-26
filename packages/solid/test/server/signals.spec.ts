@@ -476,6 +476,95 @@ describe("Server reconcile", () => {
     expect(store.item.name).toBe("after");
     expect(store.item.extra).toBeUndefined();
   });
+
+  test("removes a key absent from the incoming object even when its value was undefined (#5599)", () => {
+    const target: { a?: number; b: number } = { a: undefined, b: 1 };
+    reconcile({ b: 1 })(target);
+    expect(Object.keys(target)).toEqual(["b"]);
+    expect("a" in target).toBe(false);
+  });
+
+  test("keeps an own key set to explicit undefined (#5599)", () => {
+    const target: { a: number | undefined; b: number } = { a: 1, b: 2 };
+    reconcile({ a: undefined, b: 2 })(target);
+    expect(Object.keys(target)).toEqual(["a", "b"]);
+    expect("a" in target).toBe(true);
+    expect(target.a).toBeUndefined();
+  });
+
+  test("writes an explicit undefined key the target does not have (#5599)", () => {
+    const target = { b: 1 } as { a?: number; b: number };
+    reconcile({ a: undefined, b: 1 })(target);
+    expect(Object.keys(target).sort()).toEqual(["a", "b"]);
+    expect("a" in target).toBe(true);
+    expect(target.a).toBeUndefined();
+  });
+
+  test("matches the client undefined-key semantics through a store setter (#5599)", () => {
+    const [removed, setRemoved] = createStore<{ item: { a?: number; b: number } }>({
+      item: { a: undefined, b: 1 }
+    });
+    setRemoved(s => {
+      reconcile({ b: 1 })(s.item);
+    });
+    expect(Object.keys(removed.item)).toEqual(["b"]);
+    expect("a" in removed.item).toBe(false);
+
+    const [kept, setKept] = createStore<{ item: { a: number | undefined; b: number } }>({
+      item: { a: 1, b: 2 }
+    });
+    setKept(s => {
+      reconcile({ a: undefined, b: 2 })(s.item);
+    });
+    expect(Object.keys(kept.item)).toEqual(["a", "b"]);
+    expect("a" in kept.item).toBe(true);
+    expect(kept.item.a).toBeUndefined();
+  });
+
+  test("keeps an explicit undefined array element (#5599)", () => {
+    const target: Array<number | undefined> = [1, 2];
+    reconcile([1, undefined])(target);
+    expect(target.length).toBe(2);
+    expect(1 in target).toBe(true);
+    expect(target[1]).toBeUndefined();
+  });
+
+  test("shrinks an array to the new length", () => {
+    const target = [1, 2, 3];
+    reconcile([4])(target);
+    expect(target).toEqual([4]);
+    expect(target.length).toBe(1);
+  });
+
+  test("shrinks a nested array in a store", () => {
+    const [store, setStore] = createStore({ list: [{ id: 1 }, { id: 2 }, { id: 3 }] });
+    setStore(s => {
+      reconcile([{ id: 2 }])(s.list);
+    });
+    expect(store.list.length).toBe(1);
+    expect(store.list[0].id).toBe(2);
+  });
+
+  test("shrinks a projection's array", () => {
+    createRoot(
+      () => {
+        const seed = [
+          { id: 1, done: false },
+          { id: 2, done: true },
+          { id: 3, done: false }
+        ];
+        const done = createProjection(
+          draft => {
+            reconcile(seed.filter(t => t.done))(draft);
+          },
+          seed.map(t => ({ ...t }))
+        );
+        expect(done.length).toBe(1);
+        expect(done[0].id).toBe(2);
+      },
+      { id: "test" }
+    );
+  });
 });
 
 // === deep ===
@@ -556,6 +645,23 @@ describe("Server repeat", () => {
       { fallback: () => "none" }
     );
     expect(result()).toEqual(["none"]);
+  });
+
+  test("returns fallback for negative count", () => {
+    const result = repeat(
+      () => -1,
+      i => i,
+      { fallback: () => "none" }
+    );
+    expect(result()).toEqual(["none"]);
+  });
+
+  test("returns an empty array for negative count without a fallback", () => {
+    const result = repeat(
+      () => -1,
+      i => i
+    );
+    expect(result()).toEqual([]);
   });
 });
 

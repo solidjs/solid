@@ -334,7 +334,13 @@ let _claimRound: number | undefined;
 // owner chain in the root pass too. `served` (readSerializedOrCompute, a
 // rerun inside the claim re-serving its answer) asks about the window alone.
 function isClaiming(served?: 1): boolean {
-  for (let owner: Owner | null = getOwner(); owner; owner = owner._parent)
+  // Runs per hydrated node: until a window has opened, no owner is marked and
+  // the walk is skipped.
+  for (
+    let owner: Owner | null = _claimOwner || _claimRound! >= 0 ? getOwner() : null;
+    owner;
+    owner = owner._parent
+  )
     if (owner === _claimOwner || ((owner as any)._nc && !served)) return owner === _claimOwner;
   return !_claimOwner;
 }
@@ -1255,7 +1261,9 @@ function hydrateSignalFromAsyncIterable(coreFn: Function, compute: any, options:
 // hydrateSignalLike's hybrid branch.)
 /** @internal — shared with the store adapter module (store-hydration.ts). */
 export function withHydrationGate(create: (hydrated: () => boolean) => any) {
-  const [hydrated, setHydrated] = coreSignal(false, { ownedWrite: true });
+  // No owner: the server never creates this signal, so it must take no
+  // plain-signal identity (deferred hydration names signals by position).
+  const [hydrated, setHydrated] = runWithOwner(null, () => coreSignal(false, { ownedWrite: true }));
   const result = create(hydrated);
   setHydrated(true);
   return result;

@@ -1025,8 +1025,11 @@ export function transformSpecialCaseAttributes(
       path.node.children = [child];
       attr.remove();
     } else if (isDefault && (isLiteral || isSSR)) {
-      // should inline
-      if (propName !== defaultAttrName) {
+      const isFormDefault =
+        propName === "defaultValue" ||
+        propName === "defaultChecked" ||
+        propName === "defaultSelected";
+      if (propName !== defaultAttrName && (isSSR || !hasSpread || !isFormDefault)) {
         renameAttribute(attr, defaultAttrName);
       }
     } else {

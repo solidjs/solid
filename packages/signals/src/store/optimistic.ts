@@ -1,6 +1,7 @@
 import {
   guessedValueOf,
   guessesWaiting,
+  guessWrite,
   optimisticWrite,
   pendingGuessOf
 } from "../core/guesses.js";
@@ -14,11 +15,21 @@ import {
   EFFECT_RENDER,
   NOT_PENDING,
   REACTIVE_REASK,
-  STATUS_PENDING
+  STATUS_PENDING,
+  STATUS_UNINITIALIZED
 } from "../core/constants.js";
 import { link } from "../core/graph.js";
 import { devGuardOptimisticBeforeLoad, devWarnOptimisticWhileLoading } from "../core/dev.js";
-import { context, joinPassAt, read, signal } from "../core/core.js";
+import {
+  computed,
+  context,
+  joinPassAt,
+  read,
+  runWithOwner,
+  signal,
+  untrack
+} from "../core/core.js";
+import { dispose } from "../core/owner.js";
 import {
   actionDepth,
   clock,
@@ -44,42 +55,51 @@ import {
   installGuesses,
   installList,
   installStands,
+  CHAINED,
   chainedRaw,
   linkedTo,
   releaseSettled,
+  storeKeyOf as keyOf,
   storeSetter as storeSetter,
+  track,
   unwrapStore
 } from "./store.js";
-import { onListGuess, listEngine } from "./list.js";
-import { isWrappable } from "./types.js";
+import type { StoreFamily } from "./target.js";
+import { land, onListGuess, listEngine } from "./list.js";
+import { $TRACK, isWrappable } from "./types.js";
 
 import { createProjectionInternal, installAsk } from "./projection.js";
 import type { ProjectionOptions, Store } from "./types.js";
 
 /** store/optimistic.ts `echoes`: reconcile would write nothing into `a`
- * from `b` (the server's echo of a guessed row, #3898). */
-function echoes(a: any, b: any): boolean {
+ * from `b` (the server's echo of a guessed row, #3898). A written object is
+ * read through its store: its raw is its identity, not its value (#5590). */
+function echoes(a: any, b: any, fam?: StoreFamily | null): boolean {
   if (a === b) return true;
   if (!isWrappable(a) || !isWrappable(b)) return false;
   a = unwrapStore(a);
   b = unwrapStore(b);
   if (a === b) return true;
-  if (chainedRaw(a) || chainedRaw(b)) return false;
+  const map: WeakMap<object, any> | undefined = fam?.map;
+  if (chainedRaw(a) || chainedRaw(b) || map?.get(b)?.w) return false;
+  if (map?.get(a)?.w) a = map.get(a).p;
   const ak = Object.keys(a);
-  if (Array.isArray(a) !== Array.isArray(b) || ak.length !== Object.keys(b).length) return false;
+  if (
+    Array.isArray(a) !== Array.isArray(b) ||
+    a.length !== b.length || // a sparse list's keys miss its holes
+    ak.length !== Object.keys(b).length
+  )
+    return false;
   for (const k of ak)
-    if (!Object.prototype.hasOwnProperty.call(b, k) || !echoes(a[k], b[k])) return false;
+    if (!Object.prototype.hasOwnProperty.call(b, k) || !echoes(a[k], b[k], fam)) return false;
   return true;
 }
-const echo = (a: unknown, b: unknown): boolean => {
-  try {
-    return echoes(a, b);
-  } catch {
-    return false; // a cycle is not plain data
-  }
-};
-GlobalQueue._echoes = echo;
-installGuesses(optimisticWrite as any, guessedValueOf, underOf, echo);
+const echo = (GlobalQueue._echoes = installGuesses(
+  optimisticWrite as any,
+  guessedValueOf,
+  underOf,
+  echoes
+));
 
 /** A setter that read another action's live guess and wrote nothing (the
  * row it would remove is already gone) still depends on that guess landing:
@@ -155,7 +175,7 @@ onListGuess((t: any, view: any[], rows: any[], committed: any[], carried: boolea
   // Written while the derive asks a new question (an input changed, not a
   // `refresh()`): it does not answer that question.
   if (d && d._statusFlags & STATUS_PENDING && !reasked(d)) t.over = true;
-  const kOf = (r: any) => (isWrappable(r) ? kf(r) : undefined);
+  const kOf = (r: any) => keyOf(t._fam.map as any, kf, r);
   const kept = new Set(rows.map(kOf));
   const base = new Set(committed);
   const removed = new Set();
@@ -165,10 +185,25 @@ onListGuess((t: any, view: any[], rows: any[], committed: any[], carried: boolea
   });
   const qs: Set<number> = carried && t.lg ? t.lg.qs : new Set();
   t.lg = { rows, removed, qs: qs.add(question) };
+  if (t.c !== null) follow(t);
 });
+/** While a guess stands on a list read through a chain, the source's list
+ * lands beneath it as an ordinary derive's answer does (D-34, #5575). */
+function follow(t: any): void {
+  if (t.ln) return;
+  let first = true;
+  runWithOwner(t._fam.node?._parent ?? null, () => {
+    t.ln = computed(() => {
+      if (!first && !(t.k._config & CONFIG_GUESS)) return void (dispose(t.ln), (t.ln = null));
+      if (t.cv !== null) read(t.cv);
+      if (t.c !== null) (t.c[$TRACK], first || untrack(() => guessWrite(t.k, CHAINED)));
+      first = false;
+    });
+  });
+}
 function edited(t: any, truth: any[]): any[] {
   const kf = t._fam.key;
-  const kOf = (r: any) => (isWrappable(r) ? kf(r) : undefined);
+  const kOf = (r: any) => keyOf(t._fam.map as any, kf, r);
   const { rows, removed } = t.lg;
   const byKey = new Map(truth.map(r => [kOf(r), r]));
   const used = new Set();
@@ -198,11 +233,13 @@ GlobalQueue._laneRebase = (el: any, truth: unknown, older: boolean) => {
     const l = txOf(el);
     const d = t._fam.node?._x?._transaction;
     if (t.over && d) l.over = d;
-    const e = edited(t, truth as any[]);
-    if (!el._equals(guessedValueOf(el), e)) (setLaneValue(el, l, e), laneDirty(el, l));
+    const e = edited(t, t.c !== null ? land(t, true) : (truth as any[]));
+    if (!listEngine.eq(t)(guessedValueOf(el) as any[], e))
+      (setLaneValue(el, l, e), laneDirty(el, l));
     return true;
   }
-  return older || fold(el, truth);
+  // A chain's source is its own store: a landing never holds it.
+  return t.c !== null ? land(t, false) : older || fold(el, truth);
 };
 function fold(el: any, truth: unknown): boolean {
   const l = txOf(el);
@@ -215,10 +252,15 @@ function fold(el: any, truth: unknown): boolean {
   return true;
 }
 function foldedRead(c: Computed<any>, el: any): unknown {
+  let o: any = c._statusFlags & STATUS_UNINITIALIZED && c._parent;
+  while (o && !o._fn) o = o._parent;
   if (
     !(el._config & CONFIG_GUESS) ||
     passLane !== null ||
     (c as any)._type === EFFECT_RENDER ||
+    // A mount's first pass (created by a pass) reads the guess the screen
+    // shows, as its render effects do (F-6, F-11, #5520).
+    o ||
     c._config & CONFIG_CHILDREN_FORBIDDEN ||
     el._host?._fam?.node === c
   )
@@ -278,7 +320,13 @@ let standR: any = null,
   standG = 0;
 const standsOf = (t: any): boolean | 2 | 3 => {
   const f: any = t._fam;
-  if (live(f).length === 0) return ((t as any).over = false);
+  if (live(f).length === 0) {
+    // A first pass about to wait on a re-ask hears the target's keys too: a
+    // later guess stands in for the re-ask, and it re-runs on it as a reader
+    // with a value does (D-34 ¶3, #5514).
+    if ((context as any)?._statusFlags & STATUS_UNINITIALIZED && reasked(f.node)) track(t);
+    return ((t as any).over = false);
+  }
   const a = f._asked;
   const own = (n: any) => n !== null && n !== undefined && n._config & CONFIG_OVERRIDE;
   const has = () =>
@@ -292,7 +340,14 @@ const standsOf = (t: any): boolean | 2 | 3 => {
       (passLane === null
         ? !has()
         : !live(f).some(n => n._config & CONFIG_OVERRIDE && sameAction(txOf(n), passLane!)))) ||
-    a === ~clock
+    a === ~clock ||
+    // A mount shows no old answer for a guess below the root to stand over,
+    // however long the new question has been out (F-2, F-4).
+    (t.rt === t &&
+      (context as any)?._statusFlags & STATUS_UNINITIALIZED &&
+      f.node._statusFlags & STATUS_PENDING &&
+      !reasked(f.node) &&
+      !has())
   )
     return false;
   const c: any = context;
@@ -321,8 +376,13 @@ const standsOf = (t: any): boolean | 2 | 3 => {
       if (st === 2 || st === 3) return st;
       if (h % HELD_STRIDE === 3 && foreignReask()) return keep(3);
       f.h.delete(c);
+      return false;
     }
-    return false;
+    // A first pass linked only by its earlier pass's wait on the re-ask
+    // (`pullFamily`) is not that hold's: the guess stands in (D-34 ¶3, #5514).
+    if (!(c._statusFlags & STATUS_UNINITIALIZED)) return false;
+    for (let s = d._subs; s !== null; s = s._nextSub)
+      if (s._sub === c && s._gen === c._depGen) return false;
   }
   // A guess over a question in flight it does not answer (D-34): a reader
   // in the frame's hold keeps observing the flight (F-1, #4561) — linked as
@@ -370,14 +430,13 @@ export function makeOptimisticStore<T extends object = {}>(
     (derived ? third : second) as ProjectionOptions,
     true
   );
-  return [
-    store,
-    (fn: (draft: T) => T | void) => (
-      __DEV__ &&
-        derived &&
-        (devGuardOptimisticBeforeLoad((store as any)[$STORE]._fam.node),
-        devWarnOptimisticWhileLoading((store as any)[$STORE]._fam.node)),
-      settle(store, fn)
-    )
-  ];
+  const set = ((store as any)[$STORE]._fam.set = (at: any, fn: (draft: any) => any): void => {
+    if (__DEV__ && derived) {
+      const node = (store as any)[$STORE]._fam.node;
+      devGuardOptimisticBeforeLoad(node);
+      devWarnOptimisticWhileLoading(node);
+    }
+    settle(at, fn);
+  });
+  return [store, fn => set(store, fn)];
 }

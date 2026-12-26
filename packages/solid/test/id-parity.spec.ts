@@ -379,6 +379,50 @@ describe("ID Parity: ternary conditional memos", () => {
     expect(ids).toContain("sibling:t0");
   });
 
+  // The client's function-form createSignal / createOptimistic go through
+  // inheritId like createMemo, so a transparent (or explicitly id'd) one
+  // consumes no child slot there; the server must match.
+  describe.each(["createSignal", "createOptimistic"] as const)(
+    "server-side %s function form does not shift sibling ids",
+    name => {
+      const siblingIdAfter = async (options: { id?: string; transparent?: boolean }) => {
+        const server: any = await import("../src/server/signals.js");
+        const ids: { own?: string; sibling?: string } = {};
+        server.createRoot(
+          () => {
+            const [read] = server[name](() => {
+              ids.own = server.getOwner()!.id!;
+              return 1;
+            }, options);
+            server.untrack(read);
+            const sibling = server.createMemo(() => {
+              ids.sibling = server.getOwner()!.id!;
+              return "s";
+            });
+            server.untrack(sibling);
+          },
+          { id: "t" }
+        );
+        return ids;
+      };
+
+      test("transparent", async () => {
+        const ids = await siblingIdAfter({ transparent: true });
+        expect(ids).toEqual({ own: "t", sibling: "t0" });
+      });
+
+      test("explicit id", async () => {
+        const ids = await siblingIdAfter({ id: "custom" });
+        expect(ids).toEqual({ own: "custom", sibling: "t0" });
+      });
+
+      test("neither option still takes a child slot", async () => {
+        const ids = await siblingIdAfter({});
+        expect(ids).toEqual({ own: "t0", sibling: "t1" });
+      });
+    }
+  );
+
   test("ternary inside component child with observedComponent parity", () => {
     const serverIds: string[] = [];
     const clientIds: string[] = [];

@@ -44,8 +44,8 @@ var _el$17 = _el$16.nextSibling;
 _$setAttribute(_el$14, "onclick", code);
 _$setAttribute(_el$16, "onclick", () => console.log("not a handler"));
 _$spread(_el$17, [rest, { onclick: code }], true);
-_$effect(() => state.code, (_v$) => {
-	_$setAttribute(_el$15, "onmouseover", _v$);
+_$effect(() => state.code, (_v$, _$p) => {
+	_v$ !== _$p && _$setAttribute(_el$15, "onmouseover", _v$);
 });
 const lowercaseAttributes = _el$12;
 _$delegateEvents(["click"]);
