@@ -18,6 +18,7 @@ import {
   NOT_PENDING,
   REACTIVE_DIRTY,
   REACTIVE_DISPOSED,
+  REACTIVE_FRAME_READ,
   REACTIVE_ZOMBIE,
   REACTIVE_IN_HEAP,
   REACTIVE_REASK,
@@ -44,7 +45,7 @@ import { deleteFromHeap, enqueueSub, runHeap } from "./heap.js";
 import { NotReadyError } from "./error.js";
 import { isThenable } from "./async.js";
 import { link } from "./graph.js";
-import { dispose } from "./owner.js";
+import { dispose, disposeChildren } from "./owner.js";
 import {
   commitPendingNode,
   dirtyQueue,
@@ -52,6 +53,7 @@ import {
   globalQueue,
   GlobalQueue,
   catchHook,
+  clock,
   hiddenHook,
   holdNode,
   unhold,
@@ -118,6 +120,10 @@ export interface Side {
   _by?: Node;
   _maker?: Node;
   _slots?: Set<Node>;
+  /** It is what the screen has of its node; of a list, the arrangement it has. */
+  _shows?: true | Rows;
+  /** Its node's last pass took what it created, which is still under it. */
+  _lent?: boolean;
 }
 /** Display work waiting as one frame. The screen keeps what it showed: a reader
  * outside it gets that until the frame shows, and runs again then. */
@@ -808,6 +814,42 @@ const live = (f: Fork): boolean =>
 
 /** Nodes on screen until a hold removes them, whose next pass went with it. */
 const gone = new WeakSet<Node>();
+/** Executions with content the screen stopped showing: it is disposed, and only
+ * another pass makes it again. */
+const spent = new WeakSet<Node>();
+/** Base nodes among them, to take the screen's execution once it is theirs too. */
+const lagging = new Set<Node>();
+/** Executions to show: landed ones, and those behind a boundary's fallback or an
+ * error on screen, where nothing they replace has left the screen yet. */
+const arrived = new Set<Fork>();
+/** The screen has `f`, just committed: content of the pass it had goes with the
+ * frame, whoever else could show it again. */
+function replaces(f: Fork): void {
+  const n = baseOf(f)!,
+    s = side(f);
+  if (
+    !(n as any)._fn ||
+    f._config & CONFIG_GUESS ||
+    f._flags & REACTIVE_DISPOSED ||
+    forkOf(n) !== f
+  )
+    return;
+  if (hiddenHook?.(f) || n._x!._shownError) return void arrived.add(f);
+  if (lists !== null && s._list) lists._shows(n, f);
+  else if (!s._shows) {
+    s._shows = true;
+    const x = n._x!,
+      // Committed in this flush, it is not what the screen had.
+      now = n._statusFlags & STATUS_PENDING || n._time === clock,
+      // What a pass not on screen yet replaces.
+      parked = x._pendingFirstChild !== null || x._pendingDisposal !== null;
+    if (parked || (!now && (n._firstChild || n._disposal))) {
+      runWithOwner(n, () => disposeChildren(n, false, parked));
+      if (!parked) spent.add(n);
+    }
+  }
+  if (spent.has(n)) lagging.add(n);
+}
 /** Mounts not looked at until their hold lands. */
 const unborn = new Set<Node>();
 /** Decides what the screen shows of `n`: its own pass, or its fork's. */
@@ -833,13 +875,14 @@ function look(n: Node, changed: boolean): void {
     f = null;
   }
   if (changed && waiting.size && (follows(n) || (f && follows(f)))) moved.add(n);
-  // A mount is decided with the pass that created it.
-  if (mounting(n)) {
+  // A mount is decided with the pass that created it, unless the screen has it.
+  if (mounting(n) && (f === null || agrees(n))) {
     if (changed) unborn.add(n);
     const c = creator(n)!;
     if (!isDisplay(c) && !due.has(c) && agrees(c)) owe(c);
     return;
   }
+  if (spent.has(n)) lagging.add(n);
   const same = !gone.has(n) && (!(n as any)._fn || agrees(n));
   if (!same && published.delete(n)) {
     for (let d = n._deps; d !== null; d = d._nextDep)
@@ -848,13 +891,12 @@ function look(n: Node, changed: boolean): void {
     if ((n as any)._type) while (remove(globalQueue._queues[(n as any)._type - 1], n));
   }
   if (same) {
+    // The screen has the same from `f`, and may again when the hold changes.
+    if (f !== null && !changed && side(f)._shows && (side(f)._lent || heldBy(n))) return;
     if (f !== null) drop(f, true);
     publish(n);
   } else if (f === null && !changed && kept(n)) return;
-  else if (
-    forkable(n) &&
-    (f === null || (changed && !(side(f)._world === null && stands(f, null))))
-  ) {
+  else if (f === null ? forkable(n) : changed && !(side(f)._world === null && stands(f, null))) {
     recompute((f ??= fork(n)));
     // Its boundary waits on the base graph's: this one has its answer.
     if (n._statusFlags & ~f._statusFlags & STATUS_PENDING) catchHook?.(f as any, 0, undefined);
@@ -862,7 +904,7 @@ function look(n: Node, changed: boolean): void {
 }
 
 /** `f` is not needed any more: its readers read its base. `agreed`: what that read
- * of a hold is what the screen has. */
+ * of a hold is what the screen has, but where it read the screen beside one. */
 function drop(f: Fork, agreed?: boolean): void {
   const n = basis(f) as any,
     e = f as any,
@@ -875,6 +917,7 @@ function drop(f: Fork, agreed?: boolean): void {
     if (!baseOf(sub)) due.set(sub, !same || !!due.get(sub));
   }
   move(f, n);
+  if (side(f)._lent && !(n._flags & REACTIVE_DISPOSED)) give(f, n);
   if (!same) differs(n);
   if (n._type && !(n._flags & REACTIVE_DISPOSED)) {
     if (side(e)._ran) {
@@ -884,7 +927,7 @@ function drop(f: Fork, agreed?: boolean): void {
       // A value it already applied is spent (the renderer fills it with its
       // nodes): it runs again.
       else if (!n._modified && !(n._flags & (REACTIVE_DIRTY | REACTIVE_IN_HEAP)))
-        within(agreed ? ALL : world, () => recompute(n));
+        within(agreed && !(n._flags & REACTIVE_FRAME_READ) ? ALL : world, () => recompute(n));
     }
     if (n._modified) globalQueue.enqueue(n._type, n);
   }
@@ -916,7 +959,10 @@ function run(el: any, prev: any): any {
     }
   }
   if (isDisplay(el)) (side(el)._seen = new Map() as Seen)._gen = el._depGen;
+  const was = spent.delete(el);
   if (baseOf(el)) {
+    // It lends what the frame it replaces created.
+    if (side(el)._lent) (spent.add(baseOf(el)!), (side(el)._lent = false));
     side(el)._from = prev;
     return el._fn(prev);
   }
@@ -934,6 +980,7 @@ function run(el: any, prev: any): any {
     return adopt(el, p);
   }
   gone.delete(el);
+  if (forkOf(el)) side(forkOf(el))._lent = false;
   if (settling && !due.has(el)) late.add(el);
   // Asked again: its own answer judges the guess over it (F-11).
   if (guessing && el._config & CONFIG_GUESS && el._flags & REACTIVE_REASK)
@@ -952,7 +999,7 @@ function run(el: any, prev: any): any {
       else (before.set(el, deps), (el._config |= CONFIG_OPENED));
     }
   }
-  return f !== null && adoptable(el, f, prev) ? adopt(el, f) : el._fn(prev);
+  return f !== null && adoptable(el, f, was ? side(f)._from : prev) ? adopt(el, f) : el._fn(prev);
 }
 /** Whether `n`'s next pass is the one its fork ran. */
 function adoptable(n: Node, f: any, prev: unknown): boolean {
@@ -991,13 +1038,22 @@ function adopt(n: Node, f: any): any {
     }
     if (!k || k & PLAIN) read(b);
   }
-  if (!isDisplay(n)) for (const o of mine) if (o !== f) o._config &= ~CONFIG_DISPLAY;
-  for (let o = f._firstChild; o; o = o._nextSibling) o._parent = n;
+  // Its values are what `n` gets, none of them a screen's older than its hold.
+  n._flags &= ~REACTIVE_FRAME_READ;
+  // What the screen has stays there until `n` shows: its hold may be written again.
+  if (side(f)._shows && !isDisplay(n)) side(f)._lent = true;
+  else give(f, n);
+  return f._statusFlags & STATUS_PENDING ? f._x._inFlight : newest(f);
+}
+
+/** What `f`'s pass created is `n`'s. */
+function give(f: Fork, n: Node): void {
+  if (!isDisplay(n)) for (const o of subtree(f)) if (o !== f) o._config &= ~CONFIG_DISPLAY;
+  for (let o: any = f._firstChild; o; o = o._nextSibling) o._parent = n;
   n._firstChild = f._firstChild;
   n._disposal = f._disposal;
   n._childCount = f._childCount;
   f._firstChild = f._disposal = null;
-  return f._statusFlags & STATUS_PENDING ? f._x._inFlight : newest(f);
 }
 
 /** A guess's truth arrived differing: a guess the screen never showed is void;
@@ -1141,6 +1197,19 @@ function phase(t: Transaction | null, queue: QueueItem[][]): QueueItem[][] | nul
   }
   own = [];
   if (lists !== null) lists._done();
+  for (const n of lagging) {
+    const f = forkOf(n);
+    // In the next flush, as any pass: its readers take theirs after it.
+    if (
+      f &&
+      !waitOf.has(f) &&
+      spent.has(n) &&
+      !heldBy(n) &&
+      ((n as any)._data ? stands(f, ALL) : adoptable(n, f, side(f)._from))
+    )
+      (enqueueSub(n), schedule());
+  }
+  lagging.clear();
   for (const n of next) touch(n);
   next.clear();
   return out;
@@ -1352,7 +1421,14 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
     if (taken.has(n)) continue;
     published.delete(n);
     commitPendingNode(n);
+    if (baseOf(n) && !(n._statusFlags & (STATUS_PENDING | STATUS_ERROR))) replaces(n);
+    // What it was created in may be the base graph's too now.
+    for (let c = creator(n); c; c = creator(c)) {
+      const b = baseOf(c);
+      if (b && spent.has(b)) lagging.add(b);
+    }
   }
+  for (const f of [...arrived]) (arrived.delete(f), replaces(f));
   if (taken.size) for (const i of [0, 1]) out[i] = out[i].filter(n => !taken.has(n as any));
 }
 
@@ -1542,7 +1618,7 @@ const every = [PENDING, FLIGHT, LATEST, PLAIN];
 const kinds = (): number[] => (windows ? every : plainly);
 /** Whether what a display pass read is what `w` (null: the screen) gives. */
 function stands(p: Fork, w: Transaction | null): boolean {
-  if (side(p)._seen?._gen !== p._depGen) return false;
+  if (spent.has(p) || side(p)._seen?._gen !== p._depGen) return false;
   for (const [el, e] of side(p)._seen!) {
     // One of its own, which differs there as `p` does.
     if (isDisplay(el) && worldOf(el) !== w && !shares(el, w)) return false;
@@ -1556,6 +1632,7 @@ function shares(x: Node, w: Transaction | null): boolean {
     held: any = forkOf(x),
     rest: Node[] = [],
     b = (x as any)._bounds;
+  if (spent.has(x)) return false;
   // A swap stands with the execution that asked for it (D-17).
   if (b?._armed && b._asked) return !(b._asked._config & CONFIG_HELD) || shares(b._asked, w);
   if (isDisplay(x)) return stands(x as Fork, w);
@@ -1584,7 +1661,10 @@ function shares(x: Node, w: Transaction | null): boolean {
     }
     for (const k of kinds())
       if (way & k) {
-        const then = k === PLAIN && heldBy(el)?._reruns.includes(x) ? el._value : view(ALL, el, k);
+        const then =
+          k === PLAIN && x._flags & REACTIVE_FRAME_READ && heldBy(el)?._reruns.includes(x)
+            ? el._value
+            : view(ALL, el, k);
         if (!alike(el, view(w, el, k, w === null ? x : undefined), then)) return false;
       }
   }
@@ -1850,8 +1930,11 @@ const planned = (n: Node, t: Transaction | null): boolean => {
 };
 /** `w` lands: its executions are the screen's. */
 function landed(w: Transaction): void {
-  if (lists !== null) for (const n of w._nodes as Node[]) lists._rescue(n);
-  for (const n of w._nodes as Node[]) touch(n);
+  for (const n of w._nodes as Node[]) {
+    touch(n);
+    // Committed in this flush: the screen has not had it (`replaces`).
+    if ((n as any)._fn) n._time = clock;
+  }
   if (seeks()) for (const n of deriving(w)) moves.add(n);
   if (guessing) {
     for (const f of guessed.get(w) ?? []) touch(basis(f));
@@ -1860,10 +1943,20 @@ function landed(w: Transaction): void {
   stale.delete(w);
   lands1 = true;
   const l = landings.get(w);
-  if (!l) return;
   landings.delete(w);
+  if (l) screens(l);
+  if (lists !== null) for (const n of w._nodes as Node[]) lists._rescue(n);
+}
+/** The executions of `l` are the screen's. */
+function screens(l: Landing): void {
   for (const [n, p] of l._plans) {
     side(p)._world = null;
+    // What it created read the screen of other holds, as any reader there.
+    for (const o of subtree(p).slice(1))
+      for (let d = o._deps; d !== null; d = d._nextDep) {
+        const t = heldBy(basis(d._dep));
+        if (t) staleReader(o, t);
+      }
     const fb = (p as any)._bounds?._fb;
     if (fb && baseOf(fb) === fb) side(fb)._world = null;
     if (isDisplay(n)) {
@@ -1875,7 +1968,10 @@ function landed(w: Transaction): void {
     side(n)._fork = p;
     if (!(n._config & CONFIG_FORKED)) forks++;
     n._config |= CONFIG_FORKED;
+    arrived.add(p);
     if (old) {
+      side(p)._shows = side(old)._shows;
+      if (side(old)._lent) spent.add(n);
       if (side(old)._ran) {
         side(p)._ran = true;
         hand(old, p);
@@ -1967,7 +2063,8 @@ const engine: ListEngine = {
   _subtree: subtree,
   _slot: slot,
   _landing: n => worldOf(n) !== null,
-  _differs: differs
+  _differs: differs,
+  _spend: x => void spent.add(x)
 };
 const hooks: AheadHooks & { shown?: unknown } = {
   _planned: planned,

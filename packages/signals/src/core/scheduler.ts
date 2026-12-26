@@ -187,6 +187,8 @@ export interface ListEngine {
   _slot(s: Computed<any>, x: any, make?: boolean): any;
   _landing(n: Computed<any>): boolean;
   _differs(f: any): void;
+  /** Rows of `x` are disposed: only another pass has all it wants. */
+  _spend(x: any): void;
 }
 /** What the engine asks of lists (rows.ts), where a bundle has both. */
 export interface ListHooks {
@@ -194,8 +196,10 @@ export interface ListHooks {
   _use(e: ListEngine): void;
   /** The signals of list `n`'s rows. */
   _slots(n: Computed<any>): Computed<any>[];
-  /** `n` commits: a row a list let go stays where another execution has it. */
+  /** `n` commits: a row it let go stays where the screen has another execution. */
   _rescue(n: Computed<any>): void;
+  /** The screen has `f`, a pass over list `n`: the rows it had besides go. */
+  _shows(n: Computed<any>, f: any): void;
   /** The display phase is over. */
   _done(): void;
   _end(x: unknown): void;

@@ -70,14 +70,14 @@ const FALLBACK = {};
 const keyAt = (d: Rows, items: any[], i: number): unknown =>
   d._byIndex ? i : d._key ? d._key(items[i]) : items[i];
 /** The rows of the arrangements `from` of a list by key, each once, in order. */
-function byKey(data: Rows, from: (Rows | undefined)[]): Map<unknown, Row[]> {
+function byKey(data: Rows, from: (Rows | null | undefined)[]): Map<unknown, Row[]> {
   const m = new Map<unknown, Row[]>(),
     seen = new Set<Root>();
   for (const d of from)
     // An aborted fallback leaves its owner without a value.
     for (let i = 0; i < (d ? d._mappings.length : 0); i++) {
       const r = d!._nodes[i];
-      if (seen.has(r)) continue;
+      if (seen.has(r) || r._flags & REACTIVE_DISPOSED) continue;
       seen.add(r);
       const k = !d!._len ? FALLBACK : d!._items ? keyAt(data, d!._items, i) : d!._offset! + i;
       let at = m.get(k);
@@ -91,7 +91,7 @@ function byKey(data: Rows, from: (Rows | undefined)[]): Map<unknown, Row[]> {
  * for a key it takes the one on `screen`, or else the first in `from`. */
 function supply(
   data: Rows,
-  from: (Rows | undefined)[],
+  from: (Rows | null | undefined)[],
   screen: Rows | undefined,
   a: any,
   b: number
@@ -112,8 +112,8 @@ function supply(
   for (let i = 0; i < n; i++)
     if (take(items ? keyAt(data, items, i) : b + i))
       items ? d._items!.push(items[i]) : all.length > 1 || (d._offset = b + i);
-    // A `repeat` window is one run of indexes: from the first there is.
-    else if (!items && all.length) break;
+    // Rows by position are one run: from the first, or from the first there is.
+    else if (data._byIndex || (!items && all.length)) break;
   d._len = n && all.length;
   d._nodes = all.map(r => r[0]);
   d._mappings = all.map(r => r[1]);
@@ -160,10 +160,15 @@ export function arrange(data: Rows, pass: (...args: any[]) => void, a: any, b: n
   const onScreen = mine && !engine._landing(c),
     shows = on ?? data,
     had = mine ? side(c)._list : data;
-  // The screen takes no row that no screen has shown (F-7).
+  // The screen takes no row that no screen has shown (F-7), and a hold's landing none
+  // that only another hold has: its own last.
   const work = supply(
     data,
-    onScreen ? [had, shows] : [had, from, shows, ...others.map(x => side(x)._list!), data],
+    onScreen
+      ? [had, shows]
+      : mine
+        ? [forkOf(n) && side(forkOf(n))._list!, shows, data, had]
+        : [from, shows, ...others.map(x => side(x)._list!), data],
     onScreen ? undefined : (from ?? (forkOf(n) && side(forkOf(n))._list) ?? on),
     a,
     b
@@ -205,7 +210,6 @@ function enroll(data: Rows, r: Root): void {
     if (made && !engine._stood(o as Fork)) again = true;
     for (let d = o._deps; d; d = d._nextDep) {
       const b = isDisplay(d._dep as Node) && side(d._dep)?._base;
-      if (back && d._dep._config & CONFIG_HELD) again = true;
       if (made && b) repoint(d, b);
     }
     if (made) o._config &= ~CONFIG_DISPLAY;
@@ -257,12 +261,40 @@ function release(data: Rows, rows: Iterable<Root>, mine: boolean): void {
     if (!has.has(r)) r.dispose();
   }
 }
-/** The base graph's pass commits: a row it let go stays where another execution
- * has it. */
+/** The base graph's pass commits: a row it let go stays where the screen has
+ * another execution. */
 function rescue(data: Rows): void {
-  for (const x of engine._besides(data._node!))
-    for (const r of side(x)._list!._nodes) if (r._flags & REACTIVE_ZOMBIE) unpark(data, r);
-  data._was = undefined;
+  const f = forkOf(data._node!);
+  for (const r of (f && side(f)._list?._nodes) ?? [])
+    if (r._flags & REACTIVE_ZOMBIE) unpark(data, r);
+  settled.add(data);
+}
+/** Lists whose base graph committed in this flush: `_was` is what the screen had. */
+const settled = new Set<Rows>();
+/** The screen has `f`: the rows it had and `f` has not are disposed, whichever
+ * execution has them. */
+function shows(n: Node, f: Fork): void {
+  const s = side(f),
+    data: Rows = (n as any)._data,
+    now = s._list!,
+    had = s._shows ? (s._shows as Rows) : (data._was ?? data);
+  if (had === now) return;
+  s._shows = now;
+  const has = new Set(now._nodes);
+  let any = false;
+  for (const r of had._nodes)
+    if (!has.has(r) && !(r._flags & REACTIVE_DISPOSED)) {
+      any = true;
+      r._parentComputed = n;
+      r.dispose();
+    }
+  if (any) lapse(data);
+}
+/** Marks the executions a disposed row is in. */
+function lapse(data: Rows): void {
+  const dead = (d: Rows): boolean => d._nodes.some(r => r._flags & REACTIVE_DISPOSED);
+  if (dead(data)) engine._spend(data._node);
+  for (const x of engine._besides(data._node!)) if (dead(side(x)._list!)) engine._spend(x);
 }
 /** What a row's item and index signals give in each execution is their place in
  * its arrangement. */
@@ -311,7 +343,10 @@ const hooks: ListHooks = {
     const d: Rows | undefined = (n as any)._data;
     if (d) rescue(d);
   },
+  _shows: shows,
   _done() {
+    for (const d of settled) d._was = undefined;
+    settled.clear();
     for (const n of doubled) (enqueueSub(n), schedule());
     doubled.clear();
   },

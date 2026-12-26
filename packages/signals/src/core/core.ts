@@ -147,11 +147,12 @@ GlobalQueue._update = el => {
     (el as any)._modified = true;
     globalQueue.enqueue(EFFECT_USER, (el as any)._run);
   }
+  // Display work is the display phase's, under a parked owner too.
+  else if (ahead !== null && ahead._defer(el)) {
+  }
   // A zombie's fate is the seam's; it runs now only for its lane's re-staging,
   // which shows ahead of any park (#3463).
   else if (el._flags & REACTIVE_ZOMBIE) deferZombie(el);
-  else if (ahead !== null && ahead._defer(el)) {
-  }
   // Under the lane engine, cancel a lane-frame zombie's lane dirty
   // (#3698, #4137) or defer one whose mainline owner is closing unheld
   // (#5160). Folded away without the lane engine.

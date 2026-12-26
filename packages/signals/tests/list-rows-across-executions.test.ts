@@ -268,6 +268,9 @@ describe("a held removal that is undone (#5609)", () => {
   });
 });
 
+// Content is cleaned up by the frame that stops showing it, and is not returned to:
+// a guess on screen that removes a row disposes it. A held removal, which no frame
+// has shown, disposes nothing (#5609).
 describe("a guessed removal", () => {
   const guess = (k: Kit, items: string[], after?: (set: any) => void, options?: any) => {
     let g!: ReturnType<typeof gate>;
@@ -280,34 +283,35 @@ describe("a guessed removal", () => {
     return g;
   };
 
-  it("taken back: the same rows return, with their indexes", async () => {
+  it("taken back: the rows that stayed keep, and the removed one is made again", async () => {
     const k = kit();
     const g = guess(k, ["a", "b", "c"]);
     g.start();
     expect(k.screen()).toBe("a#1@0 c#3@1");
-    expect(k.cleaned()).toBe("");
+    expect(k.cleaned()).toBe("-b#2");
     await g.end();
-    expect(k.screen()).toBe("a#1@0 b#2@1 c#3@2");
+    expect(k.screen()).toBe("a#1@0 b#4@1 c#3@2");
     expect(k.cleaned()).toBe("");
   });
 
-  it("confirmed: the row is cleaned up then, once", async () => {
+  it("confirmed: the row is cleaned up as it leaves the screen, once", async () => {
     const k = kit();
     const g = guess(k, ["a", "b", "c"], set => set(["a", "c"]));
     g.start();
-    expect(k.cleaned()).toBe("");
+    expect(k.cleaned()).toBe("-b#2");
     await g.end();
     expect(k.screen()).toBe("a#1@0 c#3@1");
-    expect(k.cleaned()).toBe("-b#2");
+    expect(k.cleaned()).toBe("");
   });
 
-  it("of repeated items: each copy returns to its place", async () => {
+  it("of repeated items: each copy is made again in its place", async () => {
     const k = kit();
     const g = guess(k, ["b", "a", "b", "a"]);
     g.start();
     expect(k.screen()).toBe("a#2@0 a#4@1");
+    expect(k.cleaned()).toBe("-b#1 -b#3");
     await g.end();
-    expect(k.screen()).toBe("b#1@0 a#2@1 b#3@2 a#4@3");
+    expect(k.screen()).toBe("b#5@0 a#2@1 b#6@2 a#4@3");
     expect(k.cleaned()).toBe("");
   });
 
@@ -316,9 +320,9 @@ describe("a guessed removal", () => {
     const g = guess(k, ["b"], undefined, { fallback: () => k.row()("none") });
     g.start();
     expect(k.screen()).toBe("none#2");
-    expect(k.cleaned()).toBe("");
+    expect(k.cleaned()).toBe("-b#1");
     await g.end();
-    expect(k.screen()).toBe("b#1@0");
+    expect(k.screen()).toBe("b#3@0");
     expect(k.cleaned()).toBe("-none#2");
   });
 
@@ -449,10 +453,10 @@ describe("a guessed addition", () => {
     g[0].start();
     g[1].start();
     expect(k.screen()).toBe("a#1@0 c#3@1 x#4@2");
-    expect(k.cleaned()).toBe("");
+    expect(k.cleaned()).toBe("-b#2");
     await g[0].end();
     expect(k.screen()).toBe("a#1@0 c#3@1 x#4@2");
-    expect(k.cleaned()).toBe("-b#2");
+    expect(k.cleaned()).toBe("");
     await g[1].end();
     expect(k.screen()).toBe("a#1@0 c#3@1 x#4@2");
     expect(k.cleaned()).toBe("");
@@ -603,9 +607,9 @@ describe("repeat", () => {
     });
     g.start();
     expect(k.screen()).toBe("none#4");
-    expect(k.cleaned()).toBe("");
+    expect(k.cleaned()).toBe("-0#1 -1#2 -2#3");
     await g.end();
-    expect(k.screen()).toBe("0#1 1#2 2#3");
+    expect(k.screen()).toBe("0#5 1#6 2#7");
     expect(k.cleaned()).toBe("-none#4");
   });
 });
@@ -666,7 +670,7 @@ describe("what a row reads", () => {
     expect(k.cleaned()).toBe("");
   });
 
-  it("a list inside a row keeps its rows through the outer guess", async () => {
+  it("a list inside a row goes and is made again with its row", async () => {
     const k = kit();
     let g!: ReturnType<typeof gate>;
     k.root(() => {
@@ -686,8 +690,9 @@ describe("what a row reads", () => {
     const start = k.screen();
     g.start();
     expect(k.screen()).toBe(start.split(" ")[1]);
+    expect(k.cleaned()).toBe("-q#3 -p#2 -a#1");
     await g.end();
-    expect(k.screen()).toBe(start);
+    expect(k.screen()).toBe("a#7@p#8+q#9 " + start.split(" ")[1]);
     expect(k.cleaned()).toBe("");
   });
 });
