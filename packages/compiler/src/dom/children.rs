@@ -92,6 +92,9 @@ impl<'a> AstDomTransform<'a, '_> {
         // (chained from the previous match) — browsers normalize the document
         // shell, so positional walks are unreliable there.
         let html_tag_walk = self.hydratable && tag_name == "html";
+        if self.hydratable && tag_name == "head" {
+            self.head_ids.insert(element_id.to_string());
+        }
         let mut previous_html_child: Option<String> = None;
         let content_start = template.html.len();
         let dropped = self.leading_line_break_end(tag_name, &element.children);
@@ -1119,6 +1122,9 @@ impl<'a> AstDomTransform<'a, '_> {
             .ast()
             .expression_string_literal(span, self.ast().str(tag_name), None);
 
+        if index == 0 && self.head_ids.contains(parent) {
+            return self.first_child_expression(span, parent);
+        }
         if index == 0 {
             self.template_state.uses_get_first_child = true;
             return self.call_identifier(

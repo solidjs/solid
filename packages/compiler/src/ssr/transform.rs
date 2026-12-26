@@ -2257,6 +2257,19 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             template.push_expr(hole);
         }
         template.current_mut().push('>');
+        // The client's head walk starts after this marker: the server's
+        // prelude lands ahead of it, and so do nodes a browser extension
+        // prepends before hydration (#5480). A head with no children has no
+        // walk to start.
+        if self.hydratable
+            && tag_name == "head"
+            && element
+                .children
+                .iter()
+                .any(|child| !matches!(child, JSXChild::Text(text) if text.value.trim().is_empty()))
+        {
+            template.current_mut().push_str("<!--h-->");
+        }
         if !is_void_element(&tag_name) {
             self.append_children(
                 &tag_name,

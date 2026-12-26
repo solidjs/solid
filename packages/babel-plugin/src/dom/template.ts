@@ -127,11 +127,17 @@ function pruneUnusedWalks(decl: t.VariableDeclaration, after: t.Node[]) {
     const init = declarator.init;
     const isWalk =
       t.isIdentifier(declarator.id) &&
-      t.isMemberExpression(init) &&
-      !init.computed &&
-      t.isIdentifier(init.object) &&
-      t.isIdentifier(init.property) &&
-      (init.property.name === "firstChild" || init.property.name === "nextSibling");
+      ((t.isMemberExpression(init) &&
+        !init.computed &&
+        t.isIdentifier(init.object) &&
+        t.isIdentifier(init.property) &&
+        (init.property.name === "firstChild" || init.property.name === "nextSibling")) ||
+        // a hydratable <head>'s first-child walk
+        (t.isCallExpression(init) &&
+          t.isIdentifier(init.callee) &&
+          init.callee.name.endsWith("getHeadStart") &&
+          init.arguments.length === 1 &&
+          t.isIdentifier(init.arguments[0])));
     if (isWalk && !read.has((declarator.id as t.Identifier).name)) continue;
     collect(declarator);
     kept.push(declarator);

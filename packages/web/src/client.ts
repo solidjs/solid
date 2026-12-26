@@ -2603,25 +2603,6 @@ export function hydrate(code, element, options = {}) {
   }
   const mount = () => render(code, element, [...element.childNodes], options);
   if (hy.done) return mount();
-  // #3081: the server splices useHead's charset/base prelude immediately
-  // after the <head> open tag — a byte-placement constraint (charset within
-  // the first 1024 bytes, base before URL-bearing tags) the parser has
-  // already consumed by now. The compiled walk reads head's children
-  // positionally, so registry-INSERTED tags (data-dh without the data-dhf
-  // in-place-rewrite stash) sitting ahead of the shell's authored children
-  // shift every read by one. Move that leading run — inert metas in an
-  // unrendered element — to the end of head before any claiming. For apps
-  // without a prelude the loop exits on its first check. It walks a snapshot
-  // of head's children: when the run is the whole head (no authored
-  // children), a live walk would reach the moved tags again and rotate the
-  // head forever.
-  const head = (element.nodeType === 9 ? element : element.ownerDocument).head;
-  if (head && element.contains(head)) {
-    for (const n of [...head.childNodes] as Element[]) {
-      if (n.nodeType !== 1 || !n.hasAttribute("data-dh") || n.hasAttribute("data-dhf")) break;
-      head.appendChild(n);
-    }
-  }
   options.renderId ||= "";
   hy.modules ||= {};
   hy.loading ||= {};
@@ -2841,6 +2822,15 @@ export function getNextElement(template) {
   if (sharedConfig.completed) sharedConfig.completed.add(node);
   sharedConfig.registry.delete(key);
   return node;
+} /** Hydration-walk primitive; not for hand-written code. @internal */
+export function getHeadStart(head: Node): ChildNode | null;
+
+// The head's shell children start after the server's `<!--h-->` marker: the
+// useHead prelude (#3081, charset/base by byte placement) and nodes a browser
+// extension prepends before hydration (#5480) sit ahead of it.
+export function getHeadStart(head) {
+  for (let n = head.firstChild; n; n = n.nextSibling) if (n.data === "h") return n.nextSibling;
+  return head.firstChild;
 } /** Hydration-walk primitive; not for hand-written code. @internal */
 export function getNextMatch(start: Node, elementName: string): Element;
 
