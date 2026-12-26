@@ -75,28 +75,30 @@ const template = props => {
   );
   _$insert(
     _el$4,
-    _$createComponent(
-      Child,
-      _$mergeProps(
-        {
-          name: "Jason"
-        },
-        () => dynamicSpread(),
-        {
-          ref(r$) {
-            var _ref$3 = props.ref;
-            typeof _ref$3 === "function" || Array.isArray(_ref$3)
-              ? _$applyRef(_ref$3, r$)
-              : (props.ref = r$);
+    (() => {
+      var _ref$3 = props.ref;
+      return _$createComponent(
+        Child,
+        _$mergeProps(
+          {
+            name: "Jason"
           },
-          get children() {
-            var _el$6 = _tmpl$2();
-            _$insert(_el$6, content);
-            return _el$6;
+          () => dynamicSpread(),
+          {
+            ref(r$) {
+              typeof _ref$3 === "function" || Array.isArray(_ref$3)
+                ? _$applyRef(_ref$3, r$)
+                : (props.ref = r$);
+            },
+            get children() {
+              var _el$6 = _tmpl$2();
+              _$insert(_el$6, content);
+              return _el$6;
+            }
           }
-        }
-      )
-    ),
+        )
+      );
+    })(),
     _el$8
   );
   _$insert(
@@ -490,14 +492,16 @@ class Template29 extends ParentComponent {
 const template30 = _$createComponent(Comp, {
   ref: binding
 });
-const template31 = _$createComponent(Comp, {
-  ref(r$) {
-    var _ref$5 = binding.prop;
-    typeof _ref$5 === "function" || Array.isArray(_ref$5)
-      ? _$applyRef(_ref$5, r$)
-      : (binding.prop = r$);
-  }
-});
+const template31 = (() => {
+  var _ref$5 = binding.prop;
+  return _$createComponent(Comp, {
+    ref(r$) {
+      typeof _ref$5 === "function" || Array.isArray(_ref$5)
+        ? _$applyRef(_ref$5, r$)
+        : (binding.prop = r$);
+    }
+  });
+})();
 const template32 = _$createComponent(Comp, {
   ref(r$) {
     var _ref$6 = refFn;
@@ -515,14 +519,16 @@ const template34 = _$createComponent(Comp, {
       : (refUnknown = r$);
   }
 });
-const template35 = _$createComponent(Comp, {
-  ref(r$) {
-    var _ref$8 = binding?.prop;
-    typeof _ref$8 === "function" || Array.isArray(_ref$8)
-      ? _$applyRef(_ref$8, r$)
-      : !!binding && (binding.prop = r$);
-  }
-});
+const template35 = (() => {
+  var _ref$8 = binding?.prop;
+  return _$createComponent(Comp, {
+    ref(r$) {
+      typeof _ref$8 === "function" || Array.isArray(_ref$8)
+        ? _$applyRef(_ref$8, r$)
+        : !!binding && (binding.prop = r$);
+    }
+  });
+})();
 const template36 = _$createComponent(Comp, {});
 const template37 = _$createComponent(Comp, {});
 function MyComponent(props) {

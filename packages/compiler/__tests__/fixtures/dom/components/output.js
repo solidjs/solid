@@ -61,19 +61,21 @@ const template = (props) => {
 			return _tmpl$3();
 		}
 	})), _el$6);
-	_$insert(_el$4, _$createComponent(Child, _$mergeProps({ name: "Jason" }, () => {
-		return dynamicSpread();
-	}, {
-		ref(r$) {
-			var _ref$3 = props.ref;
-			typeof _ref$3 === "function" || Array.isArray(_ref$3) ? _$applyRef(_ref$3, r$) : props.ref = r$;
-		},
-		get children() {
-			var _el$7 = _tmpl$2();
-			_$insert(_el$7, content);
-			return _el$7;
-		}
-	})), _el$8);
+	_$insert(_el$4, (() => {
+		var _ref$3 = props.ref;
+		return _$createComponent(Child, _$mergeProps({ name: "Jason" }, () => {
+			return dynamicSpread();
+		}, {
+			ref(r$) {
+				typeof _ref$3 === "function" || Array.isArray(_ref$3) ? _$applyRef(_ref$3, r$) : props.ref = r$;
+			},
+			get children() {
+				var _el$7 = _tmpl$2();
+				_$insert(_el$7, content);
+				return _el$7;
+			}
+		}));
+	})(), _el$8);
 	_$insert(_el$4, (() => {
 		var _ref$4 = props.consumerRef();
 		return _$createComponent(Context.Consumer, {
@@ -331,8 +333,8 @@ class Template29 extends ParentComponent {
 	};
 }
 const template30 = _$createComponent(Comp, { ref: binding });
+var _ref$5 = binding.prop;
 const template31 = _$createComponent(Comp, { ref(r$) {
-	var _ref$5 = binding.prop;
 	typeof _ref$5 === "function" || Array.isArray(_ref$5) ? _$applyRef(_ref$5, r$) : binding.prop = r$;
 } });
 const template32 = _$createComponent(Comp, { ref(r$) {
@@ -344,8 +346,8 @@ const template34 = _$createComponent(Comp, { ref(r$) {
 	var _ref$7 = refUnknown;
 	typeof _ref$7 === "function" || Array.isArray(_ref$7) ? _$applyRef(_ref$7, r$) : refUnknown = r$;
 } });
+var _ref$8 = binding?.prop;
 const template35 = _$createComponent(Comp, { ref(r$) {
-	var _ref$8 = binding?.prop;
 	typeof _ref$8 === "function" || Array.isArray(_ref$8) ? _$applyRef(_ref$8, r$) : !!binding && (binding.prop = r$);
 } });
 const template36 = _$createComponent(Comp, {});

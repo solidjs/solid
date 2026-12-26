@@ -66,19 +66,21 @@ const template = (props) => {
 			return _$getNextElement(_tmpl$3);
 		}
 	})), _el$10, _el$11);
-	_$insert(_el$7, _$createComponent(Child, _$mergeProps({ name: "Jason" }, () => {
-		return dynamicSpread();
-	}, {
-		ref(r$) {
-			var _ref$3 = props.ref;
-			typeof _ref$3 === "function" || Array.isArray(_ref$3) ? _$applyRef(_ref$3, r$) : props.ref = r$;
-		},
-		get children() {
-			var _el$12 = _$getNextElement(_tmpl$2);
-			_$insert(_el$12, content);
-			return _el$12;
-		}
-	})), _el$14, _el$15);
+	_$insert(_el$7, (() => {
+		var _ref$3 = props.ref;
+		return _$createComponent(Child, _$mergeProps({ name: "Jason" }, () => {
+			return dynamicSpread();
+		}, {
+			ref(r$) {
+				typeof _ref$3 === "function" || Array.isArray(_ref$3) ? _$applyRef(_ref$3, r$) : props.ref = r$;
+			},
+			get children() {
+				var _el$12 = _$getNextElement(_tmpl$2);
+				_$insert(_el$12, content);
+				return _el$12;
+			}
+		}));
+	})(), _el$14, _el$15);
 	_$insert(_el$7, (() => {
 		var _ref$4 = props.consumerRef();
 		return _$createComponent(Context.Consumer, {

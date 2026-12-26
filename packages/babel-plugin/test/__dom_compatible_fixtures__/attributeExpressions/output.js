@@ -726,20 +726,26 @@ const template88 = _el$103;
     ref: null
   };
   const Div = _ => [];
-  const valid = _$createComponent(Div, {
-    ref(r$) {
-      var _ref$1 = o.ref;
-      typeof _ref$1 === "function" || Array.isArray(_ref$1) ? _$applyRef(_ref$1, r$) : (o.ref = r$);
-    }
-  });
-  const invalid = _$createComponent(Div, {
-    ref(r$) {
-      var _ref$10 = o?.ref;
-      typeof _ref$10 === "function" || Array.isArray(_ref$10)
-        ? _$applyRef(_ref$10, r$)
-        : !!o && (o.ref = r$);
-    }
-  });
+  const valid = (() => {
+    var _ref$1 = o.ref;
+    return _$createComponent(Div, {
+      ref(r$) {
+        typeof _ref$1 === "function" || Array.isArray(_ref$1)
+          ? _$applyRef(_ref$1, r$)
+          : (o.ref = r$);
+      }
+    });
+  })();
+  const invalid = (() => {
+    var _ref$10 = o?.ref;
+    return _$createComponent(Div, {
+      ref(r$) {
+        typeof _ref$10 === "function" || Array.isArray(_ref$10)
+          ? _$applyRef(_ref$10, r$)
+          : !!o && (o.ref = r$);
+      }
+    });
+  })();
 }
 const template89 = _tmpl$4();
 const template90 = _tmpl$4();

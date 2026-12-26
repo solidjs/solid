@@ -7,6 +7,7 @@ use crate::dom::element::AstDomTransform;
 /// Target-neutral hooks for the component `ref` protocol (Babel's ref
 /// branches in `shared/component.ts`, applied by every generate mode).
 pub(crate) trait RefPropertyContext<'a> {
+    const IS_SSR: bool;
     fn allocator(&self) -> &'a oxc_allocator::Allocator;
     /// `binding.kind === "const" || binding.kind === "module"` for a plain
     /// identifier ref target.
@@ -16,6 +17,8 @@ pub(crate) trait RefPropertyContext<'a> {
 }
 
 impl<'a> RefPropertyContext<'a> for AstDomTransform<'a, '_> {
+    const IS_SSR: bool = false;
+
     fn allocator(&self) -> &'a oxc_allocator::Allocator {
         self.allocator
     }
@@ -102,13 +105,19 @@ pub(crate) fn component_ref_property<'a, C: RefPropertyContext<'a>>(
     let assign_fallback = assignment_fallback(allocator, span, &value, identifier("r$"))?;
     let ref_id = ctx.next_ref_id();
     let mut statements = ast.vec();
-    statements.push(crate::shared::ast::variable_statement(
+    let read_in_setup = !C::IS_SSR && !matches!(value, Expression::Identifier(_));
+    let read = crate::shared::ast::variable_statement(
         allocator,
         span,
         VariableDeclarationKind::Var,
         &ref_id,
         value,
-    ));
+    );
+    if read_in_setup {
+        setup.push(read);
+    } else {
+        statements.push(read);
+    }
     let test = callable_test(allocator, span, identifier(&ref_id));
     ctx.mark_uses_apply_ref();
     statements.push(ast.statement_expression(

@@ -87,6 +87,12 @@ export default function transformComponent(
     props: t.Expression[] = [],
     runningObject: Array<t.ObjectProperty | t.ObjectMethod> = [],
     dynamicSpread = false;
+  function refRead(id: t.Identifier, value: t.Expression) {
+    const read = t.variableDeclaration("var", [t.variableDeclarator(id, value)]);
+    if (config.generate === "ssr" || t.isIdentifier(value)) return [read];
+    exprs.push(read);
+    return [];
+  }
   const children = filterChildren(path.get("children"));
   const hasChildren = children.some(
     ({ node }) => !t.isJSXText(node) || componentChildText(node).length > 0
@@ -156,9 +162,7 @@ export default function transformComponent(
                   t.identifier("ref"),
                   [t.identifier("r$")],
                   t.blockStatement([
-                    t.variableDeclaration("var", [
-                      t.variableDeclarator(refIdentifier, value.expression)
-                    ]),
+                    ...refRead(refIdentifier, value.expression),
                     t.expressionStatement(
                       t.conditionalExpression(
                         t.logicalExpression(
@@ -193,9 +197,7 @@ export default function transformComponent(
                   t.identifier("ref"),
                   [t.identifier("r$")],
                   t.blockStatement([
-                    t.variableDeclaration("var", [
-                      t.variableDeclarator(refIdentifier, value.expression)
-                    ]),
+                    ...refRead(refIdentifier, value.expression),
                     t.expressionStatement(
                       t.conditionalExpression(
                         t.logicalExpression(
