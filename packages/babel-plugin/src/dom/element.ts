@@ -649,6 +649,9 @@ function transformAttributes(
    * 2. When is an object, the key is a string, and value is string/numeric
    * 3. Remove properties from object when value is undefined/null
    * 4. When `value.evaluate().confident`
+   * 5. Only before the first spread; later properties must override it, so they
+   *    stay in the object. One with `!important` is also inlined, because
+   *    `setProperty()` ignores such a value
    *
    * Also, when `key` is computed value is also `value.evaluate().confident`
    */
@@ -682,9 +685,11 @@ function transformAttributes(
           .get("expression")
           .get("properties") as BabelPath[];
         const toRemoveProperty: babelTypes.ObjectProperty[] = [];
+        let afterSpread = false;
         for (let i = 0; i < properties.length; i++) {
           const property = properties[i];
 
+          if (t.isSpreadElement(property)) afterSpread = true;
           if (!t.isObjectProperty(property)) continue;
           if (property.computed) {
             /* { [computed]: `${1+1}px` } => { [computed]: `2px` } */
@@ -700,7 +705,12 @@ function transformAttributes(
             const key = t.isIdentifier(property.key)
               ? property.key.name
               : (property.key as babelTypes.StringLiteral | babelTypes.NumericLiteral).value;
-            if (t.isStringLiteral(property.value) || t.isNumericLiteral(property.value)) {
+            if (afterSpread) {
+              const r = (propertiesNode[i].get("value") as BabelPath).evaluate();
+              if (r.confident && typeof r.value === "string" && r.value.includes("!")) {
+                inlinedStyle += `${key}:${r.value};`;
+              }
+            } else if (t.isStringLiteral(property.value) || t.isNumericLiteral(property.value)) {
               inlinedStyle += `${key}:${property.value.value};`;
               toRemoveProperty.push(property);
             } else if (

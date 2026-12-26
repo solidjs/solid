@@ -127,6 +127,29 @@ describe("#3180: style bindings during hydration", () => {
     expect(div.style.color).toBe("green");
   });
 
+  test("a literal after a style spread keeps winning on the first update", () => {
+    container.innerHTML = '<div _hk="0" style="width:1px;color:red"></div>';
+    const div = container.firstElementChild as HTMLDivElement;
+
+    let setStyles!: (v: Record<string, string>) => void;
+    dispose = hydrate(() => {
+      const [styles, _setStyles] = createSignal<Record<string, string>>({
+        color: "blue",
+        width: "1px"
+      });
+      setStyles = _setStyles;
+      return <div style={{ ...styles(), color: "red" }} />;
+    }, container);
+
+    expect(container.firstElementChild).toBe(div);
+    expect(div.style.color).toBe("red");
+
+    setStyles({ color: "green", width: "2px" });
+    flush();
+    expect(div.style.color).toBe("red");
+    expect(div.style.width).toBe("2px");
+  });
+
   test("post-hydration renders still apply styles immediately (control)", () => {
     container.innerHTML = '<div _hk="0"></div>';
     dispose = hydrate(() => <div />, container);
