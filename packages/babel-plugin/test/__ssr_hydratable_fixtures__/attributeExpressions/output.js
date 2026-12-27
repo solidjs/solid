@@ -283,7 +283,7 @@ const template21 = _$ssr(_tmpl$16, _v$32, _v$33);
 var _v$34 = _$ssrHydrationKey();
 const template22 = _$ssr(_tmpl$17, _v$34);
 var _v$35 = _$ssrHydrationKey(),
-  _v$36 = () => _$ssrAttribute("disabled", "t" in _$escape(test, true)),
+  _v$36 = () => _$ssrAttribute("disabled", "t" in test),
   _v$37 = () => "t" in test && "true";
 const template23 = _$ssr(_tmpl$18, _v$35, _v$36, _v$37);
 const template24 = _$ssrElement("a", props, undefined, true, _sk$3, " something");

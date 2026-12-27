@@ -518,6 +518,17 @@ describe("universal applyRef", () => {
   });
 });
 
+// The compilers emit an unguarded `ref(() => forwarded, el)` for a const binding.
+describe("universal ref", () => {
+  it("ignores an omitted ref and still calls a provided one", () => {
+    const el = { tag: "c" };
+    const seen = [];
+    expect(() => r.ref(() => undefined, el)).not.toThrow();
+    r.ref(() => e => seen.push(e), el);
+    expect(seen).toEqual([el]);
+  });
+});
+
 // spread's update effect removes dropped props and skips unchanged values —
 // both branches only run on subsequent invocations of the effect.
 describe("universal spread reactive updates", () => {
