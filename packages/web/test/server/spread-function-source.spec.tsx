@@ -4,6 +4,8 @@
 import { describe, expect, test } from "vitest";
 import { renderToString, dynamic, mergeProps, ssrElement } from "@solidjs/web";
 import { createSignal, createStore, omit } from "solid-js";
+// @ts-expect-error jsdom ships no types
+import { JSDOM } from "jsdom";
 
 // Regression (#2815): SSR dropped props whose spread source is a function.
 // The compiler passes spread sources lazily (`mergeProps({...static}, fn)`).
@@ -97,6 +99,14 @@ describe("SSR spread with function source (#2815)", () => {
 
     expect(html).toMatch(/data-x="x"\s*>something<\/textarea>/);
     expect(html).not.toContain(' defaultValue="something"');
+  });
+
+  test.each([
+    [{ value: "\nA & B" }, "\nA & B"],
+    [{ defaultValue: "\r\n\r\nB" }, "\n\nB"]
+  ])("preserves leading line breaks when parsing a textarea with %o", (props, expected) => {
+    const html = renderToString(() => <textarea {...props} />);
+    expect(JSDOM.fragment(html).querySelector("textarea").value).toBe(expected);
   });
 
   test("a lone spread whose source is null or undefined is an empty spread (#3297)", () => {

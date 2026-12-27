@@ -5523,7 +5523,10 @@ export function ssrElement(tag, props, children, needsId, skip, attrs) {
       }
       if (info.textarea && (prop === "value" || prop === "defaultValue")) {
         const value = props[prop];
-        if (value != null) children = escape(value);
+        if (value == null) continue;
+        children = escape(value);
+        // The HTML parser drops one newline immediately after <textarea>.
+        if (typeof children === "string" && /^[\r\n]/.test(children)) children = "\n" + children;
         continue;
       }
       if (ChildProperties.has(prop)) {
