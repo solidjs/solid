@@ -1417,8 +1417,9 @@ const laneSeams = (t: Transaction | null): void => {
       // as mainline, joins the parked frame on its first held read and reads
       // the staging, then re-enters the lane at its guess read and leaks
       // again — every round (#4014). A computed is already seated by its
-      // override, but a written guess's own pass is not.
-      if (l?._lane && ((r as any)._type || r._config & CONFIG_GUESS))
+      // override, but a written guess's own pass is not. Nor does a computed
+      // whose removal is staged run unseated, though still on screen (D-9, #5703).
+      if (l?._lane && ((r as any)._type || r._config & CONFIG_GUESS || r._flags & REACTIVE_ZOMBIE))
         r._flags |= REACTIVE_LANE_DIRTY;
       // R5 for an async reader: its frame pass asked the frame's question
       // (F-6's lane gets its own pass now). That flight is the frame's
