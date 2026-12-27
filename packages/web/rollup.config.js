@@ -43,7 +43,7 @@ const plugins = [
     presets: ["@babel/preset-typescript"]
   }),
   cleanup({
-    comments: ["some", /PURE/, /@vite-ignore/],
+    comments: ["some", /PURE/],
     extensions: [".js", ".ts"]
   })
 ];
@@ -251,10 +251,17 @@ export default [
     plugins: [replaceFlags(false, true)].concat(plugins)
   },
   {
+    // Vite's dev server serves this file by default and warns about the import()
+    // in loadModuleAssets unless its @vite-ignore is kept (#5694). Vite's build
+    // does not warn, so the production file stays without the extra bytes.
     input: "src/index.ts",
     output: { file: "dist/web.dev.js", format: "es" },
     external: ["solid-js", "solid-js/internal"],
-    plugins: [replaceDev(true)].concat(plugins)
+    plugins: [
+      replaceDev(true),
+      ...plugins.slice(0, -1),
+      cleanup({ comments: ["some", /PURE/, /@vite-ignore/], extensions: [".js", ".ts"] })
+    ]
   },
   {
     input: "storage/src/index.ts",

@@ -2,4 +2,4 @@
 "@solidjs/web": patch
 ---
 
-Keep the `@vite-ignore` directive on `loadModuleAssets`' dynamic import in the browser bundles, so Vite no longer warns on the prebundled `@solidjs/web` when `cacheDir` is outside `node_modules`.
+The development build (`web.dev.js`) keeps the `@vite-ignore` comment on its dynamic import, so a Vite dev server that loads it from a `cacheDir` outside `node_modules` no longer warns about it.
