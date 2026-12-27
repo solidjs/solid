@@ -3359,6 +3359,7 @@ export function renderToStream(code, options = {}) {
     caught.add(wire);
   };
   context.flushed = () => firstFlushed;
+  context._hold = { held: new Set(), sizes: new Set() };
   // An <Errored> whose finished markup is in the shell draws its finished
   // fallback in place of it until the shell is handed to the sink (#4287);
   // what the replaced content left pending goes with it (`dropSubtree`).
@@ -3582,6 +3583,14 @@ export function renderToStream(code, options = {}) {
     shellEdits.length = 0;
     html = "";
   }
+  function shellSent() {
+    firstFlushed = true;
+    if (!shellAwaited) tmp = "";
+    const { held } = context._hold;
+    if (completed || !held) return;
+    context._hold.held = null;
+    for (const move of held) move();
+  }
   // Flush attempts run on microtasks — never paying a macrotask of
   // first-byte latency — with two guards:
   //
@@ -3750,8 +3759,7 @@ export function renderToStream(code, options = {}) {
           buffer.write(tmp);
           // Shell TTFB is never deferred — flush the handoff synchronously.
           buffer.flush();
-          if (!shellAwaited) tmp = "";
-          firstFlushed = true;
+          shellSent();
           if (completed) {
             dispose();
             writable.end();
@@ -3907,8 +3915,7 @@ export function renderToStream(code, options = {}) {
             buffer.write(tmp);
             // Shell TTFB is never deferred — flush the handoff synchronously.
             buffer.flush();
-            if (!shellAwaited) tmp = "";
-            firstFlushed = true;
+            shellSent();
             if (completed) {
               dispose();
               writable.end();

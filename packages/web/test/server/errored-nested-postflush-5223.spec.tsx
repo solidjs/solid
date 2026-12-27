@@ -74,6 +74,33 @@ describe("#5223: a nested Loading failing after the shell keeps its fallback", (
     );
   }
 
+  test("a lone Loading whose own fallback waited still gets the Errored fallback", async () => {
+    function Page() {
+      const name = createMemo(async () => {
+        await sleep(1);
+        return "ready";
+      });
+      const user = createMemo(async (): Promise<string> => {
+        await sleep(20);
+        throw new Error("no user");
+      });
+      return (
+        <main>
+          <Errored fallback={<p>failed</p>}>
+            <Loading fallback={<i>loading {name()}</i>}>
+              <u>{user()}</u>
+            </Loading>
+          </Errored>
+        </main>
+      );
+    }
+    const { shell, rest } = await recordStream(() => <Page />, { onError() {} });
+    const key = /<template id="pl-([^"]+)">/.exec(shell)![1];
+    expect(strip(shell)).toContain("ready");
+    expect(rest).toContain(`<template id="${key}" e>`);
+    expect(rest).toContain("failed");
+  });
+
   test("a falsy rejection fails the fragment as an Error does", async () => {
     for (const reason of [undefined, null]) {
       const { shell, rest } = await recordStream(() => <App reason={reason} />, {

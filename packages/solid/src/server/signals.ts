@@ -3862,6 +3862,26 @@ export type ShellContainer = {
   region(from: string, to: string, scope: string | undefined): void;
   drop(scope: string, rerun?: boolean): void;
 };
+/**
+ * What releases the `<Errored>` markup in a `<Loading>` or the shell once it is
+ * sent. `sizes`: the length of each placeholder or, negated, of what comes
+ * before the first hole of one whose fallback waits (0: outer holes hide it).
+ * @internal
+ */
+export type MarkupHold = {
+  held: Set<(next?: MarkupHold) => void> | null;
+  readonly sizes: Set<number>;
+  outer?: MarkupHold;
+};
+/** @internal */
+export function closeHold(hold: MarkupHold): void {
+  const { held } = hold;
+  if (!held) return;
+  hold.held = null;
+  let next = hold.outer;
+  while (next && !next.held) next = next.outer;
+  for (const move of held) move(next);
+}
 const containers = /* @__PURE__ */ new WeakMap<object, FragmentContainer>();
 /** @internal A registered `<Loading>`'s content owner and its fragment. */
 export function setFragmentContainer(owner: Owner, container: FragmentContainer | null): void {
@@ -4293,6 +4313,22 @@ export function createErrorBoundary<T, U>(
   let pending: { t: string[]; h: Function[]; p: Promise<any>[] } | undefined;
   // The content's last resolved markup (see renderOutcome).
   let shown: any;
+  // The length of the content before its first hole, if it waited.
+  let lead: number | undefined;
+  let hold: MarkupHold | undefined;
+  const moveTo = (next?: MarkupHold) => {
+    hold = next;
+    if (next) next.held!.add(moveTo);
+    else if (!fragmentContainer(parent, true)) {
+      const { sizes } = ctx!._hold!;
+      let t = shown && shown.t;
+      if (Array.isArray(t)) t = t[0];
+      // A lone placeholder still answers a failure (`renderOutcome`). Told by
+      // its length: reading the markup would copy it.
+      if (!t || !(sizes.has(t.length) || (lead !== undefined && sizes.has(-lead))))
+        shown = undefined;
+    }
+  };
   // The client boundary is two computeds under `owner`: one runs `fn`, the
   // next flattens its result. A zero-arg function `fn` hands back — a nested
   // boundary's accessor, a function child — is unwrapped inside that second
@@ -4328,6 +4364,7 @@ export function createErrorBoundary<T, U>(
     let resolved: any;
     if (pending) resolved = resolveIn(() => ctx!.ssr(pending!.t, ...pending!.h));
     else {
+      lead = undefined;
       const value = runWithOwner(createOwner(), fn);
       resolveId = idOwner.id != null ? nextChildIdFor(idOwner, true) : undefined;
       resolveCount = 0;
@@ -4338,7 +4375,12 @@ export function createErrorBoundary<T, U>(
     }
     pending = resolved?.p?.length ? resolved : undefined;
     shown = resolved;
+    if (!pending && ctx!._hold?.held) {
+      moveTo(ctx!._hold);
+      onCleanup(() => hold?.held?.delete(moveTo));
+    }
     if (pending) {
+      lead ??= pending.t[0].length;
       // Propagate the FINAL classification through the aggregate: with a
       // client hole in the set, the combined promise can never settle, and
       // the outer Loading boundary must see the tag to hand off instead of
@@ -4772,7 +4814,10 @@ export function createErrorBoundary<T, U>(
         if (fallbackThrew) throw fallbackThrew.e;
         result = handled ? result : handleError(err);
       }
-      return result;
+      // The handler above outlives this pull, and `result` with it.
+      const output = result;
+      result = undefined;
+      return output;
     },
     { $lhSkip: true }
   );
