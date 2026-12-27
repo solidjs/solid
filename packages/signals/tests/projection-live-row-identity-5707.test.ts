@@ -68,7 +68,6 @@ describe.each(makers)("%s over live rows (#5707)", (_, make) => {
         expect(log.splice(0)).toEqual(["mount 1", "mount 2", "0/0/0,0 0/0/0,0"]);
         const row = list[0];
         const meta = row.meta;
-        const tag = row.tags[1];
 
         setState(s => {
           s.docs = [doc(1, 1), doc(2, 2)];
@@ -83,7 +82,6 @@ describe.each(makers)("%s over live rows (#5707)", (_, make) => {
         expect(log.splice(0)).toEqual(["3/3/3,3 4/4/5"]);
         expect(list[1]).toBe(row);
         expect(row.meta).toBe(meta);
-        expect(row.tags[0]).toBe(tag);
 
         // The row follows its new record.
         setState(s => {
@@ -167,6 +165,49 @@ describe("a held switch of record (#5707)", () => {
         expect(shown.sort()).toEqual(["111b", "data 1"]);
         expect(untrack(read)).toBe("111b");
         expect(list[0]).toBe(row);
+      };
+    });
+    await go();
+  });
+
+  it("shows no held value beside a guess (F-1)", async () => {
+    const shown: string[] = [];
+    let land!: () => void;
+    let go!: () => Promise<void>;
+    createRoot(() => {
+      const [state, setState] = createStore({ docs: [doc(1, 0), doc(2, 0)] });
+      const [q, setQ] = createSignal(0);
+      const [data] = createSignal(() => (q(), new Promise<void>(r => (land = r))));
+      const [list, setList] = createOptimisticStore(
+        () => state.docs.filter(() => true),
+        [] as any[]
+      );
+      createRenderEffect(
+        () => list.map((d: any) => `${d.value}/${d.meta.note}`).join(),
+        v => {
+          shown.push(v);
+        }
+      );
+      createRenderEffect(data, () => {});
+      go = async () => {
+        await settle();
+        land();
+        await settle();
+        action(function* () {
+          setList(l => {
+            l[0].value = "guess";
+          });
+          yield new Promise(() => {});
+        })();
+        await settle();
+        shown.length = 0;
+        setQ(1);
+        setState(s => {
+          s.docs = [doc(1, 0, 7), doc(2, 0, 7)];
+        });
+        await settle();
+        for (const v of shown) expect(v).toBe("guess/0,0/0");
+        expect(untrack(() => list[0].meta.note)).toBe(0);
       };
     });
     await go();

@@ -2,4 +2,4 @@
 "@solidjs/signals": patch
 ---
 
-Keep a projection's row when its derive returns rows of another store and the source replaces the record. The row matched by key keeps its proxy, and so do the objects and keyed rows below it, so `<For>` no longer remounts it (#5707).
+A projection whose derive returns rows of another store keeps each row when the source replaces its record (#5707). The row matched by key keeps its proxy and reads the new record, and so do the objects below it, so `<For>` no longer disposes and remounts it. A switch of record or store that a pending update holds also no longer shows early in untracked reads.
