@@ -1447,9 +1447,11 @@ const laneSeams = (t: Transaction | null): void => {
       laneSeam(lanes[k], leaked.indexOf(lanes[k]) !== -1);
   // A verdict reader that entered a lane this seam held: its run waits with
   // the lane, and the verdict beside it would freeze — it re-derives next
-  // round from the frame's seat, a stale reader of the lane (#4284).
+  // round from the frame's seat, a stale reader of the lane (#4284). Not one
+  // `enterLane` kept for its own hold (F-7): a verdict lane seats it, held as
+  // before after every round.
   for (let r; (r = entered.pop()); )
-    if (r._x!._transaction?._held) {
+    if (r._x!._transaction?._held && !isVerdict(txOf(r))) {
       r._flags &= ~REACTIVE_LANE_DIRTY;
       enqueueSub(r);
     }
