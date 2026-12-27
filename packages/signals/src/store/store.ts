@@ -140,7 +140,8 @@ function release(node: any, settled?: boolean): void {
   if (node._x !== null && !settled) {
     const derive = t._fam?.node;
     if (derive && !(derive._flags & REACTIVE_DISPOSED)) return;
-    return void (laneCarried ??= new Set()).add(node);
+    // Only optimistic.ts empties the set.
+    return void (guess === null || (laneCarried ??= new Set()).add(node));
   }
   const key = node._key;
   if (key === $TRACK) {
