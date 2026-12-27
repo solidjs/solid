@@ -1114,10 +1114,12 @@ export function style(node, value, prev) {
   if ("_SOLID_DEV_") tagElement(node);
   // Hydration is a claim pass: the server-rendered inline style stays
   // authoritative, consistent with class/attribute bindings (#3180). The
-  // first post-hydration update diffs against the hydration-time value
-  // (threaded through `prev` by the compiled effect / spread bookkeeping),
-  // so properties that actually change apply and dropped ones are removed.
-  if (isHydrating(node)) return;
+  // first update needs the hydration-time declarations even if the caller
+  // mutates the object passed back as `prev`.
+  if (isHydrating(node)) {
+    node._$styles = value && typeof value === "object" ? { ...value } : undefined;
+    return;
+  }
   if (!value) {
     if (prev || node._$styles) {
       setAttribute(node, "style");
