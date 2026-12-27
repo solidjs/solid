@@ -721,10 +721,13 @@ function ssrLoadingBoundary(
     (retryPromise as any)?.$clientHole === true ||
     !!(ret as any)?.p?.some((p: any) => p.$clientHole);
 
+  // Cleared once settled: the boundary stays reachable until the response ends.
   let ret = runDiscovery();
   if (!retryPromise && !ret?.p?.length) {
     commitBoundaryState();
-    return skipLive(() => ret);
+    const settled = ret;
+    ret = undefined;
+    return skipLive(() => settled);
   }
 
   const regResult = revealGroup
@@ -877,6 +880,7 @@ function ssrLoadingBoundary(
         }
         flushSerializeBuffer();
         let value = ret && Array.isArray(ret.t) ? ret.t[0] : ((ret && ret.t) as any);
+        ret = undefined;
         if (regions.length) {
           value = await drawRegions(value);
           if (disposed) return abandon();
