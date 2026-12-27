@@ -41,6 +41,7 @@ import {
   storeEcho as echo,
   storeGuess as guess,
   storeGuessed as guessed,
+  chainOf,
   storeInner as inner,
   storeKeyOf as keyOf,
   storeNodeOf as nodeOf,
@@ -81,8 +82,11 @@ function same(t: Target, a: any[], b: any[]): boolean {
 /** Row `i` of `r` (its length for -1), read through the chain for CHAINED. */
 function rowAt(t: Target, r: any[], i: number): any {
   if (r === CHAINED && t.c !== null) {
-    if (i < 0) return inner(t, () => t.c.length);
-    const iv = inner(t, () => (i in t.c ? t.c[i] : ABSENT));
+    if (i < 0) return inner(t, () => chainOf(t).length);
+    const iv = inner(t, () => {
+      const c = chainOf(t);
+      return i in c ? c[i] : ABSENT;
+    });
     return isStoreProxy(iv) && iv[$STORE]._fam !== t._fam ? unwrapStore(subChain(t, i, iv)) : iv;
   }
   if (i < 0) return r.length;

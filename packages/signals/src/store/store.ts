@@ -480,7 +480,8 @@ export const chainEq =
     return Object.is(through(a), through(b));
   };
 /** The chained store's raw value of `key` (ABSENT when not own). */
-const innerValue = (t: Target, key: PropertyKey): any => inner(t, () => valueOf(t.c[$STORE], key));
+const innerValue = (t: Target, key: PropertyKey): any =>
+  inner(t, () => valueOf(chainOf(t)[$STORE], key));
 function nodeOf(t: Target, key: PropertyKey, init: any = seed(t, key)): Signal<any> {
   const n = (t.n ??= Object.create(null) as Record<PropertyKey, Signal<any>>);
   let node = n[key];
@@ -633,7 +634,7 @@ function keysOf(t: Target): (string | symbol)[] {
     return keys;
   }
   if (t.c !== null) {
-    const out = keysOf(t.c[$STORE]).filter(key => valueOf(t, key) !== ABSENT);
+    const out = keysOf(chainOf(t)[$STORE]).filter(key => valueOf(t, key) !== ABSENT);
     if (n !== null)
       for (const key of Reflect.ownKeys(n))
         if (!out.includes(key as any) && valueOf(t, key) !== ABSENT) out.push(key as any);
@@ -1418,6 +1419,9 @@ const inner = (t: Target, fn: () => any): any => {
     writerView = was;
   }
 };
+/** The chain in the reader's frame: a held switch shows with its hold (F-1). */
+export const chainOf = (t: Target): any =>
+  (t.cv !== null && (context !== null || t.cv._config & CONFIG_HELD) && peek(t.cv, t)) || t.c;
 function chainTracked(t: Target): boolean {
   if (inDraft(t) || getObserver() === null) return false;
   read((t.cv ??= slot(t, t.c, isEqual, $PROXY)));
@@ -1434,7 +1438,7 @@ function chainHas(t: Target, key: PropertyKey): boolean {
   let node = t.n?.[key];
   if (node === undefined && tr) node = nodeOf(t, key);
   const v = node === undefined ? DELEGATE : tr ? read(observeSlot(node)) : peek(node, t);
-  return v === DELEGATE ? inner(t, () => key in t.c) : v !== ABSENT;
+  return v === DELEGATE ? inner(t, () => key in chainOf(t)) : v !== ABSENT;
 }
 function chainGet(t: Target, key: PropertyKey, receiver: any): any {
   if (key === $STORE) return t;
@@ -1442,23 +1446,23 @@ function chainGet(t: Target, key: PropertyKey, receiver: any): any {
   if (key === $REFRESH) return t._fam?.node ?? undefined;
   if (t._fam !== null) pullFamily(t);
   const tr = chainTracked(t);
-  if (key === $TRACK) return (track(t), inner(t, () => t.c[$TRACK]));
+  if (key === $TRACK) return (track(t), inner(t, () => chainOf(t)[$TRACK]));
   if (t.l) {
     const i = L!.ix(key);
     if (i !== -2) return L!.get(t, i, tr);
   }
   let node = t.n?.[key];
   // A prototype member (an array method) is the chained store's.
-  const it: Target = t.c[$STORE];
+  const it: Target = chainOf(t)[$STORE];
   if (node === undefined && !hasOwn.call(it.v, key) && it.n?.[key] === undefined && key in it.v)
-    return t.c[key];
+    return it.p[key];
   if (node === undefined && tr) node = nodeOf(t, key);
   const v = node === undefined ? DELEGATE : tr ? read(observeSlot(node)) : peek(node, t);
   // A guess over the chain: its reader also hears the chain, so a guess
   // that ends silently (equal through the chain, A17) leaves it listening.
-  if (tr && v !== DELEGATE && node!._config & CONFIG_GUESS) inner(t, () => t.c[key]);
+  if (tr && v !== DELEGATE && node!._config & CONFIG_GUESS) inner(t, () => chainOf(t)[key]);
   if (v === DELEGATE) {
-    const iv = inner(t, () => t.c[key]);
+    const iv = inner(t, () => chainOf(t)[key]);
     return t._fam !== null && isStoreProxy(iv) && iv[$STORE]._fam !== t._fam
       ? subChain(t, key, iv)
       : iv;
@@ -1471,7 +1475,7 @@ const CHAIN: ProxyHandler<any> = {
   ownKeys(_) {
     const t: Target = _[$S];
     if (t._fam !== null) pullFamily(t);
-    if (chainTracked(t)) (track(t), Reflect.ownKeys(t.c));
+    if (chainTracked(t)) (track(t), Reflect.ownKeys(chainOf(t)));
     return keysOf(t);
   },
   getOwnPropertyDescriptor(_, key) {
@@ -1537,19 +1541,8 @@ function subChain(t: Target, key: PropertyKey, iv: any): any {
   if (m.get(key) !== e) m.set(key, e);
   // A list a user's write made a private copy stays one (`privatize`).
   if (e.c !== null || !e.w) {
-    const it = t.c[$STORE];
-    const n = guess !== null && it.n?.[key];
-    // The screen's child, read by a guess's reader beside a hold's staged one:
-    // that reader's view, not a switch. Notified as one, the readers of the two
-    // would re-run each other forever (#5574).
-    if (
-      n &&
-      n._pendingValue !== NOT_PENDING &&
-      !(n._config & CONFIG_GUESS) &&
-      child(it, n._value) === iv
-    )
-      e.c = iv;
-    else chainTo(e, iv);
+    // The screen's child beside a held switch: its reader's view, too.
+    if (e.cv === null || e.cv._pendingValue === NOT_PENDING || e.cv._value !== iv) chainTo(e, iv);
   }
   return e.p;
 }
@@ -1558,14 +1551,52 @@ export const chainStore = (proxy: any, next: any): void => chainTo(proxy[$STORE]
 function chainTo(t: Target, next: any): void {
   if (t.c === next) return;
   const was = t.c;
+  if (was !== null) t.cv ??= slot(t, was, isEqual, $PROXY);
   t.c = next;
-  giveWay(t, was === null);
+  if (t.cv !== null) put(t, t.cv, next);
+  giveWay(t, was === null, was);
+}
+/** A row that switched to a new record of its key takes the views below it
+ * along, a list's rows by key: in the derive's write, since a reader's would
+ * drop a guess it is reading. */
+function follow(t: Target, next: any, keyFn: (item: any) => any): void {
+  const m = subChains.get(t);
+  if (m === undefined) return;
+  const rows = rowChains.get(t);
+  if (rows === undefined)
+    for (const [key, e] of m) {
+      const iv = next[key];
+      if (e.c !== null && isStoreProxy(iv) && iv[$STORE].r === e.r)
+        (follow(e, iv, keyFn), chainTo(e, iv));
+    }
+  else {
+    const left = new Map<any, Target>();
+    for (const e of m.values()) if (e.c !== null && !resent(t, next, e.c)) left.set(keyFn(e.c), e);
+    left.delete(undefined);
+    for (const iv of next) {
+      const k = isStoreProxy(iv) ? keyFn(iv) : undefined;
+      const e = left.get(k);
+      if (e === undefined || rows.has(iv)) continue;
+      left.delete(k);
+      rows.delete(e.c);
+      rows.set(iv, e);
+      (follow(e, iv, keyFn), chainTo(e, iv));
+    }
+  }
 }
 /** Own values give way to the chain's (a guess or a pending write too). */
-function giveWay(t: Target, keys: boolean): void {
+function giveWay(t: Target, keys: boolean, was: any = null): void {
   if (t.n !== null)
     for (const key of Reflect.ownKeys(t.n)) {
       const node = t.n[key as any];
+      // The truth beneath a guess did not change with the chain: nothing to judge.
+      if (
+        was !== null &&
+        node._config & CONFIG_GUESS &&
+        under!(node) === DELEGATE &&
+        Object.is(valueOf(was[$STORE], key), valueOf(t.c[$STORE], key))
+      )
+        continue;
       // Only a guess's reader also hears the chain, so an own value equal to
       // the chain's must still give way and notify its reader (#5501).
       const eq = node._equals;
@@ -1579,7 +1610,6 @@ function giveWay(t: Target, keys: boolean): void {
     }
   if (t.l ? t.k !== null : keys && t.k !== null)
     put(t, t.k!, t.l ? () => CHAINED : (x: number) => x + 1);
-  if (t.cv !== null) put(t, t.cv, t.c);
 }
 /** A user's writes on a derived store's view of another store, by target:
  * the chain a list left to take them (`privatize`), else null. */
@@ -1951,7 +1981,21 @@ function merge(
   const row = pv !== nv && isStoreProxy(nv);
   if (row) {
     // A store inside a derive's value: the slot chains to it (#2864).
-    if (t._fam !== null && nv[$STORE]._fam !== t._fam) return chainSlot(t, nv);
+    if (t._fam !== null && nv[$STORE]._fam !== t._fam) {
+      // A row matched by key keeps its proxy and chains to the new record (#5707),
+      // unless the record it showed is still in the list.
+      const m: WeakMap<object, any> | undefined = (t._fam as any).cm;
+      if (
+        pt?.c &&
+        keyFn !== null &&
+        m!.get(pt.c) === pv &&
+        !m!.has(nv) &&
+        (paired || ((k: any) => k !== undefined && k === keyFn(nv))(keyFn(pt.p))) &&
+        !resent(t, next, pt.c)
+      )
+        (m!.delete(pt.c), m!.set(nv, pv), untrack(() => follow(pt, nv, keyFn)));
+      return chainSlot(t, nv);
+    }
     if (isStoreProxy((nv = held(t, nv)))) return nv;
   }
   // A row nothing ever wrapped has no identity or readers to keep. A raw
