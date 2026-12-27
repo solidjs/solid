@@ -3555,9 +3555,12 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 }
             }
             Expression::UnaryExpression(_) => {}
+            // Only `+` writes its operands. No other operator gives a string.
             Expression::BinaryExpression(binary) => {
-                self.escape_expression_in_place(&mut binary.left, attr, literals);
-                self.escape_expression_in_place(&mut binary.right, attr, literals);
+                if binary.operator == oxc_ast::ast::BinaryOperator::Addition {
+                    self.escape_expression_in_place(&mut binary.left, attr, literals);
+                    self.escape_expression_in_place(&mut binary.right, attr, literals);
+                }
             }
             Expression::ConditionalExpression(conditional) => {
                 self.escape_expression_in_place(&mut conditional.consequent, attr, branch);

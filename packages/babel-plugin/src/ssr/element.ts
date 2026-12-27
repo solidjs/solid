@@ -487,7 +487,10 @@ function escapeExpression(
     return expression;
   } else if (t.isUnaryExpression(expression)) {
     return expression;
-  } else if (t.isBinaryExpression(expression)) {
+  } else if (t.isBinaryExpression(expression) && expression.operator !== "|>") {
+    // Only `+` writes its operands. No other operator here gives a string; a
+    // `|>` can, so it escapes as a whole below.
+    if (expression.operator !== "+") return expression;
     expression.left = escapeExpression(
       path,
       expression.left as babelTypes.Expression,
