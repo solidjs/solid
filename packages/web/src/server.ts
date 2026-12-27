@@ -2197,6 +2197,7 @@ export function renderToStream(code, options = {}) {
       );
     dead = true;
     completed = true;
+    registry.clear();
     if (disconnect) disconnected = disconnect;
     // The render's record ends here, with how: the client left, or the
     // render failed (the render error's finding says why).
@@ -2247,6 +2248,11 @@ export function renderToStream(code, options = {}) {
     // takes it. Own them instead: every later write, and everything batched
     // for the shell but not yet written, is defused.
     serializer = abandonedSerializer;
+    for (const p of blockingPromises) defuse(p);
+    if (parkedWrites) {
+      for (const [, value] of parkedWrites) defuse(value);
+      parkedWrites = null;
+    }
     if (stubBatch) {
       for (const p of stubBatch.values()) defuse(p);
       stubBatch = null;
@@ -2977,6 +2983,7 @@ export function renderToStream(code, options = {}) {
   let parkedInlines = null;
   // `splices`: how the fragment's settled children went into `value`.
   function inlineFragment(key, value, splices) {
+    if (dead) return;
     if (rootHoles && !html.includes(`<template id="pl-${key}">`)) {
       (parkedInlines ||= new Map()).set(key, { value, splices });
     } else {
@@ -3406,14 +3413,11 @@ export function renderToStream(code, options = {}) {
         abandon("signal", !!(signal.reason && signal.reason.quiet === true));
       }
     : undefined;
-  // Dependency edges: the server's signal-naming hooks are installed while
-  // an edges render is in flight; this one releases them at its final
-  // dispose, or here if the root pass throws.
-  const endEdges = context.edges ? beginEdgesRender() : undefined;
   let html;
   try {
     html = root(
       d => {
+        const endEdges = context.edges ? beginEdgesRender() : undefined;
         dispose = () => {
           // The render is over: no later read finds its trace (see above).
           context.trace = undefined;
@@ -3461,7 +3465,7 @@ export function renderToStream(code, options = {}) {
       { id: renderId }
     );
   } catch (err) {
-    if (endEdges) endEdges();
+    abandon();
     throw err;
   }
   if (onAbort) {
