@@ -1,4 +1,5 @@
 /**
+ * @jsxImportSource @solidjs/web
  * @vitest-environment jsdom
  */
 import { expect, test } from "vitest";
