@@ -338,7 +338,10 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
         if (el._pendingValue !== NOT_PENDING) insertSubs(el);
         el._pendingValue = NOT_PENDING;
         el._config &= ~CONFIG_HELD;
-      }
+      } else if (el._config & CONFIG_HELD_FRAME)
+        // A member of the frame the hold builds: what it asks now, the landing
+        // waits for (F-1).
+        joinPassTx(tx);
     }
     // Children of a pass still awaiting its commit were never shown and die now;
     // otherwise they are the frame and park until this pass commits.

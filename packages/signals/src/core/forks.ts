@@ -890,6 +890,21 @@ function look(n: Node, changed: boolean): void {
     // Its run is the landing's (`drop`).
     if ((n as any)._type) while (remove(globalQueue._queues[(n as any)._type - 1], n));
   }
+  // The same reads, but what its pass created has no answer yet: not ready (F-1).
+  if (
+    same &&
+    heldBy(n) &&
+    n._firstChild &&
+    subtree(n).some(
+      o =>
+        o !== n &&
+        (o as any)._type === EFFECT_RENDER &&
+        o._statusFlags & STATUS_PENDING &&
+        !(o._flags & REACTIVE_DISPOSED) &&
+        !hiddenHook?.(o)
+    )
+  )
+    return;
   if (same) {
     // The screen has the same from `f`, and may again when the hold changes.
     if (f !== null && !changed && side(f)._shows && (side(f)._lent || heldBy(n))) return;
@@ -903,6 +918,9 @@ function look(n: Node, changed: boolean): void {
   }
 }
 
+/** Guessed signals whose guess ended this round, with what the screen shows: the
+ * end is part of the frame that rebuilds what read it. */
+const ended = new Map<Node, unknown>();
 /** `f` is not needed any more: its readers read its base. `agreed`: what that read
  * of a hold is what the screen has, but where it read the screen beside one. */
 function drop(f: Fork, agreed?: boolean): void {
@@ -919,6 +937,10 @@ function drop(f: Fork, agreed?: boolean): void {
   move(f, n);
   if (side(f)._lent && !(n._flags & REACTIVE_DISPOSED)) give(f, n);
   if (!same) differs(n);
+  if (!same && !n._fn && settling && !(n._config & CONFIG_HELD)) {
+    ended.set(n, newest(f));
+    pendingNodes.push(n);
+  }
   if (n._type && !(n._flags & REACTIVE_DISPOSED)) {
     if (side(e)._ran) {
       hand(e, n);
@@ -977,7 +999,10 @@ function run(el: any, prev: any): any {
         end(p);
       }
     side(el)._adopts = null;
-    return adopt(el, p);
+    const got = adopt(el, p);
+    // Taken over: a run it still has queued is not the screen's.
+    if (!isThenable(got)) end(p);
+    return got;
   }
   gone.delete(el);
   if (forkOf(el)) side(forkOf(el))._lent = false;
@@ -1369,6 +1394,7 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
       back: Wait["_back"] = new Map(),
       latest = new Set<Node>(),
       keep = (n: Node, v: unknown): void => {
+        if (ended.has(n)) v = ended.get(n);
         for (const w of was) if (w._back.has(n)) v = w._back.get(n)![1];
         if (!(n as any)._type && !(n._statusFlags & STATUS_UNINITIALIZED))
           back.set(n, [answer(n), v]);
@@ -1385,7 +1411,7 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
     // What the requests themselves read through `latest`.
     const asks = new Set([...nodes].filter(n => n._x?._pendingSources?.has(n)));
     for (const n of asks)
-      for (let d = n._deps; d !== null && d._gen === n._depGen; d = d._nextDep)
+      for (let d = n._deps ?? null; d !== null && d._gen === n._depGen; d = d._nextDep)
         if ((windows ? ways(n, d._dep as Node) : 0) & LATEST) latest.add(d._dep as Node);
         else if (nodes.has(d._dep as Node)) asks.add(d._dep as Node);
     // Reads from outside see the newest; the screen shows it with the rest.
@@ -1428,6 +1454,7 @@ function settleDisplay(out: [QueueItem[], QueueItem[]]): void {
       if (b && spent.has(b)) lagging.add(b);
     }
   }
+  ended.clear();
   for (const f of [...arrived]) (arrived.delete(f), replaces(f));
   if (taken.size) for (const i of [0, 1]) out[i] = out[i].filter(n => !taken.has(n as any));
 }
@@ -1493,7 +1520,7 @@ function blocksHold(t: Transaction): boolean {
 function from(n: Node, t: Transaction | null, seen: Set<Node>): boolean {
   if (seen.has(n)) return false;
   seen.add(n);
-  for (let d = n._deps; d !== null && d._gen === n._depGen; d = d._nextDep) {
+  for (let d = n._deps; d && d._gen === n._depGen; d = d._nextDep) {
     const el = d._dep as Node,
       w = (windows ? ways(n, el) : 0) & WINDOW;
     if (el._config & CONFIG_HELD) {

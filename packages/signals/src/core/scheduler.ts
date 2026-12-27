@@ -891,6 +891,13 @@ export class GlobalQueue implements IQueue {
     // "flushed" from here on).
     resyncUnflushedCompanions();
     passTx = null;
+    if (next !== null) {
+      // Its held runs come before the re-derivations' (it may have merged since).
+      joinFuture(next);
+      next = null;
+      if (ahead !== null) ahead._judge(flushTransaction!);
+      releaseQueues(flushTransaction!);
+    }
     try {
       // Sweep before the heap: unobserved() pulls swept nodes out of it, so
       // a dormant memo dirtied in the same tick is reclaimed instead of
@@ -1183,16 +1190,22 @@ export class GlobalQueue implements IQueue {
 }
 
 /** A15's stale readers: a frame whose LAST pass read a held node as
- * committed re-derives on the landed world — next round, after the commits.
+ * committed re-derives on the landed world. A frame reader (`seat`) does so in
+ * the hold, before it lands (`next`); any other, a display copy included, next
+ * round, after the commits.
  * One re-derived since (any later pass cleared the bit: in the transaction,
  * or without the held read) owes nothing. A run this transaction stashed
  * for it is void (#3322: an effect has one value slot, and the stale pass
  * overwrote the value that run was for) — the re-derivation's run replaces
  * it. Truthy when an effect re-derives (`land`). */
-export function reruns(u: Transaction): unknown {
+export function reruns(u: Transaction, seat: boolean): unknown {
   let frame: unknown;
-  for (let i = 0; i < u._reruns.length; i++) {
-    const r = u._reruns[i];
+  for (const r of u._reruns.splice(0)) {
+    // Read by the frame: prepared in the hold. Any other waits for its commit.
+    if (((r._config & (CONFIG_FRAME | CONFIG_DISPLAY)) === CONFIG_FRAME) !== seat) {
+      u._reruns.push(r);
+      continue;
+    }
     // An errored reader's display is its error (D-39): the landing gives it
     // nothing to re-derive, and a re-run would be a read that retries the
     // errored source (#3945) — unless that source is errored no longer: the
@@ -1235,28 +1248,34 @@ export function reruns(u: Transaction): unknown {
       // that flight until it re-runs — cleared here, the transaction landed
       // at this seam with the flight up and voided the reveal's run (#4397).
       r._flags &= ~REACTIVE_FRAME_READ;
-      (r as any)._modified = false;
+      if (ahead !== null) (r as any)._modified = false;
       // Its frame is replaced by the re-derivation: a run one of its
       // children queued this flush (re-run by the same landing) is for the
       // frame being replaced — void too (#3404).
-      for (let c = r._firstChild; c !== null; c = c._nextSibling)
-        if ((c as any)._type) (c as any)._modified = false;
       // A frame flight the seam parked (verdict.ts `r5`, R5) asked the
       // question this landing would: adopted, it is asked once (F-9).
 
       enqueueSub(r);
     }
   }
-  u._reruns.length = 0;
   return frame;
 }
+
+/** A hold whose next round is its own: the readers its landing would replace
+ * run in it first, and one landing commits all of it. */
+let next: Transaction | null = null;
 
 /** Lands every transaction no frame is waiting on. */
 function landReady(): boolean {
   let any = false;
-  for (let k = transactions.length - 1; k >= 0; k--) {
+  for (let k = transactions.length - 1; next === null && k >= 0; k--) {
     const u = transactions[k];
     if (blocked(u)) continue;
+    // What it served the screen is prepared in it before it lands (`next`).
+    if (reruns(u, true)) {
+      next = u;
+      break;
+    }
     // A landed transaction holds nothing (#5161): the flush stops calling
     // `u` its own before its lanes end and its commits run. A cleanup an
     // earlier landing ran can have opened it; a callback either step runs
@@ -1281,7 +1300,7 @@ function land(u: Transaction): void {
   // (`_nodes` still lists them).
   if (__OBSERVE__ && attrHooks !== null) attrHooks.transitionSettled(u);
   if (ahead !== null) ahead._landed(u);
-  const frame = reruns(u);
+  const frame = reruns(u, false);
   if (releaseMarksHook && u._marks !== null) releaseMarksHook(u._marks);
   // Old children die in the commits (cleanups first), then the stashed
   // effects run ahead of this flush's own. A node a lane took over since
@@ -1292,15 +1311,10 @@ function land(u: Transaction): void {
     n._x!._transaction = null;
     commitPendingNode(n);
   }
-  // An effect re-derives next round (`reruns`): the held runs wait for it
-  // (D-9, the A15 reveal corollary, #4071). Its re-derivation can discover a
-  // flight — a stale reader whose mainline pass stopped reading it, now
-  // reading the landed world — and a landing that showed its runs first
-  // would reveal the held write beside a frame that can only show its old
-  // value. Queued last in this effect phase, the release hands them to the
-  // next round's own runs, ahead of the re-derivation's: they show with it,
-  // or park with it in the hold its pending opens. The commits stand.
-  if (frame) globalQueue._queues[1].push(() => releaseQueues(u));
+  // The frame's readers ran in the hold (`next`), so its runs show now. A
+  // display copy re-derives next round, on what landed: the held runs wait for
+  // it (D-9, #4071), ahead of its own, and park with it if it asks again.
+  if (ahead !== null && frame) globalQueue._queues[1].push(() => releaseQueues(u));
   else releaseQueues(u);
 }
 
