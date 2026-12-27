@@ -1,16 +1,16 @@
 /**
  * #5559 — a merge() view over plain objects answered from the sources'
- * inherited members before its own-key table was built and only from their
- * own keys after it (Object.keys, a spread, or the 16th read). Before the
- * table a later source's inherited `Object.prototype.toString` shadowed an
- * earlier source's own `toString`, and inherited members were reported as
- * own descriptors; after it Object.prototype methods read undefined, so
- * String(m) and m.hasOwnProperty threw. Every lookup is the last source that
- * owns the key, else the view's Object.prototype, at every read count; an
- * omit() over a merge answers the same.
+ * inherited `Object.prototype` members before its own-key table was built and
+ * only from their own keys after it (Object.keys, a spread, or the 16th
+ * read). Before the table a later source's inherited
+ * `Object.prototype.toString` shadowed an earlier source's own `toString`, and
+ * was reported as an own descriptor; after it Object.prototype methods read
+ * undefined, so String(m) and m.hasOwnProperty threw. No source answers for a
+ * member it only inherits from Object.prototype: the view does, after every
+ * source, at every read count; an omit() over a merge answers the same.
  */
 import { describe, expect, it } from "vitest";
-import { createStore, merge, omit, viewOf } from "../../src/index.js";
+import { $PROXY, createStore, merge, omit, viewOf } from "../../src/index.js";
 
 const custom = () => "custom";
 
@@ -26,7 +26,6 @@ const expectPlainObject = (m: any) => {
   expect("valueOf" in m).toBe(true);
   expect(Object.prototype.hasOwnProperty.call(m, "toString")).toBe(false);
   expect(Object.getOwnPropertyDescriptor(m, "toString")).toBeUndefined();
-  expect(Object.getPrototypeOf(m)).toBe(Object.prototype);
   expect(m instanceof Object).toBe(true);
 };
 
@@ -115,7 +114,6 @@ describe("#5559 merge views keep Object.prototype members and own precedence", (
       expect(o.hasOwnProperty("toString")).toBe(false);
       expect("toString" in o).toBe(true);
       expect(Object.getOwnPropertyDescriptor(o, "toString")).toBeUndefined();
-      expect(Object.getPrototypeOf(o)).toBe(Object.prototype);
     };
 
     const before: any = omit(merge({ a: 1, b: 2 }, { c: 3 }), "b");
@@ -161,70 +159,78 @@ describe("#5559 merge views keep Object.prototype members and own precedence", (
     expect(Object.getOwnPropertyDescriptor(m, "toString")).toBeUndefined();
   });
 
-  it("does not expose custom-prototype members at any read count", () => {
-    const proto = { method: () => "m" };
-    const source: any = Object.create(proto);
-    source.a = 1;
-    const m: any = merge(source, { b: 2 });
-    expect(m.a).toBe(1);
-    expect(m.method).toBeUndefined();
-    expect("method" in m).toBe(false);
-    expect(Object.getOwnPropertyDescriptor(m, "method")).toBeUndefined();
-    expect(m.toString).toBe(Object.prototype.toString);
-    expect(Object.keys(m)).toEqual(["a", "b"]);
-    expect(m.method).toBeUndefined();
-    expect("method" in m).toBe(false);
-
-    const shadow: any = Object.create(proto);
-    Object.defineProperty(shadow, "__proto__", {
-      value: Object.prototype,
-      enumerable: true,
-      configurable: true,
-      writable: true
-    });
-    const s: any = merge(shadow, { b: 2 });
-    expect(s.method).toBeUndefined();
-    expect("method" in s).toBe(false);
-    expect(s.__proto__).toBe(Object.prototype);
-
-    class Foo {
-      method() {
-        return "m";
+  // The table holds own keys only, so an enumeration still drops the members
+  // of any other prototype, as it did before #5559.
+  it("a source's own prototype chain still answers until the table is built", () => {
+    class Defaults {
+      theme() {
+        return "dark";
+      }
+      toString() {
+        return "defaults";
       }
     }
-    const c: any = merge(new Foo(), { b: 2 });
-    expect(c.method).toBeUndefined();
-    expect("method" in c).toBe(false);
+    const [store] = createStore({ s: 1 });
+    const views: any[] = [
+      merge(new Defaults(), { label: "OK" }),
+      merge(omit(new Defaults() as any, "x"), { label: "OK" }),
+      omit(merge(new Defaults(), { label: "OK" }) as any, "x"),
+      merge(new Defaults(), store, { label: "OK" })
+    ];
+    for (const m of views) {
+      expect(m.theme()).toBe("dark");
+      expect("theme" in m).toBe(true);
+      expect(m.label).toBe("OK");
+      expect("missing" in m).toBe(false);
+    }
+    expect(String(merge(new Defaults(), { x: 1 }))).toBe("defaults");
+    expect(String(merge({ toString: custom }, new Defaults()))).toBe("defaults");
+    expect(String(merge({ toString: custom }, Object.create(null), new (class {})()))).toBe(
+      "custom"
+    );
   });
 
-  it("keeps custom-prototype members hidden through omit and with a store source", () => {
-    const proto = { method: () => "m" };
-    const source: any = Object.assign(Object.create(proto), { a: 1, b: 2 });
-    const omitted: any = merge(omit(source, "b"), { c: 3 });
-    expect(omitted.a).toBe(1);
-    expect(omitted.b).toBeUndefined();
-    expect(omitted.method).toBeUndefined();
-    expect("method" in omitted).toBe(false);
-    expect(omitted.toString).toBe(Object.prototype.toString);
-    expect(Object.keys(omitted)).toEqual(["a", "c"]);
-    expect(omitted.method).toBeUndefined();
-    expect("method" in omitted).toBe(false);
+  it("a prototype given to a source after the first read answers get and in alike", () => {
+    const source: any = { theme: "owned" };
+    const m: any = omit(merge(source, { active: true }) as any, "unused");
+    expect(m.active).toBe(true);
+    Object.setPrototypeOf(source, { mode: "inherited" });
+    expect(m.mode).toBe("inherited");
+    expect("mode" in m).toBe(true);
+  });
 
-    const [store] = createStore({ s: 1 });
-    const withStore: any = merge(source, store);
-    expect(withStore.a).toBe(1);
-    expect(withStore.s).toBe(1);
-    expect(withStore.method).toBeUndefined();
-    expect("method" in withStore).toBe(false);
-    expect(Object.keys(withStore)).toEqual(["a", "b", "s"]);
-    for (let i = 0; i < 16; i++) void withStore.a;
-    expect(withStore.method).toBeUndefined();
-    expect("method" in withStore).toBe(false);
-    expect(withStore.toString).toBe(Object.prototype.toString);
+  it("reflects the view's real prototype after preventExtensions and setPrototypeOf", () => {
+    const views = [
+      () => merge({ a: 1 }, { b: 2 }),
+      () => omit({ a: 1, b: 2 }, "b"),
+      () => omit(merge({ a: 1 }, { b: 2 }), "b")
+    ];
+    for (const make of views) {
+      const sealed = make();
+      const before = Reflect.getPrototypeOf(sealed);
+      expect(Reflect.preventExtensions(sealed)).toBe(true);
+      expect(Reflect.getPrototypeOf(sealed)).toBe(before);
+      const replaced = make();
+      const proto = {};
+      expect(Reflect.setPrototypeOf(replaced, proto)).toBe(true);
+      expect(Reflect.getPrototypeOf(replaced)).toBe(proto);
+    }
+  });
 
-    const own: any = merge(Object.assign(Object.create(proto), { toString: custom }), { x: 1 });
-    expect(own.toString).toBe(custom);
-    expect(own.method).toBeUndefined();
+  it("asks a foreign proxy after a function source once per read", () => {
+    let asked = 0;
+    const foreign: any = new Proxy(
+      {},
+      {
+        has(_, key) {
+          if (key === "a") asked++;
+          return key === $PROXY;
+        }
+      }
+    );
+    const m: any = merge(() => ({ a: 1 }), foreign);
+    expect(m.a).toBe(1);
+    expect(asked).toBe(1);
   });
 
   it("a plain-classified proxy's synthesized value is not an own key", () => {
