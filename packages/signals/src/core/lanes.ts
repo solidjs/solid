@@ -1293,8 +1293,10 @@ export function markJudged(): void {
  * wait for the re-derivation (`land`), and these runs are that frame too —
  * they wait with them (verdict.ts `attachWaits`; F-1, F-7, #4677). The walk
  * stops at verdict readers: what derives from a display-ahead read shows
- * now (F-6, D-25, #4398). Dropped at the end of the round's effect phase. */
-export let waiting: Set<unknown> | null = null;
+ * now (F-6, D-25, #4398). Dropped at the next seam: the landing's user effects
+ * wait too, or a request one makes keeps the old screen over the landed value
+ * (F-1, #5701). */
+export let waiting: WeakSet<object> | null = null;
 /** A transaction lands: its lanes end, nested first (`endLanes`). */
 function landing(u: Transaction): void {
   walk(u);
@@ -1316,7 +1318,7 @@ function walk(u: Transaction): void {
       ))
   )
     return;
-  if (!waiting) ((waiting = new Set()), globalQueue._queues[1].push(() => (waiting = null)));
+  waiting ||= new WeakSet();
   // The hold's own effects wait with its held runs, or a landing answer shows
   // beside content the hold still keeps back (F-1, F-2).
   if (kept)
@@ -1342,6 +1344,7 @@ const laneSeams = (t: Transaction | null): void => {
   // readers of the transaction there); a lane's runs wait that round — a
   // lane sees the screen plus its own guesses.
   if (revealing.length) revealing.length = 0;
+  waiting = null;
   // #4661 (F-6): a verdict reader whose pass read a flight of the frame
   // ahead of it (`latest`, verdict.ts `pendingVerdict`) before any plain
   // read of one is no frame reader of it, though its stale read of the
@@ -1414,8 +1417,9 @@ const laneSeams = (t: Transaction | null): void => {
       // as mainline, joins the parked frame on its first held read and reads
       // the staging, then re-enters the lane at its guess read and leaks
       // again — every round (#4014). A computed is already seated by its
-      // override, but a written guess's own pass is not.
-      if (l?._lane && ((r as any)._type || r._config & CONFIG_GUESS))
+      // override, but a written guess's own pass is not. Nor does a computed
+      // whose removal is staged run unseated, though still on screen (D-9, #5703).
+      if (l?._lane && ((r as any)._type || r._config & CONFIG_GUESS || r._flags & REACTIVE_ZOMBIE))
         r._flags |= REACTIVE_LANE_DIRTY;
       // R5 for an async reader: its frame pass asked the frame's question
       // (F-6's lane gets its own pass now). That flight is the frame's
@@ -1447,9 +1451,11 @@ const laneSeams = (t: Transaction | null): void => {
       laneSeam(lanes[k], leaked.indexOf(lanes[k]) !== -1);
   // A verdict reader that entered a lane this seam held: its run waits with
   // the lane, and the verdict beside it would freeze — it re-derives next
-  // round from the frame's seat, a stale reader of the lane (#4284).
+  // round from the frame's seat, a stale reader of the lane (#4284). Not one
+  // `enterLane` kept for its own hold (F-7): a verdict lane seats it, held as
+  // before after every round.
   for (let r; (r = entered.pop()); )
-    if (r._x!._transaction?._held) {
+    if (r._x!._transaction?._held && !isVerdict(txOf(r))) {
       r._flags &= ~REACTIVE_LANE_DIRTY;
       enqueueSub(r);
     }

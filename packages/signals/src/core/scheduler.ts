@@ -708,13 +708,15 @@ function blockedBy(
 /** The pass that `c` had finished when a flight it read was asked again, outside
  * any lane: until its next pass it shows that pass's answer (#5622). */
 export const keeps = /* @__PURE__ */ new WeakMap<Computed<any>, number>();
-/** Lane `l`'s member `n` waits only on what other holds asked since its pass. */
+/** Lane `l`'s member `n` waits only on what other holds asked since its pass, or,
+ * in a guess's lane, on what the guess's own hold did: a guess never waits for
+ * a request that does not derive from it (F-6, #5704). */
 export function keepsAnswer(n: Computed<any>, l: Transaction): boolean {
   return (
     keeps.get(n) === n._depGen &&
     [...n._x!._pendingSources!].every(s => {
       const u = s._x?._transaction;
-      return u && !u._lane && resolveTx(u) !== resolveTx(l._parent!);
+      return u && !u._lane && (l._parent!._verdict !== l || resolveTx(u) !== resolveTx(l._parent!));
     })
   );
 }
