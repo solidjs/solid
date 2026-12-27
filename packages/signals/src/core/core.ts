@@ -187,6 +187,7 @@ import {
   laneOutcomeHook,
   laneReadHook,
   laneStageHook,
+  laneStagedHook,
   laneSeamsHook,
   laneServedHook,
   laneAdoptHook,
@@ -875,6 +876,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     el._config |= CONFIG_STAGED;
     // Lane work is the lane's to reveal.
     if (lane === null) queuePendingNode(el);
+    else laneStagedHook!(el, lane);
   }
   if (laneStageHook) setPassLane(prevLane);
   // Missed wake: values read before the nested commit are stale, so run again.
@@ -2383,6 +2385,7 @@ export function setSignal<T>(el: Signal<T> | Computed<T>, v: T | ((prev: T) => T
   if (!wasStaged) queuePendingNode(el);
   // F-10: a held node rewritten outside a flush keeps its flushed staging.
   else if (el._config & CONFIG_HELD && !globalQueue._running) stashFlushed(el);
+  if (laneStagedHook && el._x?._transaction?._lane) laneStagedHook(el, el._x._transaction);
   // A staged rewrite equal to the committed value nets to it (D-8, #4483).
   // Only the verdict engine reads the netting; under the default comparator
   // `v` already is the committed object.
