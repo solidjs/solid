@@ -1193,9 +1193,16 @@ const BASE: ProxyHandler<any> = {
       let pr: any = t.v;
       if (!own && !t.r && (t.o || protoOf(t.v) !== Object.prototype))
         pr = (tracked ? read(protoNode(t)) : protoNow(t)) ?? NONE;
-      if (own ? !tracked && lookupGetter.call(t.v, key) !== undefined : key in pr) {
+      // `Reflect.get` runs a record's getter unprobed; an array index reads faster probed.
+      if (
+        own
+          ? !tracked &&
+            (!(t.r || signalHook || (__OBSERVE__ && attrHooks)) ||
+              lookupGetter.call(t.v, key) !== undefined)
+          : key in pr
+      ) {
         const v = Reflect.get(pr, key, receiver);
-        return typeof v === "function" ? (v === arraySlice ? storeSlice : v) : child(t, v);
+        return typeof v === "function" ? (!own && v === arraySlice ? storeSlice : v) : child(t, v);
       }
       if (!tracked) {
         if (!own) return undefined;
