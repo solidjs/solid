@@ -233,24 +233,62 @@ describe("#5559 merge views keep Object.prototype members and own precedence", (
     expect(asked).toBe(1);
   });
 
-  it("a plain-classified proxy's synthesized value is not an own key", () => {
-    const proxy: any = new Proxy(
-      { a: 1 },
+  // Not an Object.prototype name, so #5559 leaves it alone: the first reads
+  // take a value before they ask `in`, the table holds own keys only.
+  it("a get-only proxy's computed value still answers until the table is built", () => {
+    let calls = 0;
+    const computed: any = new Proxy(
+      {},
       {
         get(target, key, receiver) {
-          return key === "fallback" ? "D" : Reflect.get(target, key, receiver);
+          if (key !== "label") return Reflect.get(target, key, receiver);
+          calls++;
+          return "localized";
         }
       }
     );
-    const m: any = merge(proxy, { b: 2 });
-    expect(m.fallback).toBeUndefined();
-    expect("fallback" in m).toBe(false);
-    expect(Object.getOwnPropertyDescriptor(m, "fallback")).toBeUndefined();
-    expect(Object.keys(m)).toEqual(["a", "b"]);
-    expect(m.fallback).toBeUndefined();
-    const own: any = merge({ fallback: "own" }, proxy);
-    expect(own.fallback).toBe("own");
-    expect(own.fallback).toBe("own");
+    const m: any = merge({ label: "default" }, computed);
+    expect(m.label).toBe("localized");
+    expect(calls).toBe(1);
+    expect(m.toString).toBe(Object.prototype.toString);
+    expect(m.label).toBe("localized");
+    expect(Object.keys(m)).toEqual(["label"]);
+    expect(m.label).toBe("default");
+    expect("label" in m).toBe(true);
+    expect(calls).toBe(2);
+  });
+
+  it("a settled omit(merge(...)) asks its predicate only for an Object.prototype name", () => {
+    const asked: PropertyKey[] = [];
+    const settle = [
+      (o: any) => void Object.keys(o),
+      (o: any) => {
+        for (let i = 0; i < 16; i++) void o.length;
+      }
+    ];
+    for (const build of settle) {
+      const o: any = omit(
+        merge({ 0: "row", length: 1 }, { $internal: true }) as any,
+        ((key: string) => {
+          asked.push(key);
+          return key.startsWith("$");
+        }) as any
+      );
+      build(o);
+      expect((viewOf(o) as any).table).toBeInstanceOf(Map);
+      asked.length = 0;
+      expect(o[Symbol.iterator]).toBeUndefined();
+      expect(Symbol.iterator in o).toBe(false);
+      expect(Array.from(o)).toEqual(["row"]);
+      expect(o.missing).toBeUndefined();
+      expect("missing" in o).toBe(false);
+      expect(o.$internal).toBeUndefined();
+      expect("$internal" in o).toBe(false);
+      expect(asked).toEqual([]);
+      expect(o.toString).toBe(Object.prototype.toString);
+      expect("toString" in o).toBe(true);
+      expect(asked).toEqual(["toString", "toString"]);
+    }
   });
 
   it("an Object.prototype accessor reads once with the view as receiver", () => {
