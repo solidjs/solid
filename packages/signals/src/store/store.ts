@@ -1523,6 +1523,8 @@ function subChain(t: Target, key: PropertyKey, iv: any): any {
   let rows: WeakMap<object, Target> | undefined;
   if (t.r && (rows = rowChains.get(t)) === undefined) rowChains.set(t, (rows = new WeakMap()));
   let e = rows !== undefined ? rows.get(iv) : m.get(key);
+  // Gone on to a newer record of its key, on screen too: no longer this row's.
+  if (rows && e?.c && e.c !== iv && e.cv?._value !== iv) e = undefined;
   // A guessed row of the source row's key becomes its view (#5136).
   if (!e && t.l && rows) e = L!.pair(t, iv, rows);
   // A source object that holds one of its ancestors: so does the view, also
@@ -1555,13 +1557,21 @@ function chainTo(t: Target, next: any): void {
   t.c = next;
   if (t.cv !== null) put(t, t.cv, next);
   giveWay(t, was === null);
-  // The objects below switch with it: left to a reader's pass, a held switch
-  // would show beside a guess (F-1). A list's rows are the source's.
-  if (was !== null && !t.r)
-    for (const [key, e] of subChains.get(t) ?? []) {
-      const iv = untrack(() => next[key]);
-      if (e.c && isStoreProxy(iv) && iv[$STORE].r === e.r) chainTo(e, iv);
-    }
+  if (was !== null && subChains.has(t)) untrack(() => follow(t, next));
+}
+/** The views below a switched chain switch with it, a list's rows by key: left
+ * to a reader's pass, a held switch would show beside a guess (F-1). */
+function follow(t: Target, next: any): void {
+  const rows = rowChains.get(t);
+  const keyFn: any = t._fam!.key;
+  const by =
+    rows && keyFn && new Map(next.map((r: any) => [(isStoreProxy(r) && keyFn(r)) ?? r, r]));
+  for (const [key, e] of subChains.get(t)!) {
+    const iv = e.c && (rows ? by?.get(keyFn(e.c)) : next[key]);
+    if (!isStoreProxy(iv) || iv[$STORE].r !== e.r || rows?.get(iv)?.c === iv) continue;
+    rows?.set(iv, e);
+    chainTo(e, iv);
+  }
 }
 /** Own values give way to the chain's (a guess or a pending write too). */
 function giveWay(t: Target, keys: boolean): void {

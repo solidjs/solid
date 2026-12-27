@@ -68,6 +68,7 @@ describe.each(makers)("%s over live rows (#5707)", (_, make) => {
         expect(log.splice(0)).toEqual(["mount 1", "mount 2", "0/0/0,0 0/0/0,0"]);
         const row = list[0];
         const meta = row.meta;
+        const tag = row.tags[1];
 
         setState(s => {
           s.docs = [doc(1, 1), doc(2, 2)];
@@ -82,6 +83,7 @@ describe.each(makers)("%s over live rows (#5707)", (_, make) => {
         expect(log.splice(0)).toEqual(["3/3/3,3 4/4/5"]);
         expect(list[1]).toBe(row);
         expect(row.meta).toBe(meta);
+        expect(row.tags[0]).toBe(tag);
 
         // The row follows its new record.
         setState(s => {
