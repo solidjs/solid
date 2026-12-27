@@ -919,7 +919,7 @@ In 1.x, `onError`/`catchError` were imperative error handlers registered in scop
 </Errored>
 ```
 
-**Programmatic error handling in effects** — use the `error` option:
+**Errors in the compute function** — use the `error` option:
 
 ```js
 // 1.x
@@ -938,6 +938,8 @@ createEffect(() => riskyAsyncWork(), {
   error: err => console.error("caught:", err)
 });
 ```
+
+Here, `error` handles failures from `riskyAsyncWork()`. If the `effect` callback itself throws, the error goes to the nearest `<Errored>` boundary. If it escapes every boundary, Solid reports `REACTIVITY_HALTED` and stops processing updates across the app. To recover locally, catch the error inside `effect`.
 
 ### `produce` → now the default setter behavior
 
