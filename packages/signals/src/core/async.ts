@@ -22,6 +22,7 @@ import {
   REACTIVE_RELEASE_AFTER,
   REACTIVE_STAGED_READ,
   REACTIVE_ZOMBIE,
+  STAGING_FLAGS,
   STATUS_ERROR,
   STATUS_PENDING,
   STATUS_UNINITIALIZED,
@@ -52,6 +53,7 @@ import {
   clock,
   flush,
   globalQueue,
+  insertSubs,
   joinFuture,
   MAINLINE_QUESTION,
   passLane,
@@ -74,10 +76,8 @@ import type { Computed, Link, Owner } from "./types.js";
 
 // One Set, created lazily, holds every pending source: a single slot
 // promoted to a Set had dual state that stranded pending entries (#2893).
-export function addPendingSource(el: Computed<any>, source: Computed<any>): boolean {
-  if (el._x?._pendingSources?.has(source)) return false;
+export function addPendingSource(el: Computed<any>, source: Computed<any>): void {
   (ext(el)._pendingSources ??= new NewSet()).add(source);
-  return true;
 }
 
 export function removePendingSource(el: Computed<any>, source: Computed<any>): boolean {
@@ -91,9 +91,32 @@ export function clearInFlight(el: Computed<any>): void {
   if (el._x !== null) el._x._inFlight = null;
 }
 
-function clearPendingSources(el: Computed<any>): void {
-  // Node-owned and never shared: dropping the reference is the clear.
-  if (el._x !== null) el._x._pendingSources = undefined;
+export function disposePending(el: Computed<any>): void {
+  const sources = el._x?._pendingSources;
+  const loading = el._statusFlags & STATUS_UNINITIALIZED;
+  // A disposed memo freezes at its last committed answer (F-2, F-9).
+  if (!loading) {
+    // A shown guess still needs its lane's transaction (F-11).
+    el._config &= ~STAGING_FLAGS;
+    clearStatus(el);
+    if (el._pendingValue !== NOT_PENDING) {
+      el._pendingValue = NOT_PENDING;
+      insertSubs(el);
+    }
+    if (storeParkHook) (el as any)._fam?.st();
+  }
+  // Even a first load can cut off a live source's only path to a reader (F-3, D-9).
+  if (sources && el._subs)
+    for (const source of sources) if (!loading || source !== el) settlePendingSource(el, source);
+}
+
+function clearPending(el: Computed<any>): void {
+  const x = el._x;
+  if (x) {
+    x._pendingSources = undefined;
+    x._blocked = false;
+    if (!(el._statusFlags & STATUS_ERROR)) x._error = null;
+  }
 }
 
 // A rejection-pending clears only through the settle walk over the source's
@@ -118,19 +141,14 @@ export function parkLoadingWindow(el: Computed<any>, e: NotReadyError): void {
   if (e.source) addPendingSource(el, e.source as Computed<any>);
   // A settled error stays the answer: overwriting it here would leak a
   // NotReadyError from an invisible park (#2989).
-  if (!(el._statusFlags & STATUS_ERROR)) setPendingError(el, e.source as Computed<any>, e);
+  if (!(el._statusFlags & STATUS_ERROR)) el._x!._error = e.source ? e : null;
 }
 
-export function setPendingError(el: Computed<any>, source?: Computed<any>, error?: any): void {
-  if (!source) {
-    if (el._x !== null) el._x._error = null;
-    return;
-  }
-  const current = error instanceof NotReadyError && error.source === source ? error : el._x?._error;
-  ext(el)._error =
-    current instanceof NotReadyError && current.source === source
-      ? current
-      : new NotReadyError(source);
+export function setPendingError(el: Computed<any>, source?: Computed<any>): void {
+  const x = el._x!;
+  if (!source) x._error = null;
+  else if (!(x._error instanceof NotReadyError && x._error.source === source))
+    x._error = new NotReadyError(source);
 }
 
 export function forEachDependent(
@@ -179,7 +197,7 @@ export function releaseSettledDependents(el: Computed<any>): void {
   walkDependents(el, (node, seen) => {
     if (!seen && !node._subs && node._config & CONFIG_AUTO_DISPOSE) (candidates ??= []).push(node);
   });
-  if (candidates) for (const node of candidates) releaseIfSettledUnobserved(node);
+  candidates?.forEach(releaseIfSettledUnobserved);
 }
 
 /** An error a held node's pass found is an answer of that frame, staged like
@@ -198,10 +216,8 @@ export function stageError(el: Computed<any>, error: any, inPass?: boolean): boo
   )
     return false;
   // An error ends the wait (D-41); a shown error stays until the commit.
-  clearPendingSources(el);
-  if (el._x) el._x._blocked = false;
-  if (!((el._statusFlags &= STATUS_ERROR | STATUS_UNINITIALIZED) & STATUS_ERROR))
-    setPendingError(el);
+  el._statusFlags &= STATUS_ERROR | STATUS_UNINITIALIZED;
+  clearPending(el);
   el._pendingValue = error instanceof StatusError ? error : new StatusError(el, error);
   el._config |= CONFIG_STAGED | CONFIG_STAGED_ERROR;
   // Readers derive from the staging; verdict readers the walk wakes need a flush (#4106).
@@ -210,15 +226,15 @@ export function stageError(el: Computed<any>, error: any, inPass?: boolean): boo
   return true;
 }
 
+function retry(node: Computed<any>): void {
+  enqueueSub(node);
+  schedule();
+}
+
 export function settleErroredDependents(el: Computed<any>, error: any): void {
-  let scheduled = false;
   walkDependents(el, (node, seen) => {
-    if (!seen && node._x?._error === error) {
-      enqueueSub(node);
-      scheduled = true;
-    }
+    if (!seen && node._x?._error === error) retry(node);
   });
-  if (scheduled) schedule();
 }
 
 // Retire `source` from pending along the dependents of `el`. With a distinct
@@ -262,7 +278,6 @@ export function settlePendingSource(
   }
   // A superseded re-park may keep an abandoned self entry; retire it with its copies.
   removePendingSource(el, source);
-  let scheduled = false;
   let released: Computed<any>[] | undefined;
   walkDependents(el, (node, seen) => {
     if (
@@ -294,10 +309,7 @@ export function settlePendingSource(
       // stopped carrying it joins nothing (F-2).
       if (node._config & CONFIG_HELD && !(source._statusFlags & STATUS_PENDING))
         joinFuture(txOf(node));
-      if (x._blocked) {
-        enqueueSub(node);
-        scheduled = true;
-      }
+      if (x._blocked) retry(node);
       // A derived store's readers wait on the derive itself, so they settle with it (F-9).
       else if (storeParkHook) (node as any)._fam?.st();
       x._blocked = false;
@@ -310,9 +322,7 @@ export function settlePendingSource(
   });
 
   // Queued nodes release at their pass's tail (#4474).
-  if (released) for (const node of released) releaseIfSettledUnobserved(node);
-
-  if (scheduled) schedule();
+  released?.forEach(releaseIfSettledUnobserved);
 }
 
 export function isThenable<T>(value: T | PromiseLike<T>): value is PromiseLike<T> {
@@ -733,12 +743,9 @@ export function handleAsync<T>(
 }
 
 export function clearStatus(el: Computed<any>, clearUninitialized: boolean = false): void {
-  if (el._x?._pendingSources) clearPendingSources(el);
-  if (el._x?._blocked) el._x._blocked = false;
   el._statusFlags = clearUninitialized ? 0 : el._statusFlags & STATUS_UNINITIALIZED;
-  if (el._x?._error) setPendingError(el);
-  const notify = statusNotifierOf(el);
-  if (notify) notify.call(el);
+  clearPending(el);
+  statusNotifierOf(el)?.call(el);
 }
 
 /** A landing answers the node's own question: it retires the self entry, not
@@ -746,11 +753,13 @@ export function clearStatus(el: Computed<any>, clearUninitialized: boolean = fal
  * node stays pending on it (#3373, #3376). `_blocked` clears, so an input
  * settling unchanged does not ask again; `_error` moves off self. */
 function landStatus(el: Computed<any>, clearUninitialized: boolean = false): void {
+  removePendingSource(el, el);
   const sources = el._x?._pendingSources;
-  if (sources && (sources.delete(el), sources.size)) {
+  if (sources?.size) {
     el._x!._blocked = false;
     if (clearUninitialized) el._statusFlags = STATUS_PENDING;
-    setPendingError(el, sources.values().next().value);
+    const [source] = sources;
+    setPendingError(el, source);
   } else clearStatus(el, clearUninitialized);
 }
 
@@ -762,13 +771,13 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
   )
     error = new StatusError(el, error);
 
-  const pendingSource = status === STATUS_PENDING && error instanceof NotReadyError && error.source;
+  const pendingSource = status === STATUS_PENDING && error?.source;
 
   if (pendingSource) {
     // A re-ask of a shown error keeps it on display (D-41).
     if (el._statusFlags & STATUS_ERROR) el._x!._shownError = el._x!._error;
     addPendingSource(el, pendingSource);
-  } else clearPendingSources(el);
+  } else ext(el)._pendingSources = undefined;
   // An error answering a node with no value keeps it uninitialized; a re-ask
   // is uninitialized again; a write gives it a value.
   el._statusFlags =
@@ -781,8 +790,7 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
         ? STATUS_UNINITIALIZED
         : el._statusFlags & STATUS_UNINITIALIZED);
   // Readers park on the propagated source.
-  if (pendingSource) setPendingError(el, pendingSource, error);
-  else ext(el)._error = error;
+  el._x!._error = error;
 
   // A guess is verdict-inert: its own flight is the hold's to wait on, not its
   // readers' (F-9, F-11). An input changed outside the guess's hold asks a
@@ -794,7 +802,7 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
       // A new question: its own probes (`isPending` readers) learn of it now
       // (F-9, D-23, S-44); its other readers stay with the guess (#5255).
       forEachDependent(el, (sub, l) => {
-        if (l._probeGen === sub._depGen) (enqueueSub(sub), schedule());
+        if (l._probeGen === sub._depGen) retry(sub);
       });
     }
     return;
@@ -811,7 +819,7 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
 /** The dependents' half of `notifyStatus`. Also used alone for a store
  * family's leaves, which are not the derive's dependents. */
 export function propagateStatus(el: Computed<any>, status: number, error: any): void {
-  const pendingSource = status === STATUS_PENDING && error instanceof NotReadyError && error.source;
+  const pendingSource = status === STATUS_PENDING && error?.source;
   forEachDependent(el, (sub, link) => {
     sub._time = clock;
     // Re-derive instead of marking when:
@@ -833,8 +841,7 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
       // entry there and on its dependents, or the subscriber stays pending on a
       // source that never settles again.
       if (status !== STATUS_PENDING && removePendingSource(sub, el)) settlePendingSource(sub, el);
-      enqueueSub(sub);
-      schedule();
+      retry(sub);
       return;
     }
     // Already pending on this source: nothing re-notifies, but the re-asking

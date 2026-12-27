@@ -4,7 +4,7 @@ import {
   REACTIVE_DIRTY,
   REACTIVE_IN_HEAP,
   REACTIVE_IN_HEAP_HEIGHT,
-  REACTIVE_RECOMPUTING_DEPS
+  REACTIVE_RUNNING
 } from "./constants.js";
 import { dirtyQueue } from "./scheduler.js";
 import type { Computed, Owner, Root } from "./types.js";
@@ -53,7 +53,7 @@ export function insertIntoHeap(n: Computed<any>, heap: Heap) {
   // RECOMPUTING refusals are not always losses: a genuinely missed wake (a
   // write to a link this pass already validated) is latched link-side in
   // insertSubs as REACTIVE_MISSED_WAKE for recompute's tail (#3037).
-  if (flags & (REACTIVE_IN_HEAP | REACTIVE_RECOMPUTING_DEPS)) return;
+  if (flags & (REACTIVE_IN_HEAP | REACTIVE_RUNNING)) return;
   if (flags & REACTIVE_CHECK) {
     n._flags = (flags & ~(REACTIVE_CHECK | REACTIVE_DIRTY)) | REACTIVE_DIRTY | REACTIVE_IN_HEAP;
   } else {
@@ -75,7 +75,7 @@ export function insertIntoHeap(n: Computed<any>, heap: Heap) {
 
 export function insertIntoHeapHeight(n: Computed<unknown>, heap: Heap) {
   let flags = n._flags;
-  if (flags & (REACTIVE_IN_HEAP | REACTIVE_RECOMPUTING_DEPS | REACTIVE_IN_HEAP_HEIGHT)) return;
+  if (flags & (REACTIVE_IN_HEAP | REACTIVE_RUNNING | REACTIVE_IN_HEAP_HEIGHT)) return;
   n._flags = flags | REACTIVE_IN_HEAP_HEIGHT;
   actualInsertIntoHeap(n, heap);
 }

@@ -88,11 +88,13 @@ export const REACTIVE_RELEASE_AFTER = 1 << 22;
  * owner sits below it (heights put owners first), so a wake of it wakes the
  * owner too — the owner's pass re-creates it and is what its readers see. */
 export const REACTIVE_OWNER_READS = 1 << 23;
+export const REACTIVE_TEARING_DOWN = 1 << 24;
+export const REACTIVE_RUNNING = REACTIVE_TEARING_DOWN | REACTIVE_RECOMPUTING_DEPS;
 /** The windows the pass opened, by kind, from this bit up (`window <<
- * WINDOW_KINDS`): 1 `isPending`, 2 `latest`. Per pass (bits 24 and 25;
+ * WINDOW_KINDS`): 1 `isPending`, 2 `latest`. Per pass (bits 25 and 26;
  * nothing sits above them). #4966: a first plain read that only the pass's
  * own `isPending` window gates is not a mount (core.ts `stagedScreen`). */
-export const WINDOW_KINDS = 24;
+export const WINDOW_KINDS = 25;
 
 // Static configuration bits packed into Owner/Computed/Signal _config.
 export const CONFIG_OWNED_WRITE = 1 << 0;
@@ -260,6 +262,14 @@ export const CONFIG_OWN_PROBE = REACTIVE_WINDOW << 9;
  * (REACTIVE_AHEAD): what it went pending on does not hold its hold
  * (scheduler.ts `blockedBy`). The sign bit: tested by `&` only. */
 export const CONFIG_AHEAD = REACTIVE_AHEAD << 11;
+
+export const STAGING_FLAGS =
+  CONFIG_HELD |
+  CONFIG_HELD_FRAME |
+  CONFIG_STAGED |
+  CONFIG_INPUTS_PUBLISHED |
+  CONFIG_AHEAD |
+  CONFIG_STAGED_ERROR;
 
 export const STATUS_NONE = 0;
 export const STATUS_PENDING = 1 << 0;
