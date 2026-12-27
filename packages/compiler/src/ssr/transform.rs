@@ -2157,10 +2157,14 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 };
                 let value = match &attr.value {
                     None => Some(self.ast().expression_string_literal(SPAN, "", None)),
-                    Some(JSXAttributeValue::StringLiteral(literal)) => Some(
-                        self.ast()
-                            .expression_string_literal(literal.span, literal.value, None),
-                    ),
+                    Some(JSXAttributeValue::StringLiteral(literal)) => {
+                        let value = decode_jsx_attribute_entities(&literal.value);
+                        Some(self.ast().expression_string_literal(
+                            literal.span,
+                            self.ast().str(&value),
+                            None,
+                        ))
+                    }
                     Some(JSXAttributeValue::ExpressionContainer(container)) => {
                         if matches!(container.expression, JSXExpression::EmptyExpression(_)) {
                             None
@@ -3340,7 +3344,9 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             has_value = true;
             let text = match &attr.value {
                 None => Some(String::new()),
-                Some(JSXAttributeValue::StringLiteral(literal)) => Some(literal.value.to_string()),
+                Some(JSXAttributeValue::StringLiteral(literal)) => {
+                    Some(decode_jsx_attribute_entities(&literal.value))
+                }
                 Some(JSXAttributeValue::ExpressionContainer(container)) => {
                     self.static_jsx_expression_value(&container.expression)
                 }
