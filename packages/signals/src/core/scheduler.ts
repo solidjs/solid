@@ -1744,8 +1744,10 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
     // holding a re-ask's error (staged until its hold lands, D-41) follows
     // the guess too, or its pass would throw that error before the guess's
     // read seated it (#5505); a new question's error stays with its hold.
+    // Content a held pass built is not on screen: its own read of the guess
+    // decides (`enterLane`), or it would open before its hold (F-7, #5774).
     if (
-      !(c._config & CONFIG_OVERRIDE) &&
+      !(c._config & (CONFIG_OVERRIDE | CONFIG_HELD_FRAME)) &&
       ((c._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) !== STATUS_PENDING
         ? !c._statusFlags &&
           (c._config & CONFIG_STAGED_ERROR
