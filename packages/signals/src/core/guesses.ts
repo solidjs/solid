@@ -15,7 +15,8 @@ import {
   REACTIVE_LANE_READ,
   REACTIVE_CHECK,
   REACTIVE_OWNER_READS,
-  REACTIVE_ZOMBIE
+  REACTIVE_ZOMBIE,
+  STATUS_UNINITIALIZED
 } from "./constants.js";
 import { attrHooks } from "./attribution-hooks.js";
 import { creatorPass, ext } from "./core.js";

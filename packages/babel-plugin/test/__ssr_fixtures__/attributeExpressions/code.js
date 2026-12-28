@@ -474,3 +474,7 @@ const emptyAttributes = <div style={false} class="" />;
 const spreadRefFactory = <div {...spread} ref={refFactory()} />;
 const spreadRefTail = <div {...spread} ref={[refFactory(), props.ref]} class="row" />;
 const spreadRefDynamicTail = <input {...spread} ref={refFactory()} title={title()} />;
+
+// only `+` writes its operands, so only `+` escapes them
+const comparedAttributes = <div hidden={a() !== b()} title={"n" + (c() - d()) + e()} />;
+const comparedContent = <div>{a() === "<i>"}</div>;

@@ -52,6 +52,9 @@ const flags = (dev, observe) =>
 
 const ts = outDir =>
   typescript({
+    // The `types` task checks src; checking here would repeat it for every tier.
+    tsconfig: "./tsconfig.build.json",
+    noCheck: true,
     declaration: false,
     outDir,
     module: "esnext",

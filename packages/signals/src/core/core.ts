@@ -2,6 +2,7 @@ import { checkForeignRead, enterCopy, exitCopy } from "./copies.js";
 import {
   clearInFlight,
   clearStatus,
+  forEachDependent,
   handleAsync,
   notifyStatus,
   parkLoadingWindow,
@@ -485,9 +486,12 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       if (el._x !== null && (el._config & CONFIG_STAGED_ERROR || el._x._aheadError !== undefined))
         passHook(el);
     }
-    if (el._config & CONFIG_STAGED_ERROR) {
+    if (replaced) {
       el._pendingValue = NOT_PENDING;
-      el._config ^= CONFIG_STAGED_ERROR;
+      el._config ^= replaced;
+      // A reader may have read the answer the error replaced: it re-runs when the
+      // next one settles, even one equal to the screen (F-1, #5775).
+      forEachDependent(el, sub => void (ext(sub)._blocked = true));
     }
     if (__DEV__) clearSignals(el);
   }
@@ -694,9 +698,13 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   let lane = !laneStageHook ? null : passLane;
   // False: the pass left the lane.
   const errored = !!el._x?._error || stagedErr;
-  if (laneStageHook && lane !== null) {
+  if (lane && laneStageHook) {
     if (laneStageHook(el, lane, create, errored)) setPassLane(lane);
-    else lane = null;
+    else {
+      lane = null;
+      // A pending mount returned to its creator's frame can retry before that frame parks (F-7).
+      if (errored && flushTransaction) joined = true;
+    }
   }
 
   if (!errored) {
@@ -2127,7 +2135,7 @@ export function read<T>(el: any): T {
 
 /** A reader served the screen reads a shown error until its replacement
  * commits (D-41). */
-function throwShown(el: Signal<any> | Computed<any>): undefined {
+export function throwShown(el: Signal<any> | Computed<any>): undefined {
   if (el._x?._shownError) {
     if (__DEV__) noteThrownRead(el, el._x._shownError);
     throw el._x._shownError;
