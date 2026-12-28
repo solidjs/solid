@@ -935,12 +935,11 @@ function laneSeam(l: Transaction, leaked: boolean): void {
   // Blocked — or one of its passes read a write the frame holds this seam:
   // its runs wait, the pass re-derives on the screen next round.
   // Re-based over a question still parked on another read (#4525): its rows
-  // are that answer's, shown only with the question (F-1, D-34 ¶3, #4559).
-  if (leaked || blocked(l) || (l.over && blocked(liveTx(l.over) || l))) {
-    l._held = true;
-    return;
-  }
-  l._held = false;
+  // are that answer's, shown only with the question (F-1, D-34 ¶3, #4559), and so
+  // are a linked lane's: one reveal unit (#5724).
+  l._held =
+    leaked || blocked(l) || (l._links || [l]).some(u => u.over && blocked(liveTx(u.over) || u));
+  if (l._held) return;
   l._shown = true;
   const p = resolveTx(l._parent!),
     v = p._reruns.filter(r => (r as any)._modified && r._x?._transaction === l);
