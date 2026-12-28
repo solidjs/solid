@@ -185,7 +185,7 @@ let probeFound = false;
 function verdictRead(c: Computed<any>, t: Transaction, plain?: boolean): void {
   route(c, t);
   if (plain) staleReader(c, t);
-  else if (probing && t._reruns[t._reruns.length - 1] !== c) t._reruns.push(c);
+  else if (probing) t._reruns.push(c);
 }
 
 /** A verdict read of a node staged this flush but not held: whether it will

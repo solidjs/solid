@@ -1515,13 +1515,14 @@ export function reruns(u: Transaction, seat?: boolean): number | undefined {
   let frame: number | undefined;
   for (const r of u._reruns.splice(0)) {
     // Not a reader of the frame (`until`, `refresh`), or one another hold is
-    // removing, which no parked round re-runs: it waits for the commit.
-    if (seat && (!(r._config & CONFIG_FRAME) || r._flags & REACTIVE_ZOMBIE)) {
+    // removing, which no parked round re-runs: it waits for the commit. So does
+    // a probe that was not served the screen: asked again in the hold, it would
+    // hold what it reports on (F-6, #5789).
+    const probe =
+      observeFlightHook && r._config & CONFIG_VERDICT && !(r._flags & REACTIVE_FRAME_READ);
+    if (seat && (probe || !(r._config & CONFIG_FRAME) || r._flags & REACTIVE_ZOMBIE)) {
       u._reruns.push(r);
-    } else if (
-      !(r._flags & REACTIVE_DISPOSED) &&
-      (r._flags & REACTIVE_FRAME_READ || (observeFlightHook && r._config & CONFIG_VERDICT))
-    ) {
+    } else if (!(r._flags & REACTIVE_DISPOSED) && (probe || r._flags & REACTIVE_FRAME_READ)) {
       // Any reader, memo or effect: the held runs read it, so shown first they
       // showed the stale pass beside a frame about to replace it (F-1, #4407,
       // #4648). One that asks was served the screen and asked the screen's
