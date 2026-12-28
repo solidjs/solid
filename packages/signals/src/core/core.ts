@@ -1849,6 +1849,17 @@ export function read<T>(el: any): T {
         (el._config & CONFIG_AUTO_DISPOSE) !== 0 &&
         !(el._statusFlags & STATUS_UNINITIALIZED);
     prepareComputed(el as Computed<unknown>, false);
+    // An untracked read inside a flush sees the flush's writes (F-10), but
+    // links nothing, so the heap may not have run the memo first: pull it.
+    if (
+      !tracking &&
+      globalQueue._running &&
+      !((el as Computed<unknown>)._statusFlags & (STATUS_UNINITIALIZED | STATUS_PENDING)) &&
+      (el._height >= dirtyQueue._min || el._flags & REACTIVE_CHECK)
+    ) {
+      markHeap(dirtyQueue);
+      updateIfNecessary(el as Computed<unknown>);
+    }
   }
 
   if (
