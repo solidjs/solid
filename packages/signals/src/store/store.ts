@@ -935,6 +935,8 @@ export function holdWithDerive(t: Target, node: Signal<any>): void {
     if (node !== t.k)
       for (let s = node._subs; s !== null; s = s._nextSub) {
         const c = s._sub;
+        // One waiting only on re-asks follows the guess (D-34, F-1, #5723).
+        GlobalQueue._follow?.(c, lane);
         const tx = c._x?._transaction;
         if (
           tx?._lane
