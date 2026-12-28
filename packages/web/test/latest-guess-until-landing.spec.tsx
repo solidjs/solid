@@ -161,13 +161,15 @@ for (const form of ["memo", "inline"] as Form[])
       expect((await h.answer("A:b"))[0]).toBe("b/A2[A:b]|B1");
     });
 
-    // A plain read makes the label the hold's work: its thread reverts with it.
-    test("a label that also reads the flag plainly stays with its thread", async () => {
+    // Its content waits for the landing as well when the label also reads the
+    // flag plainly (F-7).
+    test("a label that also reads the flag plainly shows its thread at the landing", async () => {
       const h = scene(form, true);
       await h.start();
       await h.save("a");
-      await h.answer("A2");
-      expect((await h.answer("A:a"))[0]).toBe("a/A2[A:a]|B1");
-      expect((await h.answer("saveA"))[0]).toBe("a/A2[A:a]|B1");
+      for (const k of ["A2", "A:a", "saveA"]) expect((await h.answer(k))[0]).toBe("a/A1|B1");
+      // Read inline, the thread asks again at the landing.
+      if (form === "inline") expect((await h.answer("A:"))[0]).toBe("a/A1|B1");
+      expect((await h.answer("A:"))[0]).toBe("/A2[A:]|B1");
     });
   });
