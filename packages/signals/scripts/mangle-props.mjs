@@ -17,7 +17,10 @@
  * fields already in it keep their names, a new field takes the next short
  * name the map does not hold, and a field gone from the source drops out (its
  * name is free for the next new field). The build writes the map back when it
- * changes; commit it with the change, like a lockfile. Delete a domain's entry
+ * changes; commit it with the change, like a lockfile. CI fails on a map that
+ * was not committed. Two branches can each give a new field the same free name
+ * and still merge cleanly, so a repeated name is kept by its first field only
+ * and the others are named again. Delete a domain's entry
  * (or the file) to re-pack every name from scratch, in a PR of its own.
  *
  * Usage: node scripts/mangle-props.mjs <dir|file> [...]
@@ -50,8 +53,12 @@ for (const dir of process.argv.slice(2)) {
   // will mangle, so a pin is dropped only when its field is truly gone.
   const tokens = new Set(files.flatMap(([, code]) => code.match(/(?<![\w$])_[\w$]+/g) ?? []));
   const props = {};
+  const taken = new Set();
   for (const [prop, name] of Object.entries(pins[key] ?? {}))
-    if (tokens.has(prop)) props["$" + prop] = name;
+    if (tokens.has(prop) && !taken.has(name)) {
+      props["$" + prop] = name;
+      taken.add(name);
+    }
   // terser's nameCache shape: { props: { props: { $field: name } } }.
   const nameCache = { props: { props } };
   for (const [file, code] of files) {
@@ -96,4 +103,12 @@ for (const dir of process.argv.slice(2)) {
 if (JSON.stringify(pins) !== before) {
   writeFileSync(MAP, JSON.stringify(pins, null, 2) + "\n");
   console.log(`updated ${MAP.pathname} - commit it with this change`);
+  const ci = process.env.CI && process.env.CI !== "false" && process.env.CI !== "0";
+  if (ci) {
+    console.error(
+      "packages/signals/scripts/mangle-props.json does not match this source. " +
+        "Run `pnpm --filter @solidjs/signals run build` and commit the file."
+    );
+    process.exit(1);
+  }
 }
