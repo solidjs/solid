@@ -105,6 +105,7 @@ export interface Computation<Init, Next extends Init = Init> extends Owner {
   fn: EffectFunction<Init, Next>;
   state: ComputationState;
   tState?: ComputationState;
+  disposed?: boolean;
   sources: SignalState<Next>[] | null;
   sourceSlots: number[] | null;
   value?: Init;
@@ -1427,6 +1428,8 @@ function updateComputation(node: Computation<any>) {
 
   if (Transition && !Transition.running && Transition.sources.has(node as Memo<any>)) {
     queueMicrotask(() => {
+      // Disposed since this run was queued.
+      if (node.disposed) return;
       runUpdates(() => {
         Transition && (Transition.running = true);
         Listener = Owner = node;
@@ -1743,6 +1746,13 @@ function releaseTransitionSource(node: SignalState<any> | Memo<any> | Owner) {
 }
 
 function cleanNode(node: Owner, recompute?: boolean) {
+  if (!recompute) {
+    // Clear both states: whichever is left would run the disposed node again.
+    // This comes first, because a cleanup can write a signal and end the transition.
+    (node as Computation<any>).disposed = true;
+    (node as Computation<any>).state = 0;
+    if ((node as Computation<any>).tState) (node as Computation<any>).tState = 0;
+  }
   let i;
   if ((node as Computation<any>).sources) {
     while ((node as Computation<any>).sources!.length) {
