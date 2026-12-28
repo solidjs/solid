@@ -65,6 +65,8 @@ function setup(owner: "memo" | "effect") {
     text: () => text,
     answer: () => asks.splice(0).forEach(f => f()),
     live: () => built.filter(c => c.live).length,
+    /** What is on screen has not been cleaned up. */
+    expectLive: () => expect(shown.live).toBe(true),
     /** The text, the content and its answer agree, and the content is live. */
     expectWhole(k: number) {
       expect({ text, ...shown }).toEqual({ text: k, key: k, live: true, answer: k });
@@ -146,5 +148,30 @@ describe.each(["memo", "effect"] as const)("content built by a %s", owner => {
     t.expectWhole(3);
     expect(t.live()).toBe(1);
     t.dispose();
+  });
+
+  // The guess's pass replaces the held write's content and its request, so the write
+  // lands and its run shows the guess's content before its answer. From then on that
+  // content is what the screen shows, and it is the one to keep.
+  it.each([1, 2, 3])("keeps what a held write's landing showed of a guess (%i)", async v => {
+    const t = await started(owner);
+    t.setReal(2);
+    flush();
+    t.guess(v);
+    flush();
+    t.expectLive();
+    await t.settle();
+    t.expectLive();
+    t.end();
+    for (let i = 0; i < 3; i++) {
+      await t.settle();
+      t.expectLive();
+      t.answer();
+    }
+    await t.settle();
+    t.expectWhole(2);
+    expect(t.live()).toBe(1);
+    t.dispose();
+    expect(t.live()).toBe(0);
   });
 });
