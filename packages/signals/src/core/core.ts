@@ -1177,12 +1177,12 @@ export function bornInto(c: Computed<any>, t: Transaction): unknown {
 }
 
 /** With `tail`, this pass's reads only. */
-function hasDep(
+export function hasDep(
   c: Computed<any>,
   f: (d: Signal<any> | Computed<any>) => unknown,
   tail?: Link | null
 ): unknown {
-  for (let d = c._deps; d !== null; d = d === tail ? null : d._nextDep) if (f(d._dep)) return 1;
+  for (let d = c._deps; d; d = d === tail ? null : d._nextDep) if (f(d._dep)) return 1;
 }
 /** A staging a verdict pass reads for the first time is content it opens,
  * not a value it keeps (D-25, S-46, #4806). */
