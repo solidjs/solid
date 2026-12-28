@@ -264,9 +264,15 @@ function release(data: Rows, rows: Iterable<Root>, mine: boolean): void {
 /** The base graph's pass commits: a row it let go stays where the screen has
  * another execution. */
 function rescue(data: Rows): void {
-  const f = forkOf(data._node!);
-  for (const r of (f && side(f)._list?._nodes) ?? [])
-    if (r._flags & REACTIVE_ZOMBIE) unpark(data, r);
+  const f = forkOf(data._node!),
+    kept = f && side(f)._list?._nodes;
+  if (kept) {
+    // By the chain, not the flag: every row has the flag when the content around the
+    // list is parked, and a row the list has yet would be linked to it twice.
+    const parked = new Set<unknown>();
+    for (let o = data._node!._x?._pendingFirstChild; o; o = o._nextSibling) parked.add(o);
+    for (const r of kept) if (parked.has(r)) unpark(data, r);
+  }
   settled.add(data);
 }
 /** Lists whose base graph committed in this flush: `_was` is what the screen had. */

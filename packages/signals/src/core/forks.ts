@@ -729,7 +729,9 @@ function differs(el: any): void {
     const c = s._sub as Fork;
     // Display work that read the base has a display execution to read now.
     if (isDisplay(c) && (!baseOf(el) || worldOf(c))) continue;
-    if (s._gen === c._depGen || c._statusFlags & STATUS_PENDING) due.set(basis(c), true);
+    // Also a link its last pass dropped: a held pass may be the one that did, and the
+    // screen has the pass before it.
+    due.set(basis(c), true);
   }
 }
 
@@ -1706,8 +1708,15 @@ const kinds = (): number[] => (windows ? every : plainly);
 function stands(p: Fork, w: Transaction | null): boolean {
   if (spent.has(p) || side(p)._seen?._gen !== p._depGen) return false;
   for (const [el, e] of side(p)._seen!) {
-    // One of its own, which differs there as `p` does.
-    if (isDisplay(el) && worldOf(el) !== w && !shares(el, w)) return false;
+    // One of its own, which differs there as `p` does. One `w` has an execution of is
+    // compared by its value, below.
+    if (
+      isDisplay(el) &&
+      worldOf(el) !== w &&
+      !shares(el, w) &&
+      (!w || w === ALL || cell(w, el) === el)
+    )
+      return false;
     for (const k of kinds()) if (e[0] & k && !alike(el, view(w, el, k, p), e[k])) return false;
   }
   return true;

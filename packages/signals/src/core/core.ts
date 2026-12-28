@@ -378,12 +378,14 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   // A `refresh()` is quiet unless the question in flight is new (F-9), or a
   // guess's new question is still held (#4336). A held user write is not an
   // answer, so a refresh over it is a re-ask (D-34, #4887, #4888).
+  // A derived store's held answer is on its keys, not on its derive.
   const reask =
     (el._flags & REACTIVE_REASK) !== 0 &&
     !(
       el._x !== null &&
       !el._x._reask &&
       (el._statusFlags & STATUS_PENDING ||
+        ((el as any)._fam && el._config & CONFIG_HELD) ||
         (el._pendingValue !== NOT_PENDING &&
           !el._x._revert &&
           !(el._flags & REACTIVE_MANUAL_WRITE)))
