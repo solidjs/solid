@@ -1515,8 +1515,15 @@ export function reruns(u: Transaction, seat?: boolean): number | undefined {
   let frame: number | undefined;
   for (const r of u._reruns.splice(0)) {
     // Not a reader of the frame (`until`, `refresh`), or one another hold is
-    // removing, which no parked round re-runs: it waits for the commit.
-    if (seat && (!(r._config & CONFIG_FRAME) || r._flags & REACTIVE_ZOMBIE)) {
+    // removing, which no parked round re-runs: it waits for the commit. So does
+    // content the hold built that was not served the screen: asked again in the
+    // hold, its probe would hold what it reports on (F-6, #5789).
+    if (
+      seat &&
+      (!(r._config & CONFIG_FRAME) ||
+        r._flags & REACTIVE_ZOMBIE ||
+        (observeFlightHook && r._config & CONFIG_HELD_FRAME && !(r._flags & REACTIVE_FRAME_READ)))
+    ) {
       u._reruns.push(r);
     } else if (
       !(r._flags & REACTIVE_DISPOSED) &&
