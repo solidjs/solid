@@ -97,6 +97,7 @@ import {
   clock,
   dropFlushTx,
   flushTransaction,
+  unheld,
   globalQueue,
   GlobalQueue,
   insertSubs,
@@ -193,9 +194,9 @@ function verdictRead(c: Computed<any>, t: Transaction, plain?: boolean): void {
  * reader re-runs if the flush parks, so a plain sync write never reads as
  * pending (F-9). `latest` opens no transaction for its answer (#4365). */
 function provisionalVerdict(c: Computed<any>, notFinal: boolean): void {
-  if (flushTransaction) {
+  if (!unheld()) {
     if (probing && notFinal) probeFound = true;
-    verdictRead(c, flushTransaction);
+    verdictRead(c, flushTransaction!);
     if (probing && c._flags & REACTIVE_STAGED_READ) watchVerdict(c);
     return;
   }
