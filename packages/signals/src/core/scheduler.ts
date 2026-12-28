@@ -1520,7 +1520,9 @@ export function reruns(u: Transaction, seat?: boolean): number | undefined {
     // hold what it reports on (F-6, #5789).
     if (
       seat &&
-      (!(r._config & CONFIG_FRAME && r._flags & REACTIVE_FRAME_READ) || r._flags & REACTIVE_ZOMBIE)
+      (!(r._config & CONFIG_FRAME) ||
+        (observeFlightHook && r._config & CONFIG_VERDICT && !(r._flags & REACTIVE_FRAME_READ)) ||
+        r._flags & REACTIVE_ZOMBIE)
     ) {
       u._reruns.push(r);
     } else if (
