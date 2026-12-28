@@ -247,8 +247,8 @@ function heldCreator(c: Computed<any>, h: Transaction): unknown {
   // A mount another hold built is that hold's on any later run too: a guess
   // it reads does not carry it out to the screen (F-7, #5531). So is a render
   // effect of a frame its own hold has not shown (#5577), and what read that
-  // hold's staging in content it is opening (`opens`, #5635).
-  const opens = c._flags & REACTIVE_STAGED_READ && STATUS_UNINITIALIZED;
+  // hold's staging, or what it built, in content it is opening (`opens`, #5635, #5721).
+  const opens = c._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED) && STATUS_UNINITIALIZED;
   if (
     c._config & CONFIG_HELD &&
     (txOf(c) !== h ||
