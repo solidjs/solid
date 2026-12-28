@@ -66,7 +66,15 @@ import {
   STATUS_PENDING,
   STATUS_UNINITIALIZED
 } from "./constants.js";
-import { bornInto, creatorPass, creatorReads, ext, stagedRead, tracking } from "./core.js";
+import {
+  bornInto,
+  creatorPass,
+  creatorReads,
+  ext,
+  stagedRead,
+  throwShown,
+  tracking
+} from "./core.js";
 import { NotReadyError, type StatusError } from "./error.js";
 import { removePendingSource, settlePendingSource } from "./async.js";
 import { covers, latestOf, underOf } from "./truth.js";
@@ -791,11 +799,14 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
   }
   const status = (el as Computed<any>)._statusFlags;
   // An errored member's lane value predates its error; the error is the answer
-  // (#4106), also over a guess on it (D-41, #5639).
-  if (status & STATUS_ERROR) {
+  // (#4106), also over a guess on it (D-41, #5639), and while that is asked
+  // again, for the readers on screen still show it (F-1, #5722).
+  const failed = guessed && guess && el._x!._shownError;
+  if (status & STATUS_ERROR || failed) {
     // The error still belongs to this lane. A downstream memo must select
     // the same update before read() throws, as it does for a lane value.
     if (c !== null && tracking && !(c._config & CONFIG_CHILDREN_FORBIDDEN)) enterLane(l, c);
+    if (failed) throwShown(el);
     return NOT_PENDING;
   }
   // #4788 (D-33): an action's imperative read of a guess — its body, a

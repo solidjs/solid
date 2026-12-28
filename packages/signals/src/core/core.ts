@@ -2126,7 +2126,7 @@ export function read<T>(el: any): T {
 
 /** A reader served the screen reads a shown error until its replacement
  * commits (D-41). */
-function throwShown(el: Signal<any> | Computed<any>): undefined {
+export function throwShown(el: Signal<any> | Computed<any>): undefined {
   if (el._x?._shownError) {
     if (__DEV__) noteThrownRead(el, el._x._shownError);
     throw el._x._shownError;
