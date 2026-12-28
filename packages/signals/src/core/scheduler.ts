@@ -81,6 +81,7 @@ export let laneStageHook:
       errored: boolean | Computed<any>
     ) => boolean)
   | null = null;
+export let laneStagedHook: ((n: Signal<any>, l: Transaction) => void) | null = null;
 export let laneOutcomeHook:
   | ((el: Computed<any>, value: unknown, errored: boolean, refreshed: number) => boolean)
   | null = null;
@@ -116,7 +117,8 @@ export function installLaneHooks(
   seams: NonNullable<typeof laneSeamsHook>,
   end: NonNullable<typeof endLanesHook>,
   blocked: NonNullable<typeof lanesBlockedHook>,
-  served: NonNullable<typeof laneServedHook>
+  served: NonNullable<typeof laneServedHook>,
+  staged: NonNullable<typeof laneStagedHook>
 ): void {
   laneReadHook = read;
   laneStageHook = stage;
@@ -134,6 +136,7 @@ export function installLaneHooks(
     return r;
   };
   laneServedHook = served;
+  laneStagedHook = staged;
 }
 // The guess layer (guesses.ts; installed when `createOptimistic` or
 // `createOptimisticStore` is imported): a written guess's own pass judged
@@ -316,6 +319,16 @@ export interface Transaction {
    * and its work (their values its staging, `_pendingValue`), revealed at
    * the seam. */
   _nodes: Signal<any>[];
+  /** Candidate `STATUS_PENDING` nodes listed on this transaction (populated
+   * once lanes/verdicts are armed), pruned lazily via swap-and-pop in
+   * `blockedBy` once no longer pending, disposed, or transferred. */
+  _pending?: Signal<any>[];
+  /** Lane: nodes with staged values, parked children, cover records, or
+   * left-shown notifications awaiting the next `laneSeam` reveal. */
+  _staged?: Signal<any>[];
+  /** Lane: deferred `p._reruns` restore (`[queuedCount, matchedReruns]`),
+   * resolved in `endLanes(p)` only when `p` actually lands. */
+  _restore?: [count: number, v: Computed<any>[]];
   /** Stashed effect queues (render, user): run ahead of the landing flush's. */
   _queues: [QueueItem[], QueueItem[]];
   /** Render effects that read a held node as committed (A15's stale
@@ -411,6 +424,7 @@ export function newTransaction(lane: boolean, parent: Transaction | null = null)
     _held: false,
     _marks: null
   };
+  if (laneStageHook) t._pending = [];
   if (!lane) transactions.push(t);
   return t;
 }
@@ -502,6 +516,11 @@ export function dropFlushTx(): void {
     f._open -= t._open;
     f._acted = adopted[i + 1] as boolean;
     unappend(f._nodes, t._nodes);
+    if (laneStageHook && f._pending && t._pending)
+      unappend(
+        f._pending,
+        (t._pending = t._nodes.filter(n => (n as Computed<any>)._statusFlags & STATUS_PENDING))
+      );
     unappend(f._queues[0], t._queues[0]);
     unappend(f._queues[1], t._queues[1]);
     unappend(f._reruns, t._reruns);
@@ -558,6 +577,10 @@ export function merge(t: Transaction, f: Transaction): void {
   f._acted ||= t._acted;
   f._guessed ||= t._guessed;
   append(f._nodes, t._nodes);
+  if (laneStageHook && f._pending) {
+    if (t._pending) append(f._pending, t._pending);
+    else f._pending = undefined;
+  }
   append(f._queues[0], t._queues[0]);
   append(f._queues[1], t._queues[1]);
   append(f._reruns, t._reruns);
@@ -583,7 +606,11 @@ export function merge(t: Transaction, f: Transaction): void {
 export function blocked(t: Transaction): boolean {
   // An action still running in it holds it open (action.ts). Its lanes
   // (lanes.ts): a lane under `t` blocks it while blocked itself.
-  return t._open !== 0 || blockedBy(t._nodes, t) || !!lanesBlockedHook?.(t);
+  return (
+    t._open !== 0 ||
+    blockedBy((laneStageHook && t._pending) || t._nodes, t) ||
+    !!lanesBlockedHook?.(t)
+  );
 }
 /** The transaction being judged — the outermost `blocked` of a nest (a lane
  * consulted on its behalf judges for it): a zombie whose removal it stages
@@ -615,7 +642,11 @@ export function blockersOf(t: Transaction): Computed<any>[] {
  * one of the sources it waits on is `t`'s (a render effect marked pending
  * by a lane flight, never re-run, is the lane's wait, not the frame's). */
 export function ownFlights(t: Transaction, memosOnly?: boolean): boolean {
-  return blockedBy(t._nodes, t, memosOnly ? ownMemoSource : ownSource);
+  return blockedBy(
+    (laneStageHook && t._pending) || t._nodes,
+    t,
+    memosOnly ? ownMemoSource : ownSource
+  );
 }
 
 function ownMemoSource(n: Computed<any>, t: Transaction): boolean {
@@ -646,8 +677,14 @@ function blockedBy(
     if (
       !(n._statusFlags & STATUS_PENDING) ||
       n._flags & REACTIVE_DISPOSED ||
+      (n._x!._transaction !== null && txOf(n) !== owner)
+    ) {
+      if (laneStageHook && nodes === owner._pending)
+        i < nodes.length - 1 ? (nodes[i--] = nodes.pop()!) : nodes.pop();
+      continue;
+    }
+    if (
       n._config & CONFIG_GUESS ||
-      (n._x!._transaction !== null && txOf(n) !== owner) ||
       (own && !own(n, owner)) ||
       // Waiting only on this lane's reveal, or a linked one's: it waits on the lane, not the lane on it (S-30).
       (guessing &&
@@ -780,6 +817,8 @@ export function list(n: Signal<any>, t: Transaction): void {
   if (x._transaction === t) return;
   x._transaction = t;
   t._nodes.push(n);
+  if (laneStageHook && t._pending && (n as Computed<any>)._statusFlags & STATUS_PENDING)
+    t._pending.push(n);
   if (__OBSERVE__ && attrHooks !== null) attrHooks.staged(n);
 }
 

@@ -133,9 +133,26 @@ export const lanes: Transaction[] = [];
 const LEFT_SHOWN = -2;
 // The lane hooks install with the first lane: until a lane exists they have
 // nothing to judge, and plain updates keep the hook-free paths (perf, #5292).
-export const armLanes = (): unknown =>
-  laneReadHook ||
-  installLaneHooks(laneRead, laneStage, laneWrite, laneSeams, landing, lanesBlocked, laneServed);
+const stageOnLane = (n: Signal<any>, l: Transaction): void => {
+  (l._staged ??= []).push(n);
+};
+export const armLanes = (): unknown => {
+  if (laneReadHook) return laneReadHook;
+  for (let i = 0; i < transactions.length; i++)
+    transactions[i]._pending ??= transactions[i]._nodes.filter(
+      n => (n as Computed<any>)._statusFlags & STATUS_PENDING
+    );
+  return installLaneHooks(
+    laneRead,
+    laneStage,
+    laneWrite,
+    laneSeams,
+    landing,
+    lanesBlocked,
+    laneServed,
+    stageOnLane
+  );
+};
 export function newLane(parent: Transaction): Transaction {
   armLanes();
   const l = newTransaction(true, parent);
@@ -150,12 +167,16 @@ export function setLaneValue(n: Signal<any>, l: Transaction, v: unknown, wait?: 
   if (n._config & CONFIG_GUESS) {
     covers.set(n, v);
     if (!wait && (l._shown || n._x!._shown)) reveal(n);
+    else stageOnLane(n, l);
   } else if (l._shown || n._x!._shown) {
     n._value = v;
     n._x!._shown = true;
     if ((n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED)
       (n as Computed<any>)._statusFlags &= ~STATUS_UNINITIALIZED;
-  } else n._pendingValue = v;
+  } else {
+    n._pendingValue = v;
+    stageOnLane(n, l);
+  }
 }
 /** A guess leaves its lane's record for the screen. With no truth held
  * beneath it, what it shows over is staged as the value it reverts to: the
@@ -489,6 +510,7 @@ export function laneStage(
           (!flushTransaction || !blocked(resolveTx(tx._parent!)))
         ) {
           el._notifiedAt = LEFT_SHOWN;
+          stageOnLane(el, tx);
         }
         x._shown = false;
         x._transaction = null;
@@ -943,6 +965,7 @@ export function guessFlights(l: Transaction): boolean {
  * staging its passes made since the last reveal is promoted, their frames
  * (children) apply, the stale readers re-derive (#3460), its runs go. */
 function laneSeam(l: Transaction, leaked: boolean): void {
+  l._restore = undefined;
   // Blocked — or one of its passes read a write the frame holds this seam:
   // its runs wait, the pass re-derives on the screen next round.
   // Re-based over a question still parked on another read (#4525): its rows
@@ -953,40 +976,48 @@ function laneSeam(l: Transaction, leaked: boolean): void {
   }
   l._held = false;
   l._shown = true;
-  const p = resolveTx(l._parent!),
-    v = p._reruns.filter(r => (r as any)._modified && r._x?._transaction === l);
+  const p = resolveTx(l._parent!);
   if (reruns(l)) revealing.push(p);
   // The parent lands this seam and re-derives readers whose runs the lane
   // stashed, voiding them (`reruns`: they are for the frame being replaced).
   // Beside other runs of the lane they show first: the lane's readers show
   // its answer together (F-6), and the re-derivation follows next round
   // (#4677: `pending: true` on an async memo over `isPending(id)` beside a
-  // binding still `false`). Restoring a run `reruns` skipped changes nothing.
-  else if (l._queues[0].length > v.length)
+  // binding still `false`). Restoring a run `reruns` skipped changes nothing;
+  // defer the `p._reruns` scan to `endLanes(p)` so still-parked transactions
+  // pay nothing per flush.
+  else if (l._queues[0].length) {
+    const v: Computed<any>[] = [];
+    l._restore = [l._queues[0].length, v];
     l._queues[0].unshift(() => v.forEach(r => ((r as any)._modified = true)));
-  for (let i = 0; i < l._nodes.length; i++) {
-    const n = l._nodes[i] as Computed<any>;
-    // (Not once a pass since has notified them — D-37: a lane does not
-    // replay a run the screen made.)
-    if (n._notifiedAt === LEFT_SHOWN) insertSubs(n);
-    const x = n._x!;
-    if (x._transaction !== l) continue;
-    // The lane's value is the screen's: a guess moves from the lane's
-    // record to `_value` (`reveal`); a derivation's staging commits (a staged error publishes,
-    // D-41; the frame it built retires the one it replaces). A truth held
-    // beneath a guess stays its staging. An effect's value slot is private.
-    if (!(n as any)._type)
-      if (n._config & CONFIG_GUESS) {
-        if (covers.has(n)) reveal(n);
-      } else if (n._pendingValue !== NOT_PENDING) {
-        commitPendingNode(n);
-        n._x!._shown = true;
-      }
-    // The frame this pass built is the screen's now; the one it replaced
-    // goes (as `commitPendingNode` retires a committed pass's).
-    if (x._pendingFirstChild !== null || x._pendingDisposal !== null)
-      disposeChildren(n, false, true);
-    n._config &= ~CONFIG_STAGED;
+  }
+  const staged = l._staged;
+  if (staged !== undefined && staged.length) {
+    for (let i = 0; i < staged.length; i++) {
+      const n = staged[i] as Computed<any>;
+      // (Not once a pass since has notified them — D-37: a lane does not
+      // replay a run the screen made.)
+      if (n._notifiedAt === LEFT_SHOWN) insertSubs(n);
+      const x = n._x!;
+      if (x._transaction !== l) continue;
+      // The lane's value is the screen's: a guess moves from the lane's
+      // record to `_value` (`reveal`); a derivation's staging commits (a staged error publishes,
+      // D-41; the frame it built retires the one it replaces). A truth held
+      // beneath a guess stays its staging. An effect's value slot is private.
+      if (!(n as any)._type)
+        if (n._config & CONFIG_GUESS) {
+          if (covers.has(n)) reveal(n);
+        } else if (n._pendingValue !== NOT_PENDING) {
+          commitPendingNode(n);
+          n._x!._shown = true;
+        }
+      // The frame this pass built is the screen's now; the one it replaced
+      // goes (as `commitPendingNode` retires a committed pass's).
+      if (x._pendingFirstChild !== null || x._pendingDisposal !== null)
+        disposeChildren(n, false, true);
+      n._config &= ~CONFIG_STAGED;
+    }
+    staged.length = 0;
   }
   releaseQueues(l);
 }
@@ -994,11 +1025,22 @@ function laneSeam(l: Transaction, leaked: boolean): void {
 /** The parent landed: its lanes end, nested first. (None is blocked: a
  * blocked lane blocks its parent.) */
 function endLanes(u: Transaction): void {
+  if (u._reruns.length && lanes.some(l => l._restore && resolveTx(l._parent!) === u))
+    for (let i = 0; i < u._reruns.length; i++) {
+      const r = u._reruns[i],
+        l = r._x?._transaction,
+        d = l?._restore;
+      if ((r as any)._modified && d && resolveTx(l!._parent!) === u) d[1].push(r);
+    }
   let kept: Signal<any>[] | undefined;
   if (guessed) for (const n of u._nodes) if (marked.delete(n)) (kept ??= []).push(n);
   for (let k = lanes.length - 1; k >= 0; k--) {
     const l = lanes[k];
     if (resolveTx(l._parent!) !== u) continue;
+    if (l._restore) {
+      if (l._restore[0] <= l._restore[1].length) l._restore[1].length = 0;
+      l._restore = undefined;
+    }
     endLanes(l);
     dissolveLane(l, null);
   }
@@ -1283,6 +1325,7 @@ function laneWrite<T>(el: Signal<T> | Computed<T>, v: T): T {
   const l = txOf(el);
   if (el._equals && el._equals(latestOf(el) as T, v)) return v;
   el._pendingValue = v;
+  stageOnLane(el, l);
   if ((el as any)._fn !== undefined) (el as Computed<T>)._time = clock;
   laneDirty(el, l);
   schedule();

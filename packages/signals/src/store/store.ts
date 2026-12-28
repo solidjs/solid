@@ -70,6 +70,7 @@ import {
   installStoreHooks,
   joinFuture,
   laneStageHook,
+  laneStagedHook,
   list,
   queuePendingNode,
   observeFlightHook,
@@ -930,6 +931,7 @@ export function holdWithDerive(t: Target, node: Signal<any>): void {
   ) {
     const lane = passLane;
     list(node, lane);
+    laneStagedHook!(node, lane);
     node._config |= CONFIG_OVERRIDE;
     // A leaf's notified readers re-derive as the lane's work, as `laneDirty` marks them.
     if (node !== t.k)
@@ -1273,7 +1275,10 @@ const BASE: ProxyHandler<any> = {
         if (staged && (node._pendingValue !== ABSENT) !== here) {
           p._pendingValue = !here;
           const tx = node._x?._transaction;
-          if (tx) (list(p, tx), (p._config |= node._config & CONFIG_HELD));
+          if (tx)
+            (list(p, tx),
+              (p._config |= node._config & CONFIG_HELD),
+              tx._lane && laneStagedHook!(p, tx));
           else queuePendingNode(p);
         }
         t.q = (t.q || 0) + 1;

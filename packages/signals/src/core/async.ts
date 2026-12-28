@@ -58,6 +58,7 @@ import {
   pendingNodes,
   question,
   queuePendingNode,
+  resolveTx,
   schedule,
   txOf,
   reasks,
@@ -771,6 +772,13 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
   } else clearPendingSources(el);
   // An error answering a node with no value keeps it uninitialized; a re-ask
   // is uninitialized again; a write gives it a value.
+  if (
+    laneStageHook &&
+    status === STATUS_PENDING &&
+    !(el._statusFlags & STATUS_PENDING) &&
+    el._x?._transaction
+  )
+    resolveTx(el._x._transaction)._pending?.push(el);
   el._statusFlags =
     status |
     (status === STATUS_ERROR

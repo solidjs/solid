@@ -99,6 +99,7 @@ import {
   GlobalQueue,
   insertSubs,
   joinFuture,
+  laneStagedHook,
   list,
   passLane,
   pendingNodes,
@@ -662,6 +663,7 @@ function stageMark(node: Computed<any>, el: Computed<any>): void {
       ) {
         node._pendingValue = el._pendingValue;
         node._config |= CONFIG_STAGED_ERROR;
+        if (node._x?._transaction?._lane) laneStagedHook!(node, txOf(node));
         queuePendingNode(node);
         // A derived store's readers re-derive from the staging (#4189).
         (node as any)._fam?.st(STATUS_ERROR);
