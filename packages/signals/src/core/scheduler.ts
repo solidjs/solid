@@ -1226,11 +1226,12 @@ export class GlobalQueue implements IQueue {
       const count = pendingNodes.length;
       for (let i = 0; i < count; i++) {
         const n = pendingNodes[i];
+        const lane = n._x?._transaction?._lane;
         // Already held: the pass that re-staged it joined its transaction,
         // which is `t` (or merged into it) — but for a held frame's, below.
         // Lane work is the lane's (a pending mark propagated onto it queued
         // it here too).
-        if (!(n._config & (CONFIG_HELD | CONFIG_OVERRIDE)) && !n._x?._transaction?._lane) {
+        if (!(n._config & (CONFIG_HELD | CONFIG_OVERRIDE)) && !lane) {
           // A loading source — pending with nothing staged and no committed
           // value (A16, A19 exc. 1: uninitialized is loading, not pending)
           // that is not an observer — is nobody's frame: not held. Its
@@ -1289,8 +1290,10 @@ export class GlobalQueue implements IQueue {
           merge(txOf(n)._parent!, t);
         // A held pass's frame is held with it (ruling A, O2): the children it
         // created are the transaction's — they compute, and a pass over them
-        // or a write that reaches them joins; they effect at the landing.
-        if (n._config & CONFIG_STAGED) holdFrame(n as unknown as Owner, t);
+        // or a write that reaches them joins; they effect at the landing. A
+        // lane pass's are the lane's: held here, a write only they read would
+        // wait for the question a verdict reader shows (F-6, #5781).
+        if (n._config & CONFIG_STAGED && !lane) holdFrame(n as unknown as Owner, t);
       }
       pendingNodes.length = 0;
       storeParkHook?.(t);
@@ -1748,8 +1751,10 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
     // holding a re-ask's error (staged until its hold lands, D-41) follows
     // the guess too, or its pass would throw that error before the guess's
     // read seated it (#5505); a new question's error stays with its hold.
+    // Content a held pass built is not on screen: its own read of the guess
+    // decides (`enterLane`), or it would open before its hold (F-7, #5774).
     if (
-      !(c._config & CONFIG_OVERRIDE) &&
+      !(c._config & (CONFIG_OVERRIDE | CONFIG_HELD_FRAME)) &&
       ((c._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) !== STATUS_PENDING
         ? !c._statusFlags &&
           (c._config & CONFIG_STAGED_ERROR
