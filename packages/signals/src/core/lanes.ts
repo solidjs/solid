@@ -613,7 +613,7 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
   const v = l._verdict;
   if (v !== null) {
     l._verdict = null;
-    if (lanes.indexOf(v) !== -1) dissolveLane(v, null);
+    if (lanes.includes(v)) dissolveLane(v, null);
   }
   for (let i = 0; i < l._nodes.length; i++) {
     const n = l._nodes[i];
@@ -1153,7 +1153,7 @@ function replacedIn(r: Computed<any>, l: Transaction): boolean {
   let o: any = r._parent;
   while (o._flags & REACTIVE_ZOMBIE) o = o._parent;
   const t = o._x?._transaction;
-  return t === l || (!!t && !!l._links && l._links.indexOf(t) !== -1);
+  return t === l || (!!t && !!l._links && l._links.includes(t));
 }
 /** Whether `o`'s pass mounted content that waits on its own async, on screen
  * once attached (F-2, S-46): not behind a fallback of its own (S-31). */
@@ -1206,7 +1206,7 @@ export function heldMountUnder(o: Owner | null, l: Transaction | null): boolean 
       (l !== null &&
         !holds &&
         !r._x!._pendingSources?.size &&
-        (l._links || [l]).some(u => u._reruns.indexOf(r) !== -1)) ||
+        (l._links || [l]).some(u => u._reruns.includes(r))) ||
       // On a frame `l`'s own re-run replaced: `l`'s reveal disposes it, so it never shows (S-46, #5211).
       (l !== null && r._flags & REACTIVE_ZOMBIE && replacedIn(r, l))
     )
@@ -1261,7 +1261,7 @@ function laneWait(el: Computed<any>, l: Transaction): void {
 const revealing: Transaction[] = [];
 /** The lanes under hold `t`. */
 function nestedBlocked(t: Transaction): boolean {
-  if (revealing.indexOf(t) !== -1) return true;
+  if (revealing.includes(t)) return true;
   for (let i = 0; i < lanes.length; i++) {
     const l = lanes[i];
     if (resolveTx(l._parent!) !== t) continue;
@@ -1316,18 +1316,9 @@ function landing(u: Transaction): void {
 function walk(u: Transaction): void {
   // A reader served a kept guess re-derives after this landing (`endLanes`).
   const kept = guessed && u._nodes.some(n => marked.has(n));
-  // As `reruns` judges it: a stale-reader memo re-derives onto a question of
-  // its own, and the landing's held runs wait for a re-derivation.
-  if (
-    !kept &&
-    (!u._reruns.some(r => !(r as any)._type && r._flags & REACTIVE_FRAME_READ) ||
-      !u._reruns.some(
-        r =>
-          (r._flags & REACTIVE_FRAME_READ || r._config & CONFIG_VERDICT) &&
-          ((r as any)._type || r._config & CONFIG_HELD)
-      ))
-  )
-    return;
+  // A stale-reader memo re-derives onto a question of its own, and the landing's
+  // held runs wait for a re-derivation (`land`).
+  if (!kept && !u._reruns.some(r => !(r as any)._type && r._flags & REACTIVE_FRAME_READ)) return;
   waiting ||= new WeakSet();
   // The hold's own effects wait with its held runs, or a landing answer shows
   // beside content the hold still keeps back (F-1, F-2).
@@ -1446,10 +1437,10 @@ const laneSeams = (t: Transaction | null): void => {
       else if (!l?._lane && r._flags & REACTIVE_PROBE_UNANSWERED) {
         // (verdict.ts `r5`: only the verdict engine leaves a probe unanswered.)
         if (r5Hook!(r, t)) continue;
-        if (t?._verdict && leaked.indexOf(t._verdict) === -1) leaked.push(t._verdict);
+        if (t?._verdict && !leaked.includes(t._verdict)) leaked.push(t._verdict);
       }
       enqueueSub(r);
-      if (l?._lane && leaked.indexOf(l) === -1) leaked.push(l);
+      if (l?._lane && !leaked.includes(l)) leaked.push(l);
     }
   // A verdict lane born at this seam is judged with it: it exists only once
   // a pass routed into it — the park seam's zombie verdict readers re-run
@@ -1458,7 +1449,7 @@ const laneSeams = (t: Transaction | null): void => {
   // next round: its reveal is whole (#4775).
   for (let k = lanes.length - 1; k >= 0; k--)
     if ((k < judged && lanes[k]._reguessed !== clock) || isVerdict(lanes[k]))
-      laneSeam(lanes[k], leaked.indexOf(lanes[k]) !== -1);
+      laneSeam(lanes[k], leaked.includes(lanes[k]));
   // A verdict reader that entered a lane this seam held: its run waits with
   // the lane, and the verdict beside it would freeze — it re-derives next
   // round from the frame's seat, a stale reader of the lane (#4284). Not one
