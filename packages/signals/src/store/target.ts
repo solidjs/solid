@@ -34,6 +34,8 @@ export interface StoreFamily {
    * mainline over a live guess, `~clock` otherwise (a lane's work over no
    * guess of its own, or no live guess left). */
   _asked?: number;
+  /** A guess was written over a new question in flight (D-34, optimistic.ts). */
+  over?: boolean;
   /** Normalized row-key fn (`options.key`, "id" default, null = unkeyed). */
   key?: ((item: any) => any) | null;
   map: WeakMap<object, StoreTarget>;
