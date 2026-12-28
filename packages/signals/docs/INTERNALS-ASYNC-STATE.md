@@ -2,7 +2,7 @@
 
 > **Partly stale (checked 2026-11-18).** About a third of the fields and functions this file names no longer exist in `src/` (for example `CONFIG_HAS_LANE`, `LaneView`, `STORE_FIREWALL`). Where it disagrees with the code, the code wins; for behavior, the rules are `RULES-FUNDAMENTALS.md` and `RULES-DERIVED.md`. The §5 `INV-<n>` invariants are still the ones `invariants.ts` asserts.
 
-> **Index:** every rule ID cited from `src/` or `tests/` — this file's A/B/C/V ids, the INV/RUL/R/§ vocabularies of the internals and rules-mining docs — is listed with status, definition and citations in [`RULES-INDEX.md`](./RULES-INDEX.md) (generated; `node scripts/rules-index.mjs`). IDs are never renumbered.
+> **Index:** every rule ID cited from `src/` or `tests/` — this file's A/B/C/V ids, the INV/RUL/R/§ vocabularies of the internals and rules-mining docs — is listed with status, definition and citations in `RULES-INDEX.md` (generated, not committed; run `node scripts/rules-index.mjs`). IDs are never renumbered.
 
 Living document for the pending/transition/optimistic-lane machinery in
 `src/core/`. Captures the state model, the invariants we believe hold (with

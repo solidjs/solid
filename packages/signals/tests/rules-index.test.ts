@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 // Every rule ID a source comment cites (A<n>, V<n>, INV-<n>, RUL-<n>, R<n>,
-// §<n>) must resolve to a definition in docs/ — see docs/RULES-INDEX.md and
+// §<n>) must resolve to a definition in docs/ — see
 // scripts/rules-index.mjs. IDs are never renumbered; a section that moves or
 // a rule that retires keeps its ID as an anchor. This caught six dangling
 // citations (§11b, §12–§12e, INV-8) whose definitions had left with the
@@ -44,14 +44,5 @@ describe("rules index", () => {
     );
     const out = execFileSync(process.execPath, [script, "--check"], { encoding: "utf8" });
     expect(out).toContain("policy files cite only standing rules");
-  });
-
-  it("docs/RULES-INDEX.md is current (regenerate with `node scripts/rules-index.mjs`)", () => {
-    const script = path.resolve(
-      path.dirname(fileURLToPath(import.meta.url)),
-      "../scripts/rules-index.mjs"
-    );
-    const out = execFileSync(process.execPath, [script, "--check"], { encoding: "utf8" });
-    expect(out).toContain("RULES-INDEX.md is current");
   });
 });
