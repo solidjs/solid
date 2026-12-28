@@ -1536,3 +1536,4 @@ if (__OBSERVE__)
     return out;
   };
 GlobalQueue._verdictLane = verdictLane;
+GlobalQueue._laneDirty = laneDirty;

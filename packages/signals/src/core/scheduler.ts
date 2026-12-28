@@ -1096,9 +1096,8 @@ export class GlobalQueue implements IQueue {
   /** A store guess written by a derive re-asking in another hold's lane:
    * the two holds merge (D-33; store/optimistic.ts). */
   declare static _slotMerge: ((n: Signal<any>) => void) | undefined;
-  /** A store leaf's reader waiting only on re-asks joins the lane that wrote the
-   * leaf, as `laneDirty` seats a memo's (D-34; guesses.ts). */
-  declare static _follow: ((c: Computed<any>, l: Transaction) => void) | undefined;
+  /** `laneDirty`, for a store leaf a lane's pass wrote (lanes.ts; store/store.ts). */
+  declare static _laneDirty: (node: Signal<any>, l: Transaction) => void;
   /** The store's row judgment for a guessed slot (optimistic.ts): the truth
    * is the guess's echo when reconcile would write nothing into it. */
   declare static _echoes: ((guess: unknown, truth: unknown) => boolean) | undefined;
@@ -1725,8 +1724,7 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
   insertSubs(node);
   for (let s = node._subs; s !== null; s = s._nextSub) {
     const c = s._sub;
-    let t = c._x?._transaction,
-      render = (c as any)._type === EFFECT_RENDER;
+    let t = c._x?._transaction;
     // A reader waiting only on re-asks follows the guess, as the lane's
     // work, seated before its pass: a re-ask asks no new question and holds
     // nothing new (D-34), so the guess shows beside it at once (F-11, F-1).
@@ -1753,7 +1751,7 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
               (t && !t._lane && resolveTx(t) === resolveTx(l._parent!)))))
     )
       list(c, (t = l));
-    if (render && node._config & CONFIG_VERDICT)
+    if ((c as any)._type === EFFECT_RENDER && node._config & CONFIG_VERDICT)
       ((c._config |= CONFIG_VERDICT), (c._flags &= ~REACTIVE_LANE_DIRTY));
     // A reader whose removal is staged is still on screen (D-9, F-1, #5576).
     if (c._flags & REACTIVE_ZOMBIE || (t?._lane ? sameLane(t, l) : (c as any)._type))
