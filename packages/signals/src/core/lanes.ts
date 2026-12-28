@@ -1330,9 +1330,11 @@ function walk(u: Transaction): void {
     return;
   waiting ||= new WeakSet();
   // The hold's own effects wait with its held runs, or a landing answer shows
-  // beside content the hold still keeps back (F-1, F-2).
+  // beside content the hold still keeps back (F-1, F-2). Not one a later write
+  // re-ran outside the hold: it shows with that write (F-1, #5735).
   if (kept)
-    for (const n of u._nodes) if ((n as any)._type && !n._x!._transaction?._lane) waiting.add(n);
+    for (const n of u._nodes)
+      if ((n as any)._type && n._config & CONFIG_HELD && !n._x!._transaction?._lane) waiting.add(n);
   const q: any[] = u._nodes.filter(n => !(n._config & CONFIG_VERDICT));
   for (let n; (n = q.pop()); )
     for (let s = n._subs; s; s = s._nextSub) {
