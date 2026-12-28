@@ -717,11 +717,8 @@ function put(t: Target, node: Signal<any>, v: any): void {
     // A linked lane can still own this leaf after the derive left its lane (F-1, D-34).
     if (
       laneStageHook &&
-      !userWrite &&
-      passLane === null &&
-      (node._config & (CONFIG_OVERRIDE | CONFIG_GUESS)) === CONFIG_OVERRIDE &&
-      t._fam?.node &&
-      !(t._fam.node._config & CONFIG_OVERRIDE)
+      !(userWrite || passLane) &&
+      (node._config & (CONFIG_OVERRIDE | CONFIG_GUESS)) === CONFIG_OVERRIDE
     )
       laneStageHook(node as Computed<any>, txOf(node), false, false);
     setSignal(node, v);

@@ -78,3 +78,56 @@ for (const reversed of [false, true])
       dispose();
     }
   });
+
+// The answer still has the row open, so the guess is wrong and its close holds the
+// answer. Until then a later guess shows beside the list on screen (F-1, F-6).
+test("a keyed projection keeps the list on screen when a held answer ends a guess", async () => {
+  const answers = [
+    [{ id: 1 }, { id: 2 }, { id: 3 }],
+    [
+      { id: 1, closing: false },
+      { id: 2, closing: false },
+      { id: 3, closing: false }
+    ]
+  ];
+  const waits: (() => void)[] = [];
+  const seen = { direct: "", projected: "" };
+  const { edit, again, dispose } = createRoot(dispose => {
+    const [answer] = createSignal<any[]>(
+      () => new Promise(r => waits.push(() => r(answers.shift()!)))
+    );
+    const [list, setList] = createOptimisticStore<any[]>(() => answer(), [], { key: "id" });
+    const edit = action(function* (id: number, change: object) {
+      setList(draft => {
+        Object.assign(draft.find(row => row.id === id)!, change);
+      });
+      yield new Promise(() => {});
+    });
+    const open = () => list.filter(row => !row.closing);
+    const projected = createProjection(open, [], { key: "id" });
+    const names = (rows: any[]) => rows.map(row => row.id + (row.name ?? "")).join();
+    createRenderEffect(
+      () => names(open()),
+      v => void (seen.direct = v)
+    );
+    createRenderEffect(
+      () => names(projected),
+      v => void (seen.projected = v)
+    );
+    return { edit, again: () => refresh(answer), dispose };
+  });
+  await settle();
+  waits.shift()!();
+  await settle();
+  again();
+  await settle();
+  edit(2, { closing: true });
+  await settle();
+  expect(seen).toEqual({ direct: "1,3", projected: "1,3" });
+  waits.shift()!();
+  await settle();
+  edit(1, { name: "a" });
+  await settle();
+  expect(seen).toEqual({ direct: "1a,3", projected: "1a,3" });
+  dispose();
+});

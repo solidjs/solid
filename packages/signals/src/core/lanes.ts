@@ -738,7 +738,9 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
         const born = !effect && (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED;
         commitPendingNode(n);
         if (!effect) {
-          n._config |= CONFIG_INPUTS_PUBLISHED;
+          // Not a store leaf, which its derive writes: a reader would take its
+          // held value beside the others' screen (F-1, #5790).
+          if ((n as any)._fn) n._config |= CONFIG_INPUTS_PUBLISHED;
           // No answer yet, so its readers wait for the re-derivation (F-1).
           if (born) {
             (n as Computed<any>)._statusFlags |= STATUS_UNINITIALIZED;
