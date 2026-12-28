@@ -1575,6 +1575,14 @@ function land(u: Transaction): void {
  * pass would have queued them — a shell re-derived at the landing before a
  * boundary swap held since the write (#3540's log order). */
 export function releaseQueues(u: Transaction): void {
+  // A held lane can have taken over an effect `u` holds a run for: this run
+  // shows the lane's value, so the lane has shown and its end keeps that
+  // content until its replacement commits (`dissolveLane`; F-1).
+  if (guessing)
+    for (const r of u._queues[0] as any[]) {
+      const l = r._modified && r._x?._transaction;
+      if (l && l._held) l._shown = true;
+    }
   for (let i = 0; i < 2; i++) {
     append(globalQueue._queues[i], u._queues[i]);
     u._queues[i] = [];
