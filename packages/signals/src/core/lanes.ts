@@ -252,9 +252,7 @@ function heldCreator(c: Computed<any>, h: Transaction): unknown {
   // effect of a frame its own hold has not shown (#5577, #5759), and what read that
   // hold's staging, or what it built, in content it is opening (`opens`, #5635, #5721).
   let p: any = creatorPass(c._parent);
-  const opens =
-    (c._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED) || c._config & CONFIG_HELD_FRAME) &&
-    STATUS_UNINITIALIZED;
+  const opens = c._flags & (REACTIVE_STAGED_READ | REACTIVE_JOINED) && STATUS_UNINITIALIZED;
   if (
     c._config & CONFIG_HELD &&
     (txOf(c) !== h ||

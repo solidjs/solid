@@ -865,6 +865,31 @@ test("#5776: A request keeps the answer for a value that was taken back", async 
   expect(await rest(5)).toBe("false,0 0");
 });
 
+test("#5754: a write shows before a second request for it", async () => {
+  const [a, setA] = createSignal(0);
+  let data: any;
+  await mount(() => {
+    data = createMemo(() => {
+      const v = latest(a) + " " + a();
+      return ask("data", v);
+    });
+    const App = () => (
+      <>
+        <i>{a()}</i> <Memo of={data} />
+      </>
+    );
+    return (
+      <Loading fallback="loading">
+        <App />
+      </Loading>
+    );
+  });
+  await step(() => refresh(data));
+  await step(() => land("data"));
+  expect(await step(() => setA(3))).toBe("0 0 0");
+  expect(await rest()).toBe("3 3 3");
+});
+
 // These two were also wrong on 2.0.6.
 
 test("a write after two that cancel out is not lost", async () => {
