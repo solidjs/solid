@@ -388,7 +388,9 @@ export function verdictLane(t: Transaction): Transaction {
 function madeStaged(c: Computed<any>): void {
   if (!(c._flags & REACTIVE_STAGED_READ))
     for (let k: any = c._firstChild; k; k = k._nextSibling)
-      if (!k._type && k._flags & REACTIVE_STAGED_READ) {
+      // A born-held child's staged read is its own hold's work (D-1), not the
+      // parent's read of the flush's staging.
+      if (!k._type && !(k._config & CONFIG_HELD) && k._flags & REACTIVE_STAGED_READ) {
         c._flags |= REACTIVE_STAGED_READ;
         stagedReaders.push(c);
         break;
