@@ -6400,8 +6400,9 @@ module.exports = [
     // 2026-12-25 (batch for #5633-#5639, #5651, #5652: optimistic updates beside held changes, refreshes and errors (#5641-#5647, #5654) and a held error kept past `equals` (#5655, the only one outside the optimistic code, +16 B minified); all nine merged over main @ 9f98d758a, +63 B brotli, +104 B minified; the rest is drift of earlier merges; growth accepted by the maintainer 2026-12-25): cap 46.93 -> 47.00 KB, recorded minified 136,654 -> 136,773 B, measured 46,981 B brotli.
     // 2026-12-25 (batch for #5547, #5118, #5608, #5610, #5614 and two linked guesses in one action (#5657-#5660, #5615, #5611): most of it is the re-ask check that refresh() loads (#5659) and the hydration snapshot read (#5615); measured locally on all six merged together over main @ f3aaac803, minified corrected by the CI constant of +37 B, brotli from the largest partial merge (CI size report on #5671), +19 B brotli, +110 B minified; growth accepted by the maintainer 2026-12-25): cap 47.00 -> 47.00 KB, recorded minified 136,773 -> 136,883 B, measured 46,960 B brotli.
     // 2026-12-26 (#5685: readers of isPending() settle beside an async memo over latest() and in a loading mount (D-25, F-7); verdict.ts observeFlight/leave + lanes.ts seam, isPending/latest bundles only, +22 B brotli, +37 B minified over main @ 46286ec03, CI size job 160564724465; growth accepted by the maintainer 2026-12-26, PR #5686): cap 47.00 -> 47.07 KB, recorded minified 136,883 -> 136,904 B, measured 47,054 B brotli.
-    limit: "47.07 KB",
-    capMinified: 136904,
+    // 2026-12-28 (batch for #5721-#5724: optimistic updates beside held changes, errors and refreshes; summed from the CI size reports of #5728-#5731 over main @ da97ee490, +26 B minified; the brotli moves by up to 60 B with the chunk layout alone): cap 47.07 -> 47.18 KB, recorded minified 136,904 -> 136,934 B, measured 47,163 B brotli on #5729.
+    limit: "47.18 KB",
+    capMinified: 136934,
     alias: pageAlias
   },
   {
