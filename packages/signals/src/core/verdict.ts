@@ -57,6 +57,7 @@ import {
   refOwner,
   setVerdict,
   snapshotCaptureActive,
+  hasDep,
   spectating,
   strictRead,
   strictReadActive,
@@ -796,7 +797,8 @@ function reask(c: Computed<any>, l: Transaction): void {
   if (left.has(c)) return;
   if (c._x) c._x._parked = undefined;
   if (parks.delete(c)) leave(c, l);
-  else if (c._x?._transaction === l)
+  // (Or a derivation the hold took back, #5744.)
+  else if (c._x?._transaction && (txOf(c) === l || txOf(c) === resolveTx(l._parent!)))
     for (let s = c._subs; s; s = s._nextSub) if (parks.size || s._sub._x?._parked) reask(s._sub, l);
 }
 /** Seat a lane pass from its first read. */
@@ -839,7 +841,12 @@ function asked(r: Computed<any>): Link | null {
   const x = r._x!,
     l = x._transaction;
   let kept: unknown = x._parked;
-  if (!(r._flags & REACTIVE_LANE_DIRTY) && (kept || r._config & CONFIG_OVERRIDE)) {
+  if (
+    (kept || r._config & CONFIG_OVERRIDE) &&
+    // (The lane's work too, beside a write the hold took this flush, F-2, #5776.)
+    (!(r._flags & REACTIVE_LANE_DIRTY) ||
+      hasDep(r, d => d._config & CONFIG_HELD && d._x!._flushedAt === clock))
+  ) {
     x._parked = undefined;
     if (isVerdict(l)) reask(r, l!);
     return null;
@@ -937,6 +944,8 @@ function unwake(n: Signal<any>): void {
   if ((n as Partial<Computed<any>>)._fn && !((n as Computed<any>)._flags & REACTIVE_MANUAL_WRITE))
     return;
   if (n._pendingValue === NOT_PENDING || !isSame(n, tickBase(n), n._pendingValue)) return;
+  // Readers let go here must wake for the next write (F-10).
+  n._notifiedAt = -1;
   for (let s = n._subs; s !== null; s = s._nextSub) {
     const sub = s._sub;
     if (
