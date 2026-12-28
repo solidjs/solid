@@ -515,20 +515,21 @@ export function ready(b: Boundary): boolean {
   );
 }
 
-/** A render effect outside `b` shows the frame before `t`'s writes: its run
- * waits for `t` (`_queues`) or it re-runs at the landing (`_reruns`), so
- * content `t` holds would show beside that frame (F-1). Display-ahead
- * readers (F-6), readers behind a fallback and what `b`'s fallback owns are
- * not that frame (F-3). */
+/** A render effect outside `b`, or in what `b` is about to show (#5755), shows
+ * the frame before `t`'s writes: its run waits for `t` (`_queues`) or it
+ * re-runs at the landing (`_reruns`), so content `t` holds would show beside
+ * that frame (F-1). Display-ahead readers (F-6), readers behind a fallback
+ * and what `b`'s fallback owns are not that frame (F-3). */
 const shownOutside = (b: Boundary, t: Transaction): unknown =>
   [...t._queues[0], ...t._reruns].some((r: any, o: any) => {
     if (
       r._type !== EFFECT_RENDER ||
       r._flags & REACTIVE_DISPOSED ||
       r._config & CONFIG_VERDICT ||
-      hiddenBy(r)
+      ((o = hiddenBy(r)) && o !== b)
     )
       return;
+    if (o) return 1;
     for (o = boundaryOf(r); o && o !== b; ) o = o._parent;
     if (o) return;
     for (o = r._deps; o; o = o._nextDep) if (o._dep === b._output) return;

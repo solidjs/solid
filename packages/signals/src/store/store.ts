@@ -1244,8 +1244,9 @@ const BASE: ProxyHandler<any> = {
         const p = (h[key] = slot(t, here, isEqual, key));
         if (staged && (node._pendingValue !== ABSENT) !== here) {
           p._pendingValue = !here;
-          const tx = node._x?._transaction;
-          if (tx) (list(p, tx), (p._config |= node._config & CONFIG_HELD));
+          // (The hold it is on now: one merged away lands nothing more, #5765.)
+          if (node._x?._transaction)
+            (list(p, txOf(node)), (p._config |= node._config & CONFIG_HELD));
           else queuePendingNode(p);
         }
         t.q = (t.q || 0) + 1;

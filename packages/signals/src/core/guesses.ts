@@ -297,7 +297,8 @@ installGuessHooks(
     // not carry it out to the screen (F-7, #5531: a lowered `<Show>`).
     // The run of one another hold built, kept out of a guess's lane, is that
     // hold's: here it would wait with this one while that lands (F-7, #5543),
-    // or, with no hold here, show at once (#5577).
+    // or, with no hold here, show at once (#5577). One that read this hold's
+    // own write waits here: that write is not the other landing's (F-1, #5753).
     if (j ? !j._lane : transactions.length)
       for (let i = 0; i < 2; i++)
         globalQueue._queues[i] = globalQueue._queues[i].filter(e => {
@@ -305,7 +306,7 @@ installGuessHooks(
           if (!c._fn) return true;
           if (
             c._config & CONFIG_HELD &&
-            (c._flags & REACTIVE_LANE_READ || c._config & CONFIG_HELD_FRAME)
+            (c._flags & REACTIVE_LANE_READ || (!j && c._config & CONFIG_HELD_FRAME))
           )
             return void txOf(c)._queues[i].push(e);
           if (!j) return true;

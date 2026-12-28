@@ -86,7 +86,9 @@ export let laneOutcomeHook:
   | null = null;
 export let laneWriteHook: (<T>(el: Signal<T> | Computed<T>, v: T) => T) | null = null;
 export let applyGuessesHook: ((parent: Transaction | null) => void) | null = null;
-export let laneSeamsHook: ((t: Transaction | null) => void) | null = null;
+export let laneSeamsHook:
+  | ((t: Transaction | null, own: [QueueItem[], QueueItem[]]) => void)
+  | null = null;
 export let laneCorrectionsHook: (() => boolean) | null = null;
 export let endLanesHook: ((u: Transaction) => void) | null = null;
 export let lanesBlockedHook: ((t: Transaction) => boolean) | null = null;
@@ -1354,7 +1356,7 @@ export class GlobalQueue implements IQueue {
     // world (a lane's runs wait this round).
     if (laneSeamsHook) {
       this._queues = lanes = [[], []];
-      laneSeamsHook(t);
+      laneSeamsHook(t, own);
       if (stagedReaders.length) stagedReaders.length = 0;
     }
     this._queues = [[], []];
@@ -1702,11 +1704,12 @@ export function reasks(c: Computed<any>, seen: Set<Computed<any>> = new NewSet()
 /** Set by the first `refresh()`: whether the hold on `el` is only a re-ask of
  * it, which holds nothing new (D-34, F-9). A memo that reads it is then a frame
  * reader as a render effect is, so a write beside it shows (F-1, #5608). Not a
- * waiter on the answer itself (`until`, `refresh`). */
+ * waiter on the answer itself (`until`, `refresh`), nor a request's own re-run
+ * (`el` is `c`): it asks anew (#5754). */
 export let quietHook: ((c: Computed<any>, el: Signal<any>) => boolean) | null = null;
 export function armQuiet(): void {
   quietHook ??= (c, el) =>
-    !(c._config & CONFIG_AUTHORITATIVE) &&
+    !(c._config & (c === el ? CONFIG_AUTHORITATIVE | CONFIG_ASYNC : CONFIG_AUTHORITATIVE)) &&
     txOf(el) !== flushTransaction &&
     !txOf(el)._acted &&
     el._pendingValue === NOT_PENDING &&
@@ -1791,12 +1794,14 @@ export function applyStaged(n: Signal<any>): unknown {
   );
 }
 
-function superseded(n: Computed<unknown>): boolean {
+function superseded(n: Computed<unknown>): unknown {
   return (
     !(n._statusFlags & STATUS_UNINITIALIZED) &&
-    !!n._x?._inFlight &&
+    n._x?._inFlight &&
     !n._x._reask &&
-    ((n._pendingValue = NOT_PENDING), true)
+    // What read the staging re-derives: the new answer may equal the committed
+    // value, and wake nobody (F-1, #5766).
+    (insertSubs(n), (n._pendingValue = NOT_PENDING))
   );
 }
 export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>): void {
@@ -1832,6 +1837,7 @@ export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>): 
         CONFIG_HELD_FRAME |
         CONFIG_STAGED |
         CONFIG_INPUTS_PUBLISHED |
+        CONFIG_AHEAD |
         CONFIG_STAGED_ERROR
       );
   // D-41: the staged answer is an error — published now, when a value would
