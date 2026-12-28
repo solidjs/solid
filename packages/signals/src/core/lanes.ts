@@ -437,13 +437,15 @@ export function laneStage(
   // value yet: a re-ask holds nothing new (D-34 ¶3), so it re-derives as the
   // lane's work, on the answer shown (F-6, F-1, #5634). Not a verdict lane's: what
   // its passes make is mainline (D-25), so each pass would wait on a new one.
+  // Once: still waiting, it would send this pass around again (#5791).
   if (guessed && errored && !isVerdict(l) && el._statusFlags & STATUS_PENDING && reasks(el))
     for (let d = el._deps; d; d = d._nextDep) {
       const m = d._dep as Computed<any>;
       if (
         (m._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) ===
           (STATUS_PENDING | STATUS_UNINITIALIZED) &&
-        !(m._config & (CONFIG_ASYNC | CONFIG_OVERRIDE))
+        !(m._config & (CONFIG_ASYNC | CONFIG_OVERRIDE)) &&
+        !l._nodes.includes(m)
       ) {
         list(m, l);
         m._flags |= REACTIVE_LANE_DIRTY;
@@ -473,7 +475,10 @@ export function laneStage(
   if (gate && !create) {
     joinFuture(h);
     // What the pass mounted queued its first runs with the lane: the hold's too (F-1, #5770).
-    releaseQueues(l);
+    for (let i = 0; i < 2; i++)
+      l._queues[i] = l._queues[i].filter(
+        (e: any) => e._prevValue !== undefined || void globalQueue._queues[i].push(e)
+      );
   }
   if (gate || !(create || errored || el._flags & REACTIVE_LANE_READ || el._config & CONFIG_GUESS)) {
     const x = el._x;
@@ -891,7 +896,12 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
       }
       // A leaf of the content that lane's own hold is opening waits for no reveal
       // of a value never shown: the lane may be waiting for that hold (F-7, #5767).
-      if (!pending && c._config & CONFIG_HELD_FRAME && screenOf(el) === NOT_PENDING)
+      if (
+        !pending &&
+        c._config & CONFIG_HELD &&
+        txOf(c) === resolveTx(l._parent!) &&
+        screenOf(el) === NOT_PENDING
+      )
         return latestOf(el);
       if (l._held || pending) {
         // S-58 (D-25): a mount a probing pass opened (CONFIG_MOUNT_AHEAD) is
@@ -1413,7 +1423,7 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
       // parked: landing at this seam, what it read is the screen (one run,
       // D-22). Not one born into that frame (a held pass's child, ruling A):
       // it has no screen, its reads are the transaction's either way — it
-      // runs again at the landing, not now. Nor lane work re-based over this
+      // runs again at the landing, not now; nor one with no first value yet (#5792). Nor lane work re-based over this
       // frame's answer (#4536, merged since or not): its rows are that
       // answer's, so its other reads are too (core.ts `frameRead`), and the
       // lane holds while the frame does (`laneSeam`).
@@ -1434,7 +1444,9 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
           : l &&
             !(
               r._flags & REACTIVE_PROBE_UNANSWERED ||
-              ((r._flags & REACTIVE_STAGED_READ || readsHeld(r)) && blocked(l) && !bornInto(r, l))
+              ((r._flags & REACTIVE_STAGED_READ || readsHeld(r)) &&
+                blocked(l) &&
+                !(bornInto(r, l) || r._statusFlags & STATUS_UNINITIALIZED))
             ))
       )
         continue;

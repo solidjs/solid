@@ -965,6 +965,59 @@ test("#5754: a write shows before a second request for it", async () => {
   expect(await rest()).toBe("3 3 3");
 });
 
+// These two froze the page.
+
+test("#5791: a guess beside a refresh of a list a projection reads, before the first answer", async () => {
+  const [guess, setGuess] = createOptimistic(0);
+  let list: any;
+  await mount(() => {
+    [list] = createOptimisticStore<any[]>(() => ask("list", [{ id: 1 }, { id: 2 }]), []);
+    const odd = createProjection<any[]>(d => {
+      d.splice(0, d.length, ...list.filter((x: any) => x.id % 2).map((x: any) => ({ id: x.id })));
+    }, []);
+    const data = createMemo(() => {
+      const v = guess() + ":" + odd.map(x => x.id).join();
+      return ask("data", v);
+    });
+    return <Loading fallback="loading">{data()}</Loading>;
+  });
+  await step(() =>
+    act(
+      () => setGuess(1),
+      () => refresh(list)
+    )
+  );
+  expect(await rest(6)).toBe("0:1");
+});
+
+test("#5792: a write read by `isPending` beside content an action opens", async () => {
+  const [open, setOpen] = createSignal(0);
+  const [n, setN] = createSignal(0);
+  await mount(() => {
+    const data = createMemo(() => {
+      const busy = isPending(n);
+      return ask("data", busy);
+    });
+    const App = () => (
+      <Show when={open()} keyed fallback="closed">
+        {v => (
+          <>
+            {v} <b title={String(open())} lang={String(isPending(data))} />
+          </>
+        )}
+      </Show>
+    );
+    return (
+      <Loading fallback="loading">
+        <App />
+      </Loading>
+    );
+  });
+  await step(() => act(() => setOpen(1)));
+  await step(() => setN(1));
+  expect(await rest(6)).toBe("1");
+});
+
 // These two were also wrong on 2.0.6.
 
 test("a write after two that cancel out is not lost", async () => {
