@@ -935,7 +935,7 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
       }
       // A verdict reader reads ahead of the seam's verdict: re-derived on the
       // screen if the lane holds (#4284).
-      if (c._config & CONFIG_VERDICT && !isVerdict(l)) entered.push(c);
+      if (guessed && c._config & CONFIG_VERDICT && !isVerdict(l)) entered.push(c);
     }
   }
   // A render effect or memo of the lane reading a member that waits on
@@ -1501,13 +1501,14 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
   // A verdict reader that entered a lane this seam held: its run waits with
   // the lane, and the verdict beside it would freeze — it re-derives next
   // round from the frame's seat, a stale reader of the lane (#4284). Not one
-  // `enterLane` kept for its own hold (F-7): a verdict lane seats it, held as
-  // before after every round.
-  for (let r; (r = entered.pop()); )
-    if (r._x!._transaction?._held && !isVerdict(txOf(r))) {
-      r._flags &= ~REACTIVE_LANE_DIRTY;
-      enqueueSub(r);
-    }
+  // disposed since (F-3), or one `enterLane` kept for its own hold (F-7): a
+  // verdict lane or no lane seats it.
+  if (guessed)
+    for (let r; (r = entered.pop()); )
+      if (r._x?._transaction?._held && !(r._flags & REACTIVE_DISPOSED || isVerdict(txOf(r)))) {
+        r._flags &= ~REACTIVE_LANE_DIRTY;
+        enqueueSub(r);
+      }
   // A lane's run that reads what the last seam landed shows it: that landing's
   // own runs, waiting this round, show beside it instead of parking (F-1, #5756).
   // Not beside an answer the landing asks for again (F-2).
