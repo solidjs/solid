@@ -1223,11 +1223,12 @@ export class GlobalQueue implements IQueue {
       const count = pendingNodes.length;
       for (let i = 0; i < count; i++) {
         const n = pendingNodes[i];
+        const lane = n._x?._transaction?._lane;
         // Already held: the pass that re-staged it joined its transaction,
         // which is `t` (or merged into it) — but for a held frame's, below.
         // Lane work is the lane's (a pending mark propagated onto it queued
         // it here too).
-        if (!(n._config & (CONFIG_HELD | CONFIG_OVERRIDE)) && !n._x?._transaction?._lane) {
+        if (!(n._config & (CONFIG_HELD | CONFIG_OVERRIDE)) && !lane) {
           // A loading source — pending with nothing staged and no committed
           // value (A16, A19 exc. 1: uninitialized is loading, not pending)
           // that is not an observer — is nobody's frame: not held. Its
@@ -1286,8 +1287,10 @@ export class GlobalQueue implements IQueue {
           merge(txOf(n)._parent!, t);
         // A held pass's frame is held with it (ruling A, O2): the children it
         // created are the transaction's — they compute, and a pass over them
-        // or a write that reaches them joins; they effect at the landing.
-        if (n._config & CONFIG_STAGED) holdFrame(n as unknown as Owner, t);
+        // or a write that reaches them joins; they effect at the landing. A
+        // lane pass's are the lane's: held here, a write only they read would
+        // wait for the question a verdict reader shows (F-6, #5781).
+        if (n._config & CONFIG_STAGED && !lane) holdFrame(n as unknown as Owner, t);
       }
       pendingNodes.length = 0;
       storeParkHook?.(t);
