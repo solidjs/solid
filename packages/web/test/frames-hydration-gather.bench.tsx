@@ -11,12 +11,12 @@
 //
 // The fixture is the HN twins' story page shape (`examples/hackernews`,
 // `/stories/30186326`: 1,406 comments, 652 `toggle` occurrences, ~11k
-// elements, ~17k comment nodes), flattened to ONE frame with 1,400
+// elements, ~17k comment nodes), flattened to ONE frame with 350
 // occurrences — the same markup as frames-hydration-walk.bench.ts's cell,
 // with the slot RECORDS present (every occurrence mounts at t=0) and a fill
 // that claims its two keyed nodes the way a compiled fill does, so one
-// iteration is: the page's root `hydrate()` pass, the adoption, 1,400 claim
-// windows, 2,800 claims. The gather's share is what moves between the
+// iteration is: the page's root `hydrate()` pass, the adoption, 350 claim
+// windows, 700 claims. The gather's share is what moves between the
 // per-occurrence root scan (`element.querySelectorAll('[_hk^="…"]')` over
 // the hydration root, once per window — 37 ms on the twin page) and the
 // per-adoption index (one `[_hk]` scan over the frame element, bucketed by
@@ -40,7 +40,8 @@ import {
   slotRange
 } from "./consistency/support.js";
 
-const OCCURRENCES = 1400;
+// Every phase scales linearly, and 1,400 took 3 minutes under CodSpeed.
+const OCCURRENCES = 350;
 
 /** The story page's comment list, one frame, `OCCURRENCES` toggles. */
 function storyHtml(fid: string) {
@@ -102,7 +103,7 @@ afterAll(() => {
   );
 });
 
-describe("frames adoption gather (HN story shape, 1,400 occurrences)", () => {
+describe("frames adoption gather (HN story shape, 350 occurrences)", () => {
   bench(
     "hydrate + adopt + claim every occurrence",
     async () => {

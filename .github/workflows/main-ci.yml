@@ -13,17 +13,56 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+env:
+  BUILD_PACKAGES: pnpm turbo run build --filter=./packages/* --filter=!@solidjs/compiler
+
+# Each job builds for itself: that is faster than waiting for a shared build job.
 jobs:
- job:
+ signals:
   runs-on: ubuntu-latest
   steps:
   - uses: actions/checkout@v4
-  - uses: pnpm/action-setup@v4
-  - uses: actions/setup-node@v4
+  - uses: ./.github/actions/setup
     with:
-      node-version-file: ".nvmrc"
-      registry-url: "https://registry.npmjs.org"
-      cache: "pnpm"
+      compiler: "false"
+  - name: Building
+    run: pnpm turbo run build --filter=@solidjs/signals
+  - name: Testing
+    run: pnpm --filter @solidjs/signals run test
+
+ # Hydrate specs replay what server specs record, so that part records first.
+ web:
+  runs-on: ubuntu-latest
+  strategy:
+   fail-fast: false
+   matrix:
+    part: ["1", "2", hydrate]
+  steps:
+  - uses: actions/checkout@v4
+  - uses: ./.github/actions/setup
+  - name: Building
+    run: ${{ env.BUILD_PACKAGES }}
+  - name: Testing client
+    if: matrix.part != 'hydrate'
+    working-directory: packages/web
+    run: pnpm exec vitest run --shard=${{ matrix.part }}/2
+  - name: Testing server
+    if: matrix.part != 'hydrate'
+    working-directory: packages/web
+    run: pnpm run test:server --shard=${{ matrix.part }}/2
+  - name: Recording artifacts
+    if: matrix.part == 'hydrate'
+    working-directory: packages/web
+    run: pnpm run test:record
+  - name: Testing hydration
+    if: matrix.part == 'hydrate'
+    working-directory: packages/web
+    run: pnpm run test:hydrate
+
+ packages:
+  runs-on: ubuntu-latest
+  steps:
+  - uses: actions/checkout@v4
 
   # Cheap guard for the workspace layout the release pipeline depends on
   # (link stubs, workspace-resolved compiler, no registry pins in the
@@ -31,28 +70,13 @@ jobs:
   - name: Release invariants
     run: node scripts/check-release-invariants.mjs
 
-  - name: Installing deps
-    run: pnpm install
-
-  # The compiler resolves to the workspace (pnpm-workspace.yaml overrides),
-  # so suites that load it through @solidjs/vite-plugin (element, web) need
-  # the local binding built — the root build script skips the Rust build.
-  - uses: dtolnay/rust-toolchain@stable
-  - uses: Swatinem/rust-cache@v2
-    with:
-      workspaces: packages/compiler
-
-  - name: Building compiler binding
-    run: pnpm --filter @solidjs/compiler run build
-
+  - uses: ./.github/actions/setup
   - name: Building
-    run: pnpm run build
-
-  - name: Testing & Coverage
-    # Coveralls only reads solid-js's lcov, so signals and web skip a second run.
-    run: |
-      pnpm run test
-      pnpm run coverage --filter=solid-js
+    run: ${{ env.BUILD_PACKAGES }}
+  - name: Testing
+    run: pnpm turbo run test --filter=!test-integration --filter=!@solidjs/compiler --filter=!@solidjs/signals --filter=!@solidjs/web --filter=!solid-js
+  - name: Testing solid-js with coverage
+    run: pnpm run coverage --filter=solid-js
 
   - name: Coveralls
     # Coverage reporting is informational: an outage or a bad release of the
@@ -67,13 +91,29 @@ jobs:
       github-token: ${{ secrets.GITHUB_TOKEN }}
       fail-on-error: false
 
-  - name: Archive production artifacts
-    uses: actions/upload-artifact@v4
-    with:
-      name: dist-folder
-      path: |
-        '*/dist'
-        '*/types'
+ # The only job that builds the examples.
+ types:
+  runs-on: ubuntu-latest
+  steps:
+  - uses: actions/checkout@v4
+  - uses: ./.github/actions/setup
+  - name: Building
+    run: pnpm run build
+  - name: Checking types
+    run: pnpm turbo run typecheck test-types --filter=!test-integration --filter=!@solidjs/compiler
+
+ # Required status check: keep the name, and always() since a skipped one passes.
+ job:
+  if: always()
+  needs: [signals, web, packages, types]
+  runs-on: ubuntu-latest
+  steps:
+  - name: Checking results
+    env:
+      RESULTS: ${{ join(needs.*.result, ' ') }}
+    run: |
+      echo "$RESULTS"
+      for result in $RESULTS; do [ "$result" = success ] || exit 1; done
 
  # @solidjs/babel-plugin peers @babel/core ^7 || ^8 and keeps its own 7.x
  # helpers, so this runs its suite against the core a Babel 8 user installs.
@@ -81,14 +121,9 @@ jobs:
   runs-on: ubuntu-latest
   steps:
   - uses: actions/checkout@v4
-  - uses: pnpm/action-setup@v4
-  - uses: actions/setup-node@v4
+  - uses: ./.github/actions/setup
     with:
-      node-version-file: ".nvmrc"
-      cache: "pnpm"
-
-  - name: Installing deps
-    run: pnpm install
+      compiler: "false"
 
   - name: Building babel plugin
     run: pnpm --filter @solidjs/babel-plugin run build
@@ -105,40 +140,61 @@ jobs:
 
  # Production builds lower `<Show>` to the ternary it renders (lowerShow),
  # while the web suites compile with dev on, so they keep the component.
- # This runs them lowered on both compilers, so a runtime change that only
+ # These run them lowered on both compilers, so a runtime change that only
  # breaks the lowered shape still fails a PR. Specs about the component's own
  # dev behavior skip themselves here (LOWERED_SKIP in the vite configs).
- lowered-show:
+ #
+ # Babel runs every spec: no other job runs the web suites on it.
+ lowered-show-babel:
+  name: lowered-show (babel, ${{ matrix.part }})
   runs-on: ubuntu-latest
   strategy:
    fail-fast: false
    matrix:
-    compiler: [native, babel]
+    part: ["1", "2", hydrate]
+  env:
+    LOWER_SHOW: "1"
+    JSX_COMPILER: babel
   steps:
   - uses: actions/checkout@v4
-  - uses: pnpm/action-setup@v4
-  - uses: actions/setup-node@v4
-    with:
-      node-version-file: ".nvmrc"
-      cache: "pnpm"
-
-  - name: Installing deps
-    run: pnpm install
-
-  - uses: dtolnay/rust-toolchain@stable
-  - uses: Swatinem/rust-cache@v2
-    with:
-      workspaces: packages/compiler
-
-  - name: Building compiler binding
-    run: pnpm --filter @solidjs/compiler run build
-
+  - uses: ./.github/actions/setup
   - name: Building
-    run: pnpm run build
+    run: ${{ env.BUILD_PACKAGES }}
+  - name: Testing client
+    if: matrix.part != 'hydrate'
+    working-directory: packages/web
+    run: pnpm exec vitest run --shard=${{ matrix.part }}/2
+  - name: Testing server
+    if: matrix.part != 'hydrate'
+    working-directory: packages/web
+    run: pnpm run test:server --shard=${{ matrix.part }}/2
+  # The committed artifacts are another variant's, so remove them first.
+  - name: Recording artifacts
+    if: matrix.part == 'hydrate'
+    working-directory: packages/web
+    run: |
+      rm test/harness/__artifacts__/*.json
+      pnpm run test:record
+  - name: Testing hydration
+    if: matrix.part == 'hydrate'
+    working-directory: packages/web
+    run: pnpm run test:hydrate
 
+ # Specs that never reach a `<Show>` compile to the code the `web` job runs.
+ lowered-show-native:
+  name: lowered-show (native)
+  runs-on: ubuntu-latest
+  steps:
+  - uses: actions/checkout@v4
+  - uses: ./.github/actions/setup
+  - name: Building
+    run: ${{ env.BUILD_PACKAGES }}
   - name: Testing web with Show lowered
     working-directory: packages/web
     env:
       LOWER_SHOW: "1"
-      JSX_COMPILER: ${{ matrix.compiler }}
-    run: pnpm run test
+    run: |
+      files=$(grep -rlE '<Show|\bShow as\b' test --include='*.ts' --include='*.tsx')
+      for config in vite.config.mjs vite.config.server.mjs vite.config.hydrate.mjs; do
+        pnpm exec vitest related --run --config "$config" $files
+      done
