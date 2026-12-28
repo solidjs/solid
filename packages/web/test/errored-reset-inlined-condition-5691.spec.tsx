@@ -240,3 +240,58 @@ test("controls: Gate = Show, keyed Show and a first load that succeeds mount onc
     firstRun.container.remove();
   }
 });
+
+test("a memo the retried content created stays live for a reader outside it", async () => {
+  const pending: { resolve: (value: string) => void; reject: (error: Error) => void }[] = [];
+  const [view, setView] = createSignal(0);
+  const [price, setPrice] = createSignal(1);
+  let doubled: (() => number) | undefined;
+  let retry!: () => void;
+  const settle = async () => {
+    for (let i = 0; i < 8; i++) {
+      await Promise.resolve();
+      flush();
+    }
+  };
+  const container = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => {
+    const data = createMemo(
+      () => new Promise<string>((resolve, reject) => pending.push({ resolve, reject }))
+    );
+    return (
+      <>
+        <Errored fallback={(_error, reset) => ((retry = reset), (<p>retry</p>))}>
+          <Loading fallback={<p>loading</p>}>
+            {(() => {
+              view();
+              doubled ??= createMemo(() => 2 * price());
+              return data() ? <p>answer</p> : null;
+            })()}
+          </Loading>
+        </Errored>
+        <output>
+          {price()}:{doubled!()}
+        </output>
+      </>
+    );
+  }, container);
+  const summary = () => container.querySelector("output")!.textContent;
+  try {
+    await settle();
+    pending.shift()!.reject(new Error("offline"));
+    await settle();
+    retry();
+    await settle();
+    setView(1);
+    await settle();
+    setPrice(3);
+    await settle();
+    expect(summary()).toBe("3:6");
+    pending.shift()!.resolve("answer");
+    await settle();
+    expect(container.textContent).toBe("answer3:6");
+  } finally {
+    dispose();
+    container.remove();
+  }
+});

@@ -758,7 +758,7 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
   )
     error = new StatusError(el, error);
 
-  const pendingSource = status === STATUS_PENDING && error instanceof NotReadyError && error.source;
+  const pendingSource = status === STATUS_PENDING && error.source;
 
   if (pendingSource) {
     // A re-ask of a shown error keeps it on display (D-41).
@@ -807,9 +807,10 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
 /** The dependents' half of `notifyStatus`. Also used alone for a store
  * family's leaves, which are not the derive's dependents. */
 export function propagateStatus(el: Computed<any>, status: number, error: any): void {
-  const pendingSource = status === STATUS_PENDING && error instanceof NotReadyError && error.source;
+  const pendingSource = status === STATUS_PENDING && error.source;
   forEachDependent(el, (sub, link) => {
     sub._time = clock;
+    const stale = link._gen !== sub._depGen;
     // Re-derive instead of marking when:
     // - the mark arrives on a kept-tail link: it is a question for the next pass,
     //   not this one (#3494), or the error of a frame this pass replaced (D-41, #5579);
@@ -823,12 +824,15 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
       (holdWorkHook &&
         (sub._config & CONFIG_VERDICT || (pendingSource && sub._config & CONFIG_STAGED_ERROR)) &&
         !(pendingSource && holdWorkHook(sub, el))) ||
-      link._gen !== sub._depGen
+      stale
     ) {
       // A re-derived subscriber no longer waits on a settled source: retire the
       // entry there and on its dependents, or the subscriber stays pending on a
       // source that never settles again.
       if (status !== STATUS_PENDING && removePendingSource(sub, el)) settlePendingSource(sub, el);
+      // From a parked node over a stale link: a subscriber still uninitialized has no
+      // committed value whose inputs D-10 keeps, so this does not re-run it (#5691).
+      if (stale && el._flags & REACTIVE_ZOMBIE && sub._statusFlags & STATUS_UNINITIALIZED) return;
       enqueueSub(sub);
       schedule();
       return;

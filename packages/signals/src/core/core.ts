@@ -462,14 +462,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
         el._config &= ~CONFIG_HELD;
       }
     }
-    // Children of a pass still awaiting its commit, or of a node still
-    // uninitialized, were never the display and die now (F-3); otherwise they
-    // are the frame and park until this pass commits.
-    if (
-      isEffect === EFFECT_TRACKED ||
-      el._config & CONFIG_STAGED ||
-      el._statusFlags & STATUS_UNINITIALIZED
-    ) {
+    // Children of a pass still awaiting its commit were never shown and die now;
+    // otherwise they are the frame and park until this pass commits.
+    if (isEffect === EFFECT_TRACKED || el._config & CONFIG_STAGED) {
       // Lazy nodes only those children read release at this pass's end unless
       // re-read (#4142). A throwing cleanup is rethrown when the flush ends.
       const prev = deferredReleases;
