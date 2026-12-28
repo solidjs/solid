@@ -27,7 +27,9 @@ import {
   read,
   runWithOwner,
   signal,
-  untrack
+  untrack,
+  throwShown,
+  tracking
 } from "../core/core.js";
 import { dispose } from "../core/owner.js";
 import {
@@ -177,7 +179,7 @@ installList(listEngine);
 // removed. The answer to a question it was not written over is not its
 // truth (D-34): the edit is made again over that answer when it lands.
 onListGuess((t: any, view: any[], rows: any[], committed: any[], carried: boolean) => {
-  const d = t._fam!.node;
+  const d = t._fam!.node!;
   const kf = t._fam.key;
   if (!kf) return;
   // Written while the derive asks a new question (an input changed, not a
@@ -413,6 +415,9 @@ const standsOf = (t: any): boolean | 2 | 3 => {
 installStands(
   t => {
     const st = standsOf(t);
+    const d = t._fam!.node!;
+    // Not over a derive the screen shows failed (F-1, D-41, #5722).
+    if (st && d._x?._shownError) (tracking && link(d, context as any), throwShown(d));
     if (st === 3) {
       const c: any = context;
       standG = (standR = c?._root ? c._parentComputed : c)?._depGen ?? 0;
