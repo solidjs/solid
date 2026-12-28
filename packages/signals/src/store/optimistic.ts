@@ -101,7 +101,10 @@ const guessing = new Set<StoreFamily>();
 const echo = (GlobalQueue._echoes = installGuesses(
   (n, v) => {
     optimisticWrite(n, v);
-    guessing.add((n as any)._host._fam);
+    const fam = (n as any)._host._fam;
+    guessing.add(fam);
+    // Written over a question in flight, it does not answer it (D-34).
+    if (fam.node?._statusFlags & STATUS_PENDING && !reasked(fam.node)) fam.over = true;
   },
   guessedValueOf,
   underOf,
@@ -303,7 +306,7 @@ installStoreHooks(
   },
   () => {
     prevCommit?.();
-    for (const fam of guessing) if (!live(fam).length) guessing.delete(fam);
+    for (const fam of guessing) if (!live(fam).length) (guessing.delete(fam), (fam.over = false));
     releaseSettled(
       n =>
         pendingGuessOf(n) !== NOT_PENDING ||
@@ -398,7 +401,7 @@ const standsOf = (t: any): boolean | 2 | 3 => {
   // A guess over a question in flight it does not answer (D-34): a reader
   // in the frame's hold keeps observing the flight (F-1, #4561) — linked as
   // a stale reader of its hold, and served the guess like lane work.
-  if ((t as any).over && c?._statusFlags & STATUS_PENDING) {
+  if (f.over && c?._statusFlags & STATUS_PENDING && !reasked(d)) {
     if (c._type === EFFECT_RENDER) read(d);
     else if (held(c)) {
       if (!d._x?._transaction) read(d);
