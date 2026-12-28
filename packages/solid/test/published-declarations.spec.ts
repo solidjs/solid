@@ -73,7 +73,7 @@ const check = (
   entries: Record<string, string> = ENTRIES,
   typeDirs: string[] = TYPE_DIRS
 ) => `
-import { relative, resolve } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import ts from "typescript";
 
 const packageDir = ${JSON.stringify(packageDir)};
@@ -81,7 +81,8 @@ const packagesDir = resolve(packageDir, "..");
 const typeDirs = ${JSON.stringify(typeDirs)};
 const entries = ${JSON.stringify(entries)};
 const web = ${JSON.stringify(WEB_ENTRY["@solidjs/web"])};
-const probe = resolve(packageDir, "test/__declarations-probe__.ts");
+// TypeScript uses forward slashes for the file names it passes to the host.
+const probe = resolve(packageDir, "test/__declarations-probe__.ts").split(sep).join("/");
 const source =
   Object.keys(entries)
     .map((specifier, i) => \`import * as e\${i} from "\${specifier}";\\nexport { e\${i} };\`)
@@ -112,7 +113,7 @@ const ours = program
   .getSourceFiles()
   .filter(
     sf =>
-      sf.fileName === probe || typeDirs.some(dir => resolve(sf.fileName).startsWith(dir + "/"))
+      sf.fileName === probe || typeDirs.some(dir => resolve(sf.fileName).startsWith(dir + sep))
   );
 const report = ours
   .flatMap(sf => [...program.getSyntacticDiagnostics(sf), ...program.getSemanticDiagnostics(sf)])

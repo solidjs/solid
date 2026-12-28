@@ -51,8 +51,8 @@
     "types": "tsc -p tsconfig.build.json",
     "test": "vitest run",
     "test:watch": "vitest watch tests",
-    "test:gc": "node --expose-gc ./vitest.js",
-    "test:gc:watch": "node --expose-gc ./vitest.js --watch",
+    "test:gc": "node --expose-gc ./vitest-gc.mjs",
+    "test:gc:watch": "node --expose-gc ./vitest-gc.mjs --watch",
     "coverage": "vitest run --coverage",
     "bench": "vitest bench --run"
   },

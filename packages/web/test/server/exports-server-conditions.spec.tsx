@@ -22,6 +22,7 @@
  * `node_modules/@solidjs/web` (the `link` build step) both exist.
  */
 import { execFileSync } from "node:child_process";
+import { sep } from "node:path";
 import { describe, expect, test } from "vitest";
 
 const SPECIFIERS = [
@@ -43,6 +44,15 @@ function resolveAll(conditions: string[]): Record<string, string> {
     { cwd: process.cwd(), encoding: "utf8" }
   );
   return JSON.parse(stdout);
+}
+
+function packagePaths(stdout: string): string[] {
+  return (JSON.parse(stdout) as string[]).map(p =>
+    p
+      .split(sep)
+      .join("/")
+      .replace(/^.*\/packages\//, "")
+  );
 }
 
 describe("export conditions: dev/prod artifact pairing", () => {
@@ -104,8 +114,8 @@ describe("export conditions: dev/prod artifact pairing", () => {
       `const web = r.resolve("@solidjs/web"); ` +
       `const solid = r.resolve("solid-js"); ` +
       `const signals = createRequire(solid).resolve("@solidjs/signals"); ` +
-      `process.stdout.write(JSON.stringify([web, solid, signals].map(p => p.replace(/^.*\\/packages\\//, ""))));`;
-    return JSON.parse(
+      `process.stdout.write(JSON.stringify([web, solid, signals]));`;
+    return packagePaths(
       execFileSync(process.execPath, [...conditions.map(c => `--conditions=${c}`), "-e", script], {
         cwd: process.cwd(),
         encoding: "utf8"
@@ -211,9 +221,9 @@ describe("export conditions: dev/prod artifact pairing", () => {
       `const solid = import.meta.resolve("solid-js/attribution"); ` +
       `const { createRequire } = await import("node:module"); ` +
       `const signals = createRequire(solid).resolve("@solidjs/signals/attribution"); ` +
-      `process.stdout.write(JSON.stringify([solid, signals].map(p => p.replace(/^.*\\/packages\\//, ""))));`;
+      `process.stdout.write(JSON.stringify([solid, signals]));`;
     const run = (conditions: string[]) =>
-      JSON.parse(
+      packagePaths(
         execFileSync(
           process.execPath,
           [...conditions.map(c => `--conditions=${c}`), "--input-type=module", "-e", script],

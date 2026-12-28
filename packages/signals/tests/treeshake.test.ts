@@ -13,10 +13,10 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build, transformWithEsbuild, type Rollup } from "vite";
+import { build, normalizePath, transformWithEsbuild, type Rollup } from "vite";
 import { afterAll, describe, expect, it } from "vitest";
 
-const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "../src");
+const SRC = normalizePath(resolve(dirname(fileURLToPath(import.meta.url)), "../src"));
 const tempDirs: string[] = [];
 
 afterAll(() => {
@@ -608,7 +608,7 @@ describe("pay-for-use tree-shaking (#2883)", { timeout: 30_000 }, () => {
       }
     })) as Rollup.RollupOutput[];
     const chunk = result[0].output[0];
-    const distRoot = dirname(dist) + "/";
+    const distRoot = normalizePath(dirname(dist)) + "/";
     return {
       retained: Object.entries(chunk.modules)
         .filter(([, mod]) => mod.renderedLength > 0)
@@ -718,7 +718,7 @@ describe("pay-for-use tree-shaking (#2883)", { timeout: 30_000 }, () => {
       }
     })) as Rollup.RollupOutput[];
     const chunk = result[0].output[0];
-    const root = dirname(dirname(entryFile)) + "/";
+    const root = normalizePath(dirname(dirname(entryFile))) + "/";
     return Object.entries(chunk.modules)
       .filter(([, mod]) => mod.renderedLength > 0)
       .map(([id]) => id.replace(root, ""));
