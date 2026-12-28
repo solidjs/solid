@@ -689,9 +689,13 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   let lane = !laneStageHook ? null : passLane;
   // False: the pass left the lane.
   const errored = !!el._x?._error || stagedErr;
-  if (laneStageHook && lane !== null) {
+  if (lane && laneStageHook) {
     if (laneStageHook(el, lane, create, errored)) setPassLane(lane);
-    else lane = null;
+    else {
+      lane = null;
+      // A pending mount returned to its creator's frame can retry before that frame parks (F-7).
+      if (errored && flushTransaction) joined = true;
+    }
   }
 
   if (!errored) {
@@ -2122,7 +2126,7 @@ export function read<T>(el: any): T {
 
 /** A reader served the screen reads a shown error until its replacement
  * commits (D-41). */
-function throwShown(el: Signal<any> | Computed<any>): undefined {
+export function throwShown(el: Signal<any> | Computed<any>): undefined {
   if (el._x?._shownError) {
     if (__DEV__) noteThrownRead(el, el._x._shownError);
     throw el._x._shownError;

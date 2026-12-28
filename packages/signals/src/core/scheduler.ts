@@ -649,8 +649,11 @@ function blockedBy(
       n._config & CONFIG_GUESS ||
       (n._x!._transaction !== null && txOf(n) !== owner) ||
       (own && !own(n, owner)) ||
-      // Waiting only on this lane's reveal: it waits on the lane, not the lane on it (S-30).
-      (guessing && !n._x!._pendingSources?.size && owner._lane && owner._reruns.includes(n)) ||
+      // Waiting only on this lane's reveal, or a linked one's: it waits on the lane, not the lane on it (S-30).
+      (guessing &&
+        !n._x!._pendingSources?.size &&
+        owner._lane &&
+        (owner._links || [owner]).some(l => l._reruns.includes(n))) ||
       // A guess lane's member waiting on re-asks only (`reasks`) keeps what
       // it shows, and a `refresh()` holds nothing new (D-34 ¶3): it does not
       // keep the lane's other work off the screen (#4834: a memo over the
@@ -705,13 +708,15 @@ function blockedBy(
 /** The pass that `c` had finished when a flight it read was asked again, outside
  * any lane: until its next pass it shows that pass's answer (#5622). */
 export const keeps = /* @__PURE__ */ new WeakMap<Computed<any>, number>();
-/** Lane `l`'s member `n` waits only on what other holds asked since its pass. */
+/** Lane `l`'s member `n` waits only on what other holds asked since its pass, or,
+ * in a guess's lane, on what the guess's own hold did: a guess never waits for
+ * a request that does not derive from it (F-6, #5704). */
 export function keepsAnswer(n: Computed<any>, l: Transaction): boolean {
   return (
     keeps.get(n) === n._depGen &&
     [...n._x!._pendingSources!].every(s => {
       const u = s._x?._transaction;
-      return u && !u._lane && resolveTx(u) !== resolveTx(l._parent!);
+      return u && !u._lane && (l._parent!._verdict !== l || resolveTx(u) !== resolveTx(l._parent!));
     })
   );
 }
@@ -1089,6 +1094,9 @@ export class GlobalQueue implements IQueue {
   /** A store guess written by a derive re-asking in another hold's lane:
    * the two holds merge (D-33; store/optimistic.ts). */
   declare static _slotMerge: ((n: Signal<any>) => void) | undefined;
+  /** A store leaf's reader waiting only on re-asks joins the lane that wrote the
+   * leaf, as `laneDirty` seats a memo's (D-34; guesses.ts). */
+  declare static _follow: ((c: Computed<any>, l: Transaction) => void) | undefined;
   /** The store's row judgment for a guessed slot (optimistic.ts): the truth
    * is the guess's echo when reconcile would write nothing into it. */
   declare static _echoes: ((guess: unknown, truth: unknown) => boolean) | undefined;

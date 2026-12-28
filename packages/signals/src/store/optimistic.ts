@@ -27,7 +27,9 @@ import {
   read,
   runWithOwner,
   signal,
-  untrack
+  untrack,
+  throwShown,
+  tracking
 } from "../core/core.js";
 import { dispose } from "../core/owner.js";
 import {
@@ -94,8 +96,13 @@ function echoes(a: any, b: any, fam?: StoreFamily | null): boolean {
     if (!Object.prototype.hasOwnProperty.call(b, k) || !echoes(a[k], b[k], fam)) return false;
   return true;
 }
+/** Families with a guess out: a commit drops the ones that ended (#5669). */
+const guessing = new Set<StoreFamily>();
 const echo = (GlobalQueue._echoes = installGuesses(
-  optimisticWrite as any,
+  (n, v) => {
+    optimisticWrite(n, v);
+    guessing.add((n as any)._host._fam);
+  },
   guessedValueOf,
   underOf,
   echoes
@@ -115,13 +122,16 @@ function settle(store: any, fn: (draft: any) => any): void {
   }
 }
 /** The family's guesses still in a lane. */
-function live(fam: any): Signal<any>[] {
+function live(fam: StoreFamily): Signal<any>[] {
   const out: Signal<any>[] = [];
   if (fam.g)
     for (const n of fam.g)
-      n._config & CONFIG_OVERRIDE || pendingGuessOf(n) !== NOT_PENDING
-        ? out.push(n)
-        : fam.g.delete(n);
+      if (n._config & CONFIG_OVERRIDE || pendingGuessOf(n) !== NOT_PENDING) out.push(n);
+      else {
+        fam.g.delete(n);
+        const t = (n as any)._host;
+        if (t.k === n) t.lg = null;
+      }
   return out;
 }
 /** store/optimistic.ts `reasked`: the open question re-asks the same one (D-34 ¶3). */
@@ -169,7 +179,7 @@ installList(listEngine);
 // removed. The answer to a question it was not written over is not its
 // truth (D-34): the edit is made again over that answer when it lands.
 onListGuess((t: any, view: any[], rows: any[], committed: any[], carried: boolean) => {
-  const d = t._fam!.node;
+  const d = t._fam!.node!;
   const kf = t._fam.key;
   if (!kf) return;
   // Written while the derive asks a new question (an input changed, not a
@@ -293,6 +303,7 @@ installStoreHooks(
   },
   () => {
     prevCommit?.();
+    for (const fam of guessing) if (!live(fam).length) guessing.delete(fam);
     releaseSettled(
       n =>
         pendingGuessOf(n) !== NOT_PENDING ||
@@ -404,6 +415,9 @@ const standsOf = (t: any): boolean | 2 | 3 => {
 installStands(
   t => {
     const st = standsOf(t);
+    const d = t._fam!.node!;
+    // Not over a derive the screen shows failed (F-1, D-41, #5722).
+    if (st && d._x?._shownError) (tracking && link(d, context as any), throwShown(d));
     if (st === 3) {
       const c: any = context;
       standG = (standR = c?._root ? c._parentComputed : c)?._depGen ?? 0;

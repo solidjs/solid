@@ -81,7 +81,8 @@ var _tmpl$ = ['<a href="/" class="', '"', ">Welcome</a>"],
   _tmpl$54 = "a < b { x: 1 }",
   _tmpl$55 = "a &lt; b",
   _tmpl$56 = ["<div", "", "", "></div>"],
-  _tmpl$57 = "<div class></div>";
+  _tmpl$57 = "<div class></div>",
+  _tmpl$58 = ["<div", "", "></div>"];
 var _lk$ = {
   href: "/"
 };
@@ -255,7 +256,7 @@ var _v$16 = () =>
   });
 const template21 = _$ssr(_tmpl$16, _v$16);
 const template22 = _$ssr(_tmpl$17);
-var _v$17 = () => _$ssrAttribute("disabled", "t" in _$escape(test, true)),
+var _v$17 = () => _$ssrAttribute("disabled", "t" in test),
   _v$18 = () => "t" in test && "true";
 const template23 = _$ssr(_tmpl$18, _v$17, _v$18);
 const template24 = _$ssrElement("a", props, undefined, false, _sk$3, " something");
@@ -623,7 +624,7 @@ function Progress(props) {
   var _v$56 = () =>
     _$ssrStyleProperty(
       _$escape(props.orientation === "y" ? "height" : "width", true) + ":",
-      `${_$escape(props.value, true) * 100}%`
+      `${props.value * 100}%`
     );
   return _$ssr(_tmpl$49, _v$56);
 }
@@ -802,3 +803,15 @@ const spreadRefDynamicTail = _$ssrElement(
   _sk$0,
   () => _$ssrElementAttribute("title", title()) + (refFactory(), "")
 );
+
+// only `+` writes its operands, so only `+` escapes them
+var _g$5 = _$ssrGroup(
+  () => [
+    _$ssrAttribute("hidden", a() !== b()),
+    _$ssrAttribute("title", "n" + (c() - d()) + _$escape(e(), true))
+  ],
+  2
+);
+const comparedAttributes = _$ssr(_tmpl$58, _g$5, _g$5);
+var _v$75 = () => a() === "<i>";
+const comparedContent = _$ssr(_tmpl$2, _v$75);
