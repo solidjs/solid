@@ -156,6 +156,7 @@ import {
   deferZombie,
   dirtyQueue,
   flushTransaction,
+  unheld,
   zombieState,
   adopted,
   globalQueue,
@@ -2237,8 +2238,8 @@ export function stagedRead(c: Computed<any>, el?: Signal<any> | Computed<any>): 
  * born into the transaction (#4010) or into the hold (D-25) has no screen. */
 export function stagedScreen(c: Computed<any>, el?: Signal<any> | Computed<any>): boolean {
   if (
-    flushTransaction === null ||
-    bornInto(c, flushTransaction) ||
+    unheld() ||
+    bornInto(c, flushTransaction!) ||
     (el?._config! & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD ||
     // This flush's own write read by a pass with an inherited posture is the
     // frame's derivation (D-25, #4544).
@@ -2251,7 +2252,7 @@ export function stagedScreen(c: Computed<any>, el?: Signal<any> | Computed<any>)
   // read's place beside the probe never changes what shows (F-6, D-23, #4966).
   if (laneStageHook && el && fresh && passLane && c._flags >> WINDOW_KINDS != 1)
     passLane._opened = 1;
-  staleReader(c, flushTransaction);
+  staleReader(c, flushTransaction!);
   return true;
 }
 

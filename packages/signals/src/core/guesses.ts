@@ -94,6 +94,8 @@ export function optimisticWrite<T>(n: Signal<T> | Computed<T>, v: T | ((prev: T)
   // hold, so the slot reverts only when the last of them settles (D-33, #5472).
   if (n._equals && n._equals(prev, v) && !(n._config & CONFIG_GUESS || marked.has(n))) return v;
   pendingGuesses.push(n, v, question || nextQuestion());
+  // Its lane sits under the action's hold, which is no longer empty (D-33).
+  if (flushTransaction) flushTransaction._reguessed ||= 0;
   if (__OBSERVE__ && attrHooks !== null) attrHooks.staged(n);
   // A guess written after reading another hold's guess entangles the holds (D-33).
   for (let i = 0; i < readGuesses.length; i += 2)
