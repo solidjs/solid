@@ -19,6 +19,7 @@ import {
   createOptimistic,
   createOptimisticStore,
   createProjection,
+  createRenderEffect,
   createSignal,
   createStore,
   flush,
@@ -863,6 +864,80 @@ test("#5776: A request keeps the answer for a value that was taken back", async 
     setB(5);
   });
   expect(await rest(5)).toBe("false,0 0");
+});
+
+test("#5785: flush() never returns when an optimistic update closes content that reads latest()", async () => {
+  const [a] = createSignal("a");
+  const [b] = createSignal("b");
+  const [open, setOpen] = createOptimistic(false);
+  let data: any;
+  await mount(() => {
+    data = createMemo(() => ask("data", a()));
+    return (
+      <Loading fallback="loading">
+        <Show when={open()} fallback="closed">
+          <Own of={() => data() + latest(b)} />
+        </Show>
+        <Own of={() => isPending(open)} />
+      </Loading>
+    );
+  });
+  await rest();
+  await step(() =>
+    act(
+      () => setOpen(true),
+      () => refresh(data)
+    )
+  );
+  expect(await rest(6)).toBe("closed[false]");
+});
+
+test("#5786: An effect in a new row gets undefined for a value that has one", async () => {
+  const [ids, setIds] = createSignal([1]);
+  const [count, setCount] = createOptimistic<number | null>(null);
+  const [note, setNote] = createOptimistic<string | null>(null);
+  const labels: any[] = [];
+  let data: any,
+    asked = 0;
+  const Row = (p: { id: number }) => {
+    const price = createMemo(() => ask("price", p.id + "$" + (count() ?? 0)));
+    const label = createMemo(() => ({ text: p.id + ":" + (count() ?? 0) + (note() ?? "") }));
+    createRenderEffect(label, l => {
+      labels.push(l && l.text);
+    });
+    return <li>{price()}</li>;
+  };
+  await mount(() => {
+    data = createMemo(() => ask("data", ++asked));
+    return (
+      <>
+        <p>{data()}</p>
+        <p>{note()}</p>
+        <For each={ids()}>{id => <Row id={id} />}</For>
+      </>
+    );
+  });
+  await rest();
+  act(
+    () => setCount(0),
+    () => refresh(data)
+  );
+  flush();
+  refresh(data);
+  flush();
+  setIds([]);
+  flush();
+  act(() => setNote(""));
+  flush();
+  setIds([3]);
+  flush();
+  await step(() => {
+    land("act");
+    land();
+  });
+  await rest();
+  expect(labels.includes(undefined)).toBe(false);
+  expect(labels.at(-1)).toBe("3:0");
 });
 
 test("#5754: a write shows before a second request for it", async () => {

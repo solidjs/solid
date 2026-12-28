@@ -694,7 +694,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   // False: the pass left the lane.
   const errored = !!el._x?._error || stagedErr;
   if (lane && laneStageHook) {
-    if (laneStageHook(el, lane, create, errored, value)) setPassLane(lane);
+    if (laneStageHook(el, lane, create, errored)) setPassLane(lane);
     else {
       lane = null;
       // A pending mount returned to its creator's frame can retry before that frame parks (F-7).

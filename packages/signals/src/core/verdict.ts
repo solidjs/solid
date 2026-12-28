@@ -37,6 +37,7 @@ import {
   REACTIVE_PROBE_UNANSWERED,
   REACTIVE_STAGED_READ,
   REACTIVE_WINDOW,
+  REACTIVE_ZOMBIE,
   WINDOW_KINDS,
   STATUS_ERROR,
   STATUS_PENDING,
@@ -299,7 +300,8 @@ function markVerdictReader(window: number): unknown {
       flushTransaction &&
       c._flags & REACTIVE_JOINED &&
       !(c._config & CONFIG_VERDICT) &&
-      !(c._statusFlags & STATUS_UNINITIALIZED);
+      !(c._statusFlags & STATUS_UNINITIALIZED) &&
+      !(c._flags & REACTIVE_ZOMBIE);
     c._flags |=
       REACTIVE_PROBED |
       REACTIVE_WINDOW |
@@ -798,7 +800,7 @@ function reask(c: Computed<any>, l: Transaction): void {
   if (c._x) c._x._parked = undefined;
   if (parks.delete(c)) leave(c, l);
   // (Or a derivation the hold took back, #5744.)
-  else if (c._x?._transaction && (txOf(c) === l || txOf(c) === resolveTx(l._parent!)))
+  else
     for (let s = c._subs; s; s = s._nextSub) if (parks.size || s._sub._x?._parked) reask(s._sub, l);
 }
 /** Seat a lane pass from its first read. */
@@ -844,8 +846,7 @@ function asked(r: Computed<any>): Link | null {
   if (
     (kept || r._config & CONFIG_OVERRIDE) &&
     // (The lane's work too, beside a write the hold took this flush, F-2, #5776.)
-    (!(r._flags & REACTIVE_LANE_DIRTY) ||
-      hasDep(r, d => d._config & CONFIG_HELD && d._x!._flushedAt === clock))
+    (!(r._flags & REACTIVE_LANE_DIRTY) || hasDep(r, d => d._x?._flushedAt === clock))
   ) {
     x._parked = undefined;
     if (isVerdict(l)) reask(r, l!);

@@ -72,7 +72,6 @@ import {
   creatorReads,
   ext,
   hasDep,
-  isSame,
   stagedRead,
   throwShown,
   tracking
@@ -419,8 +418,7 @@ export function laneStage(
   el: Computed<any>,
   l: Transaction,
   create: boolean,
-  errored: boolean | Computed<any>,
-  v: unknown = NOT_PENDING
+  errored: boolean | Computed<any>
 ): boolean {
   // F-2's producer clause (S-57): a pass this flush dirtied — it read the
   // flush's staging — that ran as a lane's and asked: the flush holds on
@@ -475,12 +473,7 @@ export function laneStage(
   if (gate && !create) {
     joinFuture(h);
     // What the pass mounted queued its first runs with the lane: the hold's too (F-1, #5770).
-    for (let i = 0; i < 2; i++)
-      l._queues[i] = l._queues[i].filter(e => {
-        let o: any = e;
-        while (o && o !== el) o = o._parent;
-        return !o || void globalQueue._queues[i].push(e);
-      });
+    releaseQueues(l);
   }
   if (gate || !(create || errored || el._flags & REACTIVE_LANE_READ || el._config & CONFIG_GUESS)) {
     const x = el._x;
@@ -540,18 +533,13 @@ export function laneStage(
       // the guess (#4825; as a mainline pass superseding one does, core.ts
       // `recompute`, #4378), also one the guess listed before the park could hold
       // it (#5746). A verdict lane's display-ahead pass leaves the frame's
-      // question with its readers (S-51), unless its answer `v` is another (#5743).
-      const p = el._pendingValue;
-      if (
-        p !== NOT_PENDING &&
-        (!isVerdict(l) || (!errored && v !== NOT_PENDING && !isSame(el, p, v)))
-      )
-        insertSubs(el);
+      // question with its readers (S-51) until it answers (#5743).
+      if (el._pendingValue !== NOT_PENDING && !(isVerdict(l) && errored)) insertSubs(el);
       el._pendingValue = NOT_PENDING;
       el._config = (el._config & ~(CONFIG_HELD | CONFIG_HELD_FRAME)) | CONFIG_OVERRIDE;
       // Voided by a source's pending, not by a pass of its own, it re-derives
       // when that settles: its inputs may not have changed since (D-1, #5771).
-      ext(el)._blocked ||= p !== NOT_PENDING && !!errored;
+      ext(el)._blocked ||= !!errored;
     }
     // A written guess whose own pass is the lane's work — its source is a
     // derivation of another guess (a guess over `config().courier` under a
@@ -745,7 +733,11 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
         commitPendingNode(n);
         if (!effect) {
           n._config |= CONFIG_INPUTS_PUBLISHED;
-          if (born) enqueueSub(n as Computed<any>);
+          // No answer yet, so its readers wait for the re-derivation (F-1).
+          if (born) {
+            (n as Computed<any>)._statusFlags |= STATUS_UNINITIALIZED;
+            enqueueSub(n as Computed<any>);
+          }
         }
       } else {
         // Its frame was never on screen and the parked one is: still
@@ -758,8 +750,7 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
       // run the lane parked, dropped below: the frame stays, so the row it
       // draws must too — it runs on the committed world (F-1, #4831, #5749).
       // (A lane's pass of an effect always owes a run.)
-      if (effect && (l._held || !l._shown) && (n as any)._prevValue === undefined)
-        enqueueSub(n as Computed<any>);
+      if (effect && (n as any)._prevValue === undefined) enqueueSub(n as Computed<any>);
     }
   }
   // The parent landed: the runs the lane held (blocked on its own judgment
@@ -900,12 +891,7 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
       }
       // A leaf of the content that lane's own hold is opening waits for no reveal
       // of a value never shown: the lane may be waiting for that hold (F-7, #5767).
-      if (
-        !pending &&
-        c._config & CONFIG_HELD_FRAME &&
-        txOf(c) === resolveTx(l._parent!) &&
-        screenOf(el) === NOT_PENDING
-      )
+      if (!pending && c._config & CONFIG_HELD_FRAME && screenOf(el) === NOT_PENDING)
         return latestOf(el);
       if (l._held || pending) {
         // S-58 (D-25): a mount a probing pass opened (CONFIG_MOUNT_AHEAD) is
@@ -1088,7 +1074,7 @@ const waits = (a: (typeof asked)[0]): unknown =>
 export function askStaged(): void {
   asked = asked.filter(waits);
   // Nothing staged: there is nothing to hold (#5761).
-  if (!flushTransaction && !pendingNodes.some(n => !n._x?._transaction?._lane)) return;
+  if (!flushTransaction && !pendingNodes.length) return;
   for (const r of stagedReaders) {
     const l = r._x?._transaction;
     if (l?._lane && !isVerdict(l) && blocked(l))
@@ -1344,12 +1330,11 @@ export function markJudged(): void {
  * wait too, or a request one makes keeps the old screen over the landed value
  * (F-1, #5701). */
 export let waiting: WeakSet<object> | null = null;
-/** What the last seam landed, its re-derivations, and the runs that waited on them. */
-let landed: [nodes: WeakSet<object>, asks: WeakSet<object>, runs: WeakSet<object>][] = [];
+/** What the last seam landed, and its re-derivations. */
+let landed: [nodes: WeakSet<object>, asks: WeakSet<object>][] = [];
 /** A transaction lands: its lanes end, nested first (`endLanes`). */
 function landing(u: Transaction): void {
-  if (u._reruns.length)
-    landed.push([new WeakSet(u._nodes), new WeakSet(u._reruns), new WeakSet(u._queues.flat())]);
+  if (u._reruns.length) landed.push([new WeakSet(u._nodes), new WeakSet(u._reruns)]);
   walk(u);
   endLanes(u);
 }
@@ -1376,7 +1361,7 @@ function walk(u: Transaction): void {
 }
 /** `r`'s pass read a node a transaction holds (#4439). */
 const readsHeld = (r: Computed<any>): unknown => hasDep(r, d => d._config & CONFIG_HELD);
-const laneSeams = (t: Transaction | null, own: any[][]): void => {
+const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => {
   const last = landed;
   landed = [];
   // Passes that read a write the parked frame holds as the screen
@@ -1503,17 +1488,13 @@ const laneSeams = (t: Transaction | null, own: any[][]): void => {
   // A lane's run that reads what the last seam landed shows it: that landing's
   // own runs, waiting this round, show beside it instead of parking (F-1, #5756).
   // Not beside an answer the landing asks for again (F-2).
-  if (t !== null)
-    for (const [nodes, asks, runs] of last)
-      if (
-        globalQueue._queues[0].some(
-          (e: any) =>
-            hasDep(e, d => nodes.has(d)) &&
-            !hasDep(e, (d: any) => d._statusFlags & STATUS_PENDING && asks.has(d))
-        )
-      )
-        for (let i = 0; i < 2; i++)
-          own[i] = own[i].filter(e => !runs.has(e) || void globalQueue._queues[i].push(e as any));
+  const shows = ([nodes, asks]: (typeof last)[0]) =>
+    globalQueue._queues[0].some(
+      (e: any) =>
+        hasDep(e, d => nodes.has(d)) &&
+        !hasDep(e, (d: any) => d._statusFlags & STATUS_PENDING && asks.has(d))
+    );
+  if (t && last.some(shows)) releaseQueues({ _queues: own } as Transaction);
   // (verdict.ts `r5`: the round's armed readers and re-asked passes ran.)
   if (r5Hook) r5Hook(null, null);
 };

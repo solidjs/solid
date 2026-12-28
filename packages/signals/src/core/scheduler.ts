@@ -78,8 +78,7 @@ export let laneStageHook:
       el: Computed<any>,
       l: Transaction,
       create: boolean,
-      errored: boolean | Computed<any>,
-      v?: unknown
+      errored: boolean | Computed<any>
     ) => boolean)
   | null = null;
 export let laneOutcomeHook:
@@ -1795,14 +1794,14 @@ export function applyStaged(n: Signal<any>): unknown {
   );
 }
 
-function superseded(n: Computed<unknown>): boolean {
+function superseded(n: Computed<unknown>): unknown {
   return (
     !(n._statusFlags & STATUS_UNINITIALIZED) &&
-    !!n._x?._inFlight &&
+    n._x?._inFlight &&
     !n._x._reask &&
     // What read the staging re-derives: the new answer may equal the committed
     // value, and wake nobody (F-1, #5766).
-    ((n._pendingValue = NOT_PENDING), insertSubs(n), true)
+    (insertSubs(n), (n._pendingValue = NOT_PENDING))
   );
 }
 export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>): void {
