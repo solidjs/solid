@@ -730,9 +730,11 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
         // #4831). (A lane's pass of an effect always owes a run.)
         else if (l._held && (n as any)._prevValue === undefined) enqueueSub(n as Computed<any>);
       } else {
-        if (x._pendingFirstChild !== null || x._pendingDisposal !== null)
-          disposeChildren(n as Computed<any>, false, true);
-        n._config &= ~(CONFIG_STAGED | CONFIG_HELD | CONFIG_HELD_FRAME);
+        // Its frame was never on screen and the parked one is: still
+        // CONFIG_STAGED, the re-derivation drops the first and keeps the
+        // second until its own commit (`recompute`; F-1, D-34).
+        n._config &= ~(CONFIG_HELD | CONFIG_HELD_FRAME);
+        if (n._config & CONFIG_STAGED) enqueueSub(n as Computed<any>);
       }
     }
   }
