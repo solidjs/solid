@@ -1585,6 +1585,37 @@ function PostflushRejectionAsyncFallback() {
   );
 }
 
+// The same failure with a sibling still pending in the Errored, whose
+// fallback returns a function: the client unwraps it in the hole that shows
+// the Errored, so the server's ids for it must come from there too.
+let bumpFunctionFallback!: () => void;
+function PendingSiblingFunctionFallback() {
+  const [count, setCount] = createSignal(0);
+  bumpFunctionFallback = () => setCount(count() + 1);
+  const user = createMemo(async (): Promise<string> => {
+    await sleep(5);
+    throw new Error("no user");
+  });
+  const Side = (): any =>
+    createMemo(async () => {
+      await sleep(15);
+      return "side";
+    });
+  const fallback = (): any => () => <button>recovered {count()}</button>;
+  return (
+    <main>
+      <Loading fallback="outer">
+        <Errored fallback={fallback}>
+          <Loading fallback="loading">
+            <span>{user()}</span>
+          </Loading>
+          <Side />
+        </Errored>
+      </Loading>
+    </main>
+  );
+}
+
 // The same failure with markup between the Errored and the Loading: the
 // Loading's position is not the Errored's, and after the shell the
 // Errored's markup is already out, so the server swaps nothing in there:
@@ -3952,6 +3983,15 @@ export const scenarios: Scenario[] = [
     serverText: "title loading tail",
     update: () => setNestedKey("u8"),
     expectedTextAfterUpdate: "titleuser:u8tail"
+  },
+  {
+    name: "errored-function-fallback-pending-sibling",
+    App: PendingSiblingFunctionFallback,
+    async: true,
+    expectedText: "recovered 0",
+    update: () => bumpFunctionFallback(),
+    expectedTextAfterUpdate: "recovered 1",
+    stableSelector: "button"
   },
   {
     name: "errored-loading-parked-rejection-4287",

@@ -4611,7 +4611,10 @@ export function createErrorBoundary<T, U>(
       let resolved: any;
       try {
         resolved = inCtx(
-          () => ctx!.resolve(ctx!.escape((result = renderFallback(value, () => (read = true))))),
+          () => {
+            result = renderFallback(value, () => (read = true));
+            return runWithOwner(outputOwner!, () => ctx!.resolve(ctx!.escape(result)));
+          },
           e => (failed = { e })
         );
       } finally {
@@ -4697,7 +4700,10 @@ export function createErrorBoundary<T, U>(
       const met = parentHandler(e, ESCALATE);
       if (outcome === undefined) return met;
     };
-    let resolved: any = inCtxHere(() => ctx!.resolve(ctx!.escape(handleError(err, true))));
+    let resolved: any = inCtxHere(() => {
+      const drawn = handleError(err, true);
+      return runWithOwner(outputOwner!, () => ctx!.resolve(ctx!.escape(drawn)));
+    });
     if (failed) return escalate();
     if (outcome === true || !resolved || !resolved.h || !resolved.h.length) return finish(resolved);
     disposed ||= new Promise<void>(r =>
