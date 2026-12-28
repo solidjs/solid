@@ -714,6 +714,16 @@ function put(t: Target, node: Signal<any>, v: any): void {
       txOf(node) !== flushTransaction
     )
       heldHit = t._fam.node;
+    // A linked lane can still own this leaf after the derive left its lane (F-1, D-34).
+    if (
+      laneStageHook &&
+      !userWrite &&
+      passLane === null &&
+      (node._config & (CONFIG_OVERRIDE | CONFIG_GUESS)) === CONFIG_OVERRIDE &&
+      t._fam?.node &&
+      !(t._fam.node._config & CONFIG_OVERRIDE)
+    )
+      laneStageHook(node as Computed<any>, txOf(node), false, false);
     setSignal(node, v);
     if (t.dv !== null && node !== t.dv) setSignal(t.dv, (x: number) => x + 1);
     // The derive's write is a derivation; a user setter's a proposal.
