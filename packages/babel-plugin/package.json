@@ -23,8 +23,7 @@
     "@babel/helper-module-imports": "7.18.6",
     "@babel/plugin-syntax-jsx": "^7.18.6",
     "@babel/types": "^7.20.7",
-    "html-entities": "2.3.3",
-    "parse5": "^8.1.1"
+    "html-entities": "2.3.3"
   },
   "peerDependencies": {
     "@babel/core": "^7.20.12 || ^8.0.0",
@@ -41,6 +40,7 @@
     "@solidjs/web": "workspace:*",
     "@tsrx/core": "0.1.63",
     "@types/babel__core": "^7.20.5",
-    "@types/babel__traverse": "^7.28.0"
+    "@types/babel__traverse": "^7.28.0",
+    "parse5": "^8.1.1"
   }
 }

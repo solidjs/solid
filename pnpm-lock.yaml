@@ -445,9 +445,6 @@ importers:
       html-entities:
         specifier: 2.3.3
         version: 2.3.3
-      parse5:
-        specifier: ^8.1.1
-        version: 8.1.1
     devDependencies:
       '@babel/core':
         specifier: ^7.29.0
@@ -467,6 +464,9 @@ importers:
       '@types/babel__traverse':
         specifier: ^7.28.0
         version: 7.28.0
+      parse5:
+        specifier: ^8.1.1
+        version: 8.1.1
 
   packages/compiler:
     devDependencies:
