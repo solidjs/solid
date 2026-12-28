@@ -801,7 +801,7 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
   // An errored member's lane value predates its error; the error is the answer
   // (#4106), also over a guess on it (D-41, #5639), and while that is asked
   // again, for the readers on screen still show it (F-1, #5722).
-  const failed = guessed && guess && status & STATUS_PENDING && el._x!._shownError;
+  const failed = guessed && guess && el._x!._shownError;
   if (status & STATUS_ERROR || failed) {
     // The error still belongs to this lane. A downstream memo must select
     // the same update before read() throws, as it does for a lane value.
