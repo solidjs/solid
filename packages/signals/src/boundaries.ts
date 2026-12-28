@@ -38,6 +38,7 @@ import {
   EFFECT_TRACKED,
   EFFECT_USER,
   REACTIVE_DISPOSED,
+  REACTIVE_FRAME_READ,
   REACTIVE_IN_HEAP,
   REACTIVE_LANE_READ,
   REACTIVE_PROBED,
@@ -273,8 +274,7 @@ function flip(b: Boundary): void {
   b._lane = b._armLane;
   const o = b._output!;
   if (!b._lane && o._config & CONFIG_HELD && txOf(o) !== flushTransaction) unhold(o);
-  if (laneStageHook && b._lane !== null && b._output !== null)
-    laneStageHook(b._output, b._lane, true, false);
+  if (laneStageHook && b._lane !== null) laneStageHook(o, b._lane, true, false);
 }
 
 /** A node's staged value, else its committed one. */
@@ -369,12 +369,20 @@ function hiddenBy(r: Computed<any>, seen?: Set<Computed<any>>): Boundary | undef
   // through the render effects it reaches (F-3). Reaching none, or only
   // effects behind fallbacks, it holds nothing (F-4, D-12, #4638); `h` is `1`
   // then. Each node is walked once (`seen`), so a memo lattice costs its size.
+  // A probe, or a read the last pass dropped, does not show the pending (F-3, F-6).
   let h: any,
+    c: Computed<any>,
     s = r._subs;
   if (seen || r._config & CONFIG_REDERIVE)
     for (
       seen ||= new Set(), h = (r as any)._type != EFFECT_RENDER;
-      s && (h = seen.size == seen.add(s._sub).size || hiddenBy(s._sub, seen));
+      s &&
+      (h =
+        ((c = s._sub),
+        (r._statusFlags & ~c._statusFlags & STATUS_PENDING &&
+          !(laneStageHook && c._flags & REACTIVE_FRAME_READ && s._gen === c._depGen)) ||
+          seen.size == seen.add(c).size ||
+          hiddenBy(c, seen)));
     )
       s = s._nextSub;
   return h;

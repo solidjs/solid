@@ -1087,8 +1087,7 @@ function lanesBlocked(t: Transaction): boolean {
       const l = lanes[i];
       if (
         l.waits !== undefined &&
-        l.over !== undefined &&
-        liveTx(l.over) === t &&
+        liveTx(l.over!) === t &&
         l.waits.some(n => n._statusFlags & STATUS_PENDING)
       )
         return true;
