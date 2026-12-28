@@ -16,7 +16,6 @@ import {
   REACTIVE_CHECK,
   REACTIVE_OWNER_READS,
   REACTIVE_ZOMBIE,
-  STATUS_PENDING,
   STATUS_UNINITIALIZED
 } from "./constants.js";
 import { attrHooks } from "./attribution-hooks.js";
@@ -42,7 +41,6 @@ import {
   nextQuestion,
   ownFlights,
   question,
-  reasks,
   resolveTx,
   schedule,
   staleReader,
@@ -290,15 +288,6 @@ function answered(el: Computed<any>): number {
 }
 
 installGuessLayer(guessWrite, corrected);
-// One waiting only on re-asks follows the guess (D-34, F-1, #5723).
-GlobalQueue._follow = (c, l) => {
-  if (
-    !(c._config & CONFIG_OVERRIDE) &&
-    (c._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) === STATUS_PENDING &&
-    reasks(c)
-  )
-    list(c, l);
-};
 installGuessHooks(
   laneOutcome,
   j => {
