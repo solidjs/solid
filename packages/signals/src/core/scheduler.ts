@@ -1094,6 +1094,9 @@ export class GlobalQueue implements IQueue {
   /** A store guess written by a derive re-asking in another hold's lane:
    * the two holds merge (D-33; store/optimistic.ts). */
   declare static _slotMerge: ((n: Signal<any>) => void) | undefined;
+  /** A store leaf's reader waiting only on re-asks joins the lane that wrote the
+   * leaf, as `laneDirty` seats a memo's (D-34; guesses.ts). */
+  declare static _follow: ((c: Computed<any>, l: Transaction) => void) | undefined;
   /** The store's row judgment for a guessed slot (optimistic.ts): the truth
    * is the guess's echo when reconcile would write nothing into it. */
   declare static _echoes: ((guess: unknown, truth: unknown) => boolean) | undefined;
