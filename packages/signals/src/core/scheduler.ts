@@ -167,6 +167,12 @@ export interface AheadHooks {
   _adopt(n: Computed<any>, by: Computed<any>): void;
   /** `n` belongs to a hold's landing, not to the screen. */
   _landing(n: Computed<any>): boolean;
+  /** Whether the running read asks if something is pending. */
+  _asks(): unknown;
+  /** Signal `s` is `v` where execution `x` of what writes it is. */
+  _place(s: Signal<any>, x: any, v: unknown): void;
+  /** What `s` is there. */
+  _placed(s: Signal<any>, x: any): any;
   /** A node a hold removes missed a pass that the hold keeps. */
   _gone(n: Computed<any>): void;
   _pending(owner: Owner, fn: (n: Computed<any>) => void): void;
@@ -182,11 +188,9 @@ export interface ListEngine {
   _stood(x: any): boolean;
   /** Whether `n` missed a pass a hold did without; it no longer has. */
   _missed(n: Computed<any>): boolean;
-  _drop(f: any): void;
   _subtree(n: Computed<any>): Computed<any>[];
-  _slot(s: Computed<any>, x: any, make?: boolean): any;
+  _place(s: Signal<any>, x: any, v: unknown): void;
   _landing(n: Computed<any>): boolean;
-  _differs(f: any): void;
   /** Rows of `x` are disposed: only another pass has all it wants. */
   _spend(x: any): void;
 }

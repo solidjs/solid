@@ -36,7 +36,14 @@ import {
 } from "../core/async.js";
 import { enqueueSub } from "../core/heap.js";
 import { getOwner, isDisposed } from "../core/owner.js";
-import { GlobalQueue, insertSubs, question, schedule, setQuestion } from "../core/scheduler.js";
+import {
+  ahead,
+  GlobalQueue,
+  insertSubs,
+  question,
+  schedule,
+  setQuestion
+} from "../core/scheduler.js";
 import type { Computed, Signal } from "../core/types.js";
 import type { Refreshable } from "../core/index.js";
 /** The optimistic engine's re-ask judgement (optimistic.ts installs it). */
@@ -49,6 +56,8 @@ import {
   $STORE,
   isStoreProxy,
   chainStore,
+  deriving,
+  famGuessing,
   listRoot,
   reconcileStore,
   storeRunDirect as runDirect,
@@ -177,6 +186,8 @@ function wakeFamily(fam: StoreFamily): void {
   fam._woke = true;
   // A leaf the optimistic engine keeps off the wake (`ask`).
   const skip = storeAsk?.(fam);
+  // The screen has the store with its guesses in it: only the base graph waits.
+  const shown = ahead !== null && famGuessing(fam) && ahead._beside;
   forEachFamilyNode(fam, n => {
     if (n._subs === null || skip?.(n)) return;
     // The leaf carries the derive's pending as a propagated copy, as a memo
@@ -188,7 +199,7 @@ function wakeFamily(fam: StoreFamily): void {
     // reader re-runs, any other is pending derivatively on the derive and
     // queued for the frame (held with it: the frame waits on the flight
     // through them, `blocked`).
-    propagateStatus(n as unknown as Computed<any>, STATUS_PENDING, error);
+    propagateStatus(n as unknown as Computed<any>, STATUS_PENDING, error, shown);
   });
 }
 
@@ -278,7 +289,10 @@ export function runProjectionComputed<T extends object>(
   const owner = getOwner() as Computed<void | T>;
   const target: StoreTarget = (wrappedStore as any)[$STORE];
   const fam = target._fam!;
-  const run = (fam.run = (fam.run || 0) + 1);
+  // Each execution of the derive counts its own runs.
+  const beside = ahead !== null && ahead._beside(owner),
+    runs: { run?: number } = beside ? (owner as any) : fam;
+  const run = (runs.run = (runs.run || 0) + 1);
   // A verdict reader's pass that is the hold's work reads plainly, as a
   // pending node's is (core `recompute`, #3884, D-25), so the landing it
   // computes is the one a reader held on it shows, not the screen a frame
@@ -306,7 +320,7 @@ export function runProjectionComputed<T extends object>(
     question || (owner._x !== null && owner._x._inFlight !== null ? owner._x._q : 0);
   const draft = wrapDraft(
     wrappedStore,
-    () => fam.run === run && !isDisposed(owner),
+    () => runs.run === run && !isDisposed(owner),
     aroundDraftWrite,
     target.s,
     // A write after the run returned (a continuation, a callback) arms the
@@ -319,7 +333,7 @@ export function runProjectionComputed<T extends object>(
   // The creation run commits directly (a memo's first value is its
   // `_value`); every later run — a re-derive in a flush, an async landing
   // — stages and commits with the flush like a memo's recompute.
-  const first = run === 1;
+  const first = run === 1 && !beside;
   const pass = () =>
     storeSetter(
       draft,
@@ -336,13 +350,15 @@ export function runProjectionComputed<T extends object>(
               const prevQ = question;
               setQuestion(asking());
               try {
-                storeSetter(
-                  wrappedStore,
-                  st => (
-                    Array.isArray(v) && !isStoreProxy(v) && listRoot(st),
-                    reconcileStore(st, v, fam.key ?? null)
-                  ),
-                  false
+                deriving(owner, () =>
+                  storeSetter(
+                    wrappedStore,
+                    st => (
+                      Array.isArray(v) && !isStoreProxy(v) && listRoot(st),
+                      reconcileStore(st, v, fam.key ?? null)
+                    ),
+                    false
+                  )
                 );
               } finally {
                 setQuestion(prevQ);
@@ -389,7 +405,7 @@ export function runProjectionComputed<T extends object>(
       false
     );
   try {
-    first ? runDirect(pass) : pass();
+    first ? runDirect(pass) : deriving(owner, pass);
   } catch (e) {
     // A flight went up (NotReady out of the pass — the derive's own, with
     // the derive as its source): the leaves' readers learn it from here —

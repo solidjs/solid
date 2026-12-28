@@ -16,7 +16,6 @@ import { context, read, untrack } from "../core/core.js";
 import { attrHooks } from "../core/attribution-hooks.js";
 import { link } from "../core/graph.js";
 import { signalHook } from "../core/identities.js";
-import { txOf } from "../core/scheduler.js";
 import type { Signal } from "../core/types.js";
 import {
   $STORE,
@@ -40,6 +39,7 @@ import {
   storeEcho as echo,
   storeGuess as guess,
   storeGuessed as guessed,
+  storeGuessWith as guessWith,
   storeInner as inner,
   storeKeyOf as keyOf,
   storeNodeOf as nodeOf,
@@ -199,8 +199,8 @@ function write(t: Target, i: number, v: any): void {
       }
     }
     if (Object.is(p, v) && !lands) {
-      // A write another action's guess already made is a read of it (D-33).
-      if (userWrite && context === null && cur !== t.da && carries(k)) read(k!);
+      // A write another action's guess already made is that guess too (D-33).
+      if (userWrite && cur !== t.da && carries(k)) guess!(k!, () => cur);
       return;
     }
   }
@@ -307,14 +307,23 @@ function root(t: Target): void {
 /** The rows a guess made answer the truth's rows of their keys: a row
  * keeps its proxy and readers (D-34). */
 function made(t: Target, byKey: Map<any, any>, keyOf: (row: any) => any): Set<any> | null {
-  const shown = screen(t);
   let out: Set<any> | null = null;
-  if (shown !== null)
-    for (const g of shown) {
-      const k = keyOf(g);
-      if (k !== undefined && !byKey.has(k)) (byKey.set(k, g), (out ??= new Set()).add(g));
-    }
+  for (const g of screen(t) ?? []) {
+    const k = keyOf(g);
+    if (k !== undefined && !byKey.has(k)) (byKey.set(k, g), (out ??= new Set()).add(g));
+  }
   return out;
+}
+/** The screen keeps row `e` as the guess on the list made it. */
+function keep(t: Target, e: Target, truth: any): void {
+  if (carries(t.k) && isWrappable(truth) && !isStoreProxy(truth))
+    for (const key of Object.keys(e.v)) {
+      const n = nodeOf(e, key);
+      if (!carries(n) && !Object.is(truth[key], n._value)) {
+        guessWith(n, n._value, t.k!);
+        ((t._fam as any).g ??= new Set()).add(n);
+      }
+    }
 }
 /** The rows the list shows and those a guess is written on, by key; one map
  * for a whole landing. */
@@ -392,15 +401,13 @@ export function land(t: Target, all: boolean): any {
     landing = null;
   }
 }
-const hold = (t: Target): any => txOf(t.k!);
-
 export const listEngine: ListEngine = {
   ix,
   eq,
   unchain,
   root,
   made,
-  hold,
+  keep,
   value,
   get,
   has,

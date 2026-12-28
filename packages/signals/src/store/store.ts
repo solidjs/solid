@@ -66,7 +66,8 @@ import {
   question,
   schedule,
   txOf,
-  staleReader
+  staleReader,
+  ahead
 } from "../core/scheduler.js";
 import type { Computed, Signal } from "../core/types.js";
 import { storeOwners, type StoreFamily } from "./target.js";
@@ -241,12 +242,15 @@ let guess: ((n: Signal<any>, v: any) => void) | null = null;
 let guessed: ((n: Signal<any>) => any) | null = null;
 let under: ((n: Signal<any>) => any) | null = null;
 let echo: ((a: any, b: any) => boolean) | null = null;
+let guessWith: (n: Signal<any>, v: any, by: Signal<any>) => void;
 export function installGuesses(
   w: typeof guess,
   g: typeof guessed,
   u: typeof under,
-  e: typeof echo
+  e: typeof echo,
+  by: typeof guessWith
 ): void {
+  guessWith = by;
   echo = e;
   guess = w;
   guessed = g;
@@ -413,12 +417,15 @@ function peek(node: Signal<any>, t: Target, mode = 0): any {
           if (isWrappable(v)) v !== o && placed.set(v, [p[0], o]);
           else if (!Object.is(v, o)) read(p[0]);
         }
+        if (carries(node) && (mode === 1 || (v === ABSENT) !== (under!(node) === ABSENT)))
+          read(node);
       }
       return v;
     }
     // The derive writes the truth: it composes on the truth beneath a guess.
   }
   if (inDraft(t)) {
+    if (ahead !== null && aside !== null && !userWrite) return ahead._placed(node, aside);
     if (node._pendingValue === NOT_PENDING) return node._value;
     // A user setter that reads a held write joins its hold at its exit (D-33).
     if (mode === 1 && userWrite && (node._config & CONFIG_HELD) === CONFIG_HELD)
@@ -624,7 +631,7 @@ export interface ListEngine {
   unchain(t: Target, keys: PropertyKey[], own: (key: PropertyKey) => any): void;
   root(t: Target): void;
   made(t: Target, byKey: Map<any, any>, keyOf: (row: any) => any): Set<any> | null;
-  hold(t: Target): any;
+  keep(t: Target, row: Target, truth: any): void;
   value(t: Target, i: number, mode: number): any;
   get(t: Target, i: number, tracked: boolean): any;
   has(t: Target, i: number, tracked: boolean): boolean;
@@ -654,6 +661,12 @@ export function track(t: Target): void {
 /** One node write: core stages it. A derive's own write is its derive's
  * (held with it, or a lane's work) — `holdWithDerive`, as in store.ts. */
 function put(t: Target, node: Signal<any>, v: any): void {
+  if (ahead !== null && aside !== null) {
+    // The key set's count is that execution's own: never the derive's.
+    if (node === t.k && !t.l) v = {};
+    else if (typeof v === "function") v = v(ahead._placed(node, aside));
+    return ahead._place(node, aside, v);
+  }
   for (let p: Target | null = t; p !== null && p.sv !== null; p = p.u) p.sv = null;
   if (directCommit) {
     node._value = typeof v === "function" ? v(node._value) : v;
@@ -682,19 +695,28 @@ function put(t: Target, node: Signal<any>, v: any): void {
       userWrite
         ? (node._config |= CONFIG_MANUAL_WRITE)
         : ((node._config &= ~CONFIG_MANUAL_WRITE), holdWithDerive(t, node));
-    if (holdIn !== null && node._pendingValue !== NOT_PENDING && !(node._config & CONFIG_HELD))
-      holdNode(node, holdIn);
     // A continuation's write held with the derive: its readers re-run in
     // the hold's flush, staged with it (F-10; store.ts `notifyContainer`).
     if (!userWrite && !t._fam?.opt && flushTransaction === null && node._config & CONFIG_HELD)
       joinFuture(txOf(node));
   }
 }
-/** The hold a landing's writes into a guess-made row wait in. */
-let holdIn: any = null;
 // A plain store list's reconcile pass bumps its structure node once, at the
 // end, not once per slot it writes (`reconcileTarget`).
 let bumpFor: Target | null = null;
+/** The execution beside the base graph's whose derive is writing (core/forks.ts):
+ * its writes are its own values of the keys. */
+let aside: any = null;
+/** Runs `fn` as `x`'s derive. */
+export function deriving<T>(x: any, fn: () => T): T {
+  const was = aside;
+  aside = ahead !== null && ahead._beside(x) ? x : null;
+  try {
+    return fn();
+  } finally {
+    aside = was;
+  }
+}
 let bumped = false;
 // `cur`: the caller's draft read of the key (`curOf`), on a plain store.
 function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
@@ -722,12 +744,8 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
   // A derive's landing on a guess is its truth even when the truth beneath
   // was already this (A18): the guess is judged with the rest of the
   // landing, not left over a key set the landing moved.
-  if (Object.is(prev, v)) {
-    // A user write another action's guess already made is a read of that
-    // guess: the setter depends on it landing (D-33).
-
-    return;
-  }
+  // One another action's guess already made is that guess too: the two are one (D-33).
+  if (Object.is(prev, v) && !(userWrite && guess !== null && carries(node))) return;
   if (__DEV__ && DEV.hooks.onStoreNodeUpdate && !(t.r && key === "length"))
     DEV.hooks.onStoreNodeUpdate(
       t.p,
@@ -805,16 +823,15 @@ function pullFamily(t: Target): void {
       const st = stands(t);
       if (st) return void (st === 2 ? (serving = context) : st === 3 && (standing = context));
     }
-    // A render effect showing a value keeps it beside another hold's flight;
-    // one with nothing shown yet waits like any first read (F-4, #5532).
+    // The screen has the store with its guesses in it: only the base graph waits.
     if (
+      ahead !== null &&
       c !== null &&
-      c._type === EFFECT_RENDER &&
-      !(c._statusFlags & STATUS_UNINITIALIZED) &&
-      fw._statusFlags & STATUS_PENDING &&
-      fw._config & CONFIG_HELD &&
-      flushTransaction !== txOf(fw) &&
-      !linkedTo(c, fw)
+      ahead._beside(c) &&
+      !ahead._landing(c) &&
+      !(fw._statusFlags & STATUS_UNINITIALIZED) &&
+      !ahead._asks() &&
+      famGuessing(t._fam)
     )
       return;
     if (c?._deps !== undefined && fw._config & CONFIG_STAGED_ERROR) link(fw, c);
@@ -824,7 +841,9 @@ function pullFamily(t: Target): void {
     let r: any = context;
     if (r?._root) r = r._parentComputed;
     if (r) pullComputed(fw, r);
-    untrack(() => read(fw));
+    // A key is pending while what writes it is: whoever asks hears of its next request.
+    if (ahead !== null && ahead._asks()) read(fw);
+    else untrack(() => read(fw));
   }
 }
 
@@ -920,7 +939,7 @@ function writeSlot(t: Target, key: PropertyKey, v: any): void {
   write(t, key, v);
 }
 /** An optimistic family with a guess out. */
-function famGuessing(fam: any): boolean {
+export function famGuessing(fam: any): boolean {
   if (fam.g) for (const n of fam.g) if (carries(n)) return true;
   return false;
 }
@@ -928,7 +947,7 @@ function famGuessing(fam: any): boolean {
 class Box {
   constructor(public d: PropertyDescriptor) {}
 }
-const carries = (n: any): boolean => false;
+const carries = (n: any): boolean => n != null && (n._config & CONFIG_GUESS) !== 0;
 function hasGuess(t: Target): boolean {
   if (carries(t.k)) return true;
   if (t.n !== null) for (const k of Reflect.ownKeys(t.n)) if (carries(t.n[k as any])) return true;
@@ -1926,12 +1945,9 @@ function reconcileTarget(
         }
         pv = byKey.get(nk);
       }
-      // The truth of a row the guess made is the guess's hold's until it
-      // commits: the screen keeps the row as guessed (D-34).
-      const hi = holdIn;
-      if (made?.has(pv)) holdIn = L!.hold(t);
+      // The truth of a row a guess made: its fields are that guess's (D-34).
+      if (made?.has(pv)) L!.keep(t, wrap(pv, t._fam, t)[$STORE], nv);
       const m = merge(t, next, map, keyFn, pv, nv, nk !== undefined);
-      holdIn = hi;
       if (t._fam !== null) write(t, i, m);
       else if (!Object.is(cur, m)) write(t, i, m, cur);
     }
@@ -2171,6 +2187,7 @@ export {
   subChain,
   echo as storeEcho,
   guess as storeGuess,
+  guessWith as storeGuessWith,
   guessed as storeGuessed,
   under as storeUnder,
   userWrite as storeUserWrite,

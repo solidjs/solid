@@ -302,8 +302,8 @@ function settle(data: Rows): void {
   for (const x of engine._besides(data._node!)) {
     const d = side(x)._list!;
     for (let i = 0; i < d._len; i++) {
-      if (d._rows) slot(data, x, d._rows[i], d._items![i]);
-      if (d._indexes) slot(data, x, d._indexes[i], i);
+      if (d._rows) engine._place(d._rows[i], x, d._items![i]);
+      if (d._indexes) engine._place(d._indexes[i], x, i);
     }
   }
 }
@@ -319,19 +319,6 @@ function double(data: Rows, screen: Rows): void {
     if (rs.some(r => !has.has(r[0])) && at.get(k)?.some(r => !shows.has(r[0])))
       return void doubled.add(data._node!);
 }
-function slot(data: Rows, x: Fork, s: Signal<any>, v: unknown): void {
-  const el = s as Node;
-  let f: Fork | null = engine._slot(el, x);
-  if (!f) {
-    if (el._pendingValue === NOT_PENDING && isSame(el, el._value, v)) return;
-    f = engine._slot(el, x, true) as Fork;
-    f._value = v;
-    if (!engine._landing(x)) engine._differs(f);
-  } else if (!isSame(el, newest(f), v)) setSignal(f, v);
-  side(f)._maker = x;
-  (side(x)._slots ??= new Set()).add(el);
-}
-
 /** What the engine asks of lists. */
 const hooks: ListHooks = {
   _use: e => void (engine = e),
@@ -355,10 +342,6 @@ const hooks: ListHooks = {
       d = side(x)._list;
     if (!d) return;
     side(x)._list = undefined;
-    for (const s of side(x)._slots ?? []) {
-      const f = forkOf(s);
-      if (f && side(f)._maker === x) engine._drop(f);
-    }
     release((side(x)._base as any)._data, d._nodes, true);
   }
 };

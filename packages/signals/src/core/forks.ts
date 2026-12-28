@@ -58,6 +58,7 @@ import {
   holdNode,
   unhold,
   installAheadHooks,
+  joinFuture,
   lists,
   merge,
   newTransaction,
@@ -65,6 +66,7 @@ import {
   onScreen,
   pendingNodes,
   question,
+  queuePendingNode,
   resolveTx,
   schedule,
   staleReader,
@@ -340,7 +342,18 @@ const handed = new WeakSet<Node>();
 const published = new Set<Node>();
 let staged: Node[] = [];
 let runs: Node[] = [];
-const guesses: [Node, unknown, Transaction | null, number][] = [];
+const guesses: [Node, unknown, Transaction | null, number, by: Node][] = [];
+/** Guesses an action read outside any computation: one it writes next derives
+ * from them, and the two stand or fall together (D-33). */
+let heard: [Fork, number][] = [];
+/** The running action writes a guess: its hold is that of the guesses it read. */
+export function joinHeard(): void {
+  heard = heard.filter(([f, q]) => {
+    const t = !(f._flags & REACTIVE_DISPOSED) && guessHold(f);
+    if (t && q === question) joinFuture(t);
+    return t && q !== question;
+  });
+}
 /** What each was guessed last since they were applied. */
 const written = new Map<Node, unknown>();
 /** The window the running read is in: `isPending`, `latest`, or both (FLIGHT). */
@@ -452,6 +465,8 @@ function redirect(el: any, c: Node | null): any {
   }
   if (settling && el._fn && !isDisplay(el)) prepareComputed(el, false);
   const f = forkOf(el);
+  if (guessing && c === null && question && f && f._config & CONFIG_GUESS)
+    heard.push([f, question]);
   if (c === null) return f ?? (el._config & CONFIG_PROBES || due.has(el) ? demand(el) : null) ?? el;
   if (f && tracking) owe(c);
   return el;
@@ -539,6 +554,20 @@ export function isPending(fn: () => unknown): boolean {
 
 // ---- guesses -------------------------------------------------------------
 
+/** What an updater composes on: the guess shown or just written. */
+export function guessedValueOf(n: Signal<any>): any {
+  const el = n as Node,
+    f = forkOf(el);
+  return written.has(el) ? written.get(el) : f && el._config & CONFIG_GUESS ? newest(f) : el._value;
+}
+/** `n` is `v` as part of the guess on `by`: for as long. */
+export function guessWith(n: Signal<any>, v: unknown, by: Signal<any>): void {
+  const f = forkOf(by);
+  if (f) (guesses.push([n as Node, v, side(f)._hold!, side(f)._asked!, n as Node]), schedule());
+}
+/** What is beneath a guess. */
+export const truthOf = (n: Signal<any>): any => newest(n as Node);
+
 export function optimisticWrite<T>(n: Signal<T> | Computed<T>, v: T | ((p: T) => T)): T {
   const el = n as Node;
   guessing = true;
@@ -546,22 +575,24 @@ export function optimisticWrite<T>(n: Signal<T> | Computed<T>, v: T | ((p: T) =>
   if (written.has(el)) prev = written.get(el);
   if (typeof v === "function") v = (v as (p: T) => T)(prev);
   if (!forkOf(el) && !written.has(el) && isSame(el, prev, v)) return v as T;
+  if (heard.length) joinHeard();
   written.set(el, v);
-  guesses.push([el, v, flushTransaction, question || nextQuestion()]);
+  guesses.push([el, v, flushTransaction, question || nextQuestion(), asker(el)]);
   schedule();
   return v as T;
 }
 
 function applyGuesses(t: Transaction | null): void {
   written.clear();
-  for (const [n, v, at, q] of guesses.splice(0)) {
+  for (const [n, v, at, q, by] of guesses.splice(0)) {
     let hold = at ? liveTx(at) : t && liveTx(t);
-    if (n._config & CONFIG_HELD) {
-      if (hold) merge(hold, txOf(n));
-      hold = txOf(n);
+    // A slot whose answer is out is guessed until that lands.
+    if (by._config & CONFIG_HELD && asksNew(by, n)) {
+      if (hold) merge(hold, txOf(by));
+      hold = txOf(by);
     }
     // Nothing to be optimistic over: the frame committed.
-    if (!hold && !(n._statusFlags & STATUS_PENDING)) continue;
+    if (!hold && !(by._statusFlags & STATUS_PENDING)) continue;
     if (!forkable(n)) continue;
     const f = forkOf(n) ?? fork(n);
     const had = side(f)._hold;
@@ -629,8 +660,7 @@ const forkable = (n: Node): boolean =>
   // A boundary's output and its `on` have executions as any node (boundaries.ts).
   (!(n._config & CONFIG_REDERIVE) || (n as any)._bounds || (n as any)._arms) &&
   !mounting(n) &&
-  (n as any)._type !== EFFECT_TRACKED &&
-  !(n as any)._fam;
+  (n as any)._type !== EFFECT_TRACKED;
 
 function fork(n: Node): Fork {
   const f = clone(n);
@@ -681,6 +711,7 @@ function clone(n: Node): Fork {
     f._cleanup = undefined;
   }
   if (f._bounds) f._bounds = f._ends = undefined;
+  f._fam = undefined;
   f._prevHeap = f;
   if ((n as any)._fn && n._parent) {
     // Beside `n`: it lives as long, in the frame that owns `n`.
@@ -786,6 +817,8 @@ function publish(n: Node): void {
     lists._rescue(n);
     for (const s of lists._slots(n)) if (heldBy(s)) publish(s);
   }
+  // And what a derive wrote to its store.
+  if (places) for (const k of keys(n)) if (heldBy(k) === t && t) publish(k);
   // An error is published by the pass itself: its readers have not been looked at.
   if (!shows) return void (n._statusFlags & STATUS_ERROR && differs(n));
   if (t !== null) {
@@ -808,15 +841,32 @@ function remove(list: any[], n: Node): boolean {
 
 /** A guess stands while the hold it was written under is open, or while the
  * node's own next answer is still coming, in whichever hold that is (F-11). */
-const live = (f: Fork): boolean =>
-  !side(f)._void &&
-  (!!guessHold(f) || !!(basis(f)._statusFlags & STATUS_PENDING || basis(f)._config & CONFIG_HELD));
+const live = (f: Fork): boolean => {
+  const n = asker(basis(f));
+  return (
+    !side(f)._void &&
+    (!!guessHold(f) ||
+      !!(basis(f)._config & CONFIG_HELD) ||
+      !!(n._statusFlags & STATUS_PENDING || n._config & CONFIG_HELD))
+  );
+};
+/** The guesses `n`'s answer judges: its own, or those on its store's keys. */
+const guessesOn = (n: any): Fork[] =>
+  (n._fam ? [...(n._fam.g ?? [])] : [n]).filter(k => k._config & CONFIG_GUESS).map(k => forkOf(k)!);
+/** What answers `n`: itself, or for a derived store's key its derive. */
+const asker = (n: Node): Node => (n as any)._host?._fam?.node ?? n;
+/** Whether what `by` asked is a new question of the slot guessed. A store's derive
+ * asked the same again asks nothing new of its keys (F-9). */
+const asksNew = (by: Node, f: Node): boolean => by === basis(f) || !by._x?._reask;
 
 /** Nodes on screen until a hold removes them, whose next pass went with it. */
 const gone = new WeakSet<Node>();
 /** Executions with content the screen stopped showing: it is disposed, and only
  * another pass makes it again. */
 const spent = new WeakSet<Node>();
+/** Those that made content outside a flush, by the clock then: on screen before the
+ * next one. */
+const madeOutside = new WeakMap<Node, number>();
 /** Base nodes among them, to take the screen's execution once it is theirs too. */
 const lagging = new Set<Node>();
 /** Executions to show: landed ones, and those behind a boundary's fallback or an
@@ -840,7 +890,7 @@ function replaces(f: Fork): void {
     s._shows = true;
     const x = n._x!,
       // Committed in this flush, it is not what the screen had.
-      now = n._statusFlags & STATUS_PENDING || n._time === clock,
+      now = n._statusFlags & STATUS_PENDING || (n._time === clock && madeOutside.get(n) !== clock),
       // What a pass not on screen yet replaces.
       parked = x._pendingFirstChild !== null || x._pendingDisposal !== null;
     if (parked || (!now && (n._firstChild || n._disposal))) {
@@ -854,11 +904,13 @@ function replaces(f: Fork): void {
 const unborn = new Set<Node>();
 /** Decides what the screen shows of `n`: its own pass, or its fork's. */
 function look(n: Node, changed: boolean): void {
+  // Answered, its keys' guesses are judged.
+  if (guessing && (n as any)._fam) for (const f of guessesOn(n)) touch(basis(f));
   if (seeks()) moves.add(n);
   let f = forkOf(n);
   if (n._flags & REACTIVE_DISPOSED) return void (f && drop(f));
   // A slot's value ends with the arrangement it is of (`end`).
-  if (lists !== null && f && side(f)._maker) return;
+  if (places && f && side(f)._maker) return;
   if (isDisplay(n)) {
     if (!changed) return;
     if (waiting.size && follows(n)) moved.add(n);
@@ -1005,6 +1057,12 @@ function run(el: any, prev: any): any {
     return got;
   }
   gone.delete(el);
+  // The screen has its last frame from the execution beside it, or not at all: what
+  // this pass makes waits with its hold as what replaces a frame of its own does.
+  if (was || (forkOf(el) && side(forkOf(el))._lent)) {
+    el._config |= CONFIG_STAGED;
+    queuePendingNode(el);
+  }
   if (forkOf(el)) side(forkOf(el))._lent = false;
   if (settling && !due.has(el)) late.add(el);
   // Asked again: its own answer judges the guess over it (F-11).
@@ -1024,12 +1082,18 @@ function run(el: any, prev: any): any {
       else (before.set(el, deps), (el._config |= CONFIG_OPENED));
     }
   }
-  return f !== null && adoptable(el, f, was ? side(f)._from : prev) ? adopt(el, f) : el._fn(prev);
+  if (f !== null && adoptable(el, f, was ? side(f)._from : prev)) return adopt(el, f);
+  const got = el._fn(prev);
+  // Only what it created matters (`replaces`).
+  if (!globalQueue._running && (el._firstChild || el._disposal)) madeOutside.set(el, clock);
+  return got;
 }
 /** Whether `n`'s next pass is the one its fork ran. */
 function adoptable(n: Node, f: any, prev: unknown): boolean {
   if (
     f._config & CONFIG_GUESS ||
+    // Its keys' values are not the derive's own.
+    (n as any)._fam ||
     (lists !== null && side(f)._list) ||
     !Object.is(side(f)._from, prev) ||
     due.get(n) ||
@@ -1492,17 +1556,12 @@ function blocksHold(t: Transaction): boolean {
   for (const n of mine) {
     // A new question under another hold's guess waits for that hold (D-34).
     // A refresh asks the same one again (F-9).
-    const f = forkOf(n),
-      h =
-        guessing &&
-        f &&
-        f._config & CONFIG_GUESS &&
-        heldBy(n) === t &&
-        n._x!._q > side(f)._asked! &&
-        !quiet(n) &&
-        guessHold(f);
-    if (h && h !== t) return true;
-    for (const x of [n, f]) x && waitOf.has(x) && frames.add(waitOf.get(x)!);
+    if (guessing && heldBy(n) === t && !quiet(n))
+      for (const f of guessesOn(n)) {
+        const h = n._x!._q > side(f)._asked! && guessHold(f);
+        if (h && h !== t) return true;
+      }
+    for (const x of [n, forkOf(n)]) x && waitOf.has(x) && frames.add(waitOf.get(x)!);
   }
   return (
     [...frames].some(w => !w._lands && [...w._nodes.keys()].some(on)) ||
@@ -1593,7 +1652,7 @@ function cell(w: Transaction | null, el: Node): Node {
   const f = forkOf(el);
   if (w === null) return f ?? (late.has(el) ? demand(el) : null) ?? el;
   if (worldOf(el)) return (renew(w, el), el);
-  const list = lists !== null && peek(el)?._by;
+  const list = places && peek(el)?._by;
   if (list) {
     const x = cell(w, list);
     return (x === list ? null : worldOf(x) ? landings.get(w)!._plans.get(el) : f) ?? el;
@@ -1660,6 +1719,10 @@ function shares(x: Node, w: Transaction | null): boolean {
     rest: Node[] = [],
     b = (x as any)._bounds;
   if (spent.has(x)) return false;
+  // It waits for a store's derive; the screen has that store with its guesses in it.
+  if (guessing && w === null && !isDisplay(x) && x._statusFlags & STATUS_PENDING)
+    for (const s of x._x!._pendingSources ?? [(x._x!._error as any)?.source])
+      if (s?._fam && guessesOn(s).length) return false;
   // A swap stands with the execution that asked for it (D-17).
   if (b?._armed && b._asked) return !(b._asked._config & CONFIG_HELD) || shares(b._asked, w);
   if (isDisplay(x)) return stands(x as Fork, w);
@@ -1834,6 +1897,13 @@ function shownIn(w: Transaction, e: Node): boolean {
   return true;
 }
 
+/** The nodes a derived store's derive writes. */
+function keys(n: any): Node[] {
+  const out: any[] = [];
+  for (const t of n._fam?.live ?? [])
+    out.push(t.k, ...Object.values(t.n ?? {}), ...Object.values(t.h ?? {}));
+  return out.filter(Boolean);
+}
 /** Adds what derives from `n` to `out`. */
 function derive(n: Node, out: Set<Node>, there?: (r: Node) => void): void {
   for (const o of [n, forkOf(n)])
@@ -1843,6 +1913,8 @@ function derive(n: Node, out: Set<Node>, there?: (r: Node) => void): void {
         if (!worldOf(r)) out.add(basis(r));
         else if (there) there(r);
     }
+  // A derived store's readers read its keys.
+  for (const k of keys(n)) derive(k, out, there);
 }
 /** Computes `w`'s landing where it differs from the screen and from every hold
  * landed; true while it waits on an answer. */
@@ -1878,7 +1950,7 @@ function landingBlocks(w: Transaction, mine: Set<Node>): boolean {
   }
   const used = new Set(l._now.values());
   for (const [n, p] of l._plans)
-    if (!used.has((lists !== null && side(p)._maker) || p)) {
+    if (!used.has((places && side(p)._maker) || p)) {
       l._plans.delete(n);
       end(p);
     } else
@@ -2076,9 +2148,32 @@ function slot(s: Node, x: Fork, make?: boolean): Fork | null {
   }
   return f;
 }
+/** Whether an execution ever gave a signal a value of its own (`place`). */
+let places = false;
+/** Signal `s` is `v` in execution `x` of what writes it: a list's row, a derived
+ * store's key. */
+function place(s: Signal<any>, x: Fork, v: unknown): void {
+  const el = s as Node;
+  let f = slot(el, x);
+  if (guessing && f && f._config & CONFIG_GUESS) return;
+  places = true;
+  if (!f) {
+    if (el._pendingValue === NOT_PENDING && isSame(el, el._value, v)) return;
+    f = slot(el, x, true) as Fork;
+    f._value = v;
+    if (!worldOf(x)) differs(f);
+  } else if (!isSame(el, newest(f), v)) setSignal(f, typeof v === "function" ? () => v : v);
+  side(f)._maker = x;
+  (side(x)._slots ??= new Set()).add(el);
+}
 /** An execution ends, and its arrangement of a list with it. */
 function end(x: Fork): void {
   if (lists !== null) lists._end(x);
+  if (places)
+    for (const s of peek(x)?._slots ?? []) {
+      const f = forkOf(s);
+      if (f && side(f)._maker === x) drop(f);
+    }
   dispose(x);
 }
 /** Here, not on `hooks`: a bundle without lists has none of it. */
@@ -2086,11 +2181,9 @@ const engine: ListEngine = {
   _besides: besides,
   _stood: x => stands(x, ALL),
   _missed: n => gone.delete(n),
-  _drop: drop,
   _subtree: subtree,
-  _slot: slot,
+  _place: place,
   _landing: n => worldOf(n) !== null,
-  _differs: differs,
   _spend: x => void spent.add(x)
 };
 const hooks: AheadHooks & { shown?: unknown } = {
@@ -2128,6 +2221,9 @@ const hooks: AheadHooks & { shown?: unknown } = {
   },
   _pending: unready,
   _landing: n => worldOf(n) !== null,
+  _place: place,
+  _asks: () => windows && mode & PROBE,
+  _placed: (s, x) => view(worldOf(x), s as Node, PLAIN),
   _gone(n) {
     gone.add(n);
     owe(n);

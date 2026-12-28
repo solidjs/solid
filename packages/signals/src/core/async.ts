@@ -763,10 +763,16 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
 
 /** The dependents' half of `notifyStatus`. Also used alone for a store
  * family's leaves, which are not the derive's dependents. */
-export function propagateStatus(el: Computed<any>, status: number, error: any): void {
+export function propagateStatus(
+  el: Computed<any>,
+  status: number,
+  error: any,
+  skip?: false | ((sub: any) => boolean)
+): void {
   const pendingSource = status === STATUS_PENDING && error instanceof NotReadyError && error.source;
   if (ahead !== null && el._config & CONFIG_DISPLAY) ahead._differs(el);
   forEachDependent(el, (sub, link) => {
+    if (skip && skip(sub)) return;
     sub._time = clock;
     // A window (`isPending`, `latest`) does not wait on what it reads.
     if (ahead !== null && ahead._window(sub, el, status)) return;
