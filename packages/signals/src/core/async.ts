@@ -74,10 +74,8 @@ import type { Computed, Link, Owner } from "./types.js";
 
 // One Set, created lazily, holds every pending source: a single slot
 // promoted to a Set had dual state that stranded pending entries (#2893).
-export function addPendingSource(el: Computed<any>, source: Computed<any>): boolean {
-  if (el._x?._pendingSources?.has(source)) return false;
+export function addPendingSource(el: Computed<any>, source: Computed<any>): void {
   (ext(el)._pendingSources ??= new NewSet()).add(source);
-  return true;
 }
 
 export function removePendingSource(el: Computed<any>, source: Computed<any>): boolean {
@@ -283,12 +281,10 @@ export function settlePendingSource(
     node._time = clock;
     const x = node._x!;
     // An errored loading-window park keeps its error through the settle (#2989).
-    const errored = node._statusFlags & STATUS_ERROR;
-    if (x._pendingSources) {
-      if (!errored) setPendingError(node, x._pendingSources.values().next().value);
-    } else {
+    if (!(node._statusFlags & STATUS_ERROR))
+      setPendingError(node, x._pendingSources?.values().next().value);
+    if (!x._pendingSources) {
       node._statusFlags &= ~STATUS_PENDING;
-      if (!errored) setPendingError(node);
       // A held reader's re-pass over the landing is its hold's work (D-1); never a
       // lane's (#4440). A source still in flight has not landed: a reader that
       // stopped carrying it joins nothing (F-2).
