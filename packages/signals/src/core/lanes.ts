@@ -46,6 +46,7 @@ import {
   CONFIG_SLOT_NODE,
   CONFIG_STAGED,
   CONFIG_STAGED_ERROR,
+  CONFIG_SYNC,
   CONFIG_VERDICT,
   EFFECT_RENDER,
   NOT_PENDING,
@@ -1423,7 +1424,10 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
       // parked: landing at this seam, what it read is the screen (one run,
       // D-22). Not one born into that frame (a held pass's child, ruling A):
       // it has no screen, its reads are the transaction's either way — it
-      // runs again at the landing, not now; nor one with no first value yet (#5792). Nor lane work re-based over this
+      // runs again at the landing, not now; nor one with no first value yet
+      // (#5792). A condition memo's answer belongs to the memo that reads it,
+      // which has a screen: that one re-derives, as for a window of its own
+      // (F-6, #5784). Nor lane work re-based over this
       // frame's answer (#4536, merged since or not): its rows are that
       // answer's, so its other reads are too (core.ts `frameRead`), and the
       // lane holds while the frame does (`laneSeam`).
@@ -1446,7 +1450,8 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
               r._flags & REACTIVE_PROBE_UNANSWERED ||
               ((r._flags & REACTIVE_STAGED_READ || readsHeld(r)) &&
                 blocked(l) &&
-                !(bornInto(r, l) || r._statusFlags & STATUS_UNINITIALIZED))
+                (!(bornInto(r, l) || r._statusFlags & STATUS_UNINITIALIZED) ||
+                  (r._config & CONFIG_SYNC && (insertSubs(r) as unknown))))
             ))
       )
         continue;
