@@ -21,7 +21,7 @@
     "@solidjs/diagnostics": "workspace:*",
     "@solidjs/vite-plugin": "3.0.0-next.50",
     "jsdom": "^25.0.1",
-    "vite": "^8.0.0",
+    "vite": "^7.3.8",
     "vitest": "^4.1.6"
   }
 }
