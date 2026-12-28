@@ -2,6 +2,7 @@ import { checkForeignRead, enterCopy, exitCopy } from "./copies.js";
 import {
   clearInFlight,
   clearStatus,
+  forEachDependent,
   handleAsync,
   notifyStatus,
   parkLoadingWindow,
@@ -480,9 +481,12 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       if (el._x !== null && (el._config & CONFIG_STAGED_ERROR || el._x._aheadError !== undefined))
         passHook(el);
     }
-    if (el._config & CONFIG_STAGED_ERROR) {
+    if (replaced) {
       el._pendingValue = NOT_PENDING;
-      el._config ^= CONFIG_STAGED_ERROR;
+      el._config ^= replaced;
+      // A reader may have read the answer the error replaced: it re-runs when the
+      // next one settles, even one equal to the screen (F-1, #5775).
+      forEachDependent(el, sub => void (ext(sub)._blocked = true));
     }
     if (__DEV__) clearSignals(el);
   }
