@@ -470,6 +470,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // re-read (#4142). A throwing cleanup is rethrown when the flush ends.
       const prev = deferredReleases;
       deferReleases((released = []));
+      // A dying child settles its readers, this pass among them: it is running (F-3).
+      el._flags |= REACTIVE_RECOMPUTING_DEPS;
       disposeChildren(el);
       deferReleases(prev);
     } else if (el._firstChild !== null || el._disposal !== null) parkChildren(el);
@@ -596,7 +598,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // An error or a loading window's unready read answers: no flight is its own
     // (D-25, `holdWork`). A pending pass keeps the last answer's.
     if (holdWorkHook && (!notReady || el._loading)) el._config &= ~CONFIG_ASYNC;
-    if (notReady && el._loading) {
+    if (el._flags & REACTIVE_DISPOSED) {
+      // The pass disposed its own node: its outcome is nobody's (F-3).
+    } else if (notReady && el._loading) {
       // Loading window: register for the source's settle with no visible pending;
       // the loading value keeps serving and an error stays the answer.
       parkLoadingWindow(el, e as NotReadyError);
@@ -845,14 +849,16 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   // Dependencies are the committed frame's until it is replaced (D-10, #3410):
   // a staging leaves the old tail for `commitPendingNode` to trim. An errored
   // pass keeps its list. An effect trims when its run applies (#3438). An
-  // unchanged pass waits on the flush's verdict (#3469). Creation passes and
-  // tracked effects trim now; lane work counts as unchanged.
+  // unchanged pass waits on the flush's verdict (#3469). Tracked effects trim
+  // now, and so does a pass over no value: it replaces no frame, and an old
+  // link would re-run it for a source it no longer reads. Lane work counts as
+  // unchanged.
   if (
     !el._x?._error &&
-    (lane !== null || el._pendingValue === NOT_PENDING) &&
+    (hadNoValue || lane !== null || el._pendingValue === NOT_PENDING) &&
     !(isEffect && (el as any)._modified)
   ) {
-    if (create || isEffect === EFFECT_TRACKED) trimStaleDeps(el);
+    if (hadNoValue || isEffect === EFFECT_TRACKED) trimStaleDeps(el);
     else heldTrim(el);
   }
   // Observe: the posture the run executed under.

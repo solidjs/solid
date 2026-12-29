@@ -179,6 +179,62 @@ describe("sync thenable support", () => {
 });
 
 describe("sync async iterator support", () => {
+  it("drains a large buffered batch without growing the stack (D-22)", () => {
+    let next = 0;
+    const stream: AsyncIterable<number> = {
+      [Symbol.asyncIterator]() {
+        return {
+          next: () =>
+            syncThenable(
+              next === 100_000 ? doneResult<number>() : { done: false, value: ++next }
+            ) as Promise<IteratorResult<number>>
+        };
+      }
+    };
+    const [value, dispose] = createRoot(dispose => [createMemo(() => stream), dispose] as const);
+    try {
+      expect(value()).toBe(100_000);
+    } finally {
+      dispose();
+    }
+  });
+
+  it.each(["dispose", "replace"])(
+    "stops pulling when a yield makes its reader %s the stream (F-2, F-3)",
+    async action => {
+      const first = Promise.withResolvers<IteratorResult<number>>();
+      const next = vi.fn(async () => doneResult<number>()).mockReturnValueOnce(first.promise);
+      const close = vi.fn(async () => doneResult<number>());
+      const stream: AsyncIterable<number> = {
+        [Symbol.asyncIterator]: () => ({ next, return: close })
+      };
+      const [replaced, replace] = createSignal(false);
+      const shown: number[] = [];
+      const dispose = createRoot(dispose => {
+        const data = createMemo(() => (replaced() ? 0 : stream));
+        createRenderEffect(data, value => {
+          shown.push(value);
+          if (value === 1) {
+            if (action === "dispose") dispose();
+            else replace(true);
+          }
+        });
+        return dispose;
+      });
+      try {
+        flush();
+        first.resolve({ done: false, value: 1 });
+        await Promise.resolve();
+        flush();
+        expect(shown).toEqual(action === "dispose" ? [1] : [1, 0]);
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(next).toHaveBeenCalledTimes(1);
+      } finally {
+        dispose();
+      }
+    }
+  );
+
   it("should settle an async iterator that completes without yielding", async () => {
     const state = observeAsyncIterable((async function* () {})());
     expect(state.value).toBe("loading");

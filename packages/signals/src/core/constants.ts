@@ -260,6 +260,14 @@ export const CONFIG_OWN_PROBE = REACTIVE_WINDOW << 9;
  * (REACTIVE_AHEAD): what it went pending on does not hold its hold
  * (scheduler.ts `blockedBy`). The sign bit: tested by `&` only. */
 export const CONFIG_AHEAD = REACTIVE_AHEAD << 11;
+/** What a pass awaiting its commit carries: gone once it commits or dies. */
+export const STAGING_FLAGS =
+  CONFIG_HELD |
+  CONFIG_HELD_FRAME |
+  CONFIG_STAGED |
+  CONFIG_INPUTS_PUBLISHED |
+  CONFIG_AHEAD |
+  CONFIG_STAGED_ERROR;
 
 export const STATUS_NONE = 0;
 export const STATUS_PENDING = 1 << 0;

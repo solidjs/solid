@@ -17,6 +17,7 @@ import {
   flush,
   isPending,
   latest,
+  NotReadyError,
   refresh,
   resetErrorHalt,
   untrack
@@ -387,19 +388,156 @@ describe("async", () => {
     expect(await errorShown("L>E", false)).toEqual({ A: "X2", s: 5 }); // s: 1
   });
 
-  it("E2 a first load's rejection waits for its mount frame as its value does (D-41)", async () => {
-    const run = async (ok: boolean) => {
+  it.each([true, false])(
+    "E2 a first answer waits for its mount frame (D-41, success: %s)",
+    async ok => {
       const w = world();
       await w.mount(() => {
         const [s] = createSignal(0);
         w.show("A", w.errored(w.fetcher("A", s)));
         w.show("B", w.errored(w.fetcher("B", s)));
       });
-      await w.land("A", 0, ok); // B's first load is still out
-      return w.shown.A;
-    };
-    expect(await run(false)).toBe(await run(true));
+      await w.land("A", 0, ok);
+      expect(w.shown).toStrictEqual({});
+      await w.land("B", 0);
+      expect(w.shown).toEqual({ A: ok ? 1 : "X1", B: 1 });
+    }
+  );
+
+  it.each([true, false])(
+    "a first error waits only for readers outside its fallback (F-3, D-41, inside: %s)",
+    async inside => {
+      const w = world();
+      await w.mount(() => {
+        const a = w.fetcher("A", () => 0);
+        const b = w.fetcher("B", () => 0);
+        const view = w.errored(() => {
+          w.show("A", a);
+          if (inside) w.show("B", b);
+          return "content";
+        });
+        w.show("view", view);
+        if (!inside) w.show("B", b);
+      });
+      await w.land("A", 0, false);
+      expect(w.shown).toStrictEqual({ view: inside ? "X1" : "content" });
+      await w.land("B", 0);
+      expect(w.shown).toStrictEqual(inside ? { view: "X1" } : { view: "X1", B: 1 });
+    }
+  );
+
+  it("a first rejection propagates without rerunning a derivation (F-1, D-41, D-42)", async () => {
+    const w = world();
+    const errors: unknown[] = [];
+    let computes = 0;
+    const { source, derived } = await w.mount(() => {
+      const [s] = createSignal(0);
+      const source = w.fetcher("A", s);
+      const derived = createMemo(source);
+      w.show("A", w.errored(derived));
+      w.show(
+        "ahead",
+        w.errored(() => latest(source))
+      );
+      w.show("B", w.fetcher("B", s));
+      createEffect(
+        () => {
+          computes++;
+          return derived();
+        },
+        { effect: noop, error: e => void errors.push(e) }
+      );
+      return { source, derived };
+    });
+    await w.land("A", 0, false);
+    expect(w.shown).toStrictEqual({});
+    expect(errors).toEqual([]);
+    expect(computes).toBe(1);
+    for (const read of [source, derived]) {
+      expect(read).toThrow(NotReadyError);
+      expect(() => latest(read)).toThrow("1");
+      expect(isPending(read)).toBe(false);
+    }
+    await w.land("B", 0);
+    expect(w.shown).toEqual({ A: "X1", B: 1, ahead: "X1" });
+    expect(errors).toEqual([new Error("1")]);
+    expect(computes).toBe(1);
+    expect(derived).toThrow("1");
   });
+
+  it.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true]
+  ])(
+    "only the final branch can show a first error (F-3, D-41, nested: %s, restore: %s)",
+    async (nested, restore) => {
+      const w = world();
+      const frames: unknown[] = [];
+      const select = await w.mount(() => {
+        const [visible, set] = createSignal(1);
+        const data = w.fetcher("A", () => 0);
+        const view = createErrorBoundary(
+          () => {
+            if (!visible()) return "gone";
+            if (!nested) return data();
+            w.show("A", data);
+            return "content";
+          },
+          () => "error"
+        );
+        createRenderEffect(view, value => void frames.push(value));
+        w.show(
+          "B",
+          w.fetcher("B", () => 0)
+        );
+        return set;
+      });
+      await w.land("A", 0, false);
+      await w.write(select, 0);
+      if (restore) await w.write(select, 2);
+      await w.land("B", 0);
+      const last = restore ? "error" : "gone";
+      expect(frames).toEqual(nested ? ["content", last] : [last]);
+    }
+  );
+
+  it.each([false, true])(
+    "a retry replaces an unseen first rejection (F-2, D-41, nested: %s)",
+    async nested => {
+      const w = world();
+      const { retry, update } = await w.mount(() => {
+        const [s, setS] = createSignal(0);
+        const [label, setLabel] = createSignal(0);
+        const a = w.fetcher("A", s);
+        if (nested) {
+          w.show(
+            "view",
+            w.errored(() => {
+              w.show("A", a);
+              w.show("label", label);
+              return "content";
+            })
+          );
+        } else w.show("A", w.errored(a));
+        w.show(
+          "B",
+          w.fetcher("B", () => 0)
+        );
+        return { retry: setS, update: setLabel };
+      });
+      await w.land("A", 0, false);
+      await w.write(update, 1);
+      const before = nested ? { view: "content", label: 1 } : {};
+      expect(w.shown).toStrictEqual(before);
+      await w.write(retry, 1);
+      await w.land("B", 0);
+      expect(w.shown).toStrictEqual(before);
+      await w.land("A", 1);
+      expect(w.shown).toStrictEqual({ ...before, A: 2, B: 1 });
+    }
+  );
 });
 
 // ───────────────────────────── transitions (actions, optimistic) ─────────────────────────────

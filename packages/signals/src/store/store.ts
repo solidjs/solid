@@ -877,6 +877,19 @@ function pullFamily(t: Target): void {
       const st = stands(t);
       if (st) return void (st === 2 ? (serving = context) : st === 3 && (standing = context));
     }
+    // A shown render effect re-run by another frame while a hold keeps the
+    // derive keeps the leaves it shows: it owes that hold nothing (D-3, F-1).
+    if (
+      c !== null &&
+      c._type === EFFECT_RENDER &&
+      !fam.opt &&
+      !(c._statusFlags & STATUS_UNINITIALIZED) &&
+      fw._statusFlags & STATUS_PENDING &&
+      fw._config & CONFIG_HELD &&
+      flushTransaction !== txOf(fw) &&
+      !linkedTo(c, fw)
+    )
+      return;
     if (c?._deps !== undefined && fw._config & CONFIG_STAGED_ERROR) link(fw, c);
     if (
       observeFlightHook &&

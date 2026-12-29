@@ -61,6 +61,37 @@ it("releases an unobserved pending computation disposed while idle", async () =>
   expect(refs.map(ref => ref.deref())).toEqual([undefined, undefined, undefined]);
 });
 
+it.each(["pending", "settled"])(
+  "releases a disposed projection after a %s refetch (F-3)",
+  async state => {
+    const ref = await (async () => {
+      const [reload, setReload] = createSignal(false);
+      const request = Promise.withResolvers<{ value: number }>();
+      const [data, dispose] = createRoot(dispose => {
+        const data = createProjection(() => (reload() ? request.promise : { value: 1 }));
+        createRenderEffect(
+          () => data.value,
+          () => {}
+        );
+        return [data, dispose] as const;
+      });
+      flush();
+      setReload(true);
+      flush();
+      if (state === "settled") {
+        request.resolve({ value: 1 });
+        await Promise.resolve();
+        flush();
+      }
+      dispose();
+      flush();
+      return new WeakRef(data);
+    })();
+    await collectGarbage();
+    expect(ref.deref()).toBeUndefined();
+  }
+);
+
 it("releases an unobserved reader queued by an idle cross-root rejection", async () => {
   const source = createRoot(dispose => {
     let reject!: (reason: unknown) => void;

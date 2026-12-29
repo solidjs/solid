@@ -33,7 +33,7 @@ import {
   registerRoot,
   unregisterRoot
 } from "./dev.js";
-import { clearInFlight } from "./async.js";
+import { disposePending } from "./async.js";
 import { clearDeps, unobserved } from "./graph.js";
 import { deleteFromHeap } from "./heap.js";
 import { dirtyQueue, globalQueue, pendingNodes, schedule } from "./scheduler.js";
@@ -133,19 +133,18 @@ export function disposeChildren(node: Owner, self: boolean = false, zombie?: boo
     if (__OBSERVE__ && node._parent === null && (node as Root)._root) unregisterRoot(node);
     if (__DEV__) clearSignals(node);
     if ((node as any)._fn) {
-      clearInFlight(node as Computed<unknown>);
-      // A death that can unblock the future (L2, `futureBlocked`): a held
-      // flight's — a transaction's or a lane's (its `_x._transaction`) — or a
-      // stale reader's (REACTIVE_FRAME_READ — a frame that derived from one).
+      const pending = (node as Computed<unknown>)._statusFlags & STATUS_PENDING;
+      if (node._x) {
+        node._x._inFlight = null;
+        // An effect waits for no one but the boundary that caught it.
+        if ((node as any)._type) globalQueue.notify(node as Computed<unknown>, STATUS_PENDING, 0);
+        else if (pending) disposePending(node as Computed<unknown>);
+      }
+      // A death that can unblock the future (L2, `futureBlocked`): a flight's,
+      // or a stale reader's (REACTIVE_FRAME_READ — a frame that derived from one).
       // An idle pending queue would also pin it until an unrelated flush.
       // Nothing else re-examines a dead node, so make sure a seam comes.
-      if (
-        ((node as Computed<unknown>)._statusFlags & STATUS_PENDING &&
-          (node as Computed<unknown>)._x?._transaction != null) ||
-        flags & REACTIVE_FRAME_READ ||
-        pendingNodes.length
-      )
-        schedule();
+      if (pending || flags & REACTIVE_FRAME_READ || pendingNodes.length) schedule();
     }
   }
   // Typed as a computed so the loop needs no cast alias (the minifier keeps one).
