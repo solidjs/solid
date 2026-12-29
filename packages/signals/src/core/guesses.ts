@@ -15,7 +15,8 @@ import {
   REACTIVE_LANE_READ,
   REACTIVE_CHECK,
   REACTIVE_OWNER_READS,
-  REACTIVE_ZOMBIE
+  REACTIVE_ZOMBIE,
+  STATUS_UNINITIALIZED
 } from "./constants.js";
 import { attrHooks } from "./attribution-hooks.js";
 import { creatorPass, ext } from "./core.js";
@@ -43,15 +44,18 @@ import {
   resolveTx,
   schedule,
   staleReader,
+  transactions,
   txOf,
   type Transaction
 } from "./scheduler.js";
 import {
   armGuessed,
+  askStaged,
   dissolveLane,
   guessFlights,
   inFlight,
   installGuessLayer,
+  isVerdict,
   landBeneath,
   lanes,
   marked,
@@ -90,6 +94,8 @@ export function optimisticWrite<T>(n: Signal<T> | Computed<T>, v: T | ((prev: T)
   // hold, so the slot reverts only when the last of them settles (D-33, #5472).
   if (n._equals && n._equals(prev, v) && !(n._config & CONFIG_GUESS || marked.has(n))) return v;
   pendingGuesses.push(n, v, question || nextQuestion());
+  // Its lane sits under the action's hold, which is no longer empty (D-33).
+  if (flushTransaction) flushTransaction._reguessed ||= 0;
   if (__OBSERVE__ && attrHooks !== null) attrHooks.staged(n);
   // A guess written after reading another hold's guess entangles the holds (D-33).
   for (let i = 0; i < readGuesses.length; i += 2)
@@ -114,7 +120,8 @@ function applyGuesses(parent: Transaction | null): void {
     if (n._config & CONFIG_OVERRIDE) {
       changed = !n._equals || !n._equals(latestOf(n), v);
       if (!(n._config & CONFIG_GUESS)) {
-        n._pendingValue = NOT_PENDING;
+        // What `latest` derived is the truth beneath the guess (F-11, #5118).
+        if (!isVerdict(txOf(n))) n._pendingValue = NOT_PENDING;
         n._config |= CONFIG_GUESS;
       } else if (n._x!._shown) wait = true;
       // A shown guess re-asked waits for the lane's next reveal (F-1, S-30).
@@ -125,8 +132,12 @@ function applyGuesses(parent: Transaction | null): void {
       let l: Transaction;
       // Over a held node the guess composes on the held value, so it lives
       // until both holds end (F-11).
-      if (n._config & CONFIG_HELD) l = newLane((holder = txOf(n)));
-      else {
+      if (n._config & CONFIG_HELD) {
+        holder = txOf(n);
+        // An earlier guess may have moved `n` to its own lane; lanes never nest.
+        if (holder._lane) holder = resolveTx(holder._parent!);
+        l = newLane(holder);
+      } else {
         if (parent === null && inFlight(n)) parent = newTransaction(false);
         if (parent === null) continue;
         l = lane ??= newLane(parent);
@@ -184,7 +195,8 @@ export function supersede(n: Signal<any> | Computed<any>, value: unknown, change
   if (changed && n._config & CONFIG_SLOT_NODE && GlobalQueue._echoes?.(latestOf(n), value))
     changed = false;
   if (changed) {
-    dissolveLane(l, parent, n);
+    // The hold's other `latest` readers do not derive from the guess (F-6, #5118).
+    if (!isVerdict(l)) dissolveLane(l, parent, n);
     // A shown guess stays on screen until the commit (D-34), so the
     // published-inputs mark no longer applies (#4795).
     if (l._shown) (marked.add(n), (n._config &= ~CONFIG_INPUTS_PUBLISHED));
@@ -286,14 +298,20 @@ installGuessHooks(
     // built, as a held memo's frame is: a guess re-running it later does
     // not carry it out to the screen (F-7, #5531: a lowered `<Show>`).
     // The run of one another hold built, kept out of a guess's lane, is that
-    // hold's: here it would wait with this one while that lands (F-7, #5543).
-    if (j !== null && !j._lane)
+    // hold's: here it would wait with this one while that lands (F-7, #5543),
+    // or, with no hold here, show at once (#5577). One that read this hold's
+    // own write waits here: that write is not the other landing's (F-1, #5753).
+    if (j ? !j._lane : transactions.length)
       for (let i = 0; i < 2; i++)
         globalQueue._queues[i] = globalQueue._queues[i].filter(e => {
           const c = e as Computed<any>;
           if (!c._fn) return true;
-          if (c._flags & REACTIVE_LANE_READ && c._config & CONFIG_HELD)
+          if (
+            c._config & CONFIG_HELD &&
+            (c._flags & REACTIVE_LANE_READ || (!j && c._config & CONFIG_HELD_FRAME))
+          )
             return void txOf(c)._queues[i].push(e);
+          if (!j) return true;
           // A first run waiting here, of an effect a held pass mounted, is
           // the hold's too: a list's rows are not under the list's own node,
           // where `holdFrame` finds them (D-25, #5546).
@@ -308,5 +326,5 @@ installGuessHooks(
           return true;
         });
   },
-  () => lanes.length !== 0 && laneCorrections()
+  () => lanes.length !== 0 && (askStaged(), laneCorrections())
 );

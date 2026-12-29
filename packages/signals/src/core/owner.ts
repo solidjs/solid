@@ -108,9 +108,9 @@ function unlink(node: Owner): void {
       "owner-chain-head",
       "head node is not parent._firstChild — a node was spliced while flagged live but not in the chain (see #3543)"
     );
-  if (prev !== null) prev._nextSibling = next;
+  if (prev) prev._nextSibling = next;
   else node._parent!._firstChild = next;
-  if (next !== null) next._prevSibling = prev;
+  if (next) next._prevSibling = prev;
   node._prevSibling = null;
 }
 
@@ -414,8 +414,11 @@ export function isDisposed(node: Owner): boolean {
  * Torn down now, its cleanups ran while a held pass still showed it. */
 function park(r: Root): unknown {
   const c = r._parentComputed,
-    x = c?._flags! & REACTIVE_RECOMPUTING_DEPS && !(r._flags & REACTIVE_DISPOSED) && ext(c!);
+    x = c?._flags! & REACTIVE_RECOMPUTING_DEPS && ext(c!);
   if (x) {
+    // A dead root needs nothing; one already on the parked frame stays there
+    // for the commit to drain (#5649).
+    if (r._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) return true;
     unlink(r);
     r._flags |= REACTIVE_ZOMBIE;
     // Its owner is now the pass's frame: zombie walks (`zombieState`,

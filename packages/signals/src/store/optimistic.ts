@@ -27,7 +27,9 @@ import {
   read,
   runWithOwner,
   signal,
-  untrack
+  untrack,
+  throwShown,
+  tracking
 } from "../core/core.js";
 import { dispose } from "../core/owner.js";
 import {
@@ -64,6 +66,7 @@ import {
   track,
   unwrapStore
 } from "./store.js";
+import type { StoreFamily } from "./target.js";
 import { land, onListGuess, listEngine } from "./list.js";
 import { $TRACK, isWrappable } from "./types.js";
 
@@ -71,29 +74,39 @@ import { createProjectionInternal, installAsk } from "./projection.js";
 import type { ProjectionOptions, Store } from "./types.js";
 
 /** store/optimistic.ts `echoes`: reconcile would write nothing into `a`
- * from `b` (the server's echo of a guessed row, #3898). */
-function echoes(a: any, b: any): boolean {
+ * from `b` (the server's echo of a guessed row, #3898). A written object is
+ * read through its store: its raw is its identity, not its value (#5590). */
+function echoes(a: any, b: any, fam?: StoreFamily | null): boolean {
   if (a === b) return true;
   if (!isWrappable(a) || !isWrappable(b)) return false;
   a = unwrapStore(a);
   b = unwrapStore(b);
   if (a === b) return true;
-  if (chainedRaw(a) || chainedRaw(b)) return false;
+  const map: WeakMap<object, any> | undefined = fam?.map;
+  if (chainedRaw(a) || chainedRaw(b) || map?.get(b)?.w) return false;
+  if (map?.get(a)?.w) a = map.get(a).p;
   const ak = Object.keys(a);
-  if (Array.isArray(a) !== Array.isArray(b) || ak.length !== Object.keys(b).length) return false;
+  if (
+    Array.isArray(a) !== Array.isArray(b) ||
+    a.length !== b.length || // a sparse list's keys miss its holes
+    ak.length !== Object.keys(b).length
+  )
+    return false;
   for (const k of ak)
-    if (!Object.prototype.hasOwnProperty.call(b, k) || !echoes(a[k], b[k])) return false;
+    if (!Object.prototype.hasOwnProperty.call(b, k) || !echoes(a[k], b[k], fam)) return false;
   return true;
 }
-const echo = (a: unknown, b: unknown): boolean => {
-  try {
-    return echoes(a, b);
-  } catch {
-    return false; // a cycle is not plain data
-  }
-};
-GlobalQueue._echoes = echo;
-installGuesses(optimisticWrite as any, guessedValueOf, underOf, echo);
+/** Families with a guess out: a commit drops the ones that ended (#5669). */
+const guessing = new Set<StoreFamily>();
+const echo = (GlobalQueue._echoes = installGuesses(
+  (n, v) => {
+    optimisticWrite(n, v);
+    guessing.add((n as any)._host._fam);
+  },
+  guessedValueOf,
+  underOf,
+  echoes
+));
 
 /** A setter that read another action's live guess and wrote nothing (the
  * row it would remove is already gone) still depends on that guess landing:
@@ -109,13 +122,16 @@ function settle(store: any, fn: (draft: any) => any): void {
   }
 }
 /** The family's guesses still in a lane. */
-function live(fam: any): Signal<any>[] {
+function live(fam: StoreFamily): Signal<any>[] {
   const out: Signal<any>[] = [];
   if (fam.g)
     for (const n of fam.g)
-      n._config & CONFIG_OVERRIDE || pendingGuessOf(n) !== NOT_PENDING
-        ? out.push(n)
-        : fam.g.delete(n);
+      if (n._config & CONFIG_OVERRIDE || pendingGuessOf(n) !== NOT_PENDING) out.push(n);
+      else {
+        fam.g.delete(n);
+        const t = (n as any)._host;
+        if (t.k === n) t.lg = null;
+      }
   return out;
 }
 /** store/optimistic.ts `reasked`: the open question re-asks the same one (D-34 ¶3). */
@@ -163,7 +179,7 @@ installList(listEngine);
 // removed. The answer to a question it was not written over is not its
 // truth (D-34): the edit is made again over that answer when it lands.
 onListGuess((t: any, view: any[], rows: any[], committed: any[], carried: boolean) => {
-  const d = t._fam!.node;
+  const d = t._fam!.node!;
   const kf = t._fam.key;
   if (!kf) return;
   // Written while the derive asks a new question (an input changed, not a
@@ -287,6 +303,7 @@ installStoreHooks(
   },
   () => {
     prevCommit?.();
+    for (const fam of guessing) if (!live(fam).length) guessing.delete(fam);
     releaseSettled(
       n =>
         pendingGuessOf(n) !== NOT_PENDING ||
@@ -398,6 +415,9 @@ const standsOf = (t: any): boolean | 2 | 3 => {
 installStands(
   t => {
     const st = standsOf(t);
+    const d = t._fam!.node!;
+    // Not over a derive the screen shows failed (F-1, D-41, #5722).
+    if (st && d._x?._shownError) (tracking && link(d, context as any), throwShown(d));
     if (st === 3) {
       const c: any = context;
       standG = (standR = c?._root ? c._parentComputed : c)?._depGen ?? 0;
@@ -424,14 +444,13 @@ export function makeOptimisticStore<T extends object = {}>(
     (derived ? third : second) as ProjectionOptions,
     true
   );
-  return [
-    store,
-    (fn: (draft: T) => T | void) => (
-      __DEV__ &&
-        derived &&
-        (devGuardOptimisticBeforeLoad((store as any)[$STORE]._fam.node),
-        devWarnOptimisticWhileLoading((store as any)[$STORE]._fam.node)),
-      settle(store, fn)
-    )
-  ];
+  const set = ((store as any)[$STORE]._fam.set = (at: any, fn: (draft: any) => any): void => {
+    if (__DEV__ && derived) {
+      const node = (store as any)[$STORE]._fam.node;
+      devGuardOptimisticBeforeLoad(node);
+      devWarnOptimisticWhileLoading(node);
+    }
+    settle(at, fn);
+  });
+  return [store, fn => set(store, fn)];
 }

@@ -30,7 +30,9 @@ import {
   CONFIG_STAGED_ERROR,
   CONFIG_FRAME,
   CONFIG_HELD,
+  CONFIG_HELD_FRAME,
   CONFIG_OVERRIDE,
+  NOT_PENDING,
   CONFIG_VERDICT,
   EFFECT_RENDER,
   EFFECT_TRACKED,
@@ -275,6 +277,10 @@ function flip(b: Boundary): void {
     laneStageHook(b._output, b._lane, true, false);
 }
 
+/** A node's staged value, else its committed one. */
+const staged = (n: Computed<any>): unknown =>
+  n._pendingValue !== NOT_PENDING ? n._pendingValue : n._value;
+
 export function redraw(b: Boundary): void {
   if (b._output !== null && !(b._output._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE))) {
     enqueueSub(b._output);
@@ -310,10 +316,14 @@ function catchStatus(
       for (let b: Boundary | null | undefined = boundaryOf(node), s: any; b; b = b._parent)
         if (
           // A reader whose first run is still held has nothing on screen yet:
-          // the fallback stays until that run commits (F-4, F-7, #5519).
+          // the fallback stays until that run commits (F-4, F-7, #5519). One that
+          // reads ahead outside a held frame shows at its answer (D-25, #5588).
           !(
             ((s = b._readers.get(node))?._statusFlags as number) &
-            (keeps(b, node) | STATUS_UNINITIALIZED)
+            (keeps(b, node) |
+              ((node._config & (CONFIG_VERDICT | CONFIG_HELD_FRAME)) ^ CONFIG_VERDICT
+                ? STATUS_UNINITIALIZED
+                : 0))
           ) &&
           // A reader that recovers by reading an answer while its source still
           // shows the error keeps the fallback until that commit (D-41, #5517).
@@ -505,20 +515,21 @@ export function ready(b: Boundary): boolean {
   );
 }
 
-/** A render effect outside `b` shows the frame before `t`'s writes: its run
- * waits for `t` (`_queues`) or it re-runs at the landing (`_reruns`), so
- * content `t` holds would show beside that frame (F-1). Display-ahead
- * readers (F-6), readers behind a fallback and what `b`'s fallback owns are
- * not that frame (F-3). */
+/** A render effect outside `b`, or in what `b` is about to show (#5755), shows
+ * the frame before `t`'s writes: its run waits for `t` (`_queues`) or it
+ * re-runs at the landing (`_reruns`), so content `t` holds would show beside
+ * that frame (F-1). Display-ahead readers (F-6), readers behind a fallback
+ * and what `b`'s fallback owns are not that frame (F-3). */
 const shownOutside = (b: Boundary, t: Transaction): unknown =>
   [...t._queues[0], ...t._reruns].some((r: any, o: any) => {
     if (
       r._type !== EFFECT_RENDER ||
       r._flags & REACTIVE_DISPOSED ||
       r._config & CONFIG_VERDICT ||
-      hiddenBy(r)
+      ((o = hiddenBy(r)) && o !== b)
     )
       return;
+    if (o) return 1;
     for (o = boundaryOf(r); o && o !== b; ) o = o._parent;
     if (o) return;
     for (o = r._deps; o; o = o._nextDep) if (o._dep === b._output) return;
@@ -891,7 +902,9 @@ function createBoundary<T>(
         laneStageHook &&
         b._fallback &&
         (b._error || self._config & CONFIG_HELD) &&
-        self._value !== b._fb?._value;
+        self._value !== b._fb?._value &&
+        // A lane's own swap is that lane's display (D-41, F-11, #5633).
+        !(self._config & CONFIG_OVERRIDE && b._fb && staged(self) === staged(b._fb));
       const status = tree._statusFlags & (STATUS_PENDING | STATUS_ERROR);
       if (status !== 0) {
         link(tree, self);

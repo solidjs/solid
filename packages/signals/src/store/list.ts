@@ -31,6 +31,7 @@ import {
   isStoreProxy,
   keyNode,
   noteParent,
+  observeSlot,
   placed,
   stageRow,
   subChain,
@@ -80,8 +81,8 @@ function same(t: Target, a: any[], b: any[]): boolean {
 /** Row `i` of `r` (its length for -1), read through the chain for CHAINED. */
 function rowAt(t: Target, r: any[], i: number): any {
   if (r === CHAINED && t.c !== null) {
-    if (i < 0) return inner(t, () => t.c.length);
-    const iv = inner(t, () => (i in t.c ? t.c[i] : ABSENT));
+    if (i < 0) return inner(t, c => c.length);
+    const iv = inner(t, c => (i in c ? c[i] : ABSENT));
     return isStoreProxy(iv) && iv[$STORE]._fam !== t._fam ? unwrapStore(subChain(t, i, iv)) : iv;
   }
   if (i < 0) return r.length;
@@ -153,7 +154,7 @@ function shown(t: Target, i: number, v: any): any {
   return p;
 }
 function has(t: Target, i: number, tracked: boolean): boolean {
-  return i < 0 || rowAt(t, tracked ? read(keyNode(t)) : rowsOf(t), i) !== ABSENT;
+  return i < 0 || rowAt(t, tracked ? read(observeSlot(keyNode(t))) : rowsOf(t), i) !== ABSENT;
 }
 
 /** A user's guess on a list (optimistic.ts keeps its edit, D-34). */
@@ -179,7 +180,7 @@ function write(t: Target, i: number, v: any): void {
     // own, with its fields' guesses (D-33): the setter carried it over.
     if (echo !== null && userWrite && isWrappable(v)) {
       const u = rowAt(t, k === null ? cur : k._config & CONFIG_GUESS ? under!(k) : k._value, i);
-      if (u !== v && u !== p && isWrappable(u) && echo(u, v) && !t._fam!.map.has(v)) v = u;
+      if (u !== v && u !== p && isWrappable(u) && echo(u, v, t._fam) && !t._fam!.map.has(v)) v = u;
     }
     if (userWrite && guess !== null && i < rowAt(t, cur, -1)) {
       // A row rewritten under its own key is its fields' guesses, and a
@@ -193,7 +194,7 @@ function write(t: Target, i: number, v: any): void {
         if (Object.is(c !== undefined ? peek(c, t, 1) : p, v)) return;
         if (c === undefined) {
           c = nodeOf(t, i, DELEGATE);
-          if (k !== null) forEachDependent(k as any, sub => link(c!, sub));
+          if (k !== null) forEachDependent(k as any, sub => link(observeSlot(c!), sub));
         }
         return put(t, c, () => (Object.is(v, p) ? DELEGATE : v));
       }
@@ -372,7 +373,8 @@ function pair(
       c._equals = chainEq(e, key);
       for (let s = c._subs; s !== null; s = s._nextSub)
         if (!(s._sub._flags & REACTIVE_RECOMPUTING_DEPS))
-          for (let p = row; isStoreProxy(p); p = p[$STORE].c) link(nodeOf(p[$STORE], key), s._sub);
+          for (let p = row; isStoreProxy(p); p = p[$STORE].c)
+            link(observeSlot(nodeOf(p[$STORE], key)), s._sub);
     }
   chainStore(e.p, row);
   return e;

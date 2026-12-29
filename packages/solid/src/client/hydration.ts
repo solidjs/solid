@@ -334,7 +334,13 @@ let _claimRound: number | undefined;
 // owner chain in the root pass too. `served` (readSerializedOrCompute, a
 // rerun inside the claim re-serving its answer) asks about the window alone.
 function isClaiming(served?: 1): boolean {
-  for (let owner: Owner | null = getOwner(); owner; owner = owner._parent)
+  // Runs per hydrated node: until a window has opened, no owner is marked and
+  // the walk is skipped.
+  for (
+    let owner: Owner | null = _claimOwner || _claimRound! >= 0 ? getOwner() : null;
+    owner;
+    owner = owner._parent
+  )
     if (owner === _claimOwner || ((owner as any)._nc && !served)) return owner === _claimOwner;
   return !_claimOwner;
 }

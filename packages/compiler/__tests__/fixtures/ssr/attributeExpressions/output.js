@@ -144,6 +144,11 @@ var _tmpl$58 = [
 	"></div>"
 ];
 var _tmpl$59 = "<div class></div>";
+var _tmpl$60 = [
+	"<div",
+	"",
+	"></div>"
+];
 var _lk$ = { href: "/" };
 var _sk$ = (k) => k === "foo" || k === "disabled" || k === "title" || k === "style" || k === "class";
 var _sk$2 = (k) => k === "class" || k === "style";
@@ -248,7 +253,7 @@ var _v$18 = () => {
 const template21 = _$ssr(_tmpl$18, _v$18);
 const template22 = _$ssr(_tmpl$19);
 var _v$19 = () => {
-	return _$ssrAttribute("disabled", "t" in _$escape(test, true));
+	return _$ssrAttribute("disabled", "t" in test);
 }, _v$20 = () => {
 	return "t" in test && "true";
 };
@@ -496,7 +501,7 @@ var _v$57 = () => {
 const template93 = _$ssr(_tmpl$16, _v$57);
 function Progress(props) {
 	var _v$58 = () => {
-		return _$ssrStyleProperty(_$escape(props.orientation === "y" ? "height" : "width", true) + ":", `${_$escape(props.value, true) * 100}%`);
+		return _$ssrStyleProperty(_$escape(props.orientation === "y" ? "height" : "width", true) + ":", `${props.value * 100}%`);
 	};
 	return _$ssr(_tmpl$51, _v$58);
 }
@@ -562,3 +567,12 @@ const emptyAttributes = _$ssr(_tmpl$59);
 const spreadRefFactory = _$ssrElement("div", spread, undefined, false, undefined, () => (refFactory(), ""));
 const spreadRefTail = _$ssrElement("div", spread, undefined, false, _sk$9, () => ([refFactory(), props.ref], " class=\"row\""));
 const spreadRefDynamicTail = _$ssrElement("input", spread, undefined, false, _sk$10, () => _$ssrElementAttribute("title", title()) + (refFactory(), ""));
+var _g$5 = _$ssrGroup(() => {
+	return [_$ssrAttribute("hidden", a() !== b()), _$ssrAttribute("title", "n" + (c() - d()) + _$escape(e(), true))];
+}, 2);
+// only `+` writes its operands, so only `+` escapes them
+const comparedAttributes = _$ssr(_tmpl$60, _g$5, _g$5);
+var _v$77 = () => {
+	return a() === "<i>";
+};
+const comparedContent = _$ssr(_tmpl$2, _v$77);

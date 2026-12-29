@@ -37,6 +37,7 @@ import {
   REACTIVE_PROBE_UNANSWERED,
   REACTIVE_STAGED_READ,
   REACTIVE_WINDOW,
+  REACTIVE_ZOMBIE,
   WINDOW_KINDS,
   STATUS_ERROR,
   STATUS_PENDING,
@@ -57,6 +58,7 @@ import {
   refOwner,
   setVerdict,
   snapshotCaptureActive,
+  hasDep,
   spectating,
   strictRead,
   strictReadActive,
@@ -95,6 +97,7 @@ import {
   clock,
   dropFlushTx,
   flushTransaction,
+  unheld,
   globalQueue,
   GlobalQueue,
   insertSubs,
@@ -158,8 +161,14 @@ function observeFlight(c: Computed<any>, el: Computed<any>): boolean {
     return false;
   // A derived store's derive with no reader is no display (F-3).
   if (globalQueue._running && (c as any)._fam?.live.size !== 0) {
-    joinFuture(null);
-    if (!(el._config & CONFIG_HELD)) queuePendingNode(el);
+    // A flight a lane took over is its hold's: read plainly, it is
+    // that hold's again, and this pass shows beside it (D-25). A hold of its
+    // own would land at once and re-run this reader, every round.
+    joinFuture(el._x?._transaction?._parent || null);
+    if (!(el._config & CONFIG_HELD)) {
+      list(el, flushTransaction!);
+      queuePendingNode(el);
+    }
     ahead.splice(ahead.indexOf(c) >>> 0, 1);
     verdictRead(c, flushTransaction!, true);
   }
@@ -177,7 +186,7 @@ let probeFound = false;
 function verdictRead(c: Computed<any>, t: Transaction, plain?: boolean): void {
   route(c, t);
   if (plain) staleReader(c, t);
-  else if (probing && t._reruns[t._reruns.length - 1] !== c) t._reruns.push(c);
+  else if (probing) t._reruns.push(c);
 }
 
 /** A verdict read of a node staged this flush but not held: whether it will
@@ -185,9 +194,9 @@ function verdictRead(c: Computed<any>, t: Transaction, plain?: boolean): void {
  * reader re-runs if the flush parks, so a plain sync write never reads as
  * pending (F-9). `latest` opens no transaction for its answer (#4365). */
 function provisionalVerdict(c: Computed<any>, notFinal: boolean): void {
-  if (flushTransaction) {
+  if (!unheld()) {
     if (probing && notFinal) probeFound = true;
-    verdictRead(c, flushTransaction);
+    verdictRead(c, flushTransaction!);
     if (probing && c._flags & REACTIVE_STAGED_READ) watchVerdict(c);
     return;
   }
@@ -244,6 +253,17 @@ function heldBeneath(el: Computed<any>, staged?: boolean): boolean {
   }
   return false;
 }
+/** The hold whose new question a lane's memo still shows the old answer of
+ * (D-23, #5621), through the lane's other memos. */
+function askedBeneath(el: Computed<any>): Transaction | undefined {
+  const all = new Set([el]);
+  for (const n of all)
+    for (let d = n._deps; d; d = d._nextDep) {
+      const dep = d._dep as Computed<any>;
+      if (dep._config & CONFIG_OVERRIDE) dep._config & CONFIG_GUESS || all.add(dep);
+      else if (dep._config & CONFIG_HELD && heldNotFinal(dep)) return txOf(dep);
+    }
+}
 function pendingVerdict(c: Computed<any> | null, el: Computed<any>): void {
   if (probing && (!quietPending(el) || heldBeneath(el))) probeFound = true;
   if (c && tracking) {
@@ -281,7 +301,8 @@ function markVerdictReader(window: number): unknown {
       flushTransaction &&
       c._flags & REACTIVE_JOINED &&
       !(c._config & CONFIG_VERDICT) &&
-      !(c._statusFlags & STATUS_UNINITIALIZED);
+      !(c._statusFlags & STATUS_UNINITIALIZED) &&
+      !(c._flags & REACTIVE_ZOMBIE);
     c._flags |=
       REACTIVE_PROBED |
       REACTIVE_WINDOW |
@@ -472,6 +493,12 @@ function verdictValue(el: Signal<any> | Computed<any>, c: Computed<any> | null):
       ) {
         probeFound = true;
         if (tracked) staleReader(c!, l);
+      } else if (guessed && probing && l._parent!._verdict !== l) {
+        const t = askedBeneath(owner);
+        if (t) {
+          probeFound = true;
+          if (tracked) staleReader(c!, t);
+        }
       }
       if (__TEST__) shadowActual(latestActive && !flying ? SLOT_LV : SLOT_DV);
       return v;
@@ -773,7 +800,8 @@ function reask(c: Computed<any>, l: Transaction): void {
   if (left.has(c)) return;
   if (c._x) c._x._parked = undefined;
   if (parks.delete(c)) leave(c, l);
-  else if (c._x?._transaction === l)
+  // (Or a derivation the hold took back, #5744.)
+  else
     for (let s = c._subs; s; s = s._nextSub) if (parks.size || s._sub._x?._parked) reask(s._sub, l);
 }
 /** Seat a lane pass from its first read. */
@@ -784,11 +812,14 @@ function seat(r: Computed<any>, t: Transaction): void {
 function leave(c: Computed<any>, l: Transaction): void {
   const x = c._x!;
   left.add(c);
-  x._shown = false;
-  x._transaction = null;
   x._parked = undefined;
-  c._pendingValue = NOT_PENDING;
-  c._config &= ~(CONFIG_OVERRIDE | CONFIG_VERDICT);
+  // A guess stays in the lane, on screen: only its question is the frame's (F-6, #5118).
+  if (!(guessing && c._config & CONFIG_GUESS)) {
+    x._shown = false;
+    x._transaction = null;
+    c._pendingValue = NOT_PENDING;
+    c._config &= ~(CONFIG_OVERRIDE | CONFIG_VERDICT | CONFIG_HELD);
+  }
   c._flags |= REACTIVE_DIRTY;
   enqueueSub(c);
   for (let d = c._deps; d; d = d._nextDep) {
@@ -813,7 +844,11 @@ function asked(r: Computed<any>): Link | null {
   const x = r._x!,
     l = x._transaction;
   let kept: unknown = x._parked;
-  if (!(r._flags & REACTIVE_LANE_DIRTY) && (kept || r._config & CONFIG_OVERRIDE)) {
+  if (
+    (kept || r._config & CONFIG_OVERRIDE) &&
+    // (The lane's work too, beside a write the hold took this flush, F-2, #5776.)
+    (!(r._flags & REACTIVE_LANE_DIRTY) || hasDep(r, d => d._x?._flushedAt === clock))
+  ) {
     x._parked = undefined;
     if (isVerdict(l)) reask(r, l!);
     return null;
@@ -900,18 +935,19 @@ function r5(r: Computed<any> | null, t: Transaction | null): unknown {
  * extra arm in the setter cost it its inlining. */
 function revert(): void {
   for (const n of pendingNodes)
-    // Netting writes are staged as the committed value itself, so only those
-    // reach the comparator. A derivation's staging is an answer, not a write.
-    if (
-      n._pendingValue === n._value &&
-      (!(n as Partial<Computed<any>>)._fn || (n as Computed<any>)._flags & REACTIVE_MANUAL_WRITE)
-    )
-      unwake(n);
+    // Netting writes are staged as the committed value itself (D-8).
+    if (n._pendingValue === n._value) unwake(n);
   // Held slots rewritten since the last flush are not in `pendingNodes` (F-10).
   if (heldRewrites.length !== 0) for (const n of heldRewrites.splice(0)) unwake(n);
 }
 function unwake(n: Signal<any>): void {
+  // A held derivation's answer can release a first render even when it
+  // equals the previous staging (D-6, D-8).
+  if ((n as Partial<Computed<any>>)._fn && !((n as Computed<any>)._flags & REACTIVE_MANUAL_WRITE))
+    return;
   if (n._pendingValue === NOT_PENDING || !isSame(n, tickBase(n), n._pendingValue)) return;
+  // Readers let go here must wake for the next write (F-10).
+  n._notifiedAt = -1;
   for (let s = n._subs; s !== null; s = s._nextSub) {
     const sub = s._sub;
     if (

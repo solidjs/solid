@@ -2,6 +2,7 @@ import { checkForeignRead, enterCopy, exitCopy } from "./copies.js";
 import {
   clearInFlight,
   clearStatus,
+  forEachDependent,
   handleAsync,
   notifyStatus,
   parkLoadingWindow,
@@ -155,6 +156,7 @@ import {
   deferZombie,
   dirtyQueue,
   flushTransaction,
+  unheld,
   zombieState,
   adopted,
   globalQueue,
@@ -164,6 +166,7 @@ import {
   insertSubs,
   joinFuture,
   passLane,
+  reasks,
   queuePendingNode,
   schedule,
   setPassLane,
@@ -178,6 +181,7 @@ import {
   joinPassTx,
   stagedReaders,
   staleReader,
+  quietHook,
   laneDirty,
   externalUntrackHook,
   freshHook,
@@ -386,7 +390,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   let superseded: unknown = NOT_PENDING;
   // Lanes: a pass is seated by its node. A node carrying a lane's value runs
   // as the lane's whoever dirtied it; a guess's own pass is its truth arriving,
-  // the frame's (F-11). A first pass takes its creator's lane, except under a
+  // the frame's (F-11), unless the seam re-derives it in its lane. A first pass takes its creator's lane, except under a
   // verdict lane: a mount there is mainline (D-25, #3851). Restored at the end.
   // Folded away without the lane engine.
   const prevLane = passLane;
@@ -460,7 +464,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // #4467). `EFFECT_RENDER << 23` is CONFIG_FRAME.
       if (tx._lane || el._config & CONFIG_LAGS) {
       } else if (
-        !(el._config & (CONFIG_VERDICT | (EFFECT_RENDER << 23))) ||
+        !(el._config & (CONFIG_VERDICT | (EFFECT_RENDER << 23)) || quietHook?.(el, el)) ||
         (observeFlightHook && !(el._config & (EFFECT_RENDER << 23)) && bornInto(el, tx))
       )
         joinPassTx(tx, freshHook?.(el, el._statusFlags & STATUS_UNINITIALIZED));
@@ -497,9 +501,12 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       (el._config & CONFIG_STAGED_ERROR || el._x._aheadError !== undefined)
     )
       passHook(el);
-    if (el._config & CONFIG_STAGED_ERROR) {
+    if (replaced) {
       el._pendingValue = NOT_PENDING;
-      el._config ^= CONFIG_STAGED_ERROR;
+      el._config ^= replaced;
+      // A reader may have read the answer the error replaced: it re-runs when the
+      // next one settles, even one equal to the screen (F-1, #5775).
+      forEachDependent(el, sub => void (ext(sub)._blocked = true));
     }
     if (__DEV__) clearSignals(el);
   }
@@ -508,8 +515,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   // Capture error and pending before the compute clears them: a dropped source
   // can leave blocked dependents outside its settle walk.
   const outgoingError = el._statusFlags & STATUS_ERROR && el._x?._error;
-  const wasPending = (el._statusFlags & STATUS_PENDING) !== 0;
-  const outgoingPendingSources = wasPending && el._x?._pendingSources;
+  const outgoingPendingSources = el._statusFlags & STATUS_PENDING && el._x?._pendingSources;
   // A node whose own flight parked dependents, superseded and settled
   // synchronously here, settles them here: its landing never will (#3181).
   const wasPendingSource = el._x?._pendingSources?.has(el);
@@ -713,9 +719,13 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   let lane = passLane !== null && laneStageHook ? passLane : null;
   // False: the pass left the lane.
   const errored = !!el._x?._error || stagedErr;
-  if (lane !== null && laneStageHook) {
+  if (lane && laneStageHook) {
     if (laneStageHook(el, lane, create, errored)) setPassLane(lane);
-    else lane = null;
+    else {
+      lane = null;
+      // A pending mount returned to its creator's frame can retry before that frame parks (F-7).
+      if (errored && flushTransaction) joined = true;
+    }
   }
 
   if (!errored) {
@@ -830,12 +840,15 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       for (let s = el._subs; s !== null; s = s._nextSub) insertIntoHeapHeight(s._sub, dirtyQueue);
     }
 
-    // Silent recovery to an unchanged value: re-run dependents still holding the
-    // propagated error (#2949).
-    if (!valueChanged && !el._x?._error) {
-      if (outgoingError) settleErroredDependents(el, outgoingError);
+    if (!el._x?._error) {
+      // Silent recovery to an unchanged value: re-run dependents still holding
+      // the propagated error (#2949).
+      if (!valueChanged && outgoingError) settleErroredDependents(el, outgoingError);
+      // A source this pass dropped no longer reaches the dependents through here,
+      // so its landing walk would miss them, re-run or not (F-2, #5547). Lane work
+      // leaves the frame's sources to the frame.
       // Self-registration is the #3181 sweep's below.
-      if (outgoingPendingSources)
+      if (outgoingPendingSources && !(valueChanged && (lane || isEffect)))
         for (const source of outgoingPendingSources)
           if (source !== el) settlePendingSource(el, source);
     }
@@ -1108,7 +1121,7 @@ export function joinPass(c: Computed<any>, el: Signal<any> | Computed<any>): voi
 
 /** `joinPass` into hold `t` (a folded guess, D-34); never a render effect. */
 export function joinPassAt(c: Computed<any>, t: Transaction): void {
-  c._flags |= REACTIVE_JOINED;
+  c._flags |= REACTIVE_JOINED | REACTIVE_STAGED_READ;
   if (__TEST__) shadowExternalRaise(c, RAISE_H);
   joinPassTx(t, (!(c as any)._type && c._statusFlags & STATUS_UNINITIALIZED) || freshHook?.(c));
 }
@@ -1120,9 +1133,10 @@ export function joinPassAt(c: Computed<any>, t: Transaction): void {
  * plus its own guesses (F-6). */
 function frameRead(c: Computed<any>, el: Signal<any> | Computed<any>): boolean {
   // Frame readers: render effects, verdict readers and lane work (D-25); a
-  // boundary's tree and output too (#4283). Not a mount's memo: the hold's own
-  // later passes read it (D-1). Not a pass with only an inherited posture
-  // reading the hold's own write (D-25, #4544).
+  // boundary's tree and output too (#4283). Not a memo mounted under a
+  // boundary with nothing to show yet: it waits on the flight there (F-4,
+  // #3835). Not a pass with only an inherited posture reading the hold's own
+  // write (D-25, #4544).
   const verdict = observeFlightHook && c._config & CONFIG_VERDICT;
   const lane = laneStageHook && passLane !== null;
   // A render effect a probing pass is mounting is born held on the hold's
@@ -1142,14 +1156,16 @@ function frameRead(c: Computed<any>, el: Signal<any> | Computed<any>): boolean {
     !(
       (!lane ||
         (c._statusFlags & STATUS_UNINITIALIZED &&
-          (el as Computed<any>)._statusFlags & STATUS_PENDING)) &&
+          (el as Computed<any>)._statusFlags & STATUS_PENDING &&
+          freshHook?.(c))) &&
       !verdict &&
       // A memo born in a lane's render effect pass reads as that effect: the
       // compiled condition memo of `a() ? x : y` must not change what the
       // effect sees (D-25, #5509).
       (!(
         c._config & (EFFECT_RENDER << 23) ||
-        (lane && (c._parent as any)?._type === EFFECT_RENDER)
+        (lane && (c._parent as any)?._type === EFFECT_RENDER) ||
+        quietHook?.(c, el)
       ) ||
         el._config & CONFIG_INPUTS_PUBLISHED)
     )
@@ -1181,12 +1197,12 @@ export function bornInto(c: Computed<any>, t: Transaction): unknown {
 }
 
 /** With `tail`, this pass's reads only. */
-function hasDep(
+export function hasDep(
   c: Computed<any>,
   f: (d: Signal<any> | Computed<any>) => unknown,
   tail?: Link | null
 ): unknown {
-  for (let d = c._deps; d !== null; d = d === tail ? null : d._nextDep) if (f(d._dep)) return 1;
+  for (let d = c._deps; d; d = d === tail ? null : d._nextDep) if (f(d._dep)) return 1;
 }
 /** A staging a verdict pass reads for the first time is content it opens,
  * not a value it keeps (D-25, S-46, #4806). */
@@ -1995,11 +2011,18 @@ export function read<T>(el: any): T {
           !(el._statusFlags & STATUS_ERROR)
       );
     // A node born into the future has no committed value: every reader derives
-    // from the future, a render effect included (D-1, F-7).
+    // from the future, a render effect included (D-1, F-7). A claim read served
+    // from the snapshot below is the server's frame and joins nothing (F-1).
     if (
       el._config & CONFIG_HELD &&
       !(el._config & CONFIG_OVERRIDE) &&
-      !(c._config & CONFIG_CHILDREN_FORBIDDEN)
+      !(c._config & CONFIG_CHILDREN_FORBIDDEN) &&
+      !(
+        snapshotCaptureActive &&
+        (c as Computed<any>)._config & CONFIG_IN_SNAPSHOT_SCOPE &&
+        el._x?._snapshotValue !== undefined &&
+        !(el._statusFlags & STATUS_ERROR)
+      )
     ) {
       if (el._statusFlags & STATUS_UNINITIALIZED) joinPass(c as Computed<any>, el);
       else committed = frameRead(c as Computed<any>, el);
@@ -2061,8 +2084,7 @@ export function read<T>(el: any): T {
       committed = observeFlightHook!(c as Computed<any>, el);
     else if (
       passLane !== null &&
-      (!((c as Computed<any> | null)?._statusFlags! & STATUS_UNINITIALIZED) ||
-        bornOfLaneRerun(c as Computed<any>))
+      (!((c as Computed<any> | null)?._statusFlags! & STATUS_UNINITIALIZED) || reasks(el))
     )
       // Lane work is served the committed value unless it read this flush's
       // staging (F-2, S-57).
@@ -2140,22 +2162,9 @@ export function read<T>(el: any): T {
   return value;
 }
 
-/** A first pass a guess lane's re-run creates stands where the memo it
- * replaces stood, so lane work's read of a parent's flight is the screen's
- * for it too (#4824). A boundary's structure (F-7, #3835) and a mount a
- * display-ahead read opens (S-58, D-25) still see the flight. */
-function bornOfLaneRerun(c: Computed<any>): unknown {
-  const p = c._parent as Computed<any> | null;
-  return (
-    passLane!._parent?._verdict !== passLane &&
-    p?._fn &&
-    !((p._statusFlags & STATUS_UNINITIALIZED) | (p._config & CONFIG_FRAME))
-  );
-}
-
 /** A reader served the screen reads a shown error until its replacement
  * commits (D-41). */
-function throwShown(el: Signal<any> | Computed<any>): undefined {
+export function throwShown(el: Signal<any> | Computed<any>): undefined {
   if (el._x?._shownError) {
     if (__DEV__) noteThrownRead(el, el._x._shownError);
     throw el._x._shownError;
@@ -2265,8 +2274,8 @@ export function stagedRead(c: Computed<any>, el?: Signal<any> | Computed<any>): 
  * born into the transaction (#4010) or into the hold (D-25) has no screen. */
 export function stagedScreen(c: Computed<any>, el?: Signal<any> | Computed<any>): boolean {
   if (
-    flushTransaction === null ||
-    bornInto(c, flushTransaction) ||
+    unheld() ||
+    bornInto(c, flushTransaction!) ||
     (el?._config! & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD ||
     // This flush's own write read by a pass with an inherited posture is the
     // frame's derivation (D-25, #4544).
@@ -2279,7 +2288,7 @@ export function stagedScreen(c: Computed<any>, el?: Signal<any> | Computed<any>)
   // read's place beside the probe never changes what shows (F-6, D-23, #4966).
   if (laneStageHook && el && fresh && passLane && c._flags >> WINDOW_KINDS != 1)
     passLane._opened = 1;
-  staleReader(c, flushTransaction);
+  staleReader(c, flushTransaction!);
   return true;
 }
 

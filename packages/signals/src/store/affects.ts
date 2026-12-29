@@ -22,6 +22,7 @@
  * nodes and records come through `GlobalQueue._storeEngine`, and node birth and the
  * untracked traps reach back through `affectsHooks` (hooks.ts).
  */
+import { STATUS_ERROR } from "../core/constants.js";
 import { GlobalQueue, releaseMarksHook } from "../core/scheduler.js";
 import type { Computed, Signal } from "../core/types.js";
 import { installAffectsHooks, type AffectsHooks } from "./hooks.js";
@@ -57,8 +58,12 @@ export function storeMarks(t: StoreTarget, key: PropertyKey | undefined): Marked
   const e = GlobalQueue._storeEngine!;
   const node = e.node(t, key === undefined ? $AFFECTS : key);
   const entry = scopeOf(node, key);
-  if (key !== undefined) return (entry._scope.add(t.v), [node]);
   const found: Marked[] = [node];
+  // A reader of a derived store whose derive failed meets that error before any
+  // leaf, so the derive carries the mark too (D-23, #5773).
+  const derive: Computed<any> | null | undefined = (t as any)._fam?.node;
+  if (derive && (derive._statusFlags & STATUS_ERROR || derive._x?._shownError)) found.push(derive);
+  if (key !== undefined) return (entry._scope.add(t.v), found);
   const visited = new Set<object>();
   // Untracked by construction: raws and nodes, never traps; the writer's
   // view (a draft's or an optimistic family's guesses) is what is walked.

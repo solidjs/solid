@@ -1165,6 +1165,10 @@ const SLOTS = /* @__PURE__ */ Symbol("settledSlots");
 // across retry passes join the in-flight instance instead of allocating a
 // fresh one per pass. Same lifetime and keying rationale as SLOTS above.
 const PROJECTION_SLOTS = /* @__PURE__ */ Symbol("projectionSlots");
+// A joining pass takes over the instance (#5602): the discarded first pass's
+// cleanup must not leave it marked disposed, and its re-runs read through the
+// joining pass's derive, whose memos are alive.
+const rejoinProjection = /* @__PURE__ */ new WeakMap<object, (derive: any) => void>();
 
 // A retry pass adopts or joins a slot without serializing it again (#4809).
 export function hasAsyncSlot(ctx: object, id: string): boolean {
@@ -2759,10 +2763,8 @@ export function createOptimistic<T>(
 // === Store (plain objects, no proxy) ===
 
 function setProperty(state: any, property: PropertyKey, value: any) {
-  if (state[property] === value) return;
-  if (value === undefined) {
-    delete state[property];
-  } else state[property] = value;
+  if (Object.hasOwn(state, property) && state[property] === value) return;
+  state[property] = value;
 }
 
 export function createStore<T extends object = {}>(
@@ -3035,9 +3037,28 @@ export function createProjection<T extends object = {}>(
   const slots: Record<string, Store<T>> | undefined = slotId
     ? ((ctx as any)[PROJECTION_SLOTS] ||= Object.create(null))
     : undefined;
-  if (slots && slots[slotId!]) return slots[slotId!];
+  let disposed = false;
+  let disposalStamp = 0;
+  // On the creation context, not `owner` — retry resets `owner` (#2900).
+  // A joining pass re-arms disposal (#5602); the stamp keeps a discarded
+  // pass's cleanup from retiring an instance a later pass now owns.
+  const rearmDisposal = (derive: typeof fn) => {
+    const stamp = ++disposalStamp;
+    fn = derive;
+    disposed = false;
+    onCleanup(() => {
+      if (stamp === disposalStamp) disposed = true;
+    });
+  };
+  if (slots && slots[slotId!]) {
+    rejoinProjection.get(slots[slotId!])?.(fn);
+    return slots[slotId!];
+  }
   const recordSlot = (proxy: Store<T>) => {
-    if (slots) slots[slotId!] = proxy;
+    if (slots) {
+      slots[slotId!] = proxy;
+      rejoinProjection.set(proxy, rearmDisposal);
+    }
     return proxy;
   };
   // Seedless: the root starts as an empty record (the client's base too).
@@ -3053,11 +3074,7 @@ export function createProjection<T extends object = {}>(
     return createPendingProxy(state, CLIENT_HOLE)[0];
   }
 
-  let disposed = false;
-  // On the creation context, not `owner` — retry resets `owner` (#2900).
-  onCleanup(() => {
-    disposed = true;
-  });
+  rearmDisposal(fn);
 
   const ssrSource = options?.ssrSource;
   const useProxy = ssrSource !== "hybrid";
@@ -3487,7 +3504,8 @@ export function reconcile<T extends U, U extends object>(value: T): (state: U) =
       setProperty(state, key, value[key]);
     }
     for (let i = 0, len = previousKeys.length; i < len; i++) {
-      if (value[previousKeys[i]] === undefined) setProperty(state, previousKeys[i], undefined);
+      const key = previousKeys[i];
+      if (!Object.hasOwn(value, key)) delete (state as any)[key];
     }
     if (Array.isArray(state) && Array.isArray(value)) setProperty(state, "length", value.length);
   };
