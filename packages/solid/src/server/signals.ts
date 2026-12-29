@@ -1802,13 +1802,34 @@ export type PatchOp =
   | [path: PropertyKey[], value: any]
   | [path: PropertyKey[], value: any, insert: 1];
 
+// A draft proxy's target. The state can hold a draft proxy: a draft read that
+// is written back (`sort`, `reverse`, a swap, an alias) stores the proxy.
+const draftTargets = new WeakMap<object, object>();
+function draftTarget(value: any): any {
+  while (value !== null && typeof value === "object" && draftTargets.has(value))
+    value = draftTargets.get(value);
+  return value;
+}
+
 export function createDeepProxy<T extends object>(
   target: T,
   patches: PatchOp[],
   basePath: PropertyKey[] = [],
-  shallow?: boolean
+  shallow?: boolean,
+  root: object = target
 ): T {
   const childProxies = new Map<PropertyKey, any>();
+
+  // A proxy can outlive its path. After a move the state still holds the
+  // proxy under another key, and a write to the moved value goes through it.
+  // That write must not patch the key the proxy was read at: another value is
+  // there now. An alias keeps both paths, so both still get the patch.
+  const attached = () => {
+    let current: any = root;
+    for (let i = 0; i < basePath.length && current != null; i++)
+      current = draftTarget(current)[basePath[i]];
+    return draftTarget(current) === draftTarget(target);
+  };
 
   const handler: ProxyHandler<any> = {
     get(obj, key, receiver) {
@@ -1817,17 +1838,19 @@ export function createDeepProxy<T extends object>(
           return function () {
             if (obj.length === 0) return undefined;
             const removed = obj[0];
+            const record = attached();
             Array.prototype.shift.call(obj);
             childProxies.clear();
-            patches.push([[...basePath, 0]]);
+            if (record) patches.push([[...basePath, 0]]);
             return removed;
           };
         }
         if (key === "unshift") {
           return function (...items: any[]) {
+            const record = attached();
             const result = Array.prototype.unshift.apply(obj, items);
             childProxies.clear();
-            for (let i = 0; i < items.length; i++) {
+            for (let i = 0; record && i < items.length; i++) {
               patches.push([[...basePath, i], items[i], 1]);
             }
             return result;
@@ -1839,10 +1862,11 @@ export function createDeepProxy<T extends object>(
             const s = start < 0 ? Math.max(len + start, 0) : Math.min(start, len);
             const d =
               arguments.length === 1 ? len - s : Math.min(Math.max(deleteCount ?? 0, 0), len - s);
+            const record = attached();
             const removed = Array.prototype.splice.apply(obj, [s, d, ...items]);
             childProxies.clear();
-            for (let i = 0; i < d; i++) patches.push([[...basePath, s]]);
-            for (let i = 0; i < items.length; i++)
+            for (let i = 0; record && i < d; i++) patches.push([[...basePath, s]]);
+            for (let i = 0; record && i < items.length; i++)
               patches.push([[...basePath, s + i], items[i], 1]);
             return removed;
           };
@@ -1852,7 +1876,7 @@ export function createDeepProxy<T extends object>(
       const value = Reflect.get(obj, key, receiver);
       if (!shallow && typeof key !== "symbol" && isWrappable(value)) {
         if (!childProxies.has(key)) {
-          childProxies.set(key, createDeepProxy(value, patches, [...basePath, key]));
+          childProxies.set(key, createDeepProxy(value, patches, [...basePath, key], false, root));
         }
         return childProxies.get(key);
       }
@@ -1861,18 +1885,20 @@ export function createDeepProxy<T extends object>(
 
     set(obj, key, value) {
       childProxies.delete(key);
-      patches.push([[...basePath, key], value]);
+      if (attached()) patches.push([[...basePath, key], value]);
       return Reflect.set(obj, key, value);
     },
 
     deleteProperty(obj, key) {
       childProxies.delete(key);
-      patches.push([[...basePath, key]]);
+      if (attached()) patches.push([[...basePath, key]]);
       return Reflect.deleteProperty(obj, key);
     }
   };
 
-  return new Proxy(target, handler);
+  const proxy = new Proxy(target, handler);
+  draftTargets.set(proxy, target);
+  return proxy;
 }
 
 /**
