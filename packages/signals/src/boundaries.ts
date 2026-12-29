@@ -245,8 +245,9 @@ function caught(b: Boundary, node: Computed<any>, error?: unknown, source = node
     // its message must publish with the swap, including after a first show.
     if (laneStageHook && lane) laneStageHook(b._error! as Computed<any>, lane, true, false);
     setSignal(b._error!, caught);
-    // A staged failure can be replaced before the fallback is shown (D-41).
-    if (node._pendingValue !== error) reportClientError(caught, b._owner, source);
+    // Off screen, so it shows nothing: a fallback a lane leaves behind still has its error (D-34, D-41).
+    if (!b._fallback) b._error!._value = caught;
+    reportClientError(caught, b._owner, source);
   }
   // A loading boundary that catches has not shown content: fresh until it
   // does — already so unless it caught behind an error fallback, which the
@@ -341,10 +342,8 @@ function catchStatus(
     if (!(b._type & flags)) {
       // A pending passing an error fallback by (D-38) is still a reader the
       // content needs: revealed beside its stale value, the frame tears (D-41,
-      // F-1, #4592). A fallback still staged is not on screen: a retry replaces it.
-      if (b._fallback && b._type > flags)
-        if (!(b._output!._config & CONFIG_HELD)) record(b, node);
-        else if (b._readers.delete(node)) redraw(b);
+      // F-1, #4592).
+      if (b._fallback && b._type > flags) record(b, node);
       continue;
     }
     if (isCollecting(b)) {
@@ -467,14 +466,13 @@ export function prune(b: Boundary, pass?: boolean | 0): number {
       )
     ) {
       const k = keeps(b, r);
-      // A reader carrying a staged error is not settled: it publishes with the
-      // commit (D-41, #4364). Its source can carry one the reader no longer
-      // reads (F-3). Nor a verdict reader queued to re-derive: its pass, not its
-      // source's settling, is its answer (F-9, #4568).
+      // An error staged on its source is not settled: it publishes with the
+      // commit (D-41, #4364). Nor a verdict reader queued to re-derive: its pass,
+      // not its source's settling, is its answer (F-9, #4568).
       if (
         ((r._statusFlags & k || (s._statusFlags & k && reads(r, s))) &&
           !(mask & STATUS_ERROR && caughtBelow(b, r, s))) ||
-        (mask & STATUS_ERROR && r._config & CONFIG_STAGED_ERROR && !(r._flags & REACTIVE_ZOMBIE)) ||
+        (mask & STATUS_ERROR && s._config & CONFIG_STAGED_ERROR) ||
         (r._config & CONFIG_VERDICT && r._flags & REACTIVE_IN_HEAP)
       ) {
         if (pass === 0) break;
@@ -930,21 +928,12 @@ function createBoundary<T>(
         // when the loading boundary above has not shown content (fresh, or
         // behind an error fallback, #4627): this fallback was never on
         // screen, and that boundary catches the pending (F-4, #4926).
-        // Nor on its first pass still held: nothing is on screen yet (D-41).
-        if (
-          type === STATUS_ERROR &&
-          b._fallback &&
-          !(self._statusFlags & STATUS_UNINITIALIZED) &&
-          !shown &&
-          !freshAbove(b)
-        )
-          return fallback(b);
+        if (type === STATUS_ERROR && b._fallback && !shown && !freshAbove(b)) return fallback(b);
         // A pending passes an error boundary by (D-38); an error, a loading one; a
         // loading boundary showing content forwards its pending.
         throw tree._x!._error;
       }
-      // (A tree carrying a staged error is read below: it throws it.)
-      if (isCollecting(b) && !(tree._config & CONFIG_STAGED_ERROR)) {
+      if (isCollecting(b)) {
         // A boundary mounted over a held value shows its fallback now and the
         // content at the commit (F-7, #3540): entering the transaction would make
         // the output born held. One with a committed value reads a held tree and
@@ -1043,12 +1032,6 @@ function createBoundary<T>(
 function fallback<T>(b: Boundary): T {
   // (The output's pass.)
   const out = getOwner() as Computed<any>;
-  // A lane that caught first takes its error with it: a reader's is left (D-34, D-41).
-  if (b._error && staged(b._error as Computed<any>) === undefined)
-    for (const r of b._readers.keys()) {
-      const error = r._config & CONFIG_STAGED_ERROR ? r._pendingValue : r._x?._error;
-      if (error) setSignal(b._error, unwrapStatusError(error));
-    }
   // The swap a display-ahead re-arm asked for: this pass is the lane's — a
   // lane read by construction (REACTIVE_LANE_READ: `recompute`'s tail keeps
   // the pass in the lane).

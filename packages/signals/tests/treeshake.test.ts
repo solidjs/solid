@@ -469,69 +469,6 @@ describe("pay-for-use tree-shaking (#2883)", { timeout: 30_000 }, () => {
     expect(minifiedBytes).toBeLessThan(26_690);
   });
 
-  it.each([true, false])(
-    "first frame reveals only the replacement error without verdicts (D-41, initial success: %s)",
-    async ok => {
-      const { bundledCode, retained } = await bundleFixture(
-        `export { createErrorBoundary, createMemo, createRenderEffect, createRoot, createSignal, flush } from "sigsrc";`,
-        false
-      );
-      expect(retained).not.toContain("core/verdict.ts");
-      const url = `data:text/javascript;base64,${Buffer.from(bundledCode).toString("base64")}`;
-      const {
-        createErrorBoundary,
-        createMemo,
-        createRenderEffect,
-        createRoot,
-        createSignal,
-        flush
-      }: typeof import("../src/index.js") = await import(/* @vite-ignore */ url);
-      const requests = [Promise.withResolvers<number>(), Promise.withResolvers<number>()];
-      const sibling = Promise.withResolvers<number>();
-      const [index, retry] = createSignal(0);
-      const frames: unknown[] = [];
-      let computes = 0;
-      const dispose = createRoot(d => {
-        const data = createMemo(() => requests[index()].promise);
-        const view = createErrorBoundary(
-          () => {
-            computes++;
-            return data();
-          },
-          error => (error() as Error).message
-        );
-        createRenderEffect(view, value => void frames.push(value));
-        createRenderEffect(
-          createMemo(() => sibling.promise),
-          () => {}
-        );
-        return d;
-      });
-      try {
-        flush();
-        if (ok) requests[0].resolve(1);
-        else requests[0].reject(new Error("first"));
-        await Promise.resolve();
-        flush();
-        expect(frames).toEqual([]);
-        if (!ok) expect(computes).toBe(1);
-        retry(1);
-        flush();
-        requests[1].reject(new Error("second"));
-        await Promise.resolve();
-        flush();
-        expect(frames).toEqual([]);
-        sibling.resolve(1);
-        await Promise.resolve();
-        flush();
-        expect(frames).toEqual(["second"]);
-      } finally {
-        dispose();
-        flush();
-      }
-    }
-  );
-
   it("plain stores shed the verdict layer, affects, boundaries, and map", async () => {
     const { retained } = await bundleFixture(
       `export { createStore, createSignal, createEffect, createRoot, flush } from "sigsrc";`

@@ -850,9 +850,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   // a staging leaves the old tail for `commitPendingNode` to trim. An errored
   // pass keeps its list. An effect trims when its run applies (#3438). An
   // unchanged pass waits on the flush's verdict (#3469). Tracked effects trim
-  // now, and so does a pass over no value: it replaces no frame, and an old
-  // link would re-run it for a source it no longer reads. Lane work counts as
-  // unchanged.
+  // now, and so does a pass over no value: it replaces no frame (D-10). Lane
+  // work counts as unchanged.
   if (
     !el._x?._error &&
     (hadNoValue || lane !== null || el._pendingValue === NOT_PENDING) &&

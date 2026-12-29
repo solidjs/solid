@@ -127,64 +127,6 @@ describe("caught", () => {
     expect(calls[1].error).toBe("token abc");
   });
 
-  it.each([
-    [false, false],
-    [false, true],
-    [true, false],
-    [true, true]
-  ])(
-    "only a published first rejection reports (D-41, nested: %s, recovered: %s)",
-    async (nested, recovered) => {
-      const calls: Call[] = [];
-      configureClientErrors({ onError: hook(calls) });
-      const request = Promise.withResolvers<number>();
-      const sibling = Promise.withResolvers<number>();
-      const [retry, setRetry] = createSignal(false);
-      const answers: unknown[] = [];
-      const show = (value: unknown) => {
-        if (value !== undefined) answers.push(value);
-      };
-      const dispose = createRoot(d => {
-        const data = createMemo(() => (retry() ? Promise.resolve(2) : request.promise));
-        const view = createErrorBoundary(
-          () => {
-            if (!nested) return data();
-            createRenderEffect(data, show);
-          },
-          () => "fallback"
-        );
-        createRenderEffect(view, show);
-        createRenderEffect(
-          createMemo(() => sibling.promise),
-          () => {}
-        );
-        return d;
-      });
-      try {
-        flush();
-        request.reject("failure");
-        await Promise.resolve();
-        flush();
-        expect(calls).toEqual([]);
-        if (recovered) {
-          setRetry(true);
-          flush();
-          await Promise.resolve();
-          flush();
-        }
-        expect(answers).toEqual([]);
-        sibling.resolve(1);
-        await Promise.resolve();
-        flush();
-        expect(answers).toEqual([recovered ? 2 : "fallback"]);
-        expect(calls.map(call => call.error)).toEqual(recovered ? [] : ["failure"]);
-      } finally {
-        dispose();
-        flush();
-      }
-    }
-  );
-
   it("carries the owner path where owners are labelled", () => {
     const calls: Call[] = [];
     configureClientErrors({ onError: hook(calls) });

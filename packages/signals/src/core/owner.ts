@@ -136,9 +136,7 @@ export function disposeChildren(node: Owner, self: boolean = false, zombie?: boo
       const pending = (node as Computed<unknown>)._statusFlags & STATUS_PENDING;
       if (node._x) {
         node._x._inFlight = null;
-        // An effect waits for no one but the boundary that caught it.
-        if ((node as any)._type) globalQueue.notify(node as Computed<unknown>, STATUS_PENDING, 0);
-        else if (pending) disposePending(node as Computed<unknown>);
+        if (pending && !(node as any)._type) disposePending(node as Computed<unknown>);
       }
       // A death that can unblock the future (L2, `futureBlocked`): a flight's,
       // or a stale reader's (REACTIVE_FRAME_READ — a frame that derived from one).

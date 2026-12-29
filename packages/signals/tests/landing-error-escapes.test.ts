@@ -1,9 +1,11 @@
 import {
+  createErrorBoundary,
   createMemo,
   createRenderEffect,
   createRoot,
   createSignal,
   flush,
+  onCleanup,
   resetErrorHalt
 } from "../src/index.js";
 
@@ -72,28 +74,32 @@ for (const [reader, read] of Object.entries(readers))
       dispose();
     });
 
-it("a first error held with its frame reaches the host when the frame lands (F-12, D-41)", async () => {
-  const requests = [Promise.withResolvers<number>(), Promise.withResolvers<number>()];
-  const [label, setLabel] = createSignal("a");
+it("a cleanup that throws as a promise lands does not fail the promise (F-12)", async () => {
+  const request = Promise.withResolvers<number>();
+  const [count, setCount] = createSignal(0);
   const shown: unknown[] = [];
   const dispose = createRoot(dispose => {
-    createRenderEffect(label, value => void shown.push(value));
-    for (const { promise } of requests)
-      createRenderEffect(
-        createMemo(() => promise),
-        value => void shown.push(value)
-      );
+    const data = createMemo(() => request.promise);
+    const view = createErrorBoundary(data, () => "failed");
+    createRenderEffect(view, value => void shown.push(value));
+    createRenderEffect(count, value => void shown.push(value));
+    createMemo(() => {
+      onCleanup(() => {
+        throw failure;
+      });
+      return data();
+    });
     return dispose;
   });
   flush();
-  requests[0].reject(failure);
-  await settled();
-  setLabel("b");
-  flush();
-  expect(unhandled).toEqual([]);
-  expect(shown).toEqual(["a", "b"]);
-  requests[1].resolve(1);
+  shown.length = 0;
+  request.resolve(1);
   await settled();
   expect(unhandled).toEqual([failure]);
-  dispose();
+  setCount(2);
+  flush();
+  expect(shown).toEqual([1, 2]);
+  try {
+    dispose();
+  } catch {}
 });

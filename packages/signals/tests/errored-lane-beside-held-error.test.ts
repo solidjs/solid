@@ -123,3 +123,49 @@ it("a fallback always gets the error it shows, whichever load failed first (D-34
   expect(shown).toBe("failed");
   dispose();
 });
+
+// <Errored fallback={e => e().message}><User id={id()} /></Errored>, `id` guessed by a save.
+it("a fallback gets the load's error when the save ends as its load fails (D-34, D-41)", async () => {
+  const requests: PromiseWithResolvers<string>[] = [];
+  const saved = Promise.withResolvers<void>();
+  const errors: unknown[] = [];
+  const offline = new Error("offline");
+  let save!: () => Promise<unknown>;
+  const dispose = createRoot(dispose => {
+    const [id, setId] = createOptimistic(1);
+    save = action(function* () {
+      setId(2);
+      yield saved.promise;
+    });
+    const content = createErrorBoundary(
+      () => {
+        const user = createMemo(() => {
+          id();
+          requests.push(Promise.withResolvers());
+          return requests.at(-1)!.promise;
+        });
+        createRenderEffect(user, () => {});
+        return "content";
+      },
+      error => {
+        errors.push(error());
+        return "failed";
+      }
+    );
+    createRenderEffect(content, () => {});
+    return dispose;
+  });
+  flush();
+  requests[0].resolve("one");
+  await settled();
+  save().catch(() => {});
+  flush();
+  await settled();
+  requests[1].reject(offline);
+  saved.resolve();
+  await settled();
+  flush();
+  expect(errors.length).toBeGreaterThan(0);
+  expect(new Set(errors)).toEqual(new Set([offline]));
+  dispose();
+});

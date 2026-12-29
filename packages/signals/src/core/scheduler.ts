@@ -226,6 +226,9 @@ export let observeFlightHook: ((c: Computed<any>, el: Computed<any>) => boolean)
 /** D-25's hold work (verdict.ts `holdWork`): on `source` going pending,
  * whether verdict reader `n` waits on it instead of re-deriving. */
 export let holdWorkHook: ((n: Computed<any>, source: Computed<any>) => unknown) | null = null;
+/** D-41's staged-error mark (verdict.ts `stageMark`): the settle walk's
+ * reached node `n` carries staged error source `el`'s staging. */
+export let stageMarkHook: ((n: Computed<any>, el: Computed<any>) => void) | null = null;
 /** #4417 (verdict.ts `keepReaders`); a landing's held re-derivation run (verdict.ts `attachWaits`). */
 export let keepReadersHook: ((el: Computed<any>) => void) | null = null;
 export let attachHook: ((node: Computed<any>) => boolean) | null = null;
@@ -243,6 +246,7 @@ export let passHook: ((el: Computed<any>, tail?: 1) => unknown) | null = null;
 export function installVerdictHooks(
   observeFlight: NonNullable<typeof observeFlightHook>,
   holdWork: NonNullable<typeof holdWorkHook>,
+  stageMark: NonNullable<typeof stageMarkHook>,
   keepReaders: NonNullable<typeof keepReadersHook>,
   attach: NonNullable<typeof attachHook>,
   holdStaging: NonNullable<typeof holdStagingHook>,
@@ -255,6 +259,7 @@ export function installVerdictHooks(
   passHook = pass;
   observeFlightHook = observeFlight;
   holdWorkHook = holdWork;
+  stageMarkHook = stageMark;
   keepReadersHook = keepReaders;
   attachHook = attach;
   holdStagingHook = holdStaging;

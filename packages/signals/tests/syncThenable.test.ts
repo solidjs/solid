@@ -179,7 +179,7 @@ describe("sync thenable support", () => {
 });
 
 describe("sync async iterator support", () => {
-  it("drains a large buffered batch without growing the stack (D-22)", () => {
+  it("drains a large buffered batch without growing the stack", () => {
     let next = 0;
     const stream: AsyncIterable<number> = {
       [Symbol.asyncIterator]() {

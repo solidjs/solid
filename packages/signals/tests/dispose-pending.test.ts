@@ -7,6 +7,7 @@ import {
   createRenderEffect,
   createRoot,
   createSignal,
+  createStore,
   flush,
   isPending,
   latest,
@@ -283,44 +284,41 @@ it.each(["first", "last"])(
   }
 );
 
-it("does not publish the unchanged frame as sibling projections settle (D-3, F-1)", async () => {
-  const [load, start] = createSignal(false);
-  const [tag, write] = createSignal("a");
-  const frames: string[] = [];
-  const gates = [0, 1].map(() => Promise.withResolvers<{ n: number }>());
-  const stop = createRoot(dispose => {
-    const rows = gates.map(gate =>
-      createProjection(() => (load() ? gate.promise : { n: 0 }), { n: 0 })
-    );
-    for (const row of rows)
-      createRenderEffect(
-        () => isPending(() => row.n),
-        () => {}
-      );
-    createRenderEffect(
-      () => tag() + rows.map(row => row.n).join(),
-      value => {
-        frames.push(value);
+it.each(["memo", "projection", "derived store"])(
+  "an unrelated write beside a refetching %s leaves its frame held (F-1, F-2, D-3)",
+  async kind => {
+    const [id, setId] = createSignal(0);
+    const [other, setOther] = createSignal("x");
+    const request = Promise.withResolvers<{ name: string }>();
+    const { ids, rows } = mount(() => {
+      const load = () => (id() ? request.promise : { name: "a" });
+      let name: () => string;
+      if (kind === "memo") {
+        const row = createMemo(load);
+        name = () => row().name;
+      } else {
+        const row =
+          kind === "projection"
+            ? createProjection(load, { name: "" })
+            : createStore(load, { name: "" })[0];
+        name = () => row.name;
       }
-    );
-    return dispose;
-  });
-  try {
+      return { ids: record(id), rows: record(() => other() + ":" + name()) };
+    });
     flush();
-    start(true);
-    write("b");
+    setId(1);
     flush();
-    for (const gate of gates) {
-      gate.resolve({ n: 0 });
-      await Promise.resolve();
-      flush();
-    }
-    expect(frames).toEqual(["a0,0", "b0,0"]);
-  } finally {
-    stop();
+    setOther("y");
     flush();
+    expect(ids).toEqual([0]);
+    expect(rows.at(-1)).toBe("y:a");
+    request.resolve({ name: "b" });
+    await Promise.resolve();
+    flush();
+    expect(ids).toEqual([0, 1]);
+    expect(rows.at(-1)).toBe("y:b");
   }
-});
+);
 
 it("a source a commit disposes does not tie the next write to the hold that waited on it (F-1, D-9)", async () => {
   const [id, setId] = createSignal(0);
