@@ -75,6 +75,7 @@ import {
   passLane,
   schedule,
   setPassLane,
+  transactions,
   txOf,
   unhold,
   type Transaction,
@@ -549,6 +550,11 @@ function boundarySeam(): void {
     }
     // A parked frame's boundary (zombie) keeps its state for its revival.
     if (flags & REACTIVE_ZOMBIE) continue;
+    // With no arm or hold to resolve, one kept reader decides: stopping there drops
+    // each settled row once, so N rows settling apart do not cost N walks. Not an
+    // error boundary: a reader left in it counts again if its source fails again.
+    if (b._type & STATUS_PENDING && !(b._armed || b._outside || transactions.length) && prune(b, 0))
+      continue;
     // A fresh boundary's content that derives from a write a hold keeps
     // reveals with that hold's commit (F-7, D-12): the boundary waits on
     // the held node, kept like a held reader until it commits (`prune`).

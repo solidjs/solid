@@ -318,6 +318,9 @@ export interface Transaction {
    * and its work (their values its staging, `_pendingValue`), revealed at
    * the seam. */
   _nodes: Signal<any>[];
+  /** Where `blocked` last found a blocker in `_nodes` (modulo its length): only
+   * where its next scan starts. */
+  _blockerIndex: number;
   /** Stashed effect queues (render, user): run ahead of the landing flush's. */
   _queues: [QueueItem[], QueueItem[]];
   /** Render effects that read a held node as committed (A15's stale
@@ -403,6 +406,7 @@ let holding = false;
 export function newTransaction(lane: boolean, parent: Transaction | null = null): Transaction {
   const t: Transaction = {
     _nodes: [],
+    _blockerIndex: 0,
     _queues: [[], []],
     _reruns: [],
     _into: null,
@@ -599,7 +603,14 @@ export function merge(t: Transaction, f: Transaction): void {
 export function blocked(t: Transaction): boolean {
   // An action still running in it holds it open (action.ts). Its lanes
   // (lanes.ts): a lane under `t` blocks it while blocked itself.
-  return t._open !== 0 || blockedBy(t._nodes, t) || !!lanesBlockedHook?.(t);
+  const nodes = t._nodes as Computed<any>[];
+  return (
+    t._open !== 0 ||
+    // From the last blocker, wrapping: requests mostly finish in order, and from zero
+    // each landing would rescan the finished ones. (`!++` steps on: never true.)
+    nodes.some(() => blockedBy(nodes[t._blockerIndex % nodes.length], t) || !++t._blockerIndex) ||
+    !!lanesBlockedHook?.(t)
+  );
 }
 /** The transaction being judged — the outermost `blocked` of a nest (a lane
  * consulted on its behalf judges for it): a zombie whose removal it stages
@@ -611,19 +622,7 @@ let judge: Transaction | null = null;
  * frame reader observes (`blockedBy`'s predicate, collected; the readers
  * themselves are not sources). */
 export function blockersOf(t: Transaction): Computed<any>[] {
-  const out: Computed<any>[] = [];
-  for (let i = 0; i < t._nodes.length; i++) {
-    const n = t._nodes[i] as Computed<any>;
-    if (
-      !(n as any)._type &&
-      n._statusFlags & STATUS_PENDING &&
-      !(n._flags & REACTIVE_DISPOSED) &&
-      (n._x!._transaction === null || txOf(n) === t) &&
-      blockedBy([n], t)
-    )
-      out.push(n);
-  }
-  return out;
+  return (t._nodes as Computed<any>[]).filter(n => !(n as any)._type && blockedBy(n, t));
 }
 /** `t`'s own flights only — not its lanes': a flight the frame asked for
  * (a refetch, a plain load) is authoritative; a lane's derivation flight is
@@ -631,11 +630,9 @@ export function blockersOf(t: Transaction): Computed<any>[] {
  * one of the sources it waits on is `t`'s (a render effect marked pending
  * by a lane flight, never re-run, is the lane's wait, not the frame's). */
 export function ownFlights(t: Transaction, memosOnly?: boolean): boolean {
-  return blockedBy(t._nodes, t, memosOnly ? ownMemoSource : ownSource);
-}
-
-function ownMemoSource(n: Computed<any>, t: Transaction): boolean {
-  return !(n as any)._type && ownSource(n, t);
+  return (t._nodes as Computed<any>[]).some(
+    n => !(memosOnly && (n as any)._type) && blockedBy(n, t, ownSource)
+  );
 }
 /** A source the pending node waits on that is `t`'s (held by it, or by no
  * one) — not another transaction's or lane's work. Itself, when it is the
@@ -653,71 +650,62 @@ export function ownSource(n: Computed<any>, t: Transaction): boolean {
  * parameter, not a flag, so a build without lanes or guesses (the only
  * callers of `ownFlights`) does not retain `ownSource`. */
 function blockedBy(
-  nodes: Signal<any>[],
+  n: Computed<any>,
   owner: Transaction,
   own?: (n: Computed<any>, t: Transaction) => boolean
 ): boolean {
-  for (let i = 0; i < nodes.length; i++) {
-    const n = nodes[i] as Computed<any>;
+  if (
+    !(n._statusFlags & STATUS_PENDING) ||
+    n._flags & REACTIVE_DISPOSED ||
+    n._config & CONFIG_GUESS ||
+    (n._x!._transaction && txOf(n) !== owner) ||
+    (own && !own(n, owner)) ||
+    // Waiting only on this lane's reveal, or a linked one's: it waits on the lane, not the lane on it (S-30).
+    (guessing &&
+      !n._x!._pendingSources?.size &&
+      owner._lane &&
+      (owner._links || [owner]).some(l => l._reruns.includes(n))) ||
+    // A guess lane's member waiting on re-asks only (`reasks`) keeps what
+    // it shows, and a `refresh()` holds nothing new (D-34 ¶3): it does not
+    // keep the lane's other work off the screen (#4834: a memo over the
+    // shown guess and a fresh answer stayed on its stale committed value).
+    // Nor one that already showed when another hold asked: it keeps the
+    // answer on screen (F-6, #5622).
+    (guessing && owner._lane && n._x!._pendingSources && (reasks(n) || keepsAnswer(n, owner)))
+  )
+    return false;
+  // The frame's own pending observer (off screen: it holds nothing).
+  if ((n as any)._type === EFFECT_RENDER) {
+    // #4544 (F-6): a frame born into the hold that is pending on what a
+    // settled verdict reader's display-ahead value asked for (`read`,
+    // CONFIG_AHEAD) does not hold it; the reader re-derives at the
+    // landing, and the frame with it. A lane's reveal still waits (S-29).
+    return !(observeFlightHook && n._config & CONFIG_AHEAD && !owner._lane) && onScreen(n, owner);
+  }
+  for (let s = n._subs; s; s = s._nextSub) {
+    const r = s._sub;
+    // A frame reader: a render effect, or a stale reader of the flight
+    // (REACTIVE_FRAME_READ — a verdict reader, `observeFlight`; lane work,
+    // `frameRead`): served committed instead of going pending, it derives
+    // from the flight all the same and is re-derived at the landing — the
+    // frame's observation survives its reader becoming a lane's (a guess
+    // over a held window, V5/A17). A probe alone does not hold. A
+    // boundary showing content forwards the pending (its output pending,
+    // CONFIG_REDERIVE): transparent, its readers hold through it (A33; the
+    // lane-membership ruling, 2026-10-05). An output that never committed
+    // shows nothing — a mount the frame has not revealed — and holds
+    // nothing.
     if (
-      !(n._statusFlags & STATUS_PENDING) ||
-      n._flags & REACTIVE_DISPOSED ||
-      n._config & CONFIG_GUESS ||
-      (n._x!._transaction !== null && txOf(n) !== owner) ||
-      (own && !own(n, owner)) ||
-      // Waiting only on this lane's reveal, or a linked one's: it waits on the lane, not the lane on it (S-30).
-      (guessing &&
-        !n._x!._pendingSources?.size &&
-        owner._lane &&
-        (owner._links || [owner]).some(l => l._reruns.includes(n))) ||
-      // A guess lane's member waiting on re-asks only (`reasks`) keeps what
-      // it shows, and a `refresh()` holds nothing new (D-34 ¶3): it does not
-      // keep the lane's other work off the screen (#4834: a memo over the
-      // shown guess and a fresh answer stayed on its stale committed value).
-      // Nor one that already showed when another hold asked: it keeps the
-      // answer on screen (F-6, #5622).
-      (guessing && owner._lane && n._x!._pendingSources && (reasks(n) || keepsAnswer(n, owner)))
+      (((r as any)._type === EFFECT_RENDER &&
+        r._statusFlags & STATUS_PENDING &&
+        !(observeFlightHook && r._config & CONFIG_AHEAD && !owner._lane)) ||
+        r._flags & REACTIVE_FRAME_READ ||
+        (r._config & CONFIG_REDERIVE && r._statusFlags === STATUS_PENDING)) &&
+      (s._gen === r._depGen || r._x?._error) &&
+      !(r._flags & REACTIVE_DISPOSED) &&
+      onScreen(r, owner)
     )
-      continue;
-    // The frame's own pending observer (off screen: this one holds nothing;
-    // the next listed node may).
-    if ((n as any)._type === EFFECT_RENDER) {
-      // #4544 (F-6): a frame born into the hold that is pending on what a
-      // settled verdict reader's display-ahead value asked for (`read`,
-      // CONFIG_AHEAD) does not hold it; the reader re-derives at the
-      // landing, and the frame with it. A lane's reveal still waits (S-29).
-      if (
-        !(observeFlightHook && n._config & CONFIG_AHEAD && !owner._lane) &&
-        onScreen(n, judge ?? owner)
-      )
-        return true;
-      continue;
-    }
-    for (let s = n._subs; s !== null; s = s._nextSub) {
-      const r = s._sub;
-      // A frame reader: a render effect, or a stale reader of the flight
-      // (REACTIVE_FRAME_READ — a verdict reader, `observeFlight`; lane work,
-      // `frameRead`): served committed instead of going pending, it derives
-      // from the flight all the same and is re-derived at the landing — the
-      // frame's observation survives its reader becoming a lane's (a guess
-      // over a held window, V5/A17). A probe alone does not hold. A
-      // boundary showing content forwards the pending (its output pending,
-      // CONFIG_REDERIVE): transparent, its readers hold through it (A33; the
-      // lane-membership ruling, 2026-10-05). An output that never committed
-      // shows nothing — a mount the frame has not revealed — and holds
-      // nothing.
-      if (
-        (((r as any)._type === EFFECT_RENDER &&
-          r._statusFlags & STATUS_PENDING &&
-          !(observeFlightHook && r._config & CONFIG_AHEAD && !owner._lane)) ||
-          r._flags & REACTIVE_FRAME_READ ||
-          (r._config & CONFIG_REDERIVE && r._statusFlags === STATUS_PENDING)) &&
-        (s._gen === r._depGen || r._x?._error != null) &&
-        !(r._flags & REACTIVE_DISPOSED) &&
-        onScreen(r, judge ?? owner)
-      )
-        return true;
-    }
+      return true;
   }
   return false;
 }
@@ -745,7 +733,7 @@ export function keepsAnswer(n: Computed<any>, l: Transaction): boolean {
  * everything under it, so a reader there is not on screen and holds
  * nothing — boundaries.ts). */
 function onScreen(r: Computed<any>, t: Transaction): boolean {
-  return !hiddenHook?.(r) && !(r._flags & REACTIVE_ZOMBIE && removalStagedBy(r, t));
+  return !hiddenHook?.(r) && !(r._flags & REACTIVE_ZOMBIE && removalStagedBy(r, judge ?? t));
 }
 /** A15 (#3463): a reader whose removal is staged — a zombie, parked by a
  * pass awaiting its commit — is still on screen and live for every hold,

@@ -409,7 +409,8 @@ describe("#3540: the catcher is whoever `catchStatus` would catch at — at any 
   // render effect born held (content bound) is recorded at its staging, as
   // one in flight is: held or in flight alike. A memo left pending is held
   // but never caught (no reader of its own, D-12, #4542): in flight, as
-  // held, the memo content counts as its binding alone.
+  // held, the memo content counts as its binding alone. While another reader
+  // keeps the fallback, a settled one can stay counted until that reader settles.
   const expected: Record<string, string[]> = {
     // The ancestor catches, as pre-L2 (which also runs the binding behind
     // the fallback: `text fresh 0` — L2 holds a run behind a fallback,
@@ -417,14 +418,14 @@ describe("#3540: the catcher is whoever `catchStatus` would catch at — at any 
     // boundaries on the way record it.
     "unrevealed held memo": [
       " | o2 i1",
-      "x 1 | o1 i0",
-      " | o1 i0",
+      "x 1 | o2 i0",
+      " | o2 i0",
       "gate gate · open fresh 1 · outer outer"
     ],
     "unrevealed held bound": [
       " | o3 i2",
-      "x 1 | o1 i0",
-      " | o1 i0",
+      "x 1 | o3 i0",
+      " | o3 i0",
       "gate gate · open p · outer outer · text fresh 1"
     ],
     "unrevealed flight memo": [
@@ -435,8 +436,8 @@ describe("#3540: the catcher is whoever `catchStatus` would catch at — at any 
     ],
     "unrevealed flight bound": [
       " | o2 i1",
-      "holder 1 | o1 i0",
-      " | o1 i0",
+      "holder 1 | o2 i0",
+      " | o2 i0",
       "gate gate · open p · outer outer · text fresh 1"
     ],
     // A re-armed ancestor: the content is pending and its fallback shows
