@@ -1,7 +1,7 @@
 {
   "name": "@solidjs/web",
   "description": "Solid's web runtime: client rendering, hydration, SSR, and DOM-specific control flow (Portal, Dynamic).",
-  "version": "2.0.5",
+  "version": "2.0.6",
   "author": "Ryan Carniato",
   "license": "MIT",
   "homepage": "https://solidjs.com",
@@ -366,6 +366,8 @@
     "types:web-performance-tracks": "tsc --project ./performance-tracks/tsconfig.build.json",
     "test": "vitest run && vitest run --config vite.config.server.mjs && vitest run --config vite.config.hydrate.mjs",
     "test:server": "vitest run --config vite.config.server.mjs",
+    "test:hydrate": "vitest run --config vite.config.hydrate.mjs",
+    "test:record": "vitest run --config vite.config.server.mjs $(grep -rlE 'artifact-recorder|__artifacts__' test/server --include='*.spec.tsx')",
     "consistency:fuzz": "CONSISTENCY_FUZZ=1 vitest run --config vite.config.hydrate.mjs test/consistency/harness",
     "async-gen": "ASYNC_GEN=1 vitest run test/async-gen",
     "async-gen:hydrate": "ASYNC_GEN_HY=1 vitest run --config vite.config.server.mjs test/server/async-gen.gen.spec.tsx && ASYNC_GEN_HY=1 vitest run --config vite.config.hydrate.mjs test/consistency/async-gen",
@@ -380,7 +382,7 @@
     "seroval-plugins": "^1.8.0"
   },
   "peerDependencies": {
-    "solid-js": "^2.0.5"
+    "solid-js": "^2.0.6"
   },
   "devDependencies": {
     "@codspeed/vitest-plugin": "^5.4.0",

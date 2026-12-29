@@ -4,6 +4,7 @@ import {
   dynamicProperty,
   insert,
   MathMLElements,
+  memo,
   Namespaces,
   spread,
   SVGElements,
@@ -93,7 +94,7 @@ function ownProps(d: PropertyDescriptorMap, getters: string[]): Props {
 // (e.g. `mapArray` deciding whether to allocate an index
 // signal) see the original signature. A props object that needs
 // none of this (a store, a `merge()` view) is passed through as is.
-function componentProps(src: Props | undefined, children: any[]): Props {
+function componentProps(src: Props | undefined, children: any[], isFragment: boolean): Props {
   const d: PropertyDescriptorMap = src ? Object.getOwnPropertyDescriptors(src) : {};
   let rewritten = !src;
   if (children.length) {
@@ -120,8 +121,11 @@ function componentProps(src: Props | undefined, children: any[]): Props {
   for (const k in d) {
     const v = d[k].value;
     if (typeof v !== "function") continue;
-    if (!v.length) getters.push(k);
-    else if (!v[$ELEMENT] && !v[$WRAPPED]) {
+    if (!v.length) {
+      if (isFragment && k === "children" && !v[$ELEMENT])
+        d[k].value = () => memo(() => resolveThunks(v()));
+      getters.push(k);
+    } else if (!v[$ELEMENT] && !v[$WRAPPED]) {
       d[k] = { ...d[k], value: wrapCallback(v) };
       rewritten = true;
     }
@@ -201,7 +205,7 @@ function materialize(args: any[]): ExpandableNode | ExpandableNode[] {
             : undefined;
         // Resolve tagged thunks in the returned value, including arrays, so
         // downstream sees nodes and `insert` never re-invokes a thunk (#5072).
-        e = resolveThunks(createComponent(l, componentProps(src, args)));
+        e = resolveThunks(createComponent(l, componentProps(src, args, l === Fragment)));
         args = [];
       } else if ((l as any)[$ELEMENT]) item(l());
       else {
@@ -251,5 +255,6 @@ function materialize(args: any[]): ExpandableNode | ExpandableNode[] {
   }
 }
 
-(h as HyperScript).Fragment = (props: any) => props.children;
+const Fragment: HyperScript["Fragment"] = props => props.children;
+(h as HyperScript).Fragment = Fragment;
 export default h as HyperScript;

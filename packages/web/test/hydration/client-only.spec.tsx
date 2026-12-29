@@ -73,6 +73,28 @@ function findText(root: Node, text: string): Text {
   throw new Error(`text node "${text}" not found`);
 }
 
+/** #5592: the clientOnly chunk resolves before the hydration walk reaches its
+ * parent. The layout renders through a hole (the router/layout outlet shape),
+ * so the early read belongs to the enclosing pass around `<main>`. Server
+ * markup captured from the identical components (ssr generate, hydratable). */
+function earlyChunkApp(importer: () => Promise<{ default: Component<{}> }>) {
+  const Widget = clientOnly(importer);
+  function Layout() {
+    return (
+      <main>
+        <Widget fallback={<p>fallback-content</p>} />
+        <article>page</article>
+      </main>
+    );
+  }
+  function App() {
+    return <>{() => <Layout />}</>;
+  }
+  return App;
+}
+const EARLY_CHUNK_HTML =
+  "<main _hk=0><!--$--><p _hk=10>fallback-content</p><!--/--><article>page</article></main>";
+
 describe("clientOnly hydration", () => {
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -161,6 +183,40 @@ describe("clientOnly hydration", () => {
     // orphaned server copy sitting next to freshly created client DOM.
     expect(container.textContent).toBe("fallback-content");
     expect(serverFallbackNode.isConnected).toBe(true);
+    expectNoHydrationWarnings(warn);
+    warn.mockRestore();
+  });
+
+  test("keeps the server-rendered main when the module resolves during hydration preload", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let resolveModule!: () => void;
+    const modulePromise = new Promise<{ default: Component<{}> }>(r => {
+      resolveModule = () => r({ default: (() => "widget") as Component<{}> });
+    });
+    const App = earlyChunkApp(() => modulePromise);
+
+    setupHydration();
+    // A pending module-asset preload holds the hydration walk open, as a lazy
+    // route chunk does, while the eagerly imported clientOnly chunk settles.
+    (globalThis as any)._$HY.r._assets = {
+      page: "data:text/javascript,export default 1"
+    };
+    container.innerHTML = EARLY_CHUNK_HTML;
+    const serverMain = container.querySelector("main")!;
+    const serverArticle = container.querySelector("article")!;
+
+    dispose = hydrate(() => <App />, container);
+    // Resolves during the preload window, before the hydration walk mounts.
+    resolveModule();
+    await settleHydration();
+    await new Promise(r => setTimeout(r, 50));
+    flush();
+
+    expect(container.querySelector("main")).toBe(serverMain);
+    expect(serverMain.isConnected).toBe(true);
+    expect(container.querySelector("article")).toBe(serverArticle);
+    expect(container.textContent).toBe("widgetpage");
+    expect(container.querySelectorAll("main")).toHaveLength(1);
     expectNoHydrationWarnings(warn);
     warn.mockRestore();
   });

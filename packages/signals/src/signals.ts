@@ -37,6 +37,7 @@ import {
   GlobalQueue,
   joinFuture,
   passTx,
+  armQuiet,
   resolveTx,
   schedule,
   staleReader,
@@ -679,10 +680,10 @@ export function createRenderEffect<const T>(
  * no-op) — defer with `queueMicrotask(() => flush())` if needed.
  *
  * ```typescript
- * createTrackedEffect(compute, options?: { name?: string; transparent?: boolean });
+ * createTrackedEffect(compute, options?: { name?: string });
  * ```
  * @param compute a function that contains reactive reads to track and returns an optional cleanup function to run on disposal or before next execution
- * @param options -- name, transparent
+ * @param options -- name
  *
  * @example
  * ```ts
@@ -701,7 +702,7 @@ export function createRenderEffect<const T>(
  */
 export function createTrackedEffect(
   compute: () => void | (() => void),
-  options?: BaseEffectOptions & Pick<EffectOptions, "transparent">
+  options?: BaseEffectOptions
 ): void {
   trackedEffect(compute, options);
 }
@@ -774,7 +775,9 @@ export function createReaction(
         {
           ...options,
           user: true,
-          defer: true
+          defer: true,
+          // Client-only: the server's reaction creates no node.
+          transparent: true
         }
       );
     });
@@ -960,6 +963,7 @@ export function refresh<T>(
   // "first settled value", not "next quiescent state".
   // The transaction `refresh()` is called in (an action's slice): the
   // waiter, created on the microtask below, is its reader (`watch`).
+  armQuiet();
   const own = flushTransaction;
   // A re-ask while the same question's answer is out waits for that answer,
   // then re-asks once: the answer is a valid value (D-34, F-9). Superseding
@@ -1242,8 +1246,11 @@ export function onSettled(callback: () => void | (() => void)): void {
         // read the optimistic source already reverted beside a sync memo of it
         // still holding the optimistic value — reads do not pull (#3411). Fall
         // to the next pass while the heap has work; `run` swapped the queue,
-        // so this lands there, and `enqueue` keeps the drain alive.
-        if (dirtyQueue._max >= dirtyQueue._min) return globalQueue.enqueue(EFFECT_USER, fire);
+        // so this lands there, and `enqueue` keeps the drain alive. Nor before
+        // the screen shows the settle: a request made here would keep the old
+        // screen over the new values (F-1, D-29, #5701).
+        if (dirtyQueue._max >= dirtyQueue._min || globalQueue._queues[0].length)
+          return globalQueue.enqueue(EFFECT_USER, fire);
         // Unowned, out-of-band fire (no owner, or a children-forbidden one this
         // one-shot must not bind to): a returned cleanup has no lifecycle to
         // attach to. Reject it in dev; in production the return is simply

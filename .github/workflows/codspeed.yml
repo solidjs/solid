@@ -1,9 +1,29 @@
 name: CodSpeed
 
 on:
+  # Pushes are not filtered, so every commit on main has a baseline.
   pull_request:
     branches:
       - main
+    paths:
+      - "packages/signals/**"
+      - "packages/solid/**"
+      - "packages/web/**"
+      - "packages/compiler/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "tsconfig.json"
+      - "turbo.json"
+      - ".nvmrc"
+      - ".github/actions/setup/**"
+      - ".github/workflows/codspeed.yml"
+      - "!**/*.md"
+      - "!**/*.spec.ts"
+      - "!**/*.spec.tsx"
+      - "!**/*.test.ts"
+      - "!packages/web/test/harness/__artifacts__/**"
+      - "!packages/compiler/__tests__/**"
   push:
     branches:
       - main
@@ -27,27 +47,24 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - lane: signals
-            command: pnpm --filter @solidjs/signals run bench
+          - lane: signals-1
+            command: BENCH_LANE=1 pnpm --filter @solidjs/signals run bench
+          - lane: signals-2
+            command: BENCH_LANE=2 pnpm --filter @solidjs/signals run bench
           - lane: web-client-1
             command: BENCH_LANE=1 pnpm --filter @solidjs/web run bench
           - lane: web-client-2
             command: BENCH_LANE=2 pnpm --filter @solidjs/web run bench
+          - lane: web-client-3
+            command: BENCH_LANE=3 pnpm --filter @solidjs/web run bench
           - lane: web-server
             command: pnpm --filter @solidjs/web run bench:server
     steps:
       - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: ".nvmrc"
-          cache: "pnpm"
-
-      - name: Installing deps
-        run: pnpm install
+      - uses: ./.github/actions/setup
 
       - name: Building (packages only)
-        run: pnpm turbo run build --filter=!./examples/* --filter=!test-integration
+        run: pnpm turbo run build --filter=./packages/* --filter=!@solidjs/compiler
 
       - name: Run benchmarks under CodSpeed
         uses: CodSpeedHQ/action@v4

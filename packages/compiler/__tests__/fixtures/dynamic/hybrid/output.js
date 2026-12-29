@@ -30,12 +30,12 @@ const Child = (props) => {
 		}, null);
 		_$effect(() => (() => {
 			var _el$8 = _tmpl$4();
-			_$effect(() => s() ? "red" : "green", (_v$) => {
-				_$setAttribute(_el$8, "backgroundColor", _v$);
+			_$effect(() => s() ? "red" : "green", (_v$, _$p) => {
+				_v$ !== _$p && _$setAttribute(_el$8, "backgroundColor", _v$);
 			});
 			return _el$8;
-		})(), (_v$) => {
-			_$setAttribute(_el$, "element", _v$);
+		})(), (_v$, _$p) => {
+			_v$ !== _$p && _$setAttribute(_el$, "element", _v$);
 		});
 		return _el$;
 	})(), (() => {
@@ -87,12 +87,12 @@ const Child = (props) => {
 						}, null);
 						_$effect(() => (() => {
 							var _el$12 = _tmpl$4();
-							_$effect(() => s() ? "red" : "green", (_v$) => {
-								_$setAttribute(_el$12, "backgroundColor", _v$);
+							_$effect(() => s() ? "red" : "green", (_v$, _$p) => {
+								_v$ !== _$p && _$setAttribute(_el$12, "backgroundColor", _v$);
 							});
 							return _el$12;
-						})(), (_v$) => {
-							_$setAttribute(_el$5, "element", _v$);
+						})(), (_v$, _$p) => {
+							_v$ !== _$p && _$setAttribute(_el$5, "element", _v$);
 						});
 						return _el$5;
 					})(), _tmpl$2()];

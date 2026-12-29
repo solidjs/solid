@@ -1,4 +1,6 @@
 import {
+  CONFIG_ASYNC,
+  CONFIG_AUTHORITATIVE,
   CONFIG_SLOT_NODE,
   CONFIG_AHEAD,
   CONFIG_FRAME,
@@ -84,14 +86,16 @@ export let laneOutcomeHook:
   | null = null;
 export let laneWriteHook: (<T>(el: Signal<T> | Computed<T>, v: T) => T) | null = null;
 export let applyGuessesHook: ((parent: Transaction | null) => void) | null = null;
-export let laneSeamsHook: ((t: Transaction | null) => void) | null = null;
+export let laneSeamsHook:
+  | ((t: Transaction | null, own: [QueueItem[], QueueItem[]]) => void)
+  | null = null;
 export let laneCorrectionsHook: (() => boolean) | null = null;
 export let endLanesHook: ((u: Transaction) => void) | null = null;
 export let lanesBlockedHook: ((t: Transaction) => boolean) | null = null;
 /** R5 (verdict.ts: the seam parks a frame flight of a reader that reads
  * ahead): the landing's re-derive of the reader adopts the flight instead
  * (`adoptParked`; true: adopted, nothing to queue). */
-export let laneAdoptHook: ((r: Computed<any>, visit?: number) => boolean) | null = null;
+export let laneAdoptHook: ((r: Computed<any>, visit?: number) => unknown) | null = null;
 /** R5 at the seam (verdict.ts `r5`): a reader whose probe is unanswered, a
  * hold's parked flight still up (`r` null), the seam's end (both null). */
 export let r5Hook: ((r: Computed<any> | null, t: Transaction | null) => unknown) | null = null;
@@ -328,7 +332,10 @@ export interface Transaction {
    * as a transaction. */
   _lane: boolean;
   /** A lane: the clock of the seam a guess re-asked in it (guesses.ts
-   * `applyGuesses`) — judged with that guess's passes, next round (#4775). */
+   * `applyGuesses`) — judged with that guess's passes, next round (#4775).
+   * A transaction: set once its frame's readers re-derived in it (`reruns`), so
+   * it does that once per judgement; cleared when it is found blocked. Unset
+   * until a seam judges it or a pass holds in it (`unheld`). */
   _reguessed?: number;
   /** The lane the readers of this transaction's verdicts (`isPending`,
    * `latest`) break out into — a guess the system supplies: "pending, until
@@ -525,6 +532,28 @@ export function joinFuture(t: Transaction | null): void {
     if (t === null || l) flushTransaction = l || newTransaction(false);
   } else if (l) merge(l, f);
   if (!globalQueue._running) schedule();
+  // A pass holds the frame: the hold is no longer empty (`unheld`).
+  else if (observeFlightHook && f) f._reguessed ||= 0;
+}
+/** Whether the flush has no hold when a verdict read asks. The transaction of
+ * an action that ended before any seam judged it holds nothing yet: the flush
+ * gives it up, so the seam answers the read as it does for the same writes
+ * outside an action (F-1, D-25, #5796). */
+export function unheld(): boolean {
+  const t = flushTransaction;
+  if (t?._acted && !(t._open || t._nodes.length || t._reguessed! >= 0)) flushTransaction = null;
+  return !flushTransaction;
+}
+/** An action started inside a flush whose slice staged nothing is its own
+ * frame: the writes of this flush's effects and of the next tick do not join it
+ * (D-4, D-9, #5251). Its guesses are judged over its own hold, void if it held
+ * nothing (D-33, #5239). */
+export function endSlice(): void {
+  if (pendingNodes.length === 0) {
+    applyGuessesHook?.(flushTransaction && liveTx(flushTransaction));
+    flushTransaction = null;
+    schedule();
+  }
 }
 /** `t` merges into `f`: the work that touched both entangles them (A15).
  * A lane never merges: it is a sub-frame, not a peer — its work is routed
@@ -611,7 +640,7 @@ function ownMemoSource(n: Computed<any>, t: Transaction): boolean {
 /** A source the pending node waits on that is `t`'s (held by it, or by no
  * one) — not another transaction's or lane's work. Itself, when it is the
  * source. */
-function ownSource(n: Computed<any>, t: Transaction): boolean {
+export function ownSource(n: Computed<any>, t: Transaction): boolean {
   const sources = n._x?._pendingSources;
   if (sources === undefined) return true;
   for (const s of sources) {
@@ -636,11 +665,18 @@ function blockedBy(
       n._config & CONFIG_GUESS ||
       (n._x!._transaction !== null && txOf(n) !== owner) ||
       (own && !own(n, owner)) ||
+      // Waiting only on this lane's reveal, or a linked one's: it waits on the lane, not the lane on it (S-30).
+      (guessing &&
+        !n._x!._pendingSources?.size &&
+        owner._lane &&
+        (owner._links || [owner]).some(l => l._reruns.includes(n))) ||
       // A guess lane's member waiting on re-asks only (`reasks`) keeps what
       // it shows, and a `refresh()` holds nothing new (D-34 ¶3): it does not
       // keep the lane's other work off the screen (#4834: a memo over the
       // shown guess and a fresh answer stayed on its stale committed value).
-      (guessing && owner._lane && n._x!._pendingSources && reasks(n))
+      // Nor one that already showed when another hold asked: it keeps the
+      // answer on screen (F-6, #5622).
+      (guessing && owner._lane && n._x!._pendingSources && (reasks(n) || keepsAnswer(n, owner)))
     )
       continue;
     // The frame's own pending observer (off screen: this one holds nothing;
@@ -685,6 +721,21 @@ function blockedBy(
   }
   return false;
 }
+/** The pass that `c` had finished when a flight it read was asked again, outside
+ * any lane: until its next pass it shows that pass's answer (#5622). */
+export const keeps = /* @__PURE__ */ new WeakMap<Computed<any>, number>();
+/** Lane `l`'s member `n` waits only on what other holds asked since its pass, or,
+ * in a guess's lane, on what the guess's own hold did: a guess never waits for
+ * a request that does not derive from it (F-6, #5704). */
+export function keepsAnswer(n: Computed<any>, l: Transaction): boolean {
+  return (
+    keeps.get(n) === n._depGen &&
+    [...n._x!._pendingSources!].every(s => {
+      const u = s._x?._transaction;
+      return u && !u._lane && (l._parent!._verdict !== l || resolveTx(u) !== resolveTx(l._parent!));
+    })
+  );
+}
 /** A frame reader whose say counts for `t`'s hold — `t` the transaction
  * being judged: not a zombie whose removal `t` stages (A15 #3463: a re-ask
  * in the unmount frame lands its pending on the zombie it unmounts — the
@@ -701,10 +752,11 @@ function onScreen(r: Computed<any>, t: Transaction): boolean {
  * except the transaction staging its removal: for that one its say is moot
  * (done, and the commit disposes it; not done, and it stays parked). The
  * staging transaction is the one holding the pass that parked the frame:
- * the nearest non-zombie ancestor. */
+ * the nearest non-zombie ancestor. A guess's lane that replaced the frame
+ * likewise: its reveal disposes it. */
 function removalStagedBy(o: any, t: Transaction): boolean {
   while (o?._flags & REACTIVE_ZOMBIE) o = o._parent;
-  return ((o?._config as number) & CONFIG_HELD &&
+  return (((o?._config as number) & CONFIG_HELD || (guessing && o?._x?._transaction?._lane)) &&
     (o as any)._x?._transaction != null &&
     txOf(o as any) === resolveTx(t)) as boolean;
 }
@@ -760,7 +812,7 @@ export function list(n: Signal<any>, t: Transaction): void {
  * next read of it trips over (`laneRead` → `txOf`). Its frame is the lane's
  * too (ruling A: a lane pass's children are the lane's), revealed and
  * retired at the lane's seam. */
-function holdFrame(owner: Owner, t: Transaction): void {
+export function holdFrame(owner: Owner, t: Transaction): void {
   for (let c = owner._firstChild; c !== null; c = c._nextSibling) {
     if ((c as Computed<any>)._x?._transaction?._lane) continue;
     if ((c as Computed<any>)._fn !== undefined) {
@@ -1058,6 +1110,8 @@ export class GlobalQueue implements IQueue {
   /** A store guess written by a derive re-asking in another hold's lane:
    * the two holds merge (D-33; store/optimistic.ts). */
   declare static _slotMerge: ((n: Signal<any>) => void) | undefined;
+  /** `laneDirty`, for a store leaf a lane's pass wrote (lanes.ts; store/store.ts). */
+  declare static _laneDirty: (node: Signal<any>, l: Transaction) => void;
   /** The store's row judgment for a guessed slot (optimistic.ts): the truth
    * is the guess's echo when reconcile would write nothing into it. */
   declare static _echoes: ((guess: unknown, truth: unknown) => boolean) | undefined;
@@ -1183,13 +1237,12 @@ export class GlobalQueue implements IQueue {
       const count = pendingNodes.length;
       for (let i = 0; i < count; i++) {
         const n = pendingNodes[i];
+        const lane = n._x?._transaction?._lane;
         // Already held: the pass that re-staged it joined its transaction,
-        // which is `t` (or merged into it). Lane work is the lane's (a
-        // pending mark propagated onto it queued it here too).
-        if (
-          !(n._config & (CONFIG_HELD | CONFIG_OVERRIDE)) &&
-          (n._x === null || n._x._transaction === null || !n._x._transaction._lane)
-        ) {
+        // which is `t` (or merged into it) — but for a held frame's, below.
+        // Lane work is the lane's (a pending mark propagated onto it queued
+        // it here too).
+        if (!(n._config & (CONFIG_HELD | CONFIG_OVERRIDE)) && !lane) {
           // A loading source — pending with nothing staged and no committed
           // value (A16, A19 exc. 1: uninitialized is loading, not pending)
           // that is not an observer — is nobody's frame: not held. Its
@@ -1197,11 +1250,18 @@ export class GlobalQueue implements IQueue {
           // a write that reaches it later overlaps nothing (#2937: the
           // stale stamp was the bridge that entangled unrelated updates
           // with a never-resolving flight). Its observers are held and
-          // wait on its flight (`blocked`).
+          // wait on its flight (`blocked`); a user effect waits without
+          // blocking (D-6, D-25, #5330).
           if (
             n._pendingValue === NOT_PENDING &&
             (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED &&
-            (n as any)._type !== EFFECT_RENDER
+            // Nor is a render effect behind a fallback, on its first load: it
+            // holds nothing outside its boundary (F-4, #5610).
+            !(
+              (n as any)._type &&
+              (!hiddenHook?.(n as Computed<any>) ||
+                !((n as Computed<any>)._statusFlags & STATUS_PENDING))
+            )
           )
             continue;
           // A34 (2): a tick whose writes net to the committed value made no
@@ -1214,6 +1274,8 @@ export class GlobalQueue implements IQueue {
             !((n as Computed<any>)._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) &&
             n._x?._pendingFirstChild == null &&
             n._x?._pendingDisposal == null &&
+            // So is a staged error, whatever `equals` makes of it (D-41, #5652).
+            !(n._config & CONFIG_STAGED_ERROR) &&
             // A recovery to the last good value is a change of answer
             // (D-41): the error it replaces stays the display until it
             // commits, so it is held, not netted.
@@ -1229,13 +1291,20 @@ export class GlobalQueue implements IQueue {
             continue;
           }
           holdNode(n, t);
-        } else if (guessing && n._config & CONFIG_GUESS)
+        } else if (n._config & CONFIG_HELD_FRAME)
+          // A pass over a frame another hold built ran in this one, and read its
+          // writes: one frame shows both (D-9). In a flush that commits, it only
+          // stages again and the write shows at once (#4010, #4354).
+          merge(txOf(n), t);
+        else if (guessing && n._config & CONFIG_GUESS)
           // A re-ask in a hold over a guess merges the holds (D-31, D-33).
           merge(txOf(n)._parent!, t);
         // A held pass's frame is held with it (ruling A, O2): the children it
         // created are the transaction's — they compute, and a pass over them
-        // or a write that reaches them joins; they effect at the landing.
-        if (n._config & CONFIG_STAGED) holdFrame(n as unknown as Owner, t);
+        // or a write that reaches them joins; they effect at the landing. A
+        // lane pass's are the lane's: held here, a write only they read would
+        // wait for the question a verdict reader shows (F-6, #5781).
+        if (n._config & CONFIG_STAGED && !lane) holdFrame(n as unknown as Owner, t);
       }
       pendingNodes.length = 0;
       storeParkHook?.(t);
@@ -1299,13 +1368,29 @@ export class GlobalQueue implements IQueue {
     // world (a lane's runs wait this round).
     if (laneSeamsHook) {
       this._queues = lanes = [[], []];
-      laneSeamsHook(t);
+      laneSeamsHook(t, own);
       if (stagedReaders.length) stagedReaders.length = 0;
     }
     this._queues = [[], []];
     for (let k = transactions.length - 1; k >= 0; k--) {
       const u = transactions[k];
-      if (blocked(u)) continue;
+      if (blocked(u)) {
+        u._reguessed = 0;
+        continue;
+      }
+      // One publication decision per frame (F-1, F-2): the frame's readers it
+      // served the screen re-derive in it first, in a round of its own, and it is
+      // judged again with the requests they make; one landing publishes all of it.
+      // Beside a reader a lane runs, which no parked round re-derives with them,
+      // they all re-derive after the landing (`land`, #4491).
+      if (
+        !u._reguessed &&
+        !(laneSeamsHook && u._reruns.some(r => r._x?._transaction?._lane)) &&
+        (u._reguessed = reruns(u, true))
+      ) {
+        this._queues[1].push(() => (joinFuture(u), releaseQueues(resolveTx(u))));
+        break;
+      }
       // A landed transaction holds nothing (#5161): the flush stops calling
       // `u` its own before its lanes end and its commits run. A cleanup an
       // earlier landing ran can have opened it; a callback either step runs
@@ -1436,66 +1521,38 @@ export class GlobalQueue implements IQueue {
  * or without the held read) owes nothing. A run this transaction stashed
  * for it is void (#3322: an effect has one value slot, and the stale pass
  * overwrote the value that run was for) — the re-derivation's run replaces
- * it. Truthy when an effect re-derives (`land`). */
-export function reruns(u: Transaction): unknown {
-  let frame: unknown;
-  for (let i = 0; i < u._reruns.length; i++) {
-    const r = u._reruns[i];
-    // An errored reader's display is its error (D-39): the landing gives it
-    // nothing to re-derive, and a re-run would be a read that retries the
-    // errored source (#3945) — unless that source is errored no longer: the
-    // reader was served a shown error the landing replaces (`throwShown`).
-    // Nor is the reader's own error: its pass threw over the committed value
-    // of what the landing carries, served as the screen (A10; a lane's node
-    // reading its parent's hold, or a pass with no value yet reading a
-    // staging, `stagedScreen`) — the landing is the new answer, and the
-    // reader re-derives on it (A15; D-39). A first load read so has no other
-    // run: its error would stay the screen (async-gen 91501 #1158, #119).
-    // A boundary's structure (its tree, its output: CONFIG_FRAME, no effect
-    // type) re-derives all the same: what it read as the screen is the
-    // content the landing replaces, and only its pass links the new content
-    // whose recovery must reach it (D-3, D-39, #4405).
-    const s = (r._x?._error as any)?.source;
-    if (
-      r._flags & REACTIVE_DISPOSED ||
-      (r._statusFlags & STATUS_ERROR &&
-        ((r as any)._type || !(r._config & CONFIG_FRAME)) &&
-        s !== r &&
-        (s?._statusFlags ?? STATUS_ERROR) & STATUS_ERROR)
-    )
-      continue;
-    if (r._flags & REACTIVE_FRAME_READ || (observeFlightHook && r._config & CONFIG_VERDICT)) {
-      // A memo re-deriving its own error holds the release as an effect
-      // does (`land`): run first, the held runs showed that error beside a
-      // frame about to replace it (#4407; #4284: the grouping never changes
-      // the screen). So does a memo the landing holds (CONFIG_HELD: its
-      // staged value is in this frame): the held runs read it, so shown
-      // first they showed the stale pass the re-derivation replaces — one
-      // frame reveals the change (F-1, A15; #4648). And any other: a memo
-      // that asks, or one over it (D-25: a memo over a verdict memo is a
-      // verdict reader), was served the screen and asked the screen's
-      // question (F-6, S-51); it asks the landed world's now — the held
-      // runs park with that flight, never shown beside the answer it
-      // replaces.
+ * it. Truthy when a reader re-derives (`land`). With `seat` they re-derive in
+ * `u` before it lands, and the ones that must see the commit stay listed. */
+export function reruns(u: Transaction, seat?: boolean): number | undefined {
+  let frame: number | undefined;
+  for (const r of u._reruns.splice(0)) {
+    // Not a reader of the frame (`until`, `refresh`), or one another hold is
+    // removing, which no parked round re-runs: it waits for the commit. So does
+    // a probe: asked again in the hold, it would hold what it reports on, and
+    // show the held content it opens (F-1, F-6, #5789, #5796).
+    const probe = observeFlightHook && r._config & CONFIG_VERDICT;
+    if (seat && (probe || !(r._config & CONFIG_FRAME) || r._flags & REACTIVE_ZOMBIE)) {
+      u._reruns.push(r);
+    } else if (!(r._flags & REACTIVE_DISPOSED) && (probe || r._flags & REACTIVE_FRAME_READ)) {
+      // Any reader, memo or effect: the held runs read it, so shown first they
+      // showed the stale pass beside a frame about to replace it (F-1, #4407,
+      // #4648). One that asks was served the screen and asked the screen's
+      // question (F-6, S-51): the held runs park with the landed world's.
       frame = 1;
-      // A lane's reveal leaves the mark to the transaction: a reader that
-      // also read a held node as committed (`staleReader`) still observes
-      // that flight until it re-runs — cleared here, the transaction landed
-      // at this seam with the flight up and voided the reveal's run (#4397).
-      if (!u._lane) r._flags &= ~REACTIVE_FRAME_READ;
-      (r as any)._modified = false;
-      // Its frame is replaced by the re-derivation: a run one of its
-      // children queued this flush (re-run by the same landing) is for the
-      // frame being replaced — void too (#3404).
-      for (let c = r._firstChild; c !== null; c = c._nextSibling)
-        if ((c as any)._type) (c as any)._modified = false;
+      r._flags &= ~REACTIVE_FRAME_READ;
+      if (laneSeamsHook) {
+        (r as any)._modified = false;
+        // Born into a hold but with no run parked there, its content is shown:
+        // the re-derivation is the frame's (#5077).
+        if (seat && r._config & CONFIG_HELD_FRAME && !txOf(r)._queues[0].includes(r))
+          r._config ^= CONFIG_HELD_FRAME;
+      }
       // A frame flight the seam parked (verdict.ts `r5`, R5) asked the
       // question this landing would: adopted, it is asked once (F-9).
       laneAdoptHook?.(r);
       enqueueSub(r);
     }
   }
-  u._reruns.length = 0;
   return frame;
 }
 
@@ -1523,7 +1580,7 @@ function land(u: Transaction): void {
   // value. Queued last in this effect phase, the release hands them to the
   // next round's own runs, ahead of the re-derivation's: they show with it,
   // or park with it in the hold its pending opens. The commits stand.
-  if (frame) globalQueue._queues[1].push(() => releaseQueues(u));
+  if (laneSeamsHook && frame) globalQueue._queues[1].push(() => releaseQueues(u));
   else releaseQueues(u);
 }
 
@@ -1532,6 +1589,14 @@ function land(u: Transaction): void {
  * pass would have queued them — a shell re-derived at the landing before a
  * boundary swap held since the write (#3540's log order). */
 export function releaseQueues(u: Transaction): void {
+  // A held lane can have taken over an effect `u` holds a run for: this run
+  // shows the lane's value, so the lane has shown and its end keeps that
+  // content until its replacement commits (`dissolveLane`; F-1).
+  if (guessing)
+    for (const r of u._queues[0] as any[]) {
+      const l = r._modified && r._x?._transaction;
+      if (l && l._held) l._shown = true;
+    }
   for (let i = 0; i < 2; i++) {
     append(globalQueue._queues[i], u._queues[i]);
     u._queues[i] = [];
@@ -1648,6 +1713,22 @@ export function reasks(c: Computed<any>, seen: Set<Computed<any>> = new NewSet()
     p === c ? p._x!._reask : seen.has(p) || (seen.add(p), reasks(p, seen))
   );
 }
+/** Set by the first `refresh()`: whether the hold on `el` is only a re-ask of
+ * it, which holds nothing new (D-34, F-9). A memo that reads it is then a frame
+ * reader as a render effect is, so a write beside it shows (F-1, #5608). Not a
+ * waiter on the answer itself (`until`, `refresh`), nor a request's own re-run
+ * (`el` is `c`): it asks anew (#5754). */
+export let quietHook: ((c: Computed<any>, el: Signal<any>) => boolean) | null = null;
+export function armQuiet(): void {
+  quietHook ??= (c, el) =>
+    !(c._config & (c === el ? CONFIG_AUTHORITATIVE | CONFIG_ASYNC : CONFIG_AUTHORITATIVE)) &&
+    txOf(el) !== flushTransaction &&
+    !txOf(el)._acted &&
+    el._pendingValue === NOT_PENDING &&
+    ((el as Computed<any>)._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) ===
+      STATUS_PENDING &&
+    reasks(el as Computed<any>);
+}
 /** Lane work re-staged (lanes.ts; `recompute`): the node's subscribers are
  * notified (`insertSubs`), and the lane's members among them re-derive as
  * the lane's work (REACTIVE_LANE_DIRTY), their runs held with it — not as
@@ -1669,24 +1750,39 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
   insertSubs(node);
   for (let s = node._subs; s !== null; s = s._nextSub) {
     const c = s._sub;
-    let t = c._x?._transaction,
-      render = (c as any)._type === EFFECT_RENDER;
+    let t = c._x?._transaction;
     // A reader waiting only on re-asks follows the guess, as the lane's
     // work, seated before its pass: a re-ask asks no new question and holds
     // nothing new (D-34), so the guess shows beside it at once (F-11, F-1).
-    // One waiting on a new question stays with the hold that asked it
-    // (D-33): seated, it would ask over the screen's input. A memo the
-    // guess's own hold holds is that hold's question either way.
+    // One that asked a new question stays with the hold that asked it (D-33):
+    // seated, it would ask over the screen's input. A sync memo asks nothing:
+    // it reads the screen's answer beside the guess (F-6), and a held change it
+    // reads first does not take this flush into that hold. A memo the
+    // guess's own hold holds is that hold's question either way. A reader
+    // holding a re-ask's error (staged until its hold lands, D-41) follows
+    // the guess too, or its pass would throw that error before the guess's
+    // read seated it (#5505); a new question's error stays with its hold.
+    // Content a held pass built is not on screen: its own read of the guess
+    // decides (`enterLane`), or it would open before its hold (F-7, #5774).
     if (
-      (c._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) === STATUS_PENDING &&
-      !(c._config & CONFIG_OVERRIDE) &&
-      (reasks(c) || (!(c as any)._type && t && !t._lane && resolveTx(t) === resolveTx(l._parent!)))
+      !(c._config & (CONFIG_OVERRIDE | CONFIG_HELD_FRAME)) &&
+      ((c._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) !== STATUS_PENDING
+        ? !c._statusFlags &&
+          (c._config & CONFIG_STAGED_ERROR
+            ? (c._pendingValue as any).source._x?._reask
+            : guessing &&
+              !(c as any)._type &&
+              !(c._config & (CONFIG_ASYNC | CONFIG_HELD | CONFIG_VERDICT)))
+        : reasks(c) ||
+          (!(c as any)._type &&
+            (!(c._config & CONFIG_ASYNC) ||
+              (t && !t._lane && resolveTx(t) === resolveTx(l._parent!)))))
     )
       list(c, (t = l));
-    if (render && node._config & CONFIG_VERDICT)
+    if ((c as any)._type === EFFECT_RENDER && node._config & CONFIG_VERDICT)
       ((c._config |= CONFIG_VERDICT), (c._flags &= ~REACTIVE_LANE_DIRTY));
-    // A reader in another lane whose removal is staged is still on screen (D-9).
-    if (t?._lane ? sameLane(t, l) || c._flags & REACTIVE_ZOMBIE : (c as any)._type)
+    // A reader whose removal is staged is still on screen (D-9, F-1, #5576).
+    if (c._flags & REACTIVE_ZOMBIE || (t?._lane ? sameLane(t, l) : (c as any)._type))
       c._flags |= REACTIVE_LANE_DIRTY;
   }
 }
@@ -1710,12 +1806,14 @@ export function applyStaged(n: Signal<any>): unknown {
   );
 }
 
-function superseded(n: Computed<unknown>): boolean {
+function superseded(n: Computed<unknown>): unknown {
   return (
     !(n._statusFlags & STATUS_UNINITIALIZED) &&
-    !!n._x?._inFlight &&
+    n._x?._inFlight &&
     !n._x._reask &&
-    ((n._pendingValue = NOT_PENDING), true)
+    // What read the staging re-derives: the new answer may equal the committed
+    // value, and wake nobody (F-1, #5766).
+    (insertSubs(n), (n._pendingValue = NOT_PENDING))
   );
 }
 export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>): void {
@@ -1751,16 +1849,14 @@ export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>): 
         CONFIG_HELD_FRAME |
         CONFIG_STAGED |
         CONFIG_INPUTS_PUBLISHED |
+        CONFIG_AHEAD |
         CONFIG_STAGED_ERROR
       );
   // D-41: the staged answer is an error — published now, when a value would
-  // show, through the ordinary error path (`stageError`). Its readers first
-  // see it in the cycle after this seam: a tracked re-read there is not a
-  // retry (`read`), or a boundary re-derived by it would retry it forever.
+  // show, through the ordinary error path (`stageError`).
   if (err) {
     const e = n._pendingValue;
     n._pendingValue = NOT_PENDING;
-    n._time = clock + 1;
     notifyStatus(n as Computed<unknown>, STATUS_ERROR, e);
   } else if (applyStaged(n)) {
     // A node born staged (recompute) initializes at this commit.

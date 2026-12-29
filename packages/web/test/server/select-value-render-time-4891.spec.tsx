@@ -105,6 +105,76 @@ describe("SSR <select value> at render time (#4891)", () => {
     expect(html).toMatch(/<option>One<\/option>/);
   });
 
+  test("option text with a spread matches after evaluating its scoped child once (#5567)", () => {
+    let reads = 0;
+    const label = () => {
+      reads++;
+      return "B & <";
+    };
+    const extra = { "data-x": "1" };
+    const html = renderToString(() => (
+      <select value="B & <">
+        <option>A</option>
+        <option {...extra}>{label()}</option>
+      </select>
+    ));
+    expect(new JSDOM(html).window.document.querySelector("select").value).toBe("B & <");
+    expect(reads).toBe(1);
+  });
+
+  test("an option with a spread matches numeric text (#5567)", () => {
+    const extra = { "data-x": "1" };
+    const html = renderToString(() => (
+      <select value="42">
+        <option>1</option>
+        <option {...extra}>{42}</option>
+      </select>
+    ));
+    expect(new JSDOM(html).window.document.querySelector("select").value).toBe("42");
+  });
+
+  test("a spread option preserves explicit value and selected precedence", () => {
+    const html = renderToString(() => (
+      <>
+        <select value="wanted">
+          <option value="other">Other</option>
+          <option {...{ value: "ignored" }}>wanted</option>
+          <option {...{ value: "wanted" }}>Label</option>
+        </select>
+        <select value="42">
+          <option {...{ defaultSelected: true }}>Default</option>
+          <option {...{ "data-x": "1" }}>{42}</option>
+        </select>
+      </>
+    ));
+    const selects = new JSDOM(html).window.document.querySelectorAll("select");
+    expect(selects[0].selectedIndex).toBe(2);
+    expect(selects[1].selectedIndex).toBe(0);
+  });
+
+  test("a spread option's text matches with ASCII whitespace collapsed", () => {
+    const label = () => "  B\u00a0B \t C  ";
+    const html = renderToString(() => (
+      <select value={"B\u00a0B C"}>
+        <option>A</option>
+        <option {...{ "data-x": "1" }}>{label()}</option>
+      </select>
+    ));
+    expect(new JSDOM(html).window.document.querySelector("select").selectedIndex).toBe(1);
+  });
+
+  test("a spread option with markup is not treated as text", () => {
+    const html = renderToString(() => (
+      <select value="Label">
+        <option>A</option>
+        <option {...{ "data-x": "1" }}>
+          <b>Label</b>
+        </option>
+      </select>
+    ));
+    expect(selected(html)).toEqual([]);
+  });
+
   test("an option's text keeps non-ASCII whitespace when matched", () => {
     const html = renderToString(() => (
       <select value={"B\u00a0B"}>

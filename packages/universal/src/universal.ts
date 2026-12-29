@@ -576,6 +576,7 @@ export function createRenderer({
 
   function ref(fn, element) {
     const resolved = untrack(fn);
+    if (resolved === undefined) return;
     // Always through `runRefCallback` (#4761, #4767): see `@solidjs/web` `ref`.
     runRefCallback(() => applyRef(resolved, element));
   }

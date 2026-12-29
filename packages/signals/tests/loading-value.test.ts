@@ -28,6 +28,7 @@ import {
   isPending,
   latest,
   NotReadyError,
+  refresh,
   resolve
 } from "../src/index.js";
 
@@ -265,7 +266,7 @@ describe("createMemo with loadingValue", () => {
     expect(isPending(user)).toBe(false);
   });
 
-  it("serves the loading value again on a retry after an error", async () => {
+  it("serves the loading value again when refreshed after an error", async () => {
     const d1 = deferred<string>();
     const d2 = deferred<string>();
     let attempt = 0;
@@ -293,9 +294,9 @@ describe("createMemo with loadingValue", () => {
     flush();
     expect(errors.length).toBe(1);
 
-    // A tracked re-read on a later cycle retries the errored source; the
-    // retry re-opens serving of commit #0 (the answer still hasn't landed).
-    // A reader's first read is not a re-read: it sees the error (#5002).
+    // A read, first or repeated, sees the error and asks nothing (D-41,
+    // #5566). `refresh` asks again and re-opens serving of commit #0 (the
+    // answer still hasn't landed).
     let observed: string | undefined;
     let probe!: () => string;
     const [bump, setBump] = createSignal(0);
@@ -306,6 +307,10 @@ describe("createMemo with loadingValue", () => {
     flush();
     expect(attempt).toBe(1);
     setBump(1);
+    flush();
+    expect(() => probe()).toThrow("boom");
+    expect(attempt).toBe(1);
+    refresh(user as any);
     flush();
     observed = probe();
     expect(attempt).toBe(2);

@@ -23,9 +23,9 @@ import type { Computed, Owner, Signal } from "../core/types.js";
 export interface StoreFamily {
   /** Optimistic family (S4): the setter's writes are guesses. */
   opt?: boolean;
-  /** `createStore(fn)`: a store with a setter is written from any open
-   * setter, as a plain store is; a projection owns its proxies. */
-  ow?: boolean;
+  /** The setter of a store that has one, for any proxy of the family; a
+   * projection has none and owns its proxies. */
+  set?: (store: any, fn: (draft: any) => any) => void;
   /** Targets carrying a lane value on one of their nodes (reads compose the
    * view over the truth — optimistic.ts); dropped lazily once none is. */
   _overlaid?: Set<StoreTarget>;
@@ -39,10 +39,8 @@ export interface StoreFamily {
   map: WeakMap<object, StoreTarget>;
   /** The projection computed — the firewall. Assigned after creation. */
   node: Computed<any> | null;
-  /** Targets of the family that carry nodes: the derive's pending wakes
-   * their readers (A9) — the family's enumerable index, in place of a
-   * per-leaf chain; a target leaves it with its last node. */
-  live: Set<StoreTarget>;
+  live: Set<Signal<any>>;
+  g?: Set<Signal<any>>;
   /** A source's status reaching the derive by propagation (`familyStatus`). */
   st?: (status: number, error?: unknown) => void;
   _shallow?: boolean;
@@ -56,6 +54,11 @@ export interface StoreFamily {
    * the committed value of (store.ts `pullFamily`, #4491): the derive's next
    * pass reads plainly (projection.ts). */
   w?: number;
+  /** The last reader found not to feed the derive, its pass and the derive's
+   * (store.ts `pullFamily`). */
+  _reader?: Computed<any>;
+  _readerGen?: number;
+  _nodeGen?: number;
 }
 
 /** One setter's written keys; `u` is the batch's earlier setters' (the

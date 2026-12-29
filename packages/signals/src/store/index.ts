@@ -97,9 +97,9 @@ export function createProjection<T extends object = {}>(
 export function createProjection(fn: any, seed?: any, options?: any): any {
   return makeProjection(fn, seed, options);
 }
-/** The store's internal record behind a proxy (`store[$TARGET]`). Kept
- * under `next`'s public name; its shape is the L2 target's (plan plan sec. 31–32:
- * the symbol-keyed legacy record is gone with the representation). */
+/** The store's internal record behind a proxy. Not reachable through a
+ * public symbol (`$TARGET` reads undefined on a store): detect a store with
+ * `value?.[$PROXY] === value` and compare proxies for identity (#5512). */
 export type { StoreTarget as StoreNode } from "./target.js";
 export type { Merge, Omit } from "./utils.js";
 export {

@@ -477,6 +477,58 @@ describe("Server reconcile", () => {
     expect(store.item.extra).toBeUndefined();
   });
 
+  test("removes a key absent from the incoming object even when its value was undefined (#5599)", () => {
+    const target: { a?: number; b: number } = { a: undefined, b: 1 };
+    reconcile({ b: 1 })(target);
+    expect(Object.keys(target)).toEqual(["b"]);
+    expect("a" in target).toBe(false);
+  });
+
+  test("keeps an own key set to explicit undefined (#5599)", () => {
+    const target: { a: number | undefined; b: number } = { a: 1, b: 2 };
+    reconcile({ a: undefined, b: 2 })(target);
+    expect(Object.keys(target)).toEqual(["a", "b"]);
+    expect("a" in target).toBe(true);
+    expect(target.a).toBeUndefined();
+  });
+
+  test("writes an explicit undefined key the target does not have (#5599)", () => {
+    const target = { b: 1 } as { a?: number; b: number };
+    reconcile({ a: undefined, b: 1 })(target);
+    expect(Object.keys(target).sort()).toEqual(["a", "b"]);
+    expect("a" in target).toBe(true);
+    expect(target.a).toBeUndefined();
+  });
+
+  test("matches the client undefined-key semantics through a store setter (#5599)", () => {
+    const [removed, setRemoved] = createStore<{ item: { a?: number; b: number } }>({
+      item: { a: undefined, b: 1 }
+    });
+    setRemoved(s => {
+      reconcile({ b: 1 })(s.item);
+    });
+    expect(Object.keys(removed.item)).toEqual(["b"]);
+    expect("a" in removed.item).toBe(false);
+
+    const [kept, setKept] = createStore<{ item: { a: number | undefined; b: number } }>({
+      item: { a: 1, b: 2 }
+    });
+    setKept(s => {
+      reconcile({ a: undefined, b: 2 })(s.item);
+    });
+    expect(Object.keys(kept.item)).toEqual(["a", "b"]);
+    expect("a" in kept.item).toBe(true);
+    expect(kept.item.a).toBeUndefined();
+  });
+
+  test("keeps an explicit undefined array element (#5599)", () => {
+    const target: Array<number | undefined> = [1, 2];
+    reconcile([1, undefined])(target);
+    expect(target.length).toBe(2);
+    expect(1 in target).toBe(true);
+    expect(target[1]).toBeUndefined();
+  });
+
   test("shrinks an array to the new length", () => {
     const target = [1, 2, 3];
     reconcile([4])(target);

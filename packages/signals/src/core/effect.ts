@@ -374,7 +374,10 @@ export function trackedEffect(fn: () => void | (() => void), options?: NodeOptio
       }
       node._cleanup = typeof cleanup === "function" ? cleanup : undefined;
     },
-    { ...options, lazy: true }
+    // Transparent, always: a tracked effect is a leaf the server never runs
+    // and that serializes nothing, so it takes no hydration id (the server's
+    // createTrackedEffect/onSettled allocate none either).
+    { ...options, lazy: true, transparent: true }
   ) as TrackedEffect;
 
   node._cleanup = undefined;

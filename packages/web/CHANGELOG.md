@@ -1,5 +1,42 @@
 # @solidjs/web
 
+## 2.0.6
+
+### Patch Changes
+
+- b9091d3: Cancel a root's deferred render when it is disposed before its module preload lands. The root rendered anyway once the module arrived and stayed live with no way to dispose it, and its wait kept hydration open.
+- 7b1137d: Keep replaying pre-hydration events for mounted roots after an earlier event's unclaimed element is removed.
+- 195d110: Initialize the hydration shell ledger when an in-render bootstrap follows a standalone hydration script.
+- 011d6ee: Fail a streamed fragment whose content rejects after the shell with a falsy reason (`reject()`, `null`, `0`, `""`, `false`, `NaN`) the way an `Error` does: the `<Loading>` fallback stays until the client renders the enclosing `<Errored>` fallback, a bare `<Loading>{read()}</Loading>` child no longer leaves the response open, and hydration draws a server-drawn error fallback once.
+- 0e792f7: Fix dev hydration ending in a pending streamed boundary's cleanup (the boundary is removed before its fragment arrives): `clientOnly` stayed on its fallback, `onHydrationEnd` callbacks registered after it were lost, and a parked container trace backlog or a Fast Refresh swap deferred to hydration's end threw `REACTIVE_WRITE_IN_OWNED_SCOPE`.
+- f614c7a: Delegated events no longer treat a form control named `host` as a shadow root host: the walk stops at a detached form instead of looping (#5365), and `e.target` is no longer retargeted to that control.
+- ff37cc0: fix(web): claim the live node when a streamed swap replaces a gathered fallback during the root preload wait
+- b280f4d: Treat a lone static falsy JSX spread as empty when mounting a DOM element.
+- fa884d4: In dev, `hydrate()` warns at hydration end when the page has server-rendered elements but nothing was hydratable: no hydration keys in the markup and no key ever asked for by the client. That is what a build without `solid({ ssr: true })` produces, and it used to fail silently.
+- 9c6d07c: Apply a hydrated `<select value>` once its options arrive when the server rendered the select with no options.
+- 408c353: Keep a pending `<Loading>` boundary's server nodes when something beside it re-renders before it resumes. Since 2.0.5 the shared insert tracks those nodes, and a client update next to a boundary still waiting on its module (in dev, the devtools toolbar did this on load) removed them. The boundary then hydrated detached nodes, so its text bindings wrote a second copy (`Clicks: 00`) and dev warned "Hydration structure mismatch". The claim pass now marks the region's unclaimed server nodes, text included, and a client pass keeps them in place while a boundary still waits, so its resume claims them and a failed preload still replaces them (#5166). A sibling boundary's text-only output also survives the other boundary's resume now.
+- ef969a3: Embedded renders (`onHead`) now deliver the `useHead` title as a literal `<title data-dh="title">` tag instead of an inline retitle script, so the served HTML carries the real title for crawlers and link previews. A host that also writes its own `<title>` should route that title through `useHead`, or place the `onHead` string ahead of its own tag.
+- 9e93444: `pipe()` now tears the render down when a Node writable emits `close` before the render finishes. A destroyed Node writable does not throw on `write`, so a client that disconnected used to leave the render running to the end unless the host passed a `signal`. `SSR_STREAM_ABANDONED` is now an `info` finding: it is still recorded for devtools and metrics, but a client disconnecting no longer prints a console warning in dev.
+- 21e6722: fix(web): stop adding the entry `Link: rel=preload` response header (#5417)
+
+  The header added in 2.0.5 (#5230) only helped where a CDN turns response `Link` headers into 103 Early Hints, and `as=script` made Chrome compile the entry on the main thread on every load (about 2 ms on a small app). Apps that want Early Hints can set their own `Link` header; values the app or host sets are still kept.
+
+- be3ef37: Link the server-function documentation from the declarations for `GET`, `live`, and `broadcast` and from the bundled Solid guides.
+- 2633c18: Avoid repeatedly walking earlier subtrees when a value being serialized during SSR contains a reference back to its root.
+- 447c46b: Avoid a second serialization walk when a payload refers back to its root and needs no replacements.
+- b96b723: `renderToStream` writes a document's closing `</body></html>` last, after the content, scripts and `onCompleteAll` writes that stream after the shell. They were written after `</html>`, outside the document.
+- Updated dependencies [011d6ee]
+- Updated dependencies [0e792f7]
+- Updated dependencies [378d72d]
+- Updated dependencies [1fe82f3]
+- Updated dependencies [58d1888]
+- Updated dependencies [7b670a1]
+- Updated dependencies [29691e3]
+- Updated dependencies [efa85a1]
+- Updated dependencies [be3ef37]
+- Updated dependencies [f0e4738]
+  - solid-js@2.0.6
+
 ## 2.0.5
 
 ### Patch Changes

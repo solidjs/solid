@@ -183,6 +183,19 @@ describe("expectNoSilentHolds", () => {
     expectNoSilentHolds(artifact, { maxSilentMs: 4_000 });
   });
 
+  it("fails on a hold measured at 0ms by a frozen clock, but not an acknowledged one", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    try {
+      const silent = await capturePageTurn(false);
+      expect(silent.attribution!.holds[0].holdMs).toBe(0);
+      expect(() => expectNoSilentHolds(silent)).toThrow(DiagnosticsAssertionError);
+      expectNoSilentHolds(silent, { maxSilentMs: 1 });
+      expectNoSilentHolds(await capturePageTurn(true));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("requires attribution", async () => {
     const { artifact } = await captureArtifact(() => {}, { attribution: false });
     expect(() => expectNoSilentHolds(artifact)).toThrow(/requires attribution data/);

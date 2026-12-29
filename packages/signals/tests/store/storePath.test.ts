@@ -320,6 +320,65 @@ describe("storePath helper", () => {
     expect(existing).toBe(1);
     expect(added).toBe(1);
   });
+
+  test("Replacing a root array with a shorter array drops the trailing items", () => {
+    const [store, setStore] = createStore([1, 2, 3]);
+    setStore(storePath([10, 20]));
+    flush();
+    expect([...store]).toEqual([10, 20]);
+    expect(store.length).toBe(2);
+  });
+
+  test("Replacing a root array through an updater drops the trailing items", () => {
+    const [store, setStore] = createStore([1, 2, 3]);
+    setStore(storePath(() => [10, 20]));
+    flush();
+    expect([...store]).toEqual([10, 20]);
+    expect(store.length).toBe(2);
+  });
+
+  test("Replacing a root array with a longer array extends it", () => {
+    const [store, setStore] = createStore([1, 2]);
+    setStore(storePath([10, 20, 30]));
+    flush();
+    expect([...store]).toEqual([10, 20, 30]);
+    expect(store.length).toBe(3);
+  });
+
+  test("Replacing a root array notifies length and index readers", () => {
+    const [store, setStore] = createStore([1, 2, 3]);
+    let length = 0;
+    let third: number | undefined;
+    createRoot(() => {
+      createEffect(
+        () => store.length,
+        v => {
+          length = v;
+        }
+      );
+      createEffect(
+        () => store[2],
+        v => {
+          third = v;
+        }
+      );
+    });
+    flush();
+    expect(length).toBe(3);
+    expect(third).toBe(3);
+    setStore(storePath([10, 20]));
+    flush();
+    expect(length).toBe(2);
+    expect(third).toBeUndefined();
+  });
+
+  test("Replacing a nested array with a shorter array drops the trailing items", () => {
+    const [store, setStore] = createStore({ items: [1, 2, 3] });
+    setStore(storePath("items", [10, 20]));
+    flush();
+    expect([...store.items]).toEqual([10, 20]);
+    expect(store.items.length).toBe(2);
+  });
 });
 
 describe("storePath.DELETE", () => {

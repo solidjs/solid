@@ -36,8 +36,8 @@ var _el$3 = _tmpl$3(),
   _o$ = _$getOwner();
 _$effect(
   () => href(),
-  _v$ => {
-    _$setAttribute(_el$3, "href", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _$setAttribute(_el$3, "href", _v$);
     _$claimElement(_el$3, _o$);
   }
 );
@@ -88,8 +88,8 @@ var _el$9 = _tmpl$6(),
   _o$4 = _$getOwner();
 _$effect(
   () => action(),
-  _v$ => {
-    _$setAttribute(_el$9, "action", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _$setAttribute(_el$9, "action", _v$);
     _$claimElement(_el$9, _o$4);
   }
 );

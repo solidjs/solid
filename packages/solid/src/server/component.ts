@@ -455,10 +455,10 @@ export function lazy<T extends Component<any>>(
     return createMemo(
       () => {
         if (cur.errored) throw cur.error;
-        const component = cur.mod && (exportName ? cur.mod[exportName] : cur.mod.default);
-        if (!component) throw new NotReadyError(cur);
+        if (cur.mod === undefined) throw new NotReadyError(cur);
         if (assetsPending) throw new NotReadyError(assetsPending);
-        return component(props);
+        const component = exportName ? cur.mod[exportName] : cur.mod.default;
+        return component ? component(props) : "";
       },
       { sync: true }
     ) as unknown as SolidElement;

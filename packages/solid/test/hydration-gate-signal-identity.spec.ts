@@ -79,12 +79,12 @@ describe("client-source gates take no signal identity", () => {
   });
 });
 
-// solid-primitives#1183 casts around this: `transparent` is honored at
-// runtime on `createTrackedEffect` (and so on a client-only `onSettled`
-// built from it), and is now in its option type.
-describe("createTrackedEffect transparent", () => {
-  test("takes no child id", async () => {
-    const { createTrackedEffect, createOwner } = await import("@solidjs/signals");
+// A tracked effect (and so an owned onSettled) is a leaf the server never
+// runs and that serializes nothing: it takes no child id, with no option, and
+// the server allocates none for it.
+describe("tracked effects are transparent", () => {
+  test("createTrackedEffect and onSettled take no child id", async () => {
+    const { createTrackedEffect, createOwner, onSettled } = await import("@solidjs/signals");
     const idAfter = (before: () => void) =>
       createRoot(
         () => {
@@ -94,7 +94,7 @@ describe("createTrackedEffect transparent", () => {
         { id: "t" }
       );
     const plain = idAfter(() => {});
-    expect(idAfter(() => createTrackedEffect(() => {}, { transparent: true }))).toBe(plain);
-    expect(idAfter(() => createTrackedEffect(() => {}))).not.toBe(plain);
+    expect(idAfter(() => createTrackedEffect(() => {}))).toBe(plain);
+    expect(idAfter(() => onSettled(() => {}))).toBe(plain);
   });
 });

@@ -16,7 +16,7 @@ const template5 = _$getNextElement(_tmpl$5);
 const template6 = _$getNextElement(_tmpl$6);
 var _el$7 = _$getNextElement(_tmpl$5);
 var _el$8 = _el$7.firstChild;
-_$effect(() => id(), (_v$) => {
-	_$setAttribute(_el$8, "data-id", _v$);
+_$effect(() => id(), (_v$, _$p) => {
+	_v$ !== _$p && _$setAttribute(_el$8, "data-id", _v$);
 });
 const template7 = _el$7;

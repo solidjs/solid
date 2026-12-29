@@ -32,7 +32,7 @@
 > | A35 | D-12 (the draft was dropped 2026-10-07) |
 > | B, C, V ids | the A-rule each was promoted into or violated (see its row in `RULES-INDEX.md`) |
 
-> **Index:** every rule ID cited from `src/` or `tests/` — this file's A/B/C/V ids, the INV/RUL/R/§ vocabularies of the internals and rules-mining docs — is listed with status, definition and citations in [`RULES-INDEX.md`](./RULES-INDEX.md) (generated; `node scripts/rules-index.mjs`). IDs are never renumbered.
+> **Index:** every rule ID cited from `src/` or `tests/` — this file's A/B/C/V ids, the INV/RUL/R/§ vocabularies of the internals and rules-mining docs — is listed with status, definition and citations in `RULES-INDEX.md` (generated, not committed; run `node scripts/rules-index.mjs`). IDs are never renumbered.
 
 Companion to `INTERNALS-ASYNC-STATE.md`. Each proposition is a testable,
 user-observable behavior statement about `isPending` / `latest` / transitions /

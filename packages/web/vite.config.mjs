@@ -22,12 +22,15 @@ const LOWERED_SKIP =
 
 const rootDir = resolve(__dirname);
 
-// CI runs these in one CodSpeed job and everything else in another.
-const LANE_1_BENCHES = [
-  "test/frames-hydration-gather.bench.tsx",
-  "test/dynamic-tag.bench.tsx",
-  "test/replace-full.bench.tsx"
-];
+// CodSpeed jobs, balanced by duration; lane 3 runs every bench not listed here.
+const BENCH_LANES = {
+  1: ["test/polymorphic-chain.bench.tsx", "test/reconcile-permute.bench.tsx"],
+  2: [
+    "test/frames-hydration-gather.bench.tsx",
+    "test/dynamic-tag.bench.tsx",
+    "test/update-partial.bench.tsx"
+  ]
+};
 const BENCH_LANE = process.env.BENCH_LANE;
 
 export default defineConfig({
@@ -69,13 +72,13 @@ export default defineConfig({
     // numbers (server build is loaded as client). SSR benches run via
     // `pnpm bench:server` against `vite.config.server-bench.mjs` instead.
     benchmark: {
-      ...(BENCH_LANE === "1" ? { include: LANE_1_BENCHES } : {}),
+      ...(BENCH_LANES[BENCH_LANE] ? { include: BENCH_LANES[BENCH_LANE] } : {}),
       exclude: [
         "**/node_modules/**",
         "test/server/**",
         "test/hydration/**",
         "test/consistency/**",
-        ...(BENCH_LANE === "2" ? LANE_1_BENCHES : [])
+        ...(BENCH_LANE === "3" ? Object.values(BENCH_LANES).flat() : [])
       ]
     }
   },

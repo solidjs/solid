@@ -217,7 +217,8 @@ export function dynamicCore(
       const component = value();
       switch (typeof component) {
         case "function": {
-          if (IS_DEV) Object.assign(component, { [$DEVCOMP]: true });
+          if (IS_DEV && Object.isExtensible(component))
+            Object.assign(component, { [$DEVCOMP]: true });
           const binding = bindingOf(component);
           if (binding) {
             // Mount the per-function component with a LIVE address accessor

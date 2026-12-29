@@ -59,8 +59,8 @@ _$effect(() => {
 });
 const style = _el$5;
 var _el$6 = _tmpl$3();
-_$effect(() => !!active(), (_v$) => {
-	_el$6.classList.toggle("active", _v$);
+_$effect(() => !!active(), (_v$, _$p) => {
+	_v$ !== _$p && _el$6.classList.toggle("active", _v$);
 }, {
 	name: "div.class:active",
 	loc: "bindings.jsx:6:26"

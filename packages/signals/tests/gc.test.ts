@@ -1,7 +1,9 @@
 import { Session } from "node:inspector/promises";
 import {
+  action,
   createEffect,
   createMemo,
+  createOptimisticStore,
   createProjection,
   createRenderEffect,
   createRoot,
@@ -14,6 +16,7 @@ import {
   mapArray
 } from "../src/index.js";
 import { flushTransaction, type Transaction } from "../src/core/scheduler.js";
+import { targetOf } from "./_store/target.js";
 
 function gc() {
   return new Promise(resolve =>
@@ -131,6 +134,133 @@ it("releases the transaction a latest() read of an unheld refetch opened once it
   dispose();
   await collectGarbage();
   expect(ref.deref()).toBeUndefined();
+});
+
+describe("removed projection rows (#5669)", () => {
+  type Row = { id: number; count?: number; nested?: { count: number } };
+
+  for (const mode of ["id", "count", "length", "nested", "add", "delete", "derived"] as const)
+    it(`releases a changed row (${mode})`, async () => {
+      function row(count: number): Row {
+        if (mode === "nested") return { id: 1, nested: { count } };
+        if ((mode === "add" && !count) || (mode === "delete" && count)) return { id: 1 };
+        return { id: 1, count };
+      }
+      let item: Row | null = row(0);
+      const ref = new WeakRef(item);
+      const nested = item.nested && new WeakRef(item.nested);
+      const [source, setSource] = createSignal<Row[]>([item]);
+      const { store, dispose } = createRoot(dispose => {
+        const store =
+          mode === "derived"
+            ? createStore<Row[]>(source, [])[0]
+            : createProjection<Row[]>(source, []);
+        createEffect(
+          () => {
+            if (mode === "length") return store.length;
+            if (mode === "count") return store.map(entry => entry.count);
+            if (mode === "nested") return store.map(entry => entry.nested!.count);
+            return store.map(entry => entry.id);
+          },
+          () => {}
+        );
+        return { store, dispose };
+      });
+      try {
+        if (mode === "length") void store[0];
+        setSource([row(1)]);
+        flush();
+        setSource([]);
+        item = null;
+        await collectGarbage();
+        expect(store.length).toBe(0);
+        expect(ref.deref()).toBeUndefined();
+        expect(nested?.deref()).toBeUndefined();
+      } finally {
+        dispose();
+      }
+    });
+
+  it("bounds the live index and releases every changed row without an async wake", async () => {
+    const [source, setSource] = createSignal<Row[]>([]);
+    const { store, dispose } = createRoot(dispose => {
+      const store = createProjection<Row[]>(source, []);
+      createEffect(
+        () => store.map(entry => entry.id),
+        () => {}
+      );
+      return { store, dispose };
+    });
+    try {
+      flush();
+      const live = targetOf(store)._fam.live;
+      const baseline = [...live].length;
+      const refs = Array.from({ length: 1000 }, (_, id) => {
+        const item = { id, count: 0 };
+        setSource([item]);
+        flush();
+        setSource([{ id, count: 1 }]);
+        flush();
+        setSource([]);
+        flush();
+        return new WeakRef(item);
+      });
+      expect.soft([...live].length).toBe(baseline);
+      await collectGarbage();
+      expect(store.length).toBe(0);
+      expect(refs.filter(r => r.deref())).toHaveLength(0);
+    } finally {
+      dispose();
+    }
+  });
+
+  for (const mode of ["held", "optimistic", "held removal", "optimistic push"] as const)
+    it(`releases a changed row when the ${mode} action settles`, async () => {
+      const [source, setSource] = createSignal<Row[]>([]);
+      const { store, setStore, dispose } = createRoot(dispose => {
+        const [store, setStore] =
+          mode === "optimistic" || mode === "optimistic push"
+            ? createOptimisticStore<Row[]>(source, [])
+            : createStore<Row[]>(source, []);
+        createEffect(
+          () => (mode === "held removal" ? store.length : store.map(entry => entry.count)),
+          () => {}
+        );
+        return { store, setStore, dispose };
+      });
+      try {
+        let item: Row | null = { id: 1, count: 0 };
+        const ref = new WeakRef(item);
+        setSource([item]);
+        flush();
+        void store[0];
+        setSource([{ id: 1, count: 1 }]);
+        flush();
+        const gate = Promise.withResolvers<void>();
+        const done = action(function* () {
+          if (mode === "held removal") setSource([]);
+          else
+            setStore(d => {
+              if (mode === "optimistic push") d.push({ id: 2 });
+              else d[0].count = 2;
+            });
+          yield gate.promise;
+        })();
+        flush();
+        expect(store[0].count).toBe(mode === "optimistic" ? 2 : 1);
+        gate.resolve();
+        await done;
+        flush();
+        setSource([]);
+        flush();
+        item = null;
+        await collectGarbage();
+        expect(store.length).toBe(0);
+        expect(ref.deref()).toBeUndefined();
+      } finally {
+        dispose();
+      }
+    });
 });
 
 if (global.gc) {

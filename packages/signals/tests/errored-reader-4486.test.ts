@@ -21,13 +21,10 @@ import {
 // catches a NotReadyError keeps today's behaviour (`try-catch-reactive-
 // read.test.ts`, test 1).
 //
-// Deviation today (#4486): the catch wins on the creation pass and on the
-// first re-run — the reader completes with its caught value and the error
-// never reaches the boundary. The second re-run is `read()`'s clock-gated
-// retry of the errored memo (core.ts, the errored-memo path: `tracking &&
-// owner._time < clock` → `recompute(owner)`), which propagates the error from
-// inside the reader's own pass: without a boundary the system halts, under one
-// the boundary errors — with the reader still reading "caught".
+// Deviation today (#4486): the catch wins on the creation pass and on every
+// re-run — the reader completes with its caught value and the error never
+// reaches the boundary. (Until #5566 the second re-run retried the errored
+// memo, and that fresh error reached the boundary.)
 //
 // The fix exists: branch `fix/errored-reader-4486` (a per-pass flag set where
 // the errored memo's error is thrown into the pass, rethrown when the pass
@@ -89,8 +86,7 @@ function mountUnderBoundary(initialMode = 1) {
 
 describe("a reader of an errored memo is errored with it, whether or not it catches (#4486)", () => {
   describe("the ruled screens — pinned `it.fails` until the fix ships", () => {
-    // Today: `["caught"]` at the mount and after `setOther(1)`;
-    // `["caught", "errored:boom"]` after `setOther(2)`.
+    // Today: `["caught"]` throughout.
     it.fails(
       "under <Errored>: the boundary shows the error from the mount on, never 'caught'",
       () => {
@@ -121,8 +117,8 @@ describe("a reader of an errored memo is errored with it, whether or not it catc
       }
     );
 
-    // Today: the mount completes, the effect shows "caught", and the halt
-    // comes on the second re-run (`setOther(2)`).
+    // Today: the mount completes, the effect shows "caught", and nothing
+    // halts.
     it.fails(
       "without a boundary: the error escapes at the mount — REACTIVITY_HALTED — not on a later re-run",
       () => {
@@ -327,17 +323,6 @@ describe("a reader of an errored memo is errored with it, whether or not it catc
   });
 
   describe("what holds today and under the ruling", () => {
-    it("by the second re-run the boundary shows the error — where the ruling has it from the mount", () => {
-      const { g, screens } = mountUnderBoundary();
-      g.setOther(1);
-      flush();
-      g.setOther(2);
-      flush();
-      expect(screens.at(-1)).toBe("errored:boom");
-      // (Today the memo itself still reads "caught" here; the ruled `throw`
-      // is pinned above.)
-    });
-
     it("recovery: when the source stops throwing, the reader re-derives and shows its value (D-39)", () => {
       const { g, screens } = mountUnderBoundary();
       g.setMode(2);
