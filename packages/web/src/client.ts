@@ -3447,8 +3447,8 @@ function insertExpression(parent, value, current, marker) {
 // `.value` stringifies it and selects one option, so arrays select by walking
 // `options` (`option.value == entry`, so `"1"` matches `1`). One `parentNode`
 // step covers an optgroup. The array stays pending until every entry is
-// selected; a capture `change` listener clears it first so a later insert
-// cannot restore a selection the user changed. The microtask covers
+// selected. A capture `change` listener cancels either pending value so a
+// later insert cannot overwrite the user's choice. The microtask covers
 // `<option value={expr}>`, assigned later in the same turn with no insert.
 // Nullish values still go through the historical `.value` write.
 function selectChange(e) {
@@ -3456,18 +3456,14 @@ function selectChange(e) {
   e.removeEventListener("change", selectChange, true);
 }
 function writeSelectValue(node, value) {
-  // `.map` is only on arrays — strings and numbers fall through to the scalar path.
-  const had = node._$v && node._$v.map,
-    has = value != null && value.map;
-  if (has) had || node.addEventListener("change", selectChange, true);
-  else had && node.removeEventListener("change", selectChange, true);
   const write = (node._$n = (node._$n || 0) + 1);
   if (value == null) {
-    node._$v = null;
+    selectChange(node);
     return queueMicrotask(() => node._$n === write && (node.value = value)) || (node.value = value);
   }
   node._$v = value;
   (selectInsert ||= applySelectValue)(node);
+  if (node._$v != null) node.addEventListener("change", selectChange, true);
   queueMicrotask(() => selectInsert(node));
 }
 // Keep the shared hook outside a per-select closure context.
@@ -3479,7 +3475,7 @@ function applySelectValue(p) {
     const o = [...p.options];
     for (let i = 0; i < o.length; i++) o[i].selected = v.some(x => x == o[i].value);
     v.every(x => o.some(el => el.value == x)) && selectChange(p);
-  } else ((p.value = v), p.selectedIndex > -1 && p.value == v && (p._$v = null));
+  } else ((p.value = v), p.selectedIndex > -1 && p.value == v && selectChange(p));
 }
 
 function normalize(value, current, multi, doNotUnwrap) {

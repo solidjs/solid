@@ -155,6 +155,40 @@ describe("#3928 select value when options arrive later", () => {
     root.remove();
   });
 
+  test("a user change cancels a pending scalar until the next value write", async () => {
+    const [options, setOptions] = createSignal(["a", "b"]);
+    const [value, setValue] = createSignal("c");
+    let select!: HTMLSelectElement;
+    const root = document.createElement("div");
+    const dispose = render(
+      () => (
+        <select ref={select} value={value()}>
+          <For each={options()}>{item => <option value={item}>{item}</option>}</For>
+        </select>
+      ),
+      root
+    );
+
+    try {
+      await Promise.resolve();
+      select.value = "b";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      setOptions(["a", "b", "c"]);
+      flush();
+      await Promise.resolve();
+      expect(select.value).toBe("b");
+
+      setValue("d");
+      flush();
+      setOptions(["a", "b", "c", "d"]);
+      flush();
+      await Promise.resolve();
+      expect(select.value).toBe("d");
+    } finally {
+      dispose();
+    }
+  });
+
   test("does not clobber a user selection once the bound value has applied", async () => {
     const [options, setOptions] = createSignal<string[]>([]);
     let select!: HTMLSelectElement;
