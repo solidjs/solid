@@ -239,7 +239,8 @@ GlobalQueue._update = el => {
   }
   // A reader the landing re-derives whose frame flight the seam parked
   // adopts it at its turn (verdict.ts `adoptParked`, D-25, F-9).
-  else if (!(laneAdoptHook && el._x?._parked && laneAdoptHook(el, 1))) recompute(el);
+  else if (!(laneAdoptHook && el._x?._parked && laneAdoptHook(el, 1)))
+    __OBSERVE__ ? recompute(el) : plainPass(el);
 };
 
 export const PRIMITIVE_IN_FORBIDDEN_SCOPE_MESSAGE =
@@ -355,7 +356,7 @@ export function clearSnapshots(): void {
   snapshotCaptureActive = false;
 }
 
-export function recompute(el: Computed<any>, create: boolean = false): void {
+export function recompute(el: Computed<any>, create: boolean = false, ran?: () => unknown): void {
   // Any recompute can clean a marked subscriber: invalidate the skip (§12d).
   bumpNotifyEpoch();
   const isEffect = (el as any)._type;
@@ -567,7 +568,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     } else {
       // A projection self-registers its flight; its undefined return is not an answer.
       const prevInFlight = el._x?._inFlight;
-      const fnResult = el._fn(value);
+      const fnResult = ran ? ran() : el._fn(value);
       const isAsyncResult = typeof fnResult === "object" && fnResult !== null;
       const selfRegistered = el._x?._inFlight !== prevInFlight;
       // Dev: a body that returned after a read threw into it caught the throw,
@@ -893,6 +894,112 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     keepReadersHook(el);
   // A release a settle deferred past this pass (#2934, #4474).
   if (releaseAfter) releaseIfSettledUnobserved(el);
+}
+
+const PASS_VERDICTS =
+  REACTIVE_FRAME_READ |
+  REACTIVE_STAGED_READ |
+  REACTIVE_LANE_READ |
+  REACTIVE_SCREEN_READ |
+  REACTIVE_PROBE_UNANSWERED;
+const PASS_FLAGS =
+  PASS_VERDICTS |
+  REACTIVE_CHECK |
+  REACTIVE_DIRTY |
+  REACTIVE_RECOMPUTING_DEPS |
+  REACTIVE_IN_HEAP |
+  REACTIVE_IN_HEAP_HEIGHT |
+  REACTIVE_OWNER_READS;
+const PASS_CONFIG =
+  CONFIG_OWNED_WRITE |
+  CONFIG_NO_SNAPSHOT |
+  CONFIG_TRANSPARENT |
+  CONFIG_AUTO_DISPOSE |
+  CONFIG_HAS_SNAPSHOT;
+
+/** Nothing async, held or staged on the node or around its pass. */
+function plain(el: Computed<any>): boolean {
+  return (
+    !(el._x || el._statusFlags || el._flags & ~PASS_FLAGS || el._config & ~PASS_CONFIG) &&
+    el._pendingValue === NOT_PENDING &&
+    !(flushTransaction || passTx || passLane)
+  );
+}
+
+// Apart from `plainPass`: inline, the closure cost every pass a context allocation.
+function handOver(
+  el: Computed<any>,
+  config: number,
+  height: number,
+  value: unknown,
+  threw: boolean
+): void {
+  const ran = { ...el };
+  // A read can move the pass into a lane.
+  const lane = passLane;
+  setPassLane(null);
+  el._config = config;
+  el._height = height;
+  el._flags = el._statusFlags = 0;
+  el._pendingValue = NOT_PENDING;
+  el._x = el._firstChild = el._disposal = null;
+  recompute(el, false, () => {
+    Object.assign(el, ran);
+    setPassLane(lane);
+    if (threw) throw value;
+    return value;
+  });
+}
+
+/** `recompute` minus the arms a plain sync memo cannot reach; one that does is handed over. */
+function plainPass(el: Computed<any>): void {
+  if (
+    (el as any)._type ||
+    el._equals !== isEqual ||
+    el._firstChild ||
+    el._disposal ||
+    el._loading ||
+    !plain(el)
+  )
+    return recompute(el);
+  bumpNotifyEpoch();
+  deleteFromHeap(el, dirtyQueue);
+  const prevContext = context;
+  const prevTracking = tracking;
+  const prevMount = laneRoot;
+  const height = el._height;
+  const config = el._config;
+  let value: any;
+  let threw = false;
+  if (laneStageHook) laneRoot = false;
+  context = el;
+  tracking = true;
+  el._depsTail = null;
+  el._depGen++;
+  el._flags = REACTIVE_RECOMPUTING_DEPS;
+  el._time = clock;
+  try {
+    value = el._fn(el._value);
+  } catch (e) {
+    value = e;
+    threw = true;
+  }
+  context = prevContext;
+  tracking = prevTracking;
+  if (laneStageHook) laneRoot = prevMount;
+  if (threw || (typeof value === "object" && value !== null) || !plain(el))
+    return handOver(el, config, height, value, threw);
+  el._flags &= PASS_VERDICTS;
+  if (value !== el._value) {
+    el._pendingValue = value;
+    if (el._subs !== null) insertSubs(el);
+    el._config |= CONFIG_STAGED;
+    queuePendingNode(el);
+  } else {
+    if (el._height !== height)
+      for (let s = el._subs; s !== null; s = s._nextSub) insertIntoHeapHeight(s._sub, dirtyQueue);
+    heldTrim(el);
+  }
 }
 
 function updateIfNecessary(el: Computed<unknown>): void {
@@ -1817,12 +1924,45 @@ export function heldRead(): number {
   return (context as Computed<any>)._flags & REACTIVE_FRAME_READ;
 }
 
+const SETTLED_FLAGS = REACTIVE_LAZY | REACTIVE_DISPOSED | REACTIVE_CHECK | REACTIVE_DIRTY;
+const SETTLED_CONFIG = CONFIG_HELD | CONFIG_OVERRIDE | CONFIG_VERDICT | CONFIG_STAGED_ERROR;
+
 export function read<T>(el: Signal<T> | Computed<T>): T;
 // Typed `any` so `el` needs no cast alias: an alias the minifier keeps.
 export function read<T>(el: any): T {
   // Shadow (seat.ts): compare the slot the table predicts with the one served.
   if (__TEST__ && !shadowConsumeBypass()) return shadowRead(el);
   if (__DEV__) devRead(el);
+
+  // Fast arm: a tracked read of a settled memo that is already up to date.
+  if (
+    !__DEV__ &&
+    tracking &&
+    el._fn &&
+    !(
+      el._x ||
+      el._statusFlags ||
+      el._flags & SETTLED_FLAGS ||
+      el._config & SETTLED_CONFIG ||
+      verdict ||
+      passLane ||
+      snapshotCaptureActive ||
+      unflushedStaged
+    ) &&
+    el._height < dirtyQueue._min
+  ) {
+    const c = context as Computed<any>;
+    if (
+      el._height < c._height &&
+      el._parent !== c &&
+      !(c._config & (CONFIG_CHILDREN_FORBIDDEN | CONFIG_FRESH_READ | CONFIG_VERDICT))
+    ) {
+      link(el, c);
+      if (el._pendingValue === NOT_PENDING) return el._value;
+      stagedRead(c, el);
+      return el._pendingValue;
+    }
+  }
 
   let c: Owner | null = creatorPass(context);
 
