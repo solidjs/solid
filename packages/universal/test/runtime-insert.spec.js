@@ -441,8 +441,6 @@ describe("universal insert tail-branch coverage", () => {
     const marker = document.createTextNode("");
     parent.appendChild(marker);
 
-    // Static null + marker → normalize's `value != null ? value : ""`
-    // branch converts null to an empty string text node.
     r.insert(parent, null, marker);
     // An empty-string text node sits before the marker.
     expect(parent.firstChild.nodeType).toBe(3);
@@ -517,6 +515,17 @@ describe("universal applyRef", () => {
     const seen = [];
     r.applyRef([e => seen.push("a"), null, [undefined, e => seen.push("b")], false], el);
     expect(seen).toEqual(["a", "b"]);
+  });
+});
+
+// The compilers emit an unguarded `ref(() => forwarded, el)` for a const binding.
+describe("universal ref", () => {
+  it("ignores an omitted ref and still calls a provided one", () => {
+    const el = { tag: "c" };
+    const seen = [];
+    expect(() => r.ref(() => undefined, el)).not.toThrow();
+    r.ref(() => e => seen.push(e), el);
+    expect(seen).toEqual([el]);
   });
 });
 
@@ -696,7 +705,7 @@ describe("universal insert caching", () => {
     expect(parent.innerHTML).toBe("AB");
   });
 
-  it("uses a host-provided sentinel factory for pending multi inserts", () => {
+  function createSentinelRenderer() {
     const sentinels = [];
     const renderer = createRenderer({
       createElement(string) {
@@ -736,6 +745,45 @@ describe("universal insert caching", () => {
         return node.nextSibling;
       }
     });
+    return { renderer, sentinels };
+  }
+
+  it("inserts a numeric sentinel handle without converting it to text", () => {
+    const texts = [];
+    const renderer = createRenderer({
+      createTextNode: text => texts.push(text),
+      insertNode: (parent, node) => parent.push(node)
+    });
+    const parent = [];
+    renderer.insert(parent, null, null);
+    expect(texts).toEqual([""]);
+    expect(parent).toEqual([1]);
+  });
+
+  it("uses the host sentinel for an empty value beside a sibling", () => {
+    const { renderer } = createSentinelRenderer();
+    const parent = document.createElement("main");
+    const [value, setValue] = createSignal(null);
+    const sibling = document.createElement("p");
+
+    createRoot(() => {
+      renderer.insert(parent, value, null);
+      renderer.insert(parent, () => sibling, null);
+    });
+    flush();
+    expect(parent.innerHTML).toBe("<!--sentinel--><p></p>");
+
+    setValue(0);
+    flush();
+    expect(parent.innerHTML).toBe("0<p></p>");
+
+    setValue(false);
+    flush();
+    expect(parent.innerHTML).toBe("<!--sentinel--><p></p>");
+  });
+
+  it("uses a host-provided sentinel factory for pending multi inserts", () => {
+    const { renderer, sentinels } = createSentinelRenderer();
     const parent = document.createElement("div");
     const marker = document.createComment("marker");
     const [ready, setReady] = createSignal(false);

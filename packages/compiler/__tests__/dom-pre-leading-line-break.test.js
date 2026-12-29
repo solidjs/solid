@@ -44,7 +44,16 @@ export { flush };
 const [value, setValue] = createSignal("x");
 export { setValue };
 
+const Value = () => <>{value()}</>;
+
 const views = {
+  valueThenLineBreak: () => <pre>{value()}{"\\n"}{value()}</pre>,
+  valueThenLineBreakAndHandler: () => (
+    <pre>{value()}{"\\n"}<button onClick={() => setValue("clicked")}>{value()}</button></pre>
+  ),
+  componentThenEntity: () => <listing><Value />&#10;{"at "}<b class={value()}>end</b></listing>,
+  valuesThenLineBreak: () => <pre>{value()}{value()}{"\\n"}end</pre>,
+  valueThenEscapedEntity: () => <pre>{value()}{"&#10;"}end</pre>,
   lineBreak: () => <pre>{"\\n"}<b>{value()}</b></pre>,
   entity: () => <pre>&#10;<button onClick={() => setValue("clicked")}>{value()}</button></pre>,
   lineBreakAroundValue: () => <pre>{"\\n"}{value()}{"\\n"}</pre>
@@ -141,7 +150,7 @@ describe.each(["babel", "oxc"])("%s", compiler => {
       document.body.appendChild(root);
       const dispose = runtime.mount(root, view);
       runtime.flush();
-      return { pre: root.querySelector("pre"), dispose };
+      return { pre: root.querySelector("pre, listing"), dispose };
     }
 
     test("a lone line break before an element leaves the element walk intact", () => {
@@ -173,6 +182,34 @@ describe.each(["babel", "oxc"])("%s", compiler => {
         runtime.setValue("z");
         runtime.flush();
         expect(pre.textContent).toBe("z\n");
+      } finally {
+        dispose();
+      }
+    });
+
+    test.each([
+      ["valueThenLineBreak", "x\nx", "z\nz"],
+      ["componentThenEntity", "x\nat end", "z\nat end"],
+      ["valuesThenLineBreak", "xx\nend", "zz\nend"],
+      ["valueThenEscapedEntity", "x&#10;end", "z&#10;end"]
+    ])("%s keeps its text after a leading dynamic child", (view, initial, updated) => {
+      const { pre, dispose } = mount(view);
+      try {
+        expect(pre.textContent).toBe(initial);
+        runtime.setValue("z");
+        runtime.flush();
+        expect(pre.textContent).toBe(updated);
+      } finally {
+        dispose();
+      }
+    });
+
+    test("a line break after a leading value keeps the next element's handler attached", () => {
+      const { pre, dispose } = mount("valueThenLineBreakAndHandler");
+      try {
+        pre.querySelector("button").click();
+        runtime.flush();
+        expect(pre.textContent).toBe("clicked\nclicked");
       } finally {
         dispose();
       }

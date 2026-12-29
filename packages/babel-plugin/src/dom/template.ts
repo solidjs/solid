@@ -12,6 +12,7 @@ import {
   wrapForEffect
 } from "../shared/utils";
 import { setAttr } from "./element";
+import { ChildProperties } from "../../../web/src/constants.js";
 import { namesBindings } from "../config";
 import { bindingOptions } from "../shared/location";
 import type { NodePath } from "@babel/traverse";
@@ -233,6 +234,22 @@ function wrapReadShallow(path: NodePath, key: string, value: t.Expression): t.Ex
   );
 }
 
+// The browser changes `open` and `hidden` itself; the runtime tracks the first write of `multiple`.
+const AlwaysWritten = new Set(["class", "style", "open", "hidden", "multiple"]);
+
+function skipsEqualWrite({ key, tagName, styleProperty, classProperty }: DynamicBinding): boolean {
+  return (
+    !!classProperty ||
+    !(
+      styleProperty ||
+      AlwaysWritten.has(key) ||
+      key.startsWith("prop:") ||
+      ChildProperties.has(key) ||
+      isLockedDOMProperty(tagName, key)
+    )
+  );
+}
+
 function wrapDynamics(
   path: NodePath,
   dynamics: DynamicBinding[],
@@ -279,8 +296,11 @@ function wrapDynamics(
     : [];
 
   if (dynamics.length === 1) {
+    const guarded = skipsEqualWrite(dynamics[0]);
     const prevValue =
-      dynamics[0].key === "class" || dynamics[0].key === "style" ? t.identifier("_$p") : undefined;
+      guarded || dynamics[0].key === "class" || dynamics[0].key === "style"
+        ? t.identifier("_$p")
+        : undefined;
 
     if (
       dynamics[0].classProperty &&
@@ -291,6 +311,14 @@ function wrapDynamics(
     }
 
     const newValue = t.identifier("_v$");
+    const write = setAttr(path, dynamics[0].elem, dynamics[0].key, newValue, {
+      tagName: dynamics[0].tagName,
+      checkableInput: dynamics[0].checkableInput,
+      dynamic: true,
+      prevId: prevValue,
+      styleProperty: dynamics[0].styleProperty,
+      classProperty: dynamics[0].classProperty
+    });
     return t.expressionStatement(
       t.callExpression(effectWrapperId, [
         wrapForEffect(wrapReadShallow(path, dynamics[0].key, dynamics[0].value)),
@@ -298,14 +326,9 @@ function wrapDynamics(
           prevValue ? [newValue, prevValue] : [newValue],
           t.blockStatement([
             t.expressionStatement(
-              setAttr(path, dynamics[0].elem, dynamics[0].key, newValue, {
-                tagName: dynamics[0].tagName,
-                checkableInput: dynamics[0].checkableInput,
-                dynamic: true,
-                prevId: prevValue,
-                styleProperty: dynamics[0].styleProperty,
-                classProperty: dynamics[0].classProperty
-              })
+              guarded
+                ? t.logicalExpression("&&", t.binaryExpression("!==", newValue, prevValue!), write)
+                : write
             ),
             ...claimStatements
           ])

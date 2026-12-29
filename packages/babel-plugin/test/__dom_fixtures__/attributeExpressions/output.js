@@ -7,8 +7,8 @@ import { insert as _$insert } from "r-dom";
 import { memo as _$memo } from "r-dom";
 import { heldRead as _$heldRead } from "r-dom";
 import { addEvent as _$addEvent } from "r-dom";
-import { style as _$style } from "r-dom";
 import { readShallow as _$readShallow } from "r-dom";
+import { style as _$style } from "r-dom";
 import { setStyleProperty as _$setStyleProperty } from "r-dom";
 import { setAttribute as _$setAttribute } from "r-dom";
 import { effect as _$effect } from "r-dom";
@@ -170,8 +170,8 @@ _$setStyleProperty(_el$9, "background-color", /*@static*/ state.color);
 _el$9.textContent = /*@static*/ state.content;
 _$effect(
   () => state.name,
-  _v$ => {
-    _$setAttribute(_el$9, "name", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _$setAttribute(_el$9, "name", _v$);
   }
 );
 const template3 = _el$9;
@@ -181,8 +181,8 @@ _$className(_el$0, {
 });
 _$effect(
   () => state.class,
-  _v$ => {
-    _$setAttribute(_el$0, "className", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _$setAttribute(_el$0, "className", _v$);
   }
 );
 const template4 = _el$0;
@@ -301,8 +301,8 @@ var _el$28 = _tmpl$4();
 _$insert(_el$28, () => "t" in test && "true");
 _$effect(
   () => "t" in test,
-  _v$ => {
-    _$setAttribute(_el$28, "disabled", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _$setAttribute(_el$28, "disabled", _v$);
   }
 );
 const template23 = _el$28;
@@ -566,8 +566,8 @@ _$setStyleProperty(_el$93, "width", /*@static*/ props.width);
 _$setStyleProperty(_el$93, "height", props.height);
 _$effect(
   () => color(),
-  _v$ => {
-    _$setAttribute(_el$93, "something", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _$setAttribute(_el$93, "something", _v$);
   }
 );
 const template78 = _el$93;
@@ -703,8 +703,8 @@ _$className(_el$103, /* @static*/ style);
 _$insert(_el$103, count);
 _$effect(
   () => count(),
-  _v$ => {
-    _$setAttribute(_el$103, "aria-label", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _$setAttribute(_el$103, "aria-label", _v$);
   }
 );
 const template88 = _el$103;
@@ -788,8 +788,8 @@ function MyVideo() {
 var _el$118 = _tmpl$51();
 _$effect(
   () => !!isActive(),
-  _v$ => {
-    _el$118.classList.toggle("active", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _el$118.classList.toggle("active", _v$);
   }
 );
 const template94 = _el$118;
@@ -804,8 +804,8 @@ const template95 = _el$119;
 var _el$120 = _tmpl$52();
 _$effect(
   () => !!isActive(),
-  _v$ => {
-    _el$120.classList.toggle("active", _v$);
+  (_v$, _$p) => {
+    _v$ !== _$p && _el$120.classList.toggle("active", _v$);
   }
 );
 const template96 = _el$120;

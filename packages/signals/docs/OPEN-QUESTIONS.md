@@ -2,7 +2,7 @@
 
 **Status: one batch, 2026-10-07.** These are the places where two sources genuinely disagree, or where a ruling was read two ways within a day. The worker did not decide them. Each is laid out as a sequence with the candidate screens side by side; the answer is a column letter. Where the record already leans one way, that is said, with the evidence — but the fundamental is fixed by your answer here, not by the record.
 
-Three sections were drafted. **Q** stays while a ruled screen is still written out here; Q-7 (2026-10-12, from #3886) is open. A resolved confirmation is deleted once the rule carries it: Q-1 through Q-5, ruled 2026-10-09, and Q-6, ruled 2026-10-15 (B, now D-41), are carried by the fundamentals, the derived rules and the scenarios, and are deleted. **U** — ruled, not built (`it.fails` pins), confirm the ruling stands and say whether it is for 2.0. This file goes when U is answered.
+Three sections were drafted. **Q** stays while a ruled screen is still written out here; Q-7 (2026-10-12, from #3886) is open. A resolved confirmation is deleted once the rule carries it: Q-1 through Q-5, ruled 2026-10-09, Q-6, ruled 2026-10-15 (B, now D-41), and Q-9, ruled 2026-12-22 (a write during a first load is held alike through a memo: F-1, F-2), are carried by the fundamentals, the derived rules and the scenarios, and are deleted. **U** — ruled, not built (`it.fails` pins), confirm the ruling stands and say whether it is for 2.0. This file goes when U is answered.
 
 ---
 
@@ -32,14 +32,6 @@ An action guesses `x = 1` over committed `0`, and the guess reverts. The async m
 **Where the record leans.** F-9 reads as A everywhere: a pass that read only committed values asks the committed question. The build applies A to mainline writes that net back (D-8, K1/K1b) but keeps B under a guess, a lane or an unlinked (revived) node, because `#3427` pins B there.
 
 **Answer format that is enough:** `Q-8 A` or `Q-8 B`.
-
-### Q-9. A write during a first load: held alike through a memo? (from Milo's K2, 2026-11-15)
-
-`s` and `A = fetch(s)` are shown, with `A` either read directly or through `M = createMemo(() => A())`. While `A`'s first load is still out, `s := 1`. Today the screen shows `s = 0` (held) on the direct read, and `s = 1` through the memo.
-
-**Where the record leans.** F-1 says the shape of the graph never changes a screen, so the two must agree. F-2's wording says the write is held behind the first load, so the direct read (`s = 0`) is right and the memo path is the bug. K2 stays an `it.fails` pin until this is confirmed.
-
-**Answer format that is enough:** `Q-9 held` (both show `s = 0`) or a line.
 
 ---
 

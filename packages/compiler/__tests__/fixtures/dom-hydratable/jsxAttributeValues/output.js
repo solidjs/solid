@@ -28,13 +28,13 @@ _$effect(() => (() => {
 		return state.value;
 	}));
 	return _el$10;
-})(), (_v$) => {
-	_$setAttribute(_el$2, "data", _v$);
+})(), (_v$, _$p) => {
+	_v$ !== _$p && _$setAttribute(_el$2, "data", _v$);
 });
 const dynamicValue = _el$2;
 var _el$3 = _$getNextElement(_tmpl$2);
-_$effect((() => state.compute()), (_v$) => {
-	_$setAttribute(_el$3, "data", _v$);
+_$effect((() => state.compute()), (_v$, _$p) => {
+	_v$ !== _$p && _$setAttribute(_el$3, "data", _v$);
 });
 const iifeValue = _el$3;
 var _el$4 = _$getNextElement(_tmpl$2);

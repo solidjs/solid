@@ -1,4 +1,4 @@
-import { ext } from "./core.js";
+import { creatorPass, ext } from "./core.js";
 import {
   REACTIVE_CHECK,
   REACTIVE_DIRTY,
@@ -35,10 +35,7 @@ export function increaseHeapSize(n: number, heap: Heap): void {
 }
 
 function actualInsertIntoHeap(n: Computed<unknown>, heap: Heap) {
-  const parentHeight =
-    ((n._parent as Root)?._root
-      ? (n._parent as Root)._parentComputed?._height
-      : (n._parent as Computed<any> | null)?._height) ?? -1;
+  const parentHeight = creatorPass(n._parent)?._height ?? -1;
   if (parentHeight >= n._height) n._height = parentHeight + 1;
   const height = n._height;
   const heapAtHeight = heap._heap[height];
@@ -136,9 +133,19 @@ export function runHeap(heap: Heap, recompute: (el: Computed<unknown>) => void):
 function adjustHeight(el: Computed<unknown>, heap: Heap) {
   deleteFromHeap(el, heap);
   let newHeight = el._height;
+  // This pass's reads only (the link stamped with its generation, as
+  // async.ts tells a stale link): links past `_depsTail` are an earlier
+  // pass's, kept while the frame they fed is still committed (D-10). Two
+  // nodes whose old reads crossed each other's would otherwise lift each
+  // other forever (#5468); a pass that reads such a source again is lifted
+  // at the read.
   for (let d = el._deps; d; d = d._nextDep) {
     const dep = d._dep;
-    if ((dep as Computed<unknown>)._fn && (dep as Computed<unknown>)._height >= newHeight)
+    if (
+      (dep as Computed<unknown>)._fn &&
+      d._gen === el._depGen &&
+      (dep as Computed<unknown>)._height >= newHeight
+    )
       newHeight = (dep as Computed<unknown>)._height + 1;
   }
   if (el._height !== newHeight) {

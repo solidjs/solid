@@ -2,9 +2,7 @@ import h from "@solidjs/h";
 export type { JSX } from "./jsx.d.ts";
 import type { JSX } from "./jsx.d.ts";
 
-function Fragment(props: { children: JSX.Element }) {
-  return props.children;
-}
+const Fragment: (props: { children: JSX.Element }) => JSX.Element = h.Fragment;
 
 // Explicit return annotation keeps tsc from inlining `import("../../types/hyperscript").HyperElement`
 // in the emitted .d.ts; the public type is `JSX.Element`, not a relative path into the parent

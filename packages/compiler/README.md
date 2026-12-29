@@ -125,6 +125,7 @@ Pass `sourceMap: true` to receive a JSON source map string in `result.map`. For 
 - `effectWrapper`: import name string, or `false` to disable
 - `memoWrapper`: import name string, or `false` to disable
 - `wrapConditionals`
+- `lowerShow`: lower eligible `<Show>` components to conditional expressions (default `!dev`); ignored when `wrapConditionals` or `memoWrapper` is `false`
 - `staticMarker`
 - `validate`
 - `omitNestedClosingTags`

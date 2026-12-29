@@ -1401,6 +1401,8 @@ class FrameImpl {
       // version applies over the old root — and the install's flush runs it.
       const wire = this.#hasContent ? tierReady("wire") : null;
       if (wire === undefined) return;
+      // The root reveals styled, like a segment (#segmentReady); pins #5282.
+      if (unstyled(this.#store["seg::assets"], this)) return;
       const reason = wire ? "morph" : "materialize";
       this.#applyRoot(root.value, wire);
       this.#appliedRoot = root;
@@ -2317,13 +2319,7 @@ class FrameImpl {
     // styles never gate (the walk applied them at the record's arrival, in
     // the same flush, ahead of the segments). A segment with neither never
     // consults the tier: modules and preloads do not gate.
-    const assets = this.#store[`seg:${name}:assets`];
-    if (
-      assets &&
-      (assets.styles || assets.inlineStyles) &&
-      !tierReady("assets")?.gate(assets.styles || [], this)
-    )
-      return false;
+    if (unstyled(this.#store[`seg:${name}:assets`], this)) return false;
     // Structural prerequisite: the placeholder must exist in the range.
     return !!this.#findPlaceholder(name, root);
   }
@@ -2515,6 +2511,12 @@ export function makeFrameElement(id) {
 export function isFrameElement(node) {
   return node.nodeType === ELEMENT_NODE && node.hasAttribute(FRAME_ID_ATTR);
 }
+
+/** Whether an assets record's styles still hold the content they arrived with. */
+const unstyled = (assets, frame) =>
+  assets &&
+  (assets.styles || assets.inlineStyles) &&
+  !tierReady("assets")?.gate(assets.styles || [], frame);
 
 /** Returns the segment name for a `seg:<name>` content key, else `null`. */
 function segmentName(key) {

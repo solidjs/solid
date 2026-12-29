@@ -20,7 +20,9 @@ import { attrHooks } from "../core/attribution-hooks.js";
 import {
   CONFIG_AUTO_DISPOSE,
   CONFIG_VERDICT,
+  CONFIG_HELD,
   STATUS_ERROR,
+  REACTIVE_DISPOSED,
   STATUS_PENDING,
   STATUS_UNINITIALIZED
 } from "../core/constants.js";
@@ -32,6 +34,7 @@ import {
   handleAsync,
   landBySetter,
   propagateStatus,
+  retryReaches,
   settlePendingSource
 } from "../core/async.js";
 import { enqueueSub } from "../core/heap.js";
@@ -42,12 +45,14 @@ import {
   observeFlightHook,
   passLane,
   laneServedHook,
+  laneStageHook,
   setPassLane,
   question,
   schedule,
-  setQuestion
+  setQuestion,
+  transactions
 } from "../core/scheduler.js";
-import type { Computed, Signal } from "../core/types.js";
+import type { Computed, Link, Signal } from "../core/types.js";
 import type { Refreshable } from "../core/index.js";
 /** The optimistic engine's re-ask judgement (optimistic.ts installs it). */
 let storeAsk: ((fam: any) => ((n: any) => any) | void) | null = null;
@@ -59,6 +64,7 @@ import {
   $STORE,
   isStoreProxy,
   chainStore,
+  holdWithDerive,
   listRoot,
   reconcileStore,
   storeRunDirect as runDirect,
@@ -72,6 +78,7 @@ import {
   isWrappable,
   markRawIngest,
   setWriteOverride,
+  writeOverride,
   type NoArray,
   type NoFn,
   type ProjectionOptions,
@@ -92,70 +99,77 @@ import {
  * bracket, so `Object.keys(state)` in a derive continuation fired the gate.
  */
 function wrapDraft(
-  inner: any,
+  root: any,
   isActive: () => boolean,
-  aroundWrite?: (op: () => void) => void,
-  shallow?: boolean,
-  afterWrite?: () => void,
-  asking?: () => number
+  aroundWrite: ((op: () => void) => void) | undefined,
+  shallow: boolean,
+  afterWrite: () => void,
+  asking: () => number
 ): any {
-  const mutate = (op: () => void): true => {
-    if (!isActive()) return true;
-    setWriteOverride(true);
-    // A continuation's write is the flight's answer: it asks the flight's
-    // question (A18 provenance — a landing beneath a newer guess is held,
-    // not a correction; lanes.ts `laneWrite`).
-    const prevQ = question;
-    if (asking !== undefined) setQuestion(asking());
-    try {
-      aroundWrite ? aroundWrite(op) : op();
-    } finally {
-      setWriteOverride(false);
-      setQuestion(prevQ);
-    }
-    if (afterWrite) afterWrite();
-    return true;
-  };
   const read = <T>(op: () => T): T => {
+    const prevOverride = writeOverride;
     setWriteOverride(true);
     try {
       return op();
     } finally {
-      setWriteOverride(false);
+      setWriteOverride(prevOverride);
     }
   };
-  const traps: ProxyHandler<any> = {
-    get(_, prop) {
-      const value = read(() => inner[prop]);
-      return !shallow && prop !== $STORE && isWrappable(value)
-        ? wrapDraft(value, isActive, aroundWrite, false, afterWrite, asking)
-        : value;
-    },
-    has: (_, prop) => read(() => prop in inner),
-    set: (_, prop, value) =>
-      mutate(() => {
-        inner[prop] = value;
-      }),
-    deleteProperty: (_, prop) =>
-      mutate(() => {
-        delete inner[prop];
-      }),
-    ownKeys: () => read(() => Reflect.ownKeys(inner)),
-    getPrototypeOf: () => protoOf(inner),
-    getOwnPropertyDescriptor(target, prop) {
-      const d = read(() => Reflect.getOwnPropertyDescriptor(inner, prop));
-      if (d) {
-        d.configurable = prop !== "length" || !Array.isArray(target);
-        if (!d.configurable) d.writable = true;
+  const mutate = (op: () => void): true => {
+    if (isActive()) {
+      // A continuation's write is the flight's answer: it asks the flight's
+      // question (A18 provenance — a landing beneath a newer guess is held,
+      // not a correction; lanes.ts `laneWrite`).
+      const prevQ = question;
+      setQuestion(asking());
+      try {
+        read(aroundWrite ? () => aroundWrite(op) : op);
+      } finally {
+        setQuestion(prevQ);
       }
-      return d;
-    },
-    defineProperty: (_, prop, desc) =>
-      mutate(() => {
-        Reflect.defineProperty(inner, prop, desc);
-      })
+      afterWrite();
+    }
+    return true;
   };
-  return new Proxy(Array.isArray(inner) ? [] : {}, traps);
+  // One wrapper per row for this derivation, so a row found by reference is
+  // the row `indexOf` reads (#5526).
+  const drafts = new WeakMap<object, any>();
+  const wrap = (inner: any): any => {
+    let draft = drafts.get(inner);
+    if (draft !== undefined) return draft;
+    const traps: ProxyHandler<any> = {
+      get(_, prop) {
+        const value = read(() => inner[prop]);
+        return !shallow && prop !== $STORE && isWrappable(value) ? wrap(value) : value;
+      },
+      has: (_, prop) => read(() => prop in inner),
+      set: (_, prop, value) =>
+        mutate(() => {
+          inner[prop] = value;
+        }),
+      deleteProperty: (_, prop) =>
+        mutate(() => {
+          delete inner[prop];
+        }),
+      ownKeys: () => read(() => Reflect.ownKeys(inner)),
+      getPrototypeOf: () => protoOf(inner),
+      getOwnPropertyDescriptor(target, prop) {
+        const d = read(() => Reflect.getOwnPropertyDescriptor(inner, prop));
+        if (d) {
+          d.configurable = prop !== "length" || !Array.isArray(target);
+          if (!d.configurable) d.writable = true;
+        }
+        return d;
+      },
+      defineProperty: (_, prop, desc) =>
+        mutate(() => {
+          Reflect.defineProperty(inner, prop, desc);
+        })
+    };
+    drafts.set(inner, (draft = new Proxy(Array.isArray(inner) ? [] : {}, traps)));
+    return draft;
+  };
+  return wrap(root);
 }
 
 function cloneState<T extends object>(v: T, shallow: boolean): T {
@@ -180,8 +194,8 @@ function wakeFamily(fam: StoreFamily): void {
   fam._woke = true;
   // A leaf the optimistic engine keeps off the wake (`ask`).
   const skip = storeAsk?.(fam);
-  forEachFamilyNode(fam, n => {
-    if (n._subs === null || skip?.(n)) return;
+  for (const n of fam.live) {
+    if (skip?.(n)) continue;
     // The leaf carries the derive's pending as a propagated copy, as a memo
     // between them would: a dependent recovering one branch stays pending
     // through a leaf it still reads (core `retryReaches`), and the landing's
@@ -192,7 +206,7 @@ function wakeFamily(fam: StoreFamily): void {
     // queued for the frame (held with it: the frame waits on the flight
     // through them, `blocked`).
     propagateStatus(n as unknown as Computed<any>, STATUS_PENDING, error);
-  });
+  }
 }
 
 /** The derive's flight rejected: every live reader of the family
@@ -201,14 +215,13 @@ function wakeFamily(fam: StoreFamily): void {
  * would see the one error twice (D-41: the arm runs once, at the reveal; as
  * core `propagateStatus` re-notifies no reader of an error it carries). A
  * re-run of the derive meets an upstream error again, the same object, when
- * a reader's pull retries it or a held error's commit dirties it (#4457). */
+ * a held error's commit dirties it (#4457). */
 function errorFamily(fam: StoreFamily, error?: unknown): void {
-  forEachFamilyNode(fam, n => {
-    if (n._subs === null) return;
+  for (const n of fam.live) {
     forEachDependent(n as unknown as Computed<any>, sub => {
       (sub._statusFlags & STATUS_ERROR && sub._x!._error === error) || enqueueSub(sub);
     });
-  });
+  }
   schedule();
 }
 
@@ -219,9 +232,15 @@ function settleFamily(fam: StoreFamily): void {
   if (!fam._woke) return;
   fam._woke = false;
   const fw = fam.node!;
-  forEachFamilyNode(fam, n => {
-    if (n._subs !== null) settlePendingSource(n as unknown as Computed<any>, fw);
-  });
+  // Copies only retire during this walk. Resume at the last live path so
+  // a reader of many leaves scans each prefix just once.
+  const cursors = new Map<Computed<any>, Link>();
+  const reaches = (node: Computed<any>) => {
+    const link = retryReaches(node, fw, cursors.get(node));
+    if (link) cursors.set(node, link);
+    return link;
+  };
+  for (const n of fam.live) settlePendingSource(n as unknown as Computed<any>, fw, reaches);
   // The landing is the derive's change for a reader parked on the derive
   // itself, whatever status the landing pass began from (an errored derive
   // re-asked: a reader that met the error has no leaf to learn it from).
@@ -242,28 +261,6 @@ function familyStatus(this: StoreFamily, status: number, error?: unknown): void 
   // The error rides along: a reader the derive's own pass already handed it
   // (a sync derive re-run in the same flush) is not handed it again.
   else if (status & STATUS_ERROR) errorFamily(this, error);
-}
-
-/** The family's targets with a node. A write leaves a node where the deep
- * store mutates the raw, so `size` (core `observeFlight`, #4479: an unread
- * store's derive holds nothing, F-3, D-11) counts only a target a reader
- * holds a node of. */
-class Live extends Set<any> {
-  get size(): number {
-    const read = (n: any) => n?._subs != null;
-    for (const t of this)
-      if (read(t.k) || [t.n, t.h].some(m => m && Object.values(m).some(read))) return 1;
-    return 0;
-  }
-}
-function forEachFamilyNode(fam: StoreFamily, fn: (n: Signal<any>) => void): void {
-  for (const t of fam.live) {
-    const nodes = t.n;
-    if (nodes !== null) for (const key of Reflect.ownKeys(nodes)) fn(nodes[key as any]);
-    const has = t.h;
-    if (has !== null) for (const key of Reflect.ownKeys(has)) fn(has[key as any]);
-    if (t.k !== null) fn(t.k);
-  }
 }
 
 /** The derive's pass: run `fn` against a draft of the store; commit its
@@ -351,6 +348,12 @@ export function runProjectionComputed<T extends object>(
                   ),
                   false
                 );
+                // An equal leaf skipped by reconcile can be held without a reader (F-6).
+                if (laneStageHook && passLane !== null)
+                  for (const tx of transactions)
+                    for (const n of tx._nodes)
+                      if (n._config & CONFIG_HELD && (n as any)._host?._fam === fam)
+                        holdWithDerive((n as any)._host, n);
               } finally {
                 setQuestion(prevQ);
               }
@@ -388,8 +391,7 @@ export function runProjectionComputed<T extends object>(
           // they do not subscribe to the derive. Pending again (a NotReady
           // rejection): the wake, as for the pass. Errored: every live
           // reader re-derives and meets the error at its pull (memo parity,
-          // #2897) — and the flush that runs them advances the clock, so a
-          // later tracked re-read may retry (core `read`). A held derive's
+          // #2897). A held derive's
           // error is staged (D-41, #4489): a reader in the hold derives from
           // the staging and stages its own error with the frame; one served
           // the screen (an untracked read included) reads the committed
@@ -451,7 +453,7 @@ export function createProjectionInternal<T extends object = {}>(
   const fam: StoreFamily = {
     map: new WeakMap(),
     node: null,
-    live: new Live(),
+    live: new Set(),
     st: familyStatus,
     _shallow: !!options?.shallow,
     opt,
@@ -526,7 +528,7 @@ export function makeDerivedStore<T extends object = {}>(
   options?: ProjectionOptions
 ): [Refreshable<Store<T>>, (f: (draft: T) => T | void) => void] {
   const store = createProjectionInternal(fn, seed, options);
-  (store as any)[$STORE]._fam.ow = true;
+  (store as any)[$STORE]._fam.set = storeSetter;
   return [store, (f: (draft: T) => T | void): void => storeSetter(store, f)];
 }
 
@@ -534,5 +536,7 @@ export function makeDerivedStore<T extends object = {}>(
  * lanes (A17, #2864: a guess mid-refetch stands in for the flight) and
  * marks (an ambient `affects()` over a declared reload lives to the
  * landing) read it. */
-GlobalQueue._slotFlight = (n: Signal<any>): boolean =>
-  ((n as any)._host?._fam?.node?._statusFlags & STATUS_PENDING) !== 0;
+GlobalQueue._slotFlight = (n: Signal<any>): boolean => {
+  const derive = (n as any)._host?._fam?.node;
+  return (derive?._statusFlags & STATUS_PENDING) !== 0 && !(derive._flags & REACTIVE_DISPOSED);
+};

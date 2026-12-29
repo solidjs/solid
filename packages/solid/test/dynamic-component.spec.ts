@@ -69,6 +69,21 @@ describe("dynamicComponent", () => {
     expect(Comp({ n: "1" })).toBe("frozen-1");
   });
 
+  test("reactive mode renders frozen and non-extensible component functions in dev mode", () => {
+    const Frozen = Object.freeze((props: { n: string }) => `frozen-${props.n}`);
+    const Sealed = Object.preventExtensions((props: { n: string }) => `sealed-${props.n}`);
+    const [which, setWhich] = createSignal(true);
+    let view!: () => string;
+    createRoot(() => {
+      const Comp = dynamicComponent(() => (which() ? Frozen : Sealed));
+      view = Comp({ n: "1" }) as () => string;
+    });
+    expect(view()).toBe("frozen-1");
+    setWhich(false);
+    flush();
+    expect(view()).toBe("sealed-1");
+  });
+
   test("a kept server-component binding delivers the new address without remounting", () => {
     let calls = 0;
     let address!: () => string;

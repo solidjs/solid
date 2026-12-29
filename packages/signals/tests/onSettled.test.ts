@@ -161,6 +161,16 @@ it("should reject a returned cleanup from a nested onSettled (#2766)", () => {
   resetErrorHalt();
 });
 
+it("should report a non-function return in an unowned scope as an invalid cleanup (#5440)", () => {
+  // @ts-ignore intentionally invalid to exercise the dev runtime error path
+  onSettled(() => Promise.resolve());
+
+  expect(() => flush()).toThrow(
+    "onSettled callback returned an invalid cleanup value. Return a cleanup function or undefined."
+  );
+  resetErrorHalt();
+});
+
 it("should throw on invalid cleanup values", () => {
   createRoot(() => {
     // @ts-ignore intentionally invalid to exercise the dev runtime error path

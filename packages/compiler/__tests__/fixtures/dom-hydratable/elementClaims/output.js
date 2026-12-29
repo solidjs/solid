@@ -33,8 +33,8 @@ _$claimElement(_el$2);
 const staticWrites = _el$2;
 var _el$3 = _$getNextElement(_tmpl$3);
 var _o$ = _$getOwner();
-_$effect(() => href(), (_v$) => {
-	_$setAttribute(_el$3, "href", _v$);
+_$effect(() => href(), (_v$, _$p) => {
+	_v$ !== _$p && _$setAttribute(_el$3, "href", _v$);
 	_$claimElement(_el$3, _o$);
 });
 // One dynamic binding: the claim is the tail of the binding effect, under
@@ -78,8 +78,8 @@ _$effect(() => {
 const nested = _el$5;
 var _el$9 = _$getNextElement(_tmpl$6);
 var _o$4 = _$getOwner();
-_$effect(() => action(), (_v$) => {
-	_$setAttribute(_el$9, "action", _v$);
+_$effect(() => action(), (_v$, _$p) => {
+	_v$ !== _$p && _$setAttribute(_el$9, "action", _v$);
 	_$claimElement(_el$9, _o$4);
 });
 // A form claims on `action`.

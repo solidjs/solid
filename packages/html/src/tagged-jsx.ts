@@ -23,6 +23,7 @@ import {
   claimElement,
   SVGElements,
   MathMLElements,
+  Namespaces,
   VoidElements,
   RawTextElements,
   trustedHTML,
@@ -52,6 +53,15 @@ function createHtml() {
           ? MATHML_NS
           : ns || (SVGElements.has(name) ? SVG_NS : MathMLElements.has(name) ? MATHML_NS : ns);
     return ns ? document.createElementNS(ns, name) : document.createElement(name);
+  };
+
+  // The HTML parser puts `xlink:` and `xml:` attributes of SVG and MathML
+  // elements in their namespaces; without one `xlink:href` is inert.
+  const setStaticAttribute = (elem: Element, name: string, value: string) => {
+    const foreign = elem.namespaceURI === SVG_NS || elem.namespaceURI === MATHML_NS;
+    const prefix = foreign && /^(xlink|xml):/.exec(name)?.[1];
+    if (prefix) elem.setAttributeNS(Namespaces[prefix], name, value);
+    else elem.setAttribute(name, value);
   };
 
   // Internal: build a tagged JSX tag bound to a component registry.
@@ -147,13 +157,27 @@ function createHtml() {
         // Props located after spread need to be applied after spread for possible overrides.
         node.props = node.props.filter(prop => {
           if (prop.type === STATIC_PROP) {
+            // <select> and <textarea> have no `value` attribute. As in the
+            // compilers, a textarea's value is its text and a select's is a
+            // property. An unchanged `prop:` isn't written again, so an update to
+            // another attribute keeps the user's choice. Next to a spread it stays
+            // a prop, for the two to merge.
+            if (prop.name === "value" && (node.name === "select" || node.name === "textarea")) {
+              if (node.props.some(p => p.type === SPREAD_PROP)) return true;
+              if (node.name === "textarea") {
+                elem.textContent = prop.value;
+                node.children = [];
+                return false;
+              }
+              prop.name = "prop:value";
+            }
             if (prop.name.startsWith("prop:") || prop.name === "children") return true;
-            elem.setAttribute(prop.name, prop.value);
+            setStaticAttribute(elem, prop.name, prop.value);
             if (!hasSpread && prop.name === claimAttr) node.claim = true;
             return hasSpread;
           } else if (prop.type === BOOLEAN_PROP) {
-            if (prop.name === "children") return true;
-            elem.setAttribute(prop.name, "");
+            if (prop.name.startsWith("prop:") || prop.name === "children") return true;
+            setStaticAttribute(elem, prop.name, "");
             if (!hasSpread && prop.name === claimAttr) node.claim = true;
             return hasSpread;
           } else if (prop.type === SPREAD_PROP) {
@@ -296,7 +320,7 @@ function createHtml() {
           break;
         case SPREAD_PROP:
           const spreadValue = values[prop.value];
-          if (!spreadValue || typeof spreadValue !== "object")
+          if (spreadValue && typeof spreadValue !== "object")
             throw new Error("Can only spread objects");
           sources.push(own, spreadValue);
           own = {};

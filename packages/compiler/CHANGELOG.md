@@ -1,5 +1,14 @@
 # @solidjs/compiler
 
+## 2.0.5
+
+### Patch Changes
+
+- 4bc5454: Declare and document the existing `lowerShow` compiler option so TypeScript callers can use it without a cast.
+- a20f92a: Preserve zero, NaN, and false in hydratable SSR textContent bindings while keeping a text node for empty values.
+- e8cf280: Compile an element with many sibling children in time linear in the sibling count. The DOM transform derived three facts per child by rescanning its siblings: whether the child needs a walk id (`detectExpressions`), whether a dynamic slot is boxed by text, and whether the parent has more than one child. It now computes them once per element. Output is unchanged.
+- 93470ef: An attribute or class toggle that is the only dynamic binding in its template no longer writes to the DOM when its expression re-runs with an equal value. Templates with two or more dynamic bindings already skipped the write. Properties, style properties, `open`, `hidden` and `multiple` are still written on every run.
+
 ## 2.0.4
 
 ### Patch Changes

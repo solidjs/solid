@@ -25,6 +25,8 @@ import {
   StyledIsland,
   computeRuns,
   setHeadShellStarted,
+  SplitBodyApp,
+  setSplitBodyStatus,
   APP_ROOT_MARKUP,
   STYLED_LATE_CSS
 } from "../harness/document-shell.jsx";
@@ -198,6 +200,32 @@ describe("document-shell pattern — client hydrate (#3000)", () => {
     warn.mockRestore();
     dispose();
     setHeadShellStarted(false);
+  });
+
+  test("a slot after a component's <body> hydrates as a sibling of <body>", async () => {
+    (globalThis as any)._$HY = { events: [], completed: new WeakSet(), r: {}, fe() {} };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { html } = JSON.parse(
+      readFileSync(resolve(artifactsDir, "document-split-body.json"), "utf-8")
+    ) as { html: string };
+
+    document.open();
+    document.write(html);
+    document.close();
+    const body = document.body;
+
+    const dispose = hydrate(() => <SplitBodyApp />, document);
+    flush();
+
+    expect(document.body).toBe(body);
+    setSplitBodyStatus("started");
+    flush();
+    expect(document.getElementById("split-status")!.textContent).toBe("started");
+
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+    dispose();
+    setSplitBodyStatus("waiting");
   });
 
   test("useHead stylesheets: loading sheets neither halt hydration nor resume a gated fragment early", async () => {

@@ -1360,8 +1360,8 @@ export function spread(node, props, skipChildren, skip, name, loc) {
   };
   effect(read(collect), apply);
   if ("_SOLID_DEV_") unscopedByDesign = node;
-  if (!skipChildren && !(skip !== undefined && skip("children"))) {
-    if (typeof props !== "function" && props != null && hasStaticKeys(props)) {
+  if (!skipChildren && !(skip !== undefined && skip("children")) && props) {
+    if (typeof props !== "function" && hasStaticKeys(props)) {
       // A plain object's key set can't change reactively — nor can a
       // merge/omit view's over plain objects, and its descriptor trap tells
       // the truth about the owning leaf: no `children` key means nothing to
@@ -3279,20 +3279,20 @@ function eventHandler(e, container, state) {
 // (#5166). Its resume releases the wait first; a marked node that shows up
 // among the items again is claimed.
 function keepPending(value, current) {
-  if (!sharedConfig.boundaryScopes?.size || !current?.forEach) return value;
-  const items = [].concat(value ?? []);
-  let kept;
-  current.forEach((n, k) => {
-    const at = items.indexOf(current[k - 1]) + 1;
-    if (items.includes(n)) n._$u = 0;
-    // The same text at its place is its boundary's own render: the text
-    // adoption claims the node there. (An element has no `data`.)
-    else if (n._$u && n.data != "" + items[at]) {
-      items.splice(at, 0, n);
-      kept = items;
-    }
-  });
-  return kept || value;
+  if (sharedConfig.boundaryScopes?.size)
+    current?.forEach?.((n, k) => {
+      if (!n._$u) return;
+      const items = [].concat(value ?? []);
+      const at = items.indexOf(current[k - 1]) + 1;
+      if (items.includes(n)) n._$u = 0;
+      // The same text at its place is its boundary's own render: the text
+      // adoption claims the node there. (An element has no `data`.)
+      else if (n.data != "" + items[at]) {
+        items.splice(at, 0, n);
+        value = items;
+      }
+    });
+  return value;
 }
 
 function insertExpression(parent, value, current, marker) {
@@ -3633,7 +3633,8 @@ function gatherHydratable(element, root) {
     const node = templates[i];
     if (inFrame !== undefined && inFrame(node)) continue;
     const key = node.getAttribute("_hk");
-    if (!registry.has(key)) registry.set(key, node);
+    // Live node wins over a detached fallback gathered earlier (#5411).
+    if (!registry.get(key)?.isConnected) registry.set(key, node);
   }
 } /** Hydration-walk primitive; not for hand-written code. @internal */
 export function getHydrationKey(): string | undefined;

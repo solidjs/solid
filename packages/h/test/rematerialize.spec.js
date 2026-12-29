@@ -173,6 +173,25 @@ describe("render(h(App), el)", () => {
     dispose();
   });
 
+  test("an App returning h.Fragment with a single accessor updates its content", () => {
+    const [published, setPublished] = createSignal(false);
+    const [label, setLabel] = createSignal("Published");
+    const Notice = () => h("strong", label);
+    const App = () => h(h.Fragment, null, () => (published() ? h(Notice) : "Draft"));
+    const el = document.createElement("div");
+    const dispose = render(h(App), el);
+    expect(el.textContent).toBe("Draft");
+    setPublished(true);
+    flush();
+    expect(el.innerHTML).toBe("<strong>Published</strong>");
+    const notice = el.firstChild;
+    setLabel("Published online");
+    flush();
+    expect(el.textContent).toBe("Published online");
+    expect(el.firstChild).toBe(notice);
+    dispose();
+  });
+
   test("an App returning h.Fragment with multiple children resolves tagged thunks once", () => {
     const [on, setOn] = createSignal(false);
     let created = 0;

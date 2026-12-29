@@ -13,6 +13,7 @@ import {
   Shell,
   HeadShellApp,
   RegistryOnlyHeadApp,
+  SplitBodyApp,
   StyledIsland,
   APP_ROOT_MARKUP,
   STYLED_SHELL_CSS,
@@ -92,6 +93,13 @@ describe("document-shell pattern — server render (#3000)", () => {
     );
 
     writeArtifact("document-shell-registry-only-head", { html });
+  });
+
+  test("a slot after <body> renders after </body>", async () => {
+    const html = (await collectChunks(() => <SplitBodyApp />)).join("");
+    writeArtifact("document-split-body", { html });
+
+    expect(html).toMatch(/<\/body><!--\/--><!--\$--><!--\/--><\/html>$/);
   });
 
   test("useHead stylesheets: shell sheet in the head, late sheet gates its fragment swap", async () => {

@@ -1,4 +1,4 @@
-import { CONFIG_TRANSPARENT } from "./constants.js";
+import { CONFIG_CHILDREN_FORBIDDEN, CONFIG_TRANSPARENT } from "./constants.js";
 import { DEV } from "./dev.js";
 import { getOwner } from "./owner.js";
 import type { Owner } from "./types.js";
@@ -27,7 +27,9 @@ export function signalName(node: object | undefined): string | undefined {
 
 function identify(node: object): void {
   let o = getOwner();
-  if (!o) return;
+  // A tracked-effect body is client-only (the server never runs it), so a
+  // signal made there has no server counterpart to match: leave it unnamed.
+  if (!o || o._config & CONFIG_CHILDREN_FORBIDDEN) return;
   while (o._config & CONFIG_TRANSPARENT && o._parent) o = o._parent;
   if (o.id == null) return;
   const gen = (o as any)._depGen as number | undefined;

@@ -33,6 +33,16 @@ test("#4937 intrinsic element, condition false from the start", () => {
   dispose();
 });
 
+test.each([
+  [false, "<input>"],
+  [true, '<input type="search">']
+])("#4937 childless intrinsic element with a static spread, condition %s", (on, html) => {
+  const attrs = on && { type: "search" as const };
+  const { root, dispose } = mount(() => <input {...attrs} />);
+  expect(root.innerHTML).toBe(html);
+  dispose();
+});
+
 test("#4937 component and element, condition turns false and back", () => {
   const [on, setOn] = createSignal(true);
   const { root, dispose } = mount(() => (

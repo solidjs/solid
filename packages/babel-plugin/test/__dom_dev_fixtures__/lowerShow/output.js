@@ -143,8 +143,8 @@ const Callback = () =>
           });
           _$effect(
             () => u().id,
-            _v$ => {
-              _$setAttribute(_el$6, "title", _v$);
+            (_v$, _$p) => {
+              _v$ !== _$p && _$setAttribute(_el$6, "title", _v$);
             },
             {
               name: "span.title",

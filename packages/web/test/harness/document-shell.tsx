@@ -192,3 +192,23 @@ export function StyledIsland() {
     </main>
   );
 }
+
+export const [splitBodyStatus, setSplitBodyStatus] = createSignal("waiting");
+
+function SplitBody() {
+  return (
+    <body>
+      <p id="split-status">{splitBodyStatus()}</p>
+    </body>
+  );
+}
+
+export function SplitBodyApp() {
+  return (
+    <html>
+      <head></head>
+      <SplitBody />
+      {false}
+    </html>
+  );
+}

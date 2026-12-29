@@ -1,6 +1,7 @@
 import {
   createMemo,
   createReaction,
+  createOwner,
   createRoot,
   createSignal,
   flush,
@@ -196,4 +197,22 @@ describe("replacing an arm whose tracking read did not finish", () => {
       dispose();
     }
   });
+});
+
+it("track() takes no child id (the server's reaction creates no node)", () => {
+  const idAfter = (before: () => void) =>
+    createRoot(
+      () => {
+        before();
+        return createOwner().id;
+      },
+      { id: "r" }
+    );
+  const plain = idAfter(() => {});
+  expect(
+    idAfter(() => {
+      const track = createReaction(() => {});
+      track(() => {});
+    })
+  ).toBe(plain);
 });
