@@ -334,7 +334,8 @@ export interface Transaction {
   /** A lane: the clock of the seam a guess re-asked in it (guesses.ts
    * `applyGuesses`) — judged with that guess's passes, next round (#4775).
    * A transaction: set once its frame's readers re-derived in it (`reruns`), so
-   * it does that once per judgement; cleared when it is found blocked. */
+   * it does that once per judgement; cleared when it is found blocked. Unset
+   * until a seam judges it or a pass holds in it (`unheld`). */
   _reguessed?: number;
   /** The lane the readers of this transaction's verdicts (`isPending`,
    * `latest`) break out into — a guess the system supplies: "pending, until
@@ -531,6 +532,17 @@ export function joinFuture(t: Transaction | null): void {
     if (t === null || l) flushTransaction = l || newTransaction(false);
   } else if (l) merge(l, f);
   if (!globalQueue._running) schedule();
+  // A pass holds the frame: the hold is no longer empty (`unheld`).
+  else if (observeFlightHook && f) f._reguessed ||= 0;
+}
+/** Whether the flush has no hold when a verdict read asks. The transaction of
+ * an action that ended before any seam judged it holds nothing yet: the flush
+ * gives it up, so the seam answers the read as it does for the same writes
+ * outside an action (F-1, D-25, #5796). */
+export function unheld(): boolean {
+  const t = flushTransaction;
+  if (t?._acted && !(t._open || t._nodes.length || t._reguessed! >= 0)) flushTransaction = null;
+  return !flushTransaction;
 }
 /** An action started inside a flush whose slice staged nothing is its own
  * frame: the writes of this flush's effects and of the next tick do not join it
@@ -1515,13 +1527,13 @@ export function reruns(u: Transaction, seat?: boolean): number | undefined {
   let frame: number | undefined;
   for (const r of u._reruns.splice(0)) {
     // Not a reader of the frame (`until`, `refresh`), or one another hold is
-    // removing, which no parked round re-runs: it waits for the commit.
-    if (seat && (!(r._config & CONFIG_FRAME) || r._flags & REACTIVE_ZOMBIE)) {
+    // removing, which no parked round re-runs: it waits for the commit. So does
+    // a probe: asked again in the hold, it would hold what it reports on, and
+    // show the held content it opens (F-1, F-6, #5789, #5796).
+    const probe = observeFlightHook && r._config & CONFIG_VERDICT;
+    if (seat && (probe || !(r._config & CONFIG_FRAME) || r._flags & REACTIVE_ZOMBIE)) {
       u._reruns.push(r);
-    } else if (
-      !(r._flags & REACTIVE_DISPOSED) &&
-      (r._flags & REACTIVE_FRAME_READ || (observeFlightHook && r._config & CONFIG_VERDICT))
-    ) {
+    } else if (!(r._flags & REACTIVE_DISPOSED) && (probe || r._flags & REACTIVE_FRAME_READ)) {
       // Any reader, memo or effect: the held runs read it, so shown first they
       // showed the stale pass beside a frame about to replace it (F-1, #4407,
       // #4648). One that asks was served the screen and asked the screen's

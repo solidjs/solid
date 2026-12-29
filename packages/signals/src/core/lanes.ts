@@ -1353,9 +1353,15 @@ function landing(u: Transaction): void {
 function walk(u: Transaction): void {
   // A reader served a kept guess re-derives after this landing (`endLanes`).
   const kept = guessed && u._nodes.some(n => marked.has(n));
-  // A stale-reader memo re-derives onto a question of its own, and the landing's
+  // A stale-reader memo or probe re-derives onto a question of its own, and the landing's
   // held runs wait for a re-derivation (`land`).
-  if (!kept && !u._reruns.some(r => !(r as any)._type && r._flags & REACTIVE_FRAME_READ)) return;
+  if (
+    !kept &&
+    !u._reruns.some(
+      r => (!(r as any)._type || r._config & CONFIG_VERDICT) && r._flags & REACTIVE_FRAME_READ
+    )
+  )
+    return;
   waiting ||= new WeakSet();
   // The hold's own effects wait with its held runs, or a landing answer shows
   // beside content the hold still keeps back (F-1, F-2).
