@@ -3415,6 +3415,8 @@ export function renderToStream(code, options = {}) {
     html = root(
       d => {
         dispose = () => {
+          // Once: the next render may already own this pooled root (#5805).
+          dispose = () => {};
           // The render is over: no later read finds its trace (see above).
           context.trace = undefined;
           if (onAbort) signal.removeEventListener("abort", onAbort);
