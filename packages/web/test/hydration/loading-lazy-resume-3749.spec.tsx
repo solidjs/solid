@@ -471,13 +471,11 @@ describe("#3749: Loading around lazy() keeps server nodes in place on a late mod
     container = document.createElement("div");
     document.body.appendChild(container);
     container.innerHTML =
-      "<main _hk=0000><div _hk=00010><!--$--><div _hk=000110><p _hk=0001110>Child <!--$-->0<!--/--></p></div><!--/--><p>Sibling</p></div></main><footer _hk=1>Footer</footer>";
+      '<main _hk=0000><div _hk=00010><!--$--><div _hk=000110><p _hk=0001110>Child <!--$-->0<!--/--></p></div><!--/--><p>Sibling</p></div></main><footer _hk=1>Footer</footer>';
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const serverHome = container.querySelector("main > div")!;
-    const sibling = [...container.querySelectorAll("main p")].find(
-      p => p.textContent === "Sibling"
-    )!;
+    const sibling = [...container.querySelectorAll("main p")].find(p => p.textContent === "Sibling")!;
     const footer = container.querySelector("footer")!;
 
     let land!: () => void;
