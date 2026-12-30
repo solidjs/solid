@@ -281,11 +281,10 @@ type SharedConfig = {
  *
  * @internal
  */
-export const sharedConfig: SharedConfig = {
-  hydrating: false,
-  registry: undefined,
-  done: false
-};
+export const sharedConfig = {
+  // On the prototype: V8 slows an object whose own data property turns into an accessor.
+  __proto__: { done: false, hydrating: false }
+} as unknown as SharedConfig;
 
 // Installed on sharedConfig by enableHydration(): defining it in the object
 // literal above retains getContext/NoHydrateContext/getNextChildId (and the
@@ -1646,7 +1645,12 @@ export function enableHydration() {
 
   _hydratingValue = sharedConfig.hydrating;
   _doneValue = sharedConfig.done;
-  Object.defineProperty(sharedConfig, "hydrating", {
+  Object.defineProperties(sharedConfig, hydrationAccessors);
+}
+
+// Shared by every call: V8 also slows an object whose accessor is replaced by another.
+const hydrationAccessors: PropertyDescriptorMap = {
+  hydrating: {
     get() {
       return _hydratingValue;
     },
@@ -1675,8 +1679,8 @@ export function enableHydration() {
     },
     configurable: true,
     enumerable: true
-  });
-  Object.defineProperty(sharedConfig, "done", {
+  },
+  done: {
     get() {
       return _doneValue;
     },
@@ -1686,8 +1690,8 @@ export function enableHydration() {
     },
     configurable: true,
     enumerable: true
-  });
-}
+  }
+};
 
 /**
  * Installs what an integration that owns server-rendered markup wholesale —
