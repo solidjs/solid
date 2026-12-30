@@ -49,7 +49,11 @@ export type HydrationContext = {
    */
   registerFragment: (
     v: string,
-    options?: { revealGroup?: string }
+    options?: {
+      revealGroup?: string;
+      /** @internal */
+      pendingParent?: () => string | undefined;
+    }
   ) => (v?: string, err?: any, escaped?: { frame?: string }, failed?: boolean) => boolean;
   /**
    * @internal The frame id of the server component this context renders
