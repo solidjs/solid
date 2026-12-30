@@ -374,6 +374,49 @@ describe("useHead client registry", () => {
     ).toBe(0);
   });
 
+  it("classifies link rel keywords case-insensitively, as HTML does", async () => {
+    let dispose;
+    createRoot(d => {
+      dispose = d;
+      // The same resource hint in two spellings is one hint, mounted as a
+      // resource (synchronously, never retracted), not two replaceable tags.
+      r.useHead({ tag: "link", props: { rel: "PreLoad", href: "/hero-case.jpg", as: "image" } });
+      r.useHead({ tag: "link", props: { rel: "preload", href: "/hero-case.jpg", as: "image" } });
+    });
+    const links = document.head.querySelectorAll('link[href="/hero-case.jpg"]');
+    expect(links.length).toBe(1);
+    expect(links[0].getAttribute("rel")).toBe("preload");
+
+    dispose();
+    await tick();
+    expect(document.head.querySelectorAll('link[href="/hero-case.jpg"]').length).toBe(1);
+    links[0].remove();
+  });
+
+  it("swaps a shortcut icon for an Icon-spelled registration", async () => {
+    let disposeBase, disposePage;
+    createRoot(d => {
+      disposeBase = d;
+      r.useHead({ tag: "link", props: { rel: "shortcut icon", href: "/favicon-case.ico" } });
+      createRoot(d2 => {
+        disposePage = d2;
+        r.useHead({ tag: "link", props: { rel: "Icon", href: "/favicon-case-alert.ico" } });
+      });
+    });
+    await tick();
+    let icons = [...document.head.querySelectorAll('link[href^="/favicon-case"]')];
+    expect(icons.map(l => l.getAttribute("href"))).toEqual(["/favicon-case-alert.ico"]);
+
+    disposePage();
+    await tick();
+    icons = [...document.head.querySelectorAll('link[href^="/favicon-case"]')];
+    expect(icons.map(l => l.getAttribute("href"))).toEqual(["/favicon-case.ico"]);
+
+    disposeBase();
+    await tick();
+    expect(document.head.querySelectorAll('link[href^="/favicon-case"]').length).toBe(0);
+  });
+
   it("leaves foreign head content alone", async () => {
     const foreign = document.createElement("meta");
     foreign.setAttribute("name", "third-party");

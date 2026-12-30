@@ -81,7 +81,20 @@ export function evalHeadProps(props, presets) {
 export function classifyHeadTag(desc) {
   const tag = desc.tag;
   if (tag === "link") {
-    const rel = evalHeadValue(desc.props && desc.props.rel);
+    const raw = evalHeadValue(desc.props && desc.props.rel);
+    // `rel` is a token list whose keywords HTML matches ASCII
+    // case-insensitively: `StyleSheet`, ` stylesheet ` and `stylesheet`
+    // are the same link to a browser. Normalize once, here — the preset
+    // carries the canonical spelling into props, so classification,
+    // identity, reveal gating and adoption all see one form instead of
+    // forking on the author's capitalization.
+    const rel =
+      typeof raw === "string"
+        ? asciiLowerCase(raw)
+            .split(/[\t\n\f\r ]+/)
+            .filter(Boolean)
+            .join(" ")
+        : raw;
     return { resource: RESOURCE_LINK_RELS.has(rel), rel };
   }
   if (tag === "style") return { resource: !!(desc.props && "href" in desc.props) };
@@ -193,10 +206,13 @@ export function replaceableIdentity(tag, props, key, unique) {
     // Icons are replaceable with an identity that EXCLUDES href — a swapped
     // icon replaces its predecessor (favicon swapping) — while `sizes`/`type`
     // variants (ico + svg + apple-touch sizes) coexist as separate identities.
-    if (rel === "icon" || rel === "apple-touch-icon")
+    // The legacy `shortcut icon` spelling is the icon keyword with a dead
+    // token in front of it, so it shares the plain icon identity.
+    const iconRel = rel === "shortcut icon" ? "icon" : rel;
+    if (iconRel === "icon" || iconRel === "apple-touch-icon")
       return (
         "link:" +
-        rel +
+        iconRel +
         (props.sizes != null ? ":sizes=" + props.sizes : "") +
         (props.type != null ? ":type=" + props.type : "")
       );
