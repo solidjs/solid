@@ -761,8 +761,8 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
   const pendingSource = status === STATUS_PENDING && error instanceof NotReadyError && error.source;
 
   if (pendingSource) {
-    // A re-ask of a shown error keeps it on display, and the node runs again
-    // when the source settles, even to an equal value (D-41).
+    // A re-ask of a shown error keeps it on display until the source asks again,
+    // which it does when its input settles, even to an equal value (D-41).
     if (el._statusFlags & STATUS_ERROR) {
       el._x!._shownError = el._x!._error;
       el._x!._blocked = true;

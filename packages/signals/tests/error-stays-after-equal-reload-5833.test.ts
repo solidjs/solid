@@ -2,14 +2,16 @@ import { afterEach, expect, test } from "vitest";
 import {
   createErrorBoundary,
   createMemo,
+  createProjection,
   createRenderEffect,
   createRoot,
   createSignal,
+  createStore,
   flush
 } from "../src/index.js";
 
-// A thrown error stays on display when a dependency loads again and settles to an
-// equal value; the computation runs again to answer (D-41).
+// A shown error stays the display while its source's input loads again, and the
+// source asks again when that input settles, even to an equal value (D-41).
 
 let dispose = () => {};
 afterEach(() => dispose());
@@ -21,39 +23,82 @@ const wait = async () => {
   }
 };
 
-async function run(answers: string[]) {
+type Make = (id: () => unknown, ran: () => void, bad: () => boolean) => () => unknown;
+
+const memo: Make = (id, ran, bad) =>
+  createMemo(() => {
+    id();
+    ran();
+    if (bad()) throw new Error("broken");
+    return "good";
+  });
+const projection: Make = (id, ran, bad) => {
+  const p = createProjection<{ v: string }>(
+    () => {
+      id();
+      ran();
+      if (bad()) throw new Error("broken");
+      return { v: "good" };
+    },
+    {} as { v: string }
+  );
+  return () => p.v;
+};
+const store: Make = (id, ran, bad) => {
+  const [s] = createStore<{ v: string }>(
+    () => {
+      id();
+      ran();
+      if (bad()) throw new Error("broken");
+      return { v: "good" };
+    },
+    {} as { v: string }
+  );
+  return () => s.v;
+};
+
+async function run(make: Make, answers: string[], hadValue: boolean) {
   const [version, setVersion] = createSignal(0);
-  let shown: unknown;
+  const [bad, setBad] = createSignal(!hadValue);
+  const seen: unknown[] = [];
   let runs = 0;
   createRoot(d => {
     dispose = d;
     const id = createMemo(async () => answers[version()]);
-    const failing = createMemo(() => {
-      id();
-      runs++;
-      throw new Error("broken");
-    });
+    const source = make(id, () => runs++, bad);
     const content = createErrorBoundary(
-      () => `value: ${failing()}`,
+      () => `value: ${source()}`,
       error => `failed: ${(error() as Error).message}`
     );
-    createRenderEffect(content, v => void (shown = v));
+    createRenderEffect(content, v => void seen.push(v));
   });
   await wait();
-  const before = shown;
+  if (hadValue) {
+    setBad(true);
+    await wait();
+  }
+  const runsBefore = runs;
+  seen.length = 0;
   setVersion(1);
   await wait();
-  return { before, after: shown, runs };
+  return { seen, reruns: runs - runsBefore, shown: seen.at(-1) };
 }
 
-test("an error stays when the dependency settles to a different value", async () => {
-  const r = await run(["1", "2"]);
-  expect(r).toEqual({ before: "failed: broken", after: "failed: broken", runs: 2 });
-});
-
-test("an error stays when the dependency settles to an equal value", async () => {
-  const r = await run(["1", "1"]);
-  expect(r.before).toBe("failed: broken");
-  expect(r.after).toBe("failed: broken");
-  expect(r.runs).toBe(2);
-});
+for (const [name, make] of [
+  ["memo", memo],
+  ["projection", projection],
+  ["store", store]
+] as const) {
+  for (const hadValue of [false, true]) {
+    for (const answers of [
+      ["1", "1"],
+      ["1", "2"]
+    ]) {
+      test(`${name} ${hadValue ? "with" : "without"} an earlier value keeps its error when the input settles to ${answers[0] === answers[1] ? "an equal" : "a different"} value`, async () => {
+        const r = await run(make, answers, hadValue);
+        expect(r.seen.every(v => v === "failed: broken")).toBe(true);
+        expect(r.reruns).toBe(1);
+      });
+    }
+  }
+}
