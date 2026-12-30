@@ -452,16 +452,13 @@ function reads(n: Computed<any>, s: Computed<any>, seen?: Set<any>): any {
  * The first kept reader ends the walk, so a recovery of N readers walks
  * each once (#4526). */
 export function prune(b: Boundary, pass?: boolean | 0): number {
-  const mask = b._type | STATUS_PENDING;
+  const catchesErrors = b._type & STATUS_ERROR;
   for (const [r, s] of b._readers) {
     // A parked reader (zombie) was replaced by the pass that parked it: it
     // waits on nothing that pass shows, as if disposed (#4526, #5459). An
     // error it read stays the display until that pass commits (D-41).
     if (
-      !(
-        (r._flags | s._flags) & REACTIVE_DISPOSED ||
-        (r._flags & REACTIVE_ZOMBIE && !(mask & STATUS_ERROR))
-      )
+      !((r._flags | s._flags) & REACTIVE_DISPOSED || (r._flags & REACTIVE_ZOMBIE && !catchesErrors))
     ) {
       const k = keeps(b, r);
       // An error staged on its source is not settled: it publishes with the
@@ -469,8 +466,8 @@ export function prune(b: Boundary, pass?: boolean | 0): number {
       // not its source's settling, is its answer (F-9, #4568).
       if (
         ((r._statusFlags & k || (s._statusFlags & k && reads(r, s))) &&
-          !(mask & STATUS_ERROR && caughtBelow(b, r, s))) ||
-        (mask & STATUS_ERROR && s._config & CONFIG_STAGED_ERROR) ||
+          !(catchesErrors && caughtBelow(b, r, s))) ||
+        (catchesErrors && s._config & CONFIG_STAGED_ERROR) ||
         (r._config & CONFIG_VERDICT && r._flags & REACTIVE_IN_HEAP)
       ) {
         if (pass === 0) break;
@@ -480,6 +477,8 @@ export function prune(b: Boundary, pass?: boolean | 0): number {
         (s !== b._tree || b._armed) &&
         (s._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD
       ) {
+        // Kept too, but a fresh boundary's seam and an error boundary's `reset` need the full walk.
+        if (pass === 0 && b._initialized && !catchesErrors) break;
         // Landed, held: the content is that transaction's — the output's
         // pass enters it and the reveal lands with the reader's run. The
         // seam, past its park decision, waits for the commit instead. (A
