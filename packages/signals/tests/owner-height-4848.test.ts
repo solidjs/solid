@@ -14,7 +14,8 @@ import {
   createRoot,
   createSignal,
   flush,
-  mapArray
+  mapArray,
+  untrack
 } from "../src/index.js";
 
 test("#4848 a row binding under a ternary branch does not run before the branch closes", () => {
@@ -76,4 +77,43 @@ test("#4848 a binding two owners below a raised branch memo does not run before 
   setSource(undefined);
   flush();
   expect(log).toEqual(["shallow", "deep"]);
+});
+
+test("a row binding does not run before the memo that removes it, raised as it is queued", () => {
+  type Row = { text?: string };
+  const log: string[] = [];
+  const [deeper, setDeeper] = createSignal(false);
+  const [source, setSource] = createSignal<Row>({ text: "text" });
+  createRoot(() => {
+    const deep = createMemo(createMemo(() => 0));
+    const Text = (row: () => Row) => {
+      createRenderEffect(
+        () => row().text!.length,
+        () => {}
+      );
+      return "text";
+    };
+    const rows = createMemo(
+      mapArray(
+        () => (deeper() && deep(), [source()]),
+        row => {
+          const component = createMemo(() => (row().text ? Text : () => "empty"));
+          return createMemo(() => {
+            const Component = component();
+            return untrack(() => Component(row));
+          });
+        },
+        { keyed: false }
+      )
+    );
+    createRenderEffect(
+      () => rows()[0](),
+      name => void log.push(name)
+    );
+  });
+  flush();
+  setDeeper(true);
+  setSource({});
+  flush();
+  expect(log).toEqual(["text", "empty"]);
 });
