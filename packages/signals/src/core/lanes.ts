@@ -1135,10 +1135,16 @@ function lanesBlocked(t: Transaction): boolean {
         return true;
       // A memo in a guess's lane keeps showing the old answer of `t`'s flight:
       // landing first, `t` would put its change beside it (F-1, F-2).
+      // A render effect the lane took off a re-ask, until its pass there: a store's
+      // leaves do not link it to the derive, so `blockedBy` misses it (F-6, #5821).
       if (
         !isVerdict(l) &&
         l._nodes.some(
-          (n: any) => n._statusFlags & STATUS_PENDING && ownSource(n, t) && !reasks(n) && shownBy(n)
+          (n: any) =>
+            n._statusFlags & STATUS_PENDING &&
+            ownSource(n, t) &&
+            !n._type !== reasks(n) &&
+            shownBy(n)
         )
       )
         return true;
@@ -1198,20 +1204,17 @@ function mountsPending(o: Owner, t: Transaction): unknown {
     if (
       (c._statusFlags & STATUS_UNINITIALIZED &&
         c._statusFlags & STATUS_PENDING &&
-        (c._type ? !hiddenHook?.(c) : shownBy(c)) &&
+        shownBy(c) &&
         ownSource(c, t)) ||
       mountsPending(c, t)
     )
       return 1;
 }
+/** Whether `r` is a render effect not behind a fallback, or one on screen reads it. */
 function shownBy(r: Computed<any>): unknown {
+  if ((r as any)._type) return (r as any)._type === EFFECT_RENDER && !hiddenHook?.(r);
   for (let s = r._subs; s !== null; s = s._nextSub)
-    if (
-      (s._sub as any)._type === EFFECT_RENDER &&
-      !(s._sub._flags & REACTIVE_ZOMBIE) &&
-      !hiddenHook?.(s._sub)
-    )
-      return 1;
+    if ((s._sub as any)._type && !(s._sub._flags & REACTIVE_ZOMBIE) && shownBy(s._sub)) return 1;
 }
 /** A collected mount still held, uninitialized, on screen and waiting —
  * on its own flight, an action open in its frame, or a flight its frame
@@ -1236,7 +1239,7 @@ export function heldMountUnder(o: Owner | null, l: Transaction | null): boolean 
       // (#4806: a fragment, text beside a hole, returned to the slot). One
       // a memo reads is that memo's: a boundary the mount builds around it
       // shows its fallback (#3851).
-      ((r as any)._type ? hiddenHook?.(r) : !shownBy(r)) ||
+      !shownBy(r) ||
       !(r._statusFlags & STATUS_PENDING || holds) ||
       // Pending only on `l`'s reveal (a node born in `l`): it waits on `l`, not `l` on it (S-30).
       (l !== null &&
