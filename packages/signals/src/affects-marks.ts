@@ -22,12 +22,25 @@ import {
 import { ext } from "./core/core.js";
 import { enqueueSub } from "./core/heap.js";
 import { GlobalQueue } from "./core/scheduler.js";
-import type { Computed, Signal } from "./core/types.js";
+import type { Computed, Link, Signal } from "./core/types.js";
 
 export type Marked = Signal<any> | Computed<any>;
 
+interface MarkedEntry {
+  _val: boolean;
+  _epoch: number;
+  _g: number;
+  _e: number;
+  _h: Link | null;
+  _t: Link | null;
+  _n: Link | null;
+  _deps: [Computed<any>, MarkedEntry][] | null;
+}
+
 /** Live marks, every declarer — the gate on the probe's walk. */
 let active = 0;
+let markEpoch = 0;
+const markedCache = new WeakMap<Computed<any>, MarkedEntry>();
 
 /** The verdict readers downstream of `node` — through derivations, stopping
  * at effects — re-derive: the mark's one notification (a probe's answer
@@ -56,6 +69,35 @@ export function repoll(
   }
 }
 
+function nextAfterTail(c: Computed<any>): Link | null {
+  const t = c._depsTail;
+  return t !== null ? t._nextDep : c._deps;
+}
+
+function isNodeUnchanged(c: Computed<any>, e: MarkedEntry): boolean {
+  return (
+    !(c._flags & REACTIVE_RECOMPUTING_DEPS) &&
+    c._depGen === e._g &&
+    (c._statusFlags & STATUS_ERROR) === e._e &&
+    c._deps === e._h &&
+    c._depsTail === e._t &&
+    nextAfterTail(c) === e._n
+  );
+}
+
+function isEntryValid(c: Computed<any>, e: MarkedEntry, seen?: Set<MarkedEntry>): boolean {
+  if (e._epoch !== markEpoch || !isNodeUnchanged(c, e)) return false;
+  if (e._deps === null) return true;
+  seen ??= new Set();
+  if (seen.has(e)) return true;
+  seen.add(e);
+  for (let i = 0; i < e._deps.length; i++) {
+    const [dep, depEntry] = e._deps[i];
+    if (!isEntryValid(dep, depEntry, seen)) return false;
+  }
+  return true;
+}
+
 /** A node is covered by a live mark iff it carries one, or derives — through
  * its current dependencies — from one that does. A store slot derives from
  * its family's derive (a derived store's leaves are not the derive's
@@ -63,38 +105,119 @@ export function repoll(
  * outranks an inherited mark (D-23): coverage does not flow through an
  * errored node (a direct mark on one still reads pending). Mid-recompute,
  * only the validated prefix of the dependency list is this pass's. */
-function marked(el: Marked, seen: Set<Marked>): boolean {
+function probeMarked(el: Marked): boolean {
   if (el._x !== null && el._x._marks !== 0) return true;
-  const c = el as Computed<any>;
-  if (c._statusFlags & STATUS_ERROR || seen.has(el)) return false;
-  seen.add(el);
-  if (c._config & CONFIG_SLOT_NODE) {
-    const derive: Marked | null | undefined = (c as any)._host?._fam?.node;
-    return derive != null && marked(derive, seen);
+  if (el._config & CONFIG_SLOT_NODE) {
+    const derive = (el as any)._host?._fam?.node as Computed<any> | undefined;
+    if (!derive) return false;
+    el = derive;
+    if (el._x !== null && el._x._marks !== 0) return true;
   }
-  const tail = c._flags & REACTIVE_RECOMPUTING_DEPS ? c._depsTail : undefined;
-  if (tail !== null)
-    for (let d = c._deps ?? null; d !== null; d = d._nextDep) {
-      if (marked(d._dep, seen)) return true;
-      if (d === tail) break;
+  const root = el as Computed<any>;
+  if (!root._fn) return false;
+  if (root._statusFlags & STATUS_ERROR) return false;
+  const cached = markedCache.get(root);
+  if (cached !== undefined && isEntryValid(root, cached)) return cached._val;
+
+  const seen = new Set<Computed<any>>();
+  let ok = true;
+
+  const visit = (node: Marked, parentDeps: [Computed<any>, MarkedEntry][] | null): boolean => {
+    if (node._x !== null && node._x._marks !== 0) return true;
+    let c = node as Computed<any>;
+    if (c._config & CONFIG_SLOT_NODE) {
+      const derive = (c as any)._host?._fam?.node as Computed<any> | undefined;
+      if (!derive) return false;
+      if (derive._x !== null && derive._x._marks !== 0) return true;
+      c = derive;
     }
-  return false;
+    if (!c._fn) return false;
+    if (c._flags & REACTIVE_RECOMPUTING_DEPS) {
+      ok = false;
+      if (c._statusFlags & STATUS_ERROR || seen.has(c)) return false;
+      seen.add(c);
+      const tail = c._depsTail;
+      if (tail !== null)
+        for (let d = c._deps ?? null; d !== null; d = d._nextDep) {
+          if (visit(d._dep, null)) return true;
+          if (d === tail) break;
+        }
+      return false;
+    }
+    if (c._statusFlags & STATUS_ERROR) {
+      if (parentDeps !== null) {
+        const entry: MarkedEntry = {
+          _val: false,
+          _epoch: markEpoch,
+          _g: c._depGen,
+          _e: c._statusFlags & STATUS_ERROR,
+          _h: c._deps,
+          _t: c._depsTail,
+          _n: nextAfterTail(c),
+          _deps: null
+        };
+        markedCache.set(c, entry);
+        parentDeps.push([c, entry]);
+      }
+      return false;
+    }
+    const hit = markedCache.get(c);
+    if (hit !== undefined && isEntryValid(c, hit)) {
+      if (parentDeps !== null) parentDeps.push([c, hit]);
+      return hit._val;
+    }
+    if (seen.has(c)) {
+      ok = false;
+      return false;
+    }
+    seen.add(c);
+    const prevOk = ok;
+    ok = true;
+    const deps: [Computed<any>, MarkedEntry][] = [];
+    let found = false;
+    for (let d = c._deps ?? null; d !== null; d = d._nextDep) {
+      if (visit(d._dep, deps)) {
+        found = true;
+        break;
+      }
+    }
+    if (ok) {
+      const entry: MarkedEntry = {
+        _val: found,
+        _epoch: markEpoch,
+        _g: c._depGen,
+        _e: c._statusFlags & STATUS_ERROR,
+        _h: c._deps,
+        _t: c._depsTail,
+        _n: nextAfterTail(c),
+        _deps: deps.length !== 0 ? deps : null
+      };
+      markedCache.set(c, entry);
+      if (parentDeps !== null) parentDeps.push([c, entry]);
+    }
+    ok &&= prevOk;
+    return found;
+  };
+
+  return visit(root, null);
 }
 
 /** One mark on `node`. The declarer repolls once its bookkeeping is done. */
 export function mark(node: Marked): void {
   ext(node)._marks++;
   active++;
+  markEpoch++;
 }
 
 /** Drops one mark from `node`: true when it was the last — the node's
  * verdict readers have re-derived. */
-export function unmark(node: Marked, readers?: number): boolean {
+export function unmark(node: Marked, readers?: number, seen?: Set<Computed<any>>): boolean {
   active--;
+  markEpoch++;
   if (--node._x!._marks !== 0) return false;
-  repoll(node, undefined, readers);
+  repoll(node, seen, readers);
   return true;
 }
 
-GlobalQueue._marked = el => active !== 0 && marked(el, new Set());
+GlobalQueue._marked = el => active !== 0 && probeMarked(el);
 GlobalQueue._mark = mark;
