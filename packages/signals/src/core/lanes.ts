@@ -1185,16 +1185,16 @@ function holdsOn(t: Transaction): boolean {
   // A mount's wait for the lane's reveal cannot keep that lane held (D-25).
   return t._open !== 0 || ownFlights(t, true);
 }
-function replacedIn(r: Computed<any>, l: Transaction): boolean {
+function replacedIn(r: Computed<any>, l: Transaction): unknown {
   let o: any = r._parent;
   while (o._flags & REACTIVE_ZOMBIE) o = o._parent;
   const t = o._x?._transaction;
-  return t === l || (!!t && !!l._links && l._links.includes(t));
+  return t && sameLane(t, l);
 }
 /** Whether `o`'s pass mounted content that waits on its own async, on screen
  * once attached (F-2, S-46): not behind a fallback of its own (S-31). */
 function mountsPending(o: Owner, t: Transaction): unknown {
-  for (let c: any = o._firstChild; c !== null; c = c._nextSibling)
+  for (let c: any = o._firstChild; c; c = c._nextSibling)
     if (
       (c._statusFlags & STATUS_UNINITIALIZED &&
         c._statusFlags & STATUS_PENDING &&

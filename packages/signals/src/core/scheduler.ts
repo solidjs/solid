@@ -702,8 +702,8 @@ function blockedBy(
       // frame's observation survives its reader becoming a lane's (a guess
       // over a held window, V5/A17). A probe alone does not hold. A
       // boundary showing content forwards the pending (its output pending,
-      // CONFIG_REDERIVE): transparent, its readers hold through it (A33; the
-      // lane-membership ruling, 2026-10-05). An output that never committed
+      // CONFIG_REDERIVE): transparent, its readers hold through it, and a
+      // probe of it does not (F-3, #5822). An output that never committed
       // shows nothing — a mount the frame has not revealed — and holds
       // nothing.
       if (
@@ -711,7 +711,9 @@ function blockedBy(
           r._statusFlags & STATUS_PENDING &&
           !(observeFlightHook && r._config & CONFIG_AHEAD && !owner._lane)) ||
           r._flags & REACTIVE_FRAME_READ ||
-          (r._config & CONFIG_REDERIVE && r._statusFlags === STATUS_PENDING)) &&
+          (r._config & CONFIG_REDERIVE &&
+            r._statusFlags === STATUS_PENDING &&
+            (!observeFlightHook || owner._lane || blockedBy([r], owner)))) &&
         (s._gen === r._depGen || r._x?._error != null) &&
         !(r._flags & REACTIVE_DISPOSED) &&
         onScreen(r, judge ?? owner)
@@ -1794,8 +1796,8 @@ export function queueEffectRun(node: any): void {
 }
 
 /** One lane, or two of one link group (#3335): one reveal unit. */
-export function sameLane(a: Transaction, b: Transaction): boolean {
-  return a === b || (a._links !== null && a._links === b._links);
+export function sameLane(a: Transaction, b: Transaction): unknown {
+  return a === b || (a._links && a._links === b._links);
 }
 
 /** A staged value becomes the node's value: truthy when one was staged. */
