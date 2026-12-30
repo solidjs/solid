@@ -145,10 +145,12 @@ const template9a = _el$13;
 var _el$14 = _$getNextElement(_tmpl$);
 _$insert(
   _el$14,
-  (() => {
-    var _c$1 = _$memo(() => !!state.a);
-    return () => (_c$1() ? "a" : _$memo(() => !!state.b)() ? "b" : state.c ? "c" : "fallback");
-  })()
+  _$scope(
+    (() => {
+      var _c$1 = _$memo(() => !!state.a);
+      return () => (_c$1() ? "a" : _$memo(() => !!state.b)() ? "b" : state.c ? "c" : "fallback");
+    })()
+  )
 );
 const template10 = _el$14;
 var _el$15 = _$getNextElement(_tmpl$);

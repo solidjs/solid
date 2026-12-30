@@ -6,6 +6,7 @@ use oxc_syntax::identifier::is_white_space;
 use oxc_syntax::line_terminator::is_line_terminator;
 use oxc_syntax::xml_entities::XML_ENTITIES;
 
+use crate::shared::condition::is_condition_shape;
 use crate::shared::constants::void_elements;
 
 #[derive(Clone)]
@@ -743,7 +744,10 @@ fn unwrap_ts_wrappers<'e, 'a>(mut expression: &'e Expression<'a>) -> &'e Express
 pub(crate) fn expression_can_return_hydratable_child(expression: &Expression<'_>) -> bool {
     match unwrap_ts_wrappers(expression) {
         Expression::ConditionalExpression(conditional) => {
-            expression_can_return_hydratable_child(&conditional.consequent)
+            // An inline condition memo can take a sibling's id even when both branches return text (#5828).
+            is_condition_shape(&conditional.consequent)
+                || is_condition_shape(&conditional.alternate)
+                || expression_can_return_hydratable_child(&conditional.consequent)
                 || expression_can_return_hydratable_child(&conditional.alternate)
         }
         Expression::LogicalExpression(logical) => {
