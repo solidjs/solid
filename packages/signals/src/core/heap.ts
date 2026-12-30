@@ -36,7 +36,7 @@ export function increaseHeapSize(n: number, heap: Heap): void {
 
 function actualInsertIntoHeap(n: Computed<unknown>, heap: Heap) {
   const parentHeight = creatorPass(n._parent)?._height ?? -1;
-  if (parentHeight >= n._height) n._height = parentHeight + 1;
+  if (parentHeight >= n._height) liftOwned(n, (n._height = parentHeight + 1));
   const height = n._height;
   const heapAtHeight = heap._heap[height];
   if (heapAtHeight === undefined) heap._heap[height] = n;
