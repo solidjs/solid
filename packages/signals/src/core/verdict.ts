@@ -241,7 +241,7 @@ function aheadError(el: Computed<any>): void {
 }
 /** A source holds an answer to a new question, so a quiet flight does not make `el` final (F-9). */
 function heldBeneath(el: Computed<any>, staged?: boolean): boolean {
-  for (let d = el._deps; d !== null; d = d._nextDep) {
+  for (let d = el._deps; d; d = d._nextDep) {
     const dep = d._dep;
     if (
       (dep._config & CONFIG_HELD || (staged && !(dep._config & CONFIG_OVERRIDE))) &&

@@ -720,6 +720,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // A throwing comparator is contained in `isSame` (#2837, #4111). Replacing a
     // staged error is a new answer even at the committed value (D-41, #4403); a
     // re-pass equal to a first value staged this frame changes nothing (#4540).
+    // A first pass is not born held in an ended action's empty transaction (#5822).
+    if (observeFlightHook && create && joined) unheld();
     const tx = flushTransaction ?? passTx;
     const valueChanged =
       (unstaged && ((hadNoValue && !isEffect) || el._x?._shownError)) ||
