@@ -102,6 +102,7 @@ import {
   merge,
   newTransaction,
   ownFlights,
+  onScreen,
   ownSource,
   passLane,
   pendingNodes,
@@ -1135,10 +1136,15 @@ function lanesBlocked(t: Transaction): boolean {
         return true;
       // A memo in a guess's lane keeps showing the old answer of `t`'s flight:
       // landing first, `t` would put its change beside it (F-1, F-2).
+      // A render effect the lane took off a re-ask, until its pass there: a store's
+      // leaves do not link it to the derive, so `blockedBy` misses it (F-6, #5821).
       if (
         !isVerdict(l) &&
         l._nodes.some(
-          (n: any) => n._statusFlags & STATUS_PENDING && ownSource(n, t) && !reasks(n) && shownBy(n)
+          (n: any) =>
+            n._statusFlags & STATUS_PENDING &&
+            ownSource(n, t) &&
+            (reasks(n) ? n._type === EFFECT_RENDER && onScreen(n, t) : !n._type && shownBy(n))
         )
       )
         return true;

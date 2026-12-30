@@ -744,7 +744,7 @@ export function keepsAnswer(n: Computed<any>, l: Transaction): boolean {
  * makes its say moot), and not behind a fallback (A33: a boundary showing its fallback is the display of
  * everything under it, so a reader there is not on screen and holds
  * nothing — boundaries.ts). */
-function onScreen(r: Computed<any>, t: Transaction): boolean {
+export function onScreen(r: Computed<any>, t: Transaction): boolean {
   return !hiddenHook?.(r) && !(r._flags & REACTIVE_ZOMBIE && removalStagedBy(r, t));
 }
 /** A15 (#3463): a reader whose removal is staged — a zombie, parked by a
