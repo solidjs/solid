@@ -67,6 +67,37 @@ function retainedFrom(retained: string[], names: string[]): string[] {
   return names.filter(name => retained.some(id => id.includes(name)));
 }
 
+async function runBundled(bundledCode: string): Promise<unknown> {
+  const url = `data:text/javascript;base64,${Buffer.from(bundledCode).toString("base64")}`;
+  const { run } = await import(/* @vite-ignore */ url);
+  return run();
+}
+
+const storeRun = (create: string, from: string) => `
+  import {
+    ${create}, createRenderEffect, createRoot, deep, flush, isPending, reconcile, snapshot
+  } from "${from}";
+  export function run() {
+    const log = [];
+    const rows = [{ id: 1, t: { x: 1 } }, { id: 2, t: { x: 2 } }];
+    const [store, setStore] = ${create}({ rows, n: 0, gone: 1 });
+    createRoot(() => {
+      createRenderEffect(() => JSON.stringify(store), v => void log.push(v));
+      createRenderEffect(() => Object.keys(store).length, v => void log.push(v));
+      createRenderEffect(() => store.rows.map(r => r.id).join(), v => void log.push(v));
+      createRenderEffect(() => deep(store).n, v => void log.push(v));
+    });
+    const step = fn => (log.push("|"), setStore(fn), flush());
+    flush();
+    step(d => void d.n++);
+    step(d => void (d.rows[1].t.x = 9, delete d.gone));
+    step(d => void d.rows.unshift({ id: 3, t: { x: 3 } }));
+    step(reconcile({ rows: [{ id: 2, t: { x: 2 } }, { id: 3, t: { x: 3 } }], n: 1 }, "id"));
+    step(() => ({ rows, n: 0, gone: 1 }));
+    log.push(isPending(() => store.n), snapshot(store).rows.length, "n" in store);
+    return log;
+  }`;
+
 // Every test runs a full Vite build of a fixture, and the first one pays the
 // bundler's cold start: under the whole suite's load on CI it ran past
 // vitest's 5 s default (5,295 ms) while asserting nothing wrong.
@@ -487,6 +518,30 @@ describe("pay-for-use tree-shaking (#2883)", { timeout: 30_000 }, () => {
     ).toEqual([]);
   });
 
+  // A derived-store branch that lost its `families` guard leaves the module
+  // list as it is, so the bytes are pinned too.
+  it("createPlainStore sheds the derived, optimistic, and list engines", async () => {
+    const fixture = (name: string) =>
+      `export { ${name}, createSignal, createEffect, createRoot, flush } from "sigsrc";`;
+    const plain = await bundleFixture(fixture("createPlainStore"));
+    const full = await bundleFixture(fixture("createStore"));
+    const engines = ["store/projection.ts", "store/optimistic.ts", "store/list.ts"];
+    expect(retainedFrom(plain.retained, engines)).toEqual([]);
+    expect(retainedFrom(full.retained, ["store/projection.ts"])).toEqual(["store/projection.ts"]);
+    expect(plain.minifiedBytes).toBeLessThan(33_000);
+    expect(full.minifiedBytes - plain.minifiedBytes).toBeGreaterThan(12_000);
+  });
+
+  it("the folded plain store runs as the full engine does", async () => {
+    const [plain, full] = await Promise.all(
+      ["createPlainStore", "createStore"].map(async create =>
+        runBundled((await bundleFixture(storeRun(create, "sigsrc"), false)).bundledCode)
+      )
+    );
+    expect(plain).toHaveLength(27);
+    expect(plain).toEqual(full);
+  });
+
   it("keeps store affects registration in a tree-shaken production bundle (#3891)", async () => {
     const fixture = `import { affects, createStore, flush } from "sigsrc";
        export function run() {
@@ -655,6 +710,22 @@ describe("pay-for-use tree-shaking (#2883)", { timeout: 30_000 }, () => {
           "core/context.js"
         ])
       ).toEqual([]);
+    });
+
+    it("createPlainStore keeps the derived, optimistic, and list engines out, and works", async () => {
+      const { retained } = await bundleDistFixture(
+        `export { createPlainStore, createSignal, createEffect, createRoot, flush } from "sigdist";`
+      );
+      expect(
+        retainedFrom(retained, ["store/projection.js", "store/optimistic.js", "store/list.js"])
+      ).toEqual([]);
+      const [plain, full] = await Promise.all(
+        ["createPlainStore", "createStore"].map(async create =>
+          runBundled((await bundleDistFixture(storeRun(create, "sigdist"))).bundledCode)
+        )
+      );
+      expect(plain).toHaveLength(27);
+      expect(plain).toEqual(full);
     });
 
     // Both per-module trees: observe is shaken like prod (#3891 crashed both).

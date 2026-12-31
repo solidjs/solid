@@ -45,6 +45,8 @@ export { runRefCallback } from "@solidjs/signals";
 export { strictReadTracked } from "@solidjs/signals";
 /** @internal — the key a root owner carries `render`'s `onError` under, for the web runtime. */
 export { ROOT_ERROR_HOOK } from "@solidjs/signals";
+/** @internal — `createStore` of a value, in compiled production output (`@solidjs/compiler`'s `transformPlainStores`). */
+export { createPlainStore } from "@solidjs/signals";
 // `createOwner`: a bare owner, for the runtimes' own scopes (`NoHydration`,
 // `Portal`, a frame's fill). Exported at runtime (typed for renderers through
 // `solid-js/internal`), `@internal` because application code hosts a scope

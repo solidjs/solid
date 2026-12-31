@@ -178,11 +178,11 @@ function write(t: Target, i: number, v: any): void {
     // the one shown: then the value is a rewrite of it under its own key,
     // its fields' guesses below (#5326). A row the store already has is its
     // own, with its fields' guesses (D-33): the setter carried it over.
-    if (echo !== null && userWrite && isWrappable(v)) {
+    if (echo !== undefined && userWrite && isWrappable(v)) {
       const u = rowAt(t, k === null ? cur : k._config & CONFIG_GUESS ? under!(k) : k._value, i);
       if (u !== v && u !== p && isWrappable(u) && echo(u, v, t._fam) && !t._fam!.map.has(v)) v = u;
     }
-    if (userWrite && guess !== null && i < rowAt(t, cur, -1)) {
+    if (userWrite && guess !== undefined && i < rowAt(t, cur, -1)) {
       // A row rewritten under its own key is its fields' guesses, and a
       // value that is no row is its index's: neither moves the list (D-33).
       const kf = t._fam!.key;
@@ -277,7 +277,7 @@ function pairLate(t: Target, node: Signal<any>): void {
  * a corrected one until its hold commits (D-34). */
 function screen(t: Target): any[] | null {
   const k = t.k;
-  if (guessed === null || k === null) return null;
+  if (guessed === undefined || k === null) return null;
   const r = carries(k)
     ? guessed(k)
     : k._config & CONFIG_HELD && k._pendingValue !== NOT_PENDING

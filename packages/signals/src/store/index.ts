@@ -158,6 +158,10 @@ export function createStore(first: any, second?: any, third?: any): any {
   return makeStore(first, second?.shallow, second) as any;
 }
 
+/** @internal The compiler's `createStore` for a value that cannot be a function. */
+export const createPlainStore = (value: any, options?: StoreOptions): any =>
+  makeStore(value, options?.shallow, options);
+
 // One key function per name: the optimizer's code for the merge depends on
 // its shape, which a collection reclaims once no function of it is alive.
 const keyFns = new Map<string, (item: any) => any>();

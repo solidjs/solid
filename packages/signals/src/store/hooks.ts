@@ -21,3 +21,8 @@ export let affectsHooks: AffectsHooks | null = null;
 export function installAffectsHooks(hooks: AffectsHooks): void {
   affectsHooks = hooks;
 }
+/** Set by the first derived store. Tested first and only as a condition, so plain-only bundles fold what follows. */
+export let families = false;
+export function enableFamilies(): void {
+  families = true;
+}
