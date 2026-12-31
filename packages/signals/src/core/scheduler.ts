@@ -1337,9 +1337,9 @@ export class GlobalQueue implements IQueue {
       // A zombie only its own owner reads is not on screen: the owner's pass
       // replaced it (a lowered `<Show>`'s condition memo, #5327). Re-running
       // it would wake that owner to make another, without end.
-      const zombies = deferredZombies.splice(0);
+      const zombies = deferredZombies.splice(0).sort((a, b) => a._height - b._height);
       if (observeFlightHook)
-        for (const z of zombies.sort((a, b) => a._height - b._height)) {
+        for (const z of zombies) {
           const s = z._subs;
           if (
             (z._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) === REACTIVE_ZOMBIE &&
@@ -1460,9 +1460,8 @@ export class GlobalQueue implements IQueue {
       // live write, parents before children. Of a frame that landed at its own
       // seam, only the effects: a memo would ask again for what just landed.
       const zombies = deferredZombies.splice(0).sort((a, b) => a._height - b._height);
-      for (let i = 0; i < zombies.length; i++)
-        if (!(zombies[i]._flags & REACTIVE_DISPOSED) && !(observeFlightHook && parked))
-          recompute(zombies[i]);
+      for (const z of zombies)
+        if (!(z._flags & REACTIVE_DISPOSED || (observeFlightHook && parked))) recompute(z);
     }
     // Boundaries: readers that settled, landed or died this flush are
     // dropped; a fallback with none left reveals next round.

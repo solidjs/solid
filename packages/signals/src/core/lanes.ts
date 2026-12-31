@@ -1463,9 +1463,10 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
       if (
         r._flags & REACTIVE_DISPOSED ||
         (l?._lane
-          ? (isVerdict(l) && r._config & CONFIG_VERDICT
-              ? !(r._flags & REACTIVE_PROBE_UNANSWERED)
-              : !blocked(t!)) || (l._links || [l]).some(u => u.over && liveTx(u.over) == t)
+          ? (l._links || [l]).some(u => u.over && liveTx(u.over) == t) ||
+            !(isVerdict(l) && r._config & CONFIG_VERDICT
+              ? r._flags & REACTIVE_PROBE_UNANSWERED
+              : blocked(t!))
           : l &&
             !(
               r._flags & REACTIVE_PROBE_UNANSWERED ||
