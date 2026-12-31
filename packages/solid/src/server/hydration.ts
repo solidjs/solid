@@ -17,11 +17,13 @@ import {
   inServerComponentScope,
   edgeHooks,
   MAX_RESUME_PASSES,
+  closeHold,
   ESCALATE,
   fragmentContainer,
   setFragmentContainer,
   hasAsyncSlot,
-  type FragmentContainer
+  type FragmentContainer,
+  type MarkupHold
 } from "./signals.js";
 import { OBSERVE } from "@solidjs/signals";
 import { sharedConfig, NoHydrateContext, callerRenderContext } from "./shared.js";
@@ -343,6 +345,11 @@ function ssrLoadingBoundary(
       throwerOf(err, ctx._errorScope) ?? o
     );
   };
+  const hold: MarkupHold | undefined = ctx._hold && {
+    held: new Set(),
+    sizes: ctx._hold.sizes,
+    outer: ctx._hold
+  };
   let serializeBuffer: [string, any, boolean?, boolean?][] = [];
   // Once this boundary has flushed, it never buffers again (resets only happen
   // during retry discovery, before the first flush). A chained async source can
@@ -352,6 +359,7 @@ function ssrLoadingBoundary(
   // in a buffer that will never flush again (which would orphan the fragment).
   let flushed = false;
   const bufferedCtx = Object.create(ctx) as typeof ctx;
+  bufferedCtx._hold = hold;
   bufferedCtx.serialize = (
     id: string,
     value: any,
@@ -721,10 +729,14 @@ function ssrLoadingBoundary(
     (retryPromise as any)?.$clientHole === true ||
     !!(ret as any)?.p?.some((p: any) => p.$clientHole);
 
+  // Cleared once settled: the boundary stays reachable until the response ends.
   let ret = runDiscovery();
   if (!retryPromise && !ret?.p?.length) {
     commitBoundaryState();
-    return skipLive(() => ret);
+    if (hold) closeHold(hold);
+    const settled = ret;
+    ret = undefined;
+    return skipLive(() => settled);
   }
 
   const regResult = revealGroup
@@ -755,6 +767,12 @@ function ssrLoadingBoundary(
     if (!ctx.async || finalAtDiscovery) return fallback();
     return ctx.ssr(tpl, ctx.escape(fallback()));
   });
+  if (hold && !finalAtDiscovery) {
+    const { t, h } = fallbackResult as any;
+    const { length } = Array.isArray(t) ? t[0] : t;
+    if (h && h.length) hold.sizes.add(0).add(-length);
+    else hold.sizes.add(length);
+  }
   // The streaming fallback without its placeholder wrapper — what the
   // "$$f" route inlines. The wrapper is ours (`tpl`), so the markup between
   // its two halves is exactly the fallback. A resolved template is one
@@ -780,10 +798,12 @@ function ssrLoadingBoundary(
   if (ctx.async) {
     const regOpts = revealGroup ? { revealGroup: revealGroup.id } : undefined;
     const settle = ctx.registerFragment(id, regOpts);
-    done = (value, error, escaped, failed) => (
-      (container.open = false),
-      settle(value, error, escaped, failed)
-    );
+    done = (value, error, escaped, failed) => {
+      container.open = false;
+      const streamed = settle(value, error, escaped, failed);
+      if (hold) closeHold(hold);
+      return streamed;
+    };
     container.open = true;
     setFragmentContainer(o, container);
     let owners = fragmentOwners.get(ctx.registerFragment);
@@ -877,6 +897,7 @@ function ssrLoadingBoundary(
         }
         flushSerializeBuffer();
         let value = ret && Array.isArray(ret.t) ? ret.t[0] : ((ret && ret.t) as any);
+        ret = undefined;
         if (regions.length) {
           value = await drawRegions(value);
           if (disposed) return abandon();

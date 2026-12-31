@@ -2949,6 +2949,7 @@ export function renderToStream(code, options = {}) {
   let context;
   let writable;
   let tmp = "";
+  let shellAwaited = false;
   let tasks = "";
   let firstFlushed = false;
   let completed = false;
@@ -3365,6 +3366,7 @@ export function renderToStream(code, options = {}) {
     caught.add(wire);
   };
   context.flushed = () => firstFlushed;
+  context._hold = { held: new Set(), sizes: new Set() };
   // An <Errored> whose finished markup is in the shell draws its finished
   // fallback in place of it until the shell is handed to the sink (#4287);
   // what the replaced content left pending goes with it (`dropSubtree`).
@@ -3585,6 +3587,15 @@ export function renderToStream(code, options = {}) {
       });
     shellCompleted = true;
     shellEdits.length = 0;
+    html = "";
+  }
+  function shellSent() {
+    firstFlushed = true;
+    if (!shellAwaited) tmp = "";
+    const { held } = context._hold;
+    if (completed || !held) return;
+    context._hold.held = null;
+    for (const move of held) move();
   }
   // Flush attempts run on microtasks — never paying a macrotask of
   // first-byte latency — with two guards:
@@ -3754,7 +3765,7 @@ export function renderToStream(code, options = {}) {
           buffer.write(tmp);
           // Shell TTFB is never deferred — flush the handoff synchronously.
           buffer.flush();
-          firstFlushed = true;
+          shellSent();
           if (completed) {
             dispose();
             writable.end();
@@ -3790,6 +3801,7 @@ export function renderToStream(code, options = {}) {
       // Document mode only: a custom serializer/sink addresses records by
       // key and keeps its own delivery order.
       if (canBatchStubs) stableOrder = true;
+      shellAwaited = true;
       const freezeHead = () => {
         if (requestEvent && requestEvent.response)
           commitResponseStub(requestEvent.response, { event: requestEvent });
@@ -3909,7 +3921,7 @@ export function renderToStream(code, options = {}) {
             buffer.write(tmp);
             // Shell TTFB is never deferred — flush the handoff synchronously.
             buffer.flush();
-            firstFlushed = true;
+            shellSent();
             if (completed) {
               dispose();
               writable.end();

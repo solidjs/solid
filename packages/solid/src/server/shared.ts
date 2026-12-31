@@ -1,5 +1,5 @@
 import { getOwner, getNextChildId, getContext, devPeekNextChildId } from "./signals.js";
-import type { Context, ShellContainer } from "./signals.js";
+import type { Context, MarkupHold, ShellContainer } from "./signals.js";
 import type { BoundaryEvent } from "./observe.js";
 import type { NavigationRef, Observe } from "@solidjs/signals";
 
@@ -146,6 +146,11 @@ export type HydrationContext = {
    * `ShellContainer`). Set by @solidjs/web's renderToStream.
    */
   shell?: ShellContainer;
+  /**
+   * @internal The nearest `<Loading>`'s, or the shell's (see `MarkupHold`).
+   * Set by @solidjs/web's renderToStream.
+   */
+  _hold?: MarkupHold;
   /**
    * @internal Per-request memo of `resolveAssets(moduleUrl)` results, keyed
    * by moduleUrl. lazy() consults it so a component re-created across
