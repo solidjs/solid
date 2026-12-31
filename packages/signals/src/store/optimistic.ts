@@ -14,6 +14,7 @@ import {
   CONFIG_OVERRIDE,
   EFFECT_RENDER,
   NOT_PENDING,
+  REACTIVE_CHECK,
   REACTIVE_REASK,
   STATUS_PENDING,
   STATUS_UNINITIALIZED
@@ -404,8 +405,9 @@ const standsOf = (t: any): boolean | 2 | 3 => {
   // in the frame's hold keeps observing the flight (F-1, #4561) — linked as
   // a stale reader of its hold, and served the guess like lane work.
   if (f.over && c?._statusFlags & STATUS_PENDING && !reasked(d)) {
-    if (c._type === EFFECT_RENDER) read(d);
-    else if (held(c)) {
+    if (c._type === EFFECT_RENDER) {
+      if (!(d._flags & REACTIVE_CHECK)) read(d);
+    } else if (held(c)) {
       if (!d._x?._transaction) read(d);
       else return keep(2);
     }
