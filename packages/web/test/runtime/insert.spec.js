@@ -840,10 +840,10 @@ describe("r.insert with migrating nodes", () => {
     expect(next.every(n => n.parentNode === parent)).toBe(true);
   });
 
-  it("reconcileArrays places a node user code moved away when an end node moves", () => {
-    for (const [moved, next] of [
-      ["b", "bca"],
-      ["c", "bxca"]
+  it("reconcileArrays leaves a node user code moved away while the list keeps it in order", () => {
+    for (const [moved, next, shown] of [
+      ["b", "bca", "ca"],
+      ["c", "bxca", "bxa"]
     ]) {
       const parent = document.createElement("div");
       const n = {};
@@ -855,7 +855,7 @@ describe("r.insert with migrating nodes", () => {
         [n.a, n.b, n.c],
         [...next].map(t => n[t])
       );
-      expect(parent.textContent).toBe(next);
+      expect(parent.textContent).toBe(shown);
     }
   });
 
@@ -890,10 +890,9 @@ describe("r.insert with migrating nodes", () => {
 
   // The migration rule from the slot-ownership change (May 2026): nothing
   // throws, a node moved out of the slot is never destroyed by it, and every
-  // destructive op touches only nodes the slot owns. The prefix and suffix
-  // walks match by identity alone, as they did then: a node moved away that
-  // sits in the unchanged prefix or suffix stays where it was moved. Nodes in
-  // the changed window are placed in list order.
+  // destructive op touches only nodes the slot owns. The walk matches by
+  // identity alone: a node moved away that the list keeps in order stays where
+  // it was moved. Nodes the update adds or moves are placed in list order.
   it("a moved-away node in the unchanged prefix stays where it was moved", () => {
     const parent = document.createElement("div");
     const other = document.createElement("div");
@@ -929,9 +928,7 @@ describe("r.insert with migrating nodes", () => {
     expect(other.contains(a2)).toBe(true);
   });
 
-  // A dead old node in the map branch used to be "replaced" by inserting the
-  // new node at the region's end: [a, b] with a moved away, then [d, b, a],
-  // came out [b, d, a]. The dead node is now consumed and d lands in order.
+  // [a, b] with a moved away, then [d, b, a]: a is placed again, in list order.
   it("the changed window is placed in list order around a moved-away node", () => {
     const parent = document.createElement("div");
     const other = document.createElement("div");
@@ -942,6 +939,52 @@ describe("r.insert with migrating nodes", () => {
     other.appendChild(a);
     reconcileArrays(parent, [a, b], [d, b, a]);
     expect([...parent.children].map(n => n.textContent)).toEqual(["d", "b", "a"]);
+  });
+
+  it("a node that sat after the list and joins it is placed in list order", () => {
+    const parent = document.createElement("div");
+    const [a, b, x] = [..."abx"].map(t =>
+      Object.assign(document.createElement("span"), { textContent: t })
+    );
+    parent.append(a, b, x);
+    reconcileArrays(parent, [a, b], [b, x, a]);
+    expect(parent.textContent).toBe("bxa");
+  });
+
+  // An open `<details name>` inserted beside an open one of its group closes itself.
+  it("a replaced node leaves before the node that takes its place arrives", () => {
+    const log = [];
+    customElements.define(
+      "x-reconcile-order",
+      class extends HTMLElement {
+        connectedCallback() {
+          log.push("+" + this.title);
+        }
+        disconnectedCallback() {
+          log.push("-" + this.title);
+        }
+      }
+    );
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    const n = {};
+    for (const t of "abcxy")
+      n[t] = Object.assign(document.createElement("x-reconcile-order"), { title: t });
+    for (const [from, to, order] of [
+      ["abc", "axc", "-b +x"],
+      ["axc", "bya", "-x -c +b +y"]
+    ]) {
+      parent.replaceChildren(...[...from].map(t => n[t]));
+      log.length = 0;
+      reconcileArrays(
+        parent,
+        [...from].map(t => n[t]),
+        [...to].map(t => n[t])
+      );
+      expect(log.filter(l => l[1] !== "a").join(" ")).toBe(order);
+      expect([...parent.children].map(e => e.title).join("")).toBe(to);
+    }
+    parent.remove();
   });
 
   // With the walks matching by identity, the node the append branch anchors

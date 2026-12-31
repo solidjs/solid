@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
-const build = path.join(root, ".types-build");
+const build = path.join(root, ".types-build/web");
 
 function rewritePublished(s, kind) {
   if (kind === "src") {

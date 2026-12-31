@@ -1,5 +1,4 @@
 import { createEffect, createRoot, createSignal, flush, getOwner, mapArray } from "../src/index.js";
-import { __smallMoveHits } from "../src/map.js";
 
 it("should compute keyed map", () => {
   const [$source, setSource] = createSignal([{ id: "a" }, { id: "b" }, { id: "c" }]);
@@ -342,9 +341,7 @@ it("should read each slot of a proxied list once per pass", () => {
 
   const swapped = rows.slice();
   [swapped[10], swapped[80]] = [swapped[80], swapped[10]];
-  const hits = __smallMoveHits();
   pass(swapped);
-  expect(__smallMoveHits()).toBe(hits + 1);
 
   const replaced = swapped.slice();
   replaced[50] = { id: 100 };

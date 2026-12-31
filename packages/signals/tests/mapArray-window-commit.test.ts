@@ -1,13 +1,11 @@
 /**
- * mapArray general-path commit (2026-10-15): the pass stages only the changed
- * window and commits the bookkeeping arrays in place, shifting the suffix with
- * `copyWithin`. These tests pin the semantics against first principles for
+ * mapArray commit: these tests pin the semantics against first principles for
  * the edit shapes that used to pay full-length staging — one-item and sparse
  * removals and insertions at the head, tail and middle — in every mode:
  * survivors keep their owner (same mapped object), leavers dispose exactly
  * once, after commit, row signals take the new item, index signals take the
- * new index, duplicates pair the way they always did, the small-move path
- * keeps its shapes, and an aborted pass leaves everything untouched.
+ * new index, duplicates pair the way they always did,
+ * and an aborted pass leaves everything untouched.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -20,7 +18,6 @@ import {
   mapArray,
   onCleanup
 } from "../src/index.js";
-import { __smallMoveHits } from "../src/map.js";
 
 interface Item {
   id: number;
@@ -33,7 +30,6 @@ interface Mapped {
 const items = (n: number, from = 0): Item[] =>
   Array.from({ length: n }, (_, i) => ({ id: from + i }));
 const ids = (m: { item: Item }[]) => m.map(x => x.item.id);
-const smallMoveHits = () => __smallMoveHits();
 
 /** xorshift32 in integer space: the multiplicative LCG used elsewhere loses
  * precision past 2^53 and can fall into a fixed point, which hangs a
@@ -92,10 +88,8 @@ describe("mapArray window commit — edit shapes", () => {
       const p = plain(items(500));
       const src = p.map().map(m => m.item);
       const before = p.map().slice();
-      const s0 = smallMoveHits();
       const next = src.filter((_, i) => i !== pos);
       p.set(next);
-      if (__DEV__) expect(smallMoveHits()).toBe(s0);
       expect(ids(p.map())).toEqual(next.map(i => i.id));
       expectSurvivorsKept(before, p.map());
       expect(p.disposed).toEqual([before[pos].seq]);
@@ -196,18 +190,16 @@ describe("mapArray window commit — edit shapes", () => {
     p.dispose();
   });
 
-  it("a large plain window with displaced survivors still goes to the small-move path", () => {
-    // Drop 5 rows from the middle and rotate the rest by one: the small-move
-    // tests pin this shape to their counter; the subsequence path must not
-    // take it from them.
+  it("a large plain window with displaced survivors keeps them", () => {
+    // Drop 5 rows from the middle and rotate the rest by one.
     const p = plain(items(300));
     const src = p.map().map(m => m.item);
     const kept = src.filter((_, i) => i < 100 || i >= 105);
     const rotated = [...kept.slice(1), kept[0]];
-    const s0 = smallMoveHits();
+    const before = p.map().slice();
     p.set(rotated);
-    expect(smallMoveHits()).toBe(s0 + 1);
     expect(ids(p.map())).toEqual(rotated.map(i => i.id));
+    expectSurvivorsKept(before, p.map());
     p.dispose();
   });
 });
