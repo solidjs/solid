@@ -1417,11 +1417,13 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
         l = r._x?._transaction || (r._flags & REACTIVE_STAGED_READ ? t : null);
       // A verdict reader a later read of the same pass routed into a verdict
       // lane answered for itself: it re-derives at the holder's landing, not
-      // now (one run — #3322, #3540). Other verdict-lane work re-derives only
-      // if the frame stays parked: a transaction landing at this seam makes
-      // what it read the screen (one run). The frame is the transaction that
-      // holds what it read (`t`, this flush's — not always the lane's parent:
-      // a landing that reached a frame held elsewhere joined that one). A reader a
+      // now (one run — #3322, #3540). Other lane work re-derives only if the
+      // frame stays parked: a transaction landing at this seam makes what it
+      // read the screen (one run). Re-run anyway, a guess's reader that opened
+      // the frame itself (`latest` of a flight) opened another every round.
+      // The frame is the transaction that holds what it read (`t`, this
+      // flush's — not always the lane's parent: a landing that reached a
+      // frame held elsewhere joined that one). A reader a
       // transaction holds that read none of its stagings (a verdict reader
       // that probed only a flight, held as the frame's pending observer or
       // its staged derivation) has nothing to re-derive: its re-run
@@ -1451,11 +1453,9 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
       if (
         r._flags & REACTIVE_DISPOSED ||
         (l?._lane
-          ? (isVerdict(l) &&
-              (r._config & CONFIG_VERDICT
-                ? !(r._flags & REACTIVE_PROBE_UNANSWERED)
-                : !blocked(t!))) ||
-            (l._links || [l]).some(u => u.over && liveTx(u.over) == t)
+          ? (isVerdict(l) && r._config & CONFIG_VERDICT
+              ? !(r._flags & REACTIVE_PROBE_UNANSWERED)
+              : !blocked(t!)) || (l._links || [l]).some(u => u.over && liveTx(u.over) == t)
           : l &&
             !(
               r._flags & REACTIVE_PROBE_UNANSWERED ||
