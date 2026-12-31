@@ -426,6 +426,10 @@ export function toEventName(name: string): string {
 // generates must agree exactly on which holes qualify, so the predicates
 // live here.
 
+function isConditionShape(node: t.Node): boolean {
+  return t.isConditionalExpression(node) || t.isLogicalExpression(node);
+}
+
 // A hole is scoped unless its value is provably a primitive: any other shape
 // (a call, a property read behind a getter, an array) can build JSX at read
 // time, and only `props.children` used to count (#3567).
@@ -438,7 +442,13 @@ function canReturnHydratableChild(node: t.Node): boolean {
   )
     return canReturnHydratableChild(node.expression);
   if (t.isConditionalExpression(node)) {
-    return canReturnHydratableChild(node.consequent) || canReturnHydratableChild(node.alternate);
+    // An inline condition memo can take a sibling's id even when both branches return text (#5828).
+    return (
+      isConditionShape(node.consequent) ||
+      isConditionShape(node.alternate) ||
+      canReturnHydratableChild(node.consequent) ||
+      canReturnHydratableChild(node.alternate)
+    );
   }
   if (t.isLogicalExpression(node)) {
     return canReturnHydratableChild(node.left) || canReturnHydratableChild(node.right);
@@ -574,10 +584,10 @@ export function transformCondition(
           : t.arrowFunctionExpression([], cond)
         : path.scope.generateUidIdentifier("_c$");
       expr.test = t.callExpression(id, []);
-      if (t.isConditionalExpression(expr.consequent) || t.isLogicalExpression(expr.consequent)) {
+      if (isConditionShape(expr.consequent)) {
         expr.consequent = transformCondition(path.get("consequent") as ConditionPath, true).body;
       }
-      if (t.isConditionalExpression(expr.alternate) || t.isLogicalExpression(expr.alternate)) {
+      if (isConditionShape(expr.alternate)) {
         expr.alternate = transformCondition(path.get("alternate") as ConditionPath, true).body;
       }
     }

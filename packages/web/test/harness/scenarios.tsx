@@ -2972,6 +2972,19 @@ function LogicalPrimitiveBeforeSibling() {
   );
 }
 
+function NestedTernaryBeforeShow() {
+  const [step] = createSignal(0);
+  const [loading, setLoading] = createSignal(true);
+  return (
+    <div>
+      <p>{step() === 1 ? "A" : step() === 2 ? "B" : step() === 3 ? "C" : "D"}</p>
+      <Show when={loading()}>
+        <button onClick={() => setLoading(false)}>Dismiss</button>
+      </Show>
+    </div>
+  );
+}
+
 function OptionalCallAndLogicalLeft() {
   const [tail, set] = createSignal(0);
   setCallTail = set;
@@ -4405,6 +4418,14 @@ export const scenarios: Scenario[] = [
     expectedTextAfterUpdate: "32",
     stableSelector: "span",
     adoptAll: true
+  },
+  {
+    name: "nested-ternary-before-show-5828",
+    App: NestedTernaryBeforeShow,
+    expectedText: "DDismiss",
+    update: () => document.querySelector<HTMLButtonElement>("p + button")!.click(),
+    expectedTextAfterUpdate: "D",
+    stableSelector: "div, p"
   },
   {
     name: "optional-call-and-logical-left",

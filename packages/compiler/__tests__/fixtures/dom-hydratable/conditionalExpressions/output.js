@@ -134,7 +134,7 @@ _$insert(_el$15, _$scope((() => {
 })()));
 const template9a = _el$15;
 var _el$16 = _$getNextElement(_tmpl$);
-_$insert(_el$16, (() => {
+_$insert(_el$16, _$scope((() => {
 	var _c$11 = _$memo(() => {
 		return !!state.a;
 	});
@@ -143,7 +143,7 @@ _$insert(_el$16, (() => {
 			return !!state.b;
 		})() ? "b" : state.c ? "c" : "fallback";
 	};
-})());
+})()));
 const template10 = _el$16;
 var _el$17 = _$getNextElement(_tmpl$);
 _$insert(_el$17, _$scope((() => {

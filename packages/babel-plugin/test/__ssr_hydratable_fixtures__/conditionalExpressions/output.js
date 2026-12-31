@@ -111,10 +111,12 @@ var _v$27 = _$ssrHydrationKey(),
   );
 const template9a = _$ssr(_tmpl$, _v$27, _v$28);
 var _v$29 = _$ssrHydrationKey(),
-  _v$30 = (() => {
-    var _c$1 = _$memo(() => !!state.a);
-    return () => (_c$1() ? "a" : _$memo(() => !!state.b)() ? "b" : state.c ? "c" : "fallback");
-  })();
+  _v$30 = _$scope(
+    (() => {
+      var _c$1 = _$memo(() => !!state.a);
+      return () => (_c$1() ? "a" : _$memo(() => !!state.b)() ? "b" : state.c ? "c" : "fallback");
+    })()
+  );
 const template10 = _$ssr(_tmpl$, _v$29, _v$30);
 var _v$31 = _$ssrHydrationKey(),
   _v$32 = _$scope(

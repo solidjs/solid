@@ -119,7 +119,7 @@ var _v$29 = _$ssrHydrationKey(), _v$30 = _$scope((() => {
 	};
 })());
 const template9a = _$ssr(_tmpl$, _v$29, _v$30);
-var _v$31 = _$ssrHydrationKey(), _v$32 = (() => {
+var _v$31 = _$ssrHydrationKey(), _v$32 = _$scope((() => {
 	var _c$11 = _$memo(() => {
 		return !!state.a;
 	});
@@ -128,7 +128,7 @@ var _v$31 = _$ssrHydrationKey(), _v$32 = (() => {
 			return !!state.b;
 		})() ? "b" : state.c ? "c" : "fallback";
 	};
-})();
+})());
 const template10 = _$ssr(_tmpl$, _v$31, _v$32);
 var _v$33 = _$ssrHydrationKey(), _v$34 = _$scope((() => {
 	var _c$12 = _$memo(() => {
