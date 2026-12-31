@@ -57,7 +57,7 @@ use crate::shared::ast::object_property;
 use crate::shared::ast_builder::AstBuilder;
 
 /// The modules whose primitives the pass names.
-const PRIMITIVE_SOURCES: &[&str] = &["solid-js", "@solidjs/signals"];
+pub(crate) const PRIMITIVE_SOURCES: &[&str] = &["solid-js", "@solidjs/signals"];
 
 #[cfg_attr(feature = "node", napi(object))]
 #[derive(Default)]
@@ -210,7 +210,7 @@ fn declared_name(pattern: &BindingPattern<'_>) -> Option<String> {
 }
 
 /// The expression under TypeScript's no-op wrappers (`as`, `satisfies`, `!`).
-fn unwrap_ts<'b, 'a>(mut expression: &'b Expression<'a>) -> &'b Expression<'a> {
+pub(crate) fn unwrap_ts<'b, 'a>(mut expression: &'b Expression<'a>) -> &'b Expression<'a> {
     loop {
         expression = match expression {
             Expression::TSAsExpression(inner) => &inner.expression,

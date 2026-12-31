@@ -1,6 +1,6 @@
 //! What the secondary passes (`transform_directives`, `transform_lazy`,
-//! `transform_refresh`, `transform_source_names`) share, independent of the
-//! host they run in.
+//! `transform_plain_stores`, `transform_refresh`, `transform_source_names`)
+//! share, independent of the host they run in.
 
 #[cfg(feature = "node")]
 use napi_derive::napi;
@@ -17,12 +17,12 @@ pub struct TransformResult {
 }
 
 /// The dialect a secondary pass (`transformDirectives`, `transformLazy`,
-/// `transformRefresh`, `transformSourceNames`) parses its input in. Those
-/// passes run on what a JSX transform — this crate's, or another front end's —
-/// already produced, and keep the authored filename only for path-derived
-/// metadata (server-function ids hash it). So a filename Oxc knows picks its
-/// dialect, and any other (`.tsrx`, another front end's `.rx`) is ordinary
-/// code, parsed as TSX.
+/// `transformPlainStores`, `transformRefresh`, `transformSourceNames`) parses
+/// its input in. Those passes run on what a JSX transform — this crate's, or
+/// another front end's — already produced, and keep the authored filename only
+/// for path-derived metadata (server-function ids hash it). So a filename Oxc
+/// knows picks its dialect, and any other (`.tsrx`, another front end's `.rx`)
+/// is ordinary code, parsed as TSX.
 pub(crate) fn secondary_source_type(filename: Option<&str>) -> SourceType {
     filename
         .and_then(|filename| SourceType::from_path(filename).ok())

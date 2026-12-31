@@ -34,10 +34,11 @@
 // change moves these scenarios on the comparison, as it should). Client DOM
 // output with the production posture @solidjs/vite-plugin uses
 // (`generate: "dom"`, `dev: false`, `hydratable` from the scenario, every
-// other option at the compiler's default). The entry and every `.jsx`
-// module it reaches are compiled; the output is handed to Rolldown as plain
-// JS. The compiler sees only each file's basename, so no host path can reach
-// the output and the numbers are the same on every machine.
+// other option at the compiler's default), then its plain-store pass. The
+// entry and every `.jsx` module it reaches are compiled; the output is handed
+// to Rolldown as plain JS. The compiler sees only each file's basename, so no
+// host path can reach the output and the numbers are the same on every
+// machine.
 
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -75,12 +76,15 @@ const resolvePath = p =>
 let compiler;
 const compile = (id, hydratable) => {
   compiler ??= require(join(packagesRoot, "compiler", "index.js"));
-  return compiler.transform(readFileSync(id, "utf8"), {
-    filename: basename(id),
+  const filename = basename(id);
+  const { code } = compiler.transform(readFileSync(id, "utf8"), {
+    filename,
     generate: "dom",
     hydratable,
     dev: false
-  }).code;
+  });
+  // Optional: the compare job's base may have a compiler without the pass.
+  return compiler.transformPlainStores?.(code, { filename }).code ?? code;
 };
 
 export const brotli = buf =>
@@ -165,6 +169,7 @@ export async function bundle(scenario) {
     const { output } = await b.generate({
       format: "es",
       minify: true,
+      ...(scenario.topLevelVar && { topLevelVar: true }),
       // Stable names so a report is readable; hashes carry no information here.
       entryFileNames: "[name].js",
       chunkFileNames: "[name].js"

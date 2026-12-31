@@ -180,6 +180,23 @@ function Counter() {
 
 The name comes from the first element of the array pattern, the variable binding, the object-literal property key, or the class field the call initialises; a call in any other position (a hole in the pattern, an argument, an assignment) is left alone. Inside a non-component function — anything not PascalCase: `createCounter`, `useTheme`, a method — the name is prefixed with that function's, so a composed primitive's nodes fold under it (`createCounter.value`, `createCounter.twice`); components contribute no prefix, and anonymous callbacks inherit the nearest named function. Only calls that resolve to imports from `solid-js` or `@solidjs/signals` are named (aliases and namespace imports included; a shadowing local or another library's `createSignal` is not). The pass never overrides an explicit `name`, leaves a spread or non-literal options argument alone, fills omitted positional arguments with `void 0`, and reaches the call through `as`/`satisfies`/`!` and type arguments. Named: `createSignal`, `createMemo`, `createOptimistic`, `createStore`, `createOptimisticStore`, `createProjection`. A two-argument `createStore(x, y)` is only named when `y` is a non-empty object literal of option keys (`shallow`/`name`) — otherwise it may be a derive passed by reference with its seed.
 
+### Plain stores
+
+`transformPlainStores(code, { filename?, sourceMap? })` rewrites `createStore(value)` to an internal `createPlainStore(value)` where `value` cannot be a function. `createStore` also takes a function that derives the store, and only a runtime `typeof` tells the two apart, so a bundler keeps the projection engine for every app that has a store. An app whose calls are all rewritten sheds it. Like `transformSourceNames`, this is plain JavaScript in and out, for `.ts` and `.js` modules as much as components.
+
+```js
+import { createStore } from "solid-js";
+const [state, setState] = createStore({ todos: [] });
+
+// becomes
+import { createStore, createPlainStore as _$createPlainStore } from "solid-js";
+const [state, setState] = _$createPlainStore({ todos: [] });
+```
+
+The first argument is proven from the module alone. Object and array literals qualify, and so do `Array.from()`, `Array.of()`, `Object.fromEntries()`, `structuredClone()`, one-argument `JSON.parse()`, `Object.assign()` onto one of these, array methods such as `map` on a known array, a `const` that holds one, and a call of a function in the same module that only returns them. `as`, `satisfies` and `!` are seen through, and both sides of a conditional or `??` must qualify. A parameter, an import or a property read proves nothing, and the call stays as it is. Spreading such a value into a literal, `createStore({ ...initial })`, proves it.
+
+One call left as it is keeps the engine in the bundle, and so does any `createProjection`, `createOptimisticStore` or `createStore(fn)`, in a dependency too. Run the pass on production builds that bundle `solid-js`. Do not publish its output: a runtime older than this compiler has no `createPlainStore`.
+
 ## Rust compiler core
 
 The crate also exposes a host-independent Rust API. The crate name is `solidjs-compiler`; the Node `transform()` delegates to the same core.

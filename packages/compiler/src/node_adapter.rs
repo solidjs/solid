@@ -8,7 +8,8 @@ pub use crate::config::TransformOptions;
 use crate::{
     CompileError, CompileOptions, Generate, Renderer, SourceNames, Syntax,
     TransformDirectivesOptions, TransformDirectivesResult, TransformLazyOptions,
-    TransformRefreshOptions, TransformResult, TransformSourceNamesOptions, Wrapper,
+    TransformPlainStoresOptions, TransformRefreshOptions, TransformResult,
+    TransformSourceNamesOptions, Wrapper,
 };
 
 const UNSUPPORTED_GENERATE: &str =
@@ -187,6 +188,18 @@ pub fn node_transform_lazy(
     options: Option<TransformLazyOptions>,
 ) -> Result<TransformResult> {
     crate::lazy::transform_lazy(code, options).map_err(napi_error)
+}
+
+/// The plain-store pass — `createStore(value)` calls whose value cannot be a
+/// function import and call `createPlainStore`, so a bundle without a derived
+/// store sheds the projection engine. Applies to `.js`/`.ts` modules as well
+/// as JSX/TSX.
+#[napi(js_name = "transformPlainStores")]
+pub fn node_transform_plain_stores(
+    code: String,
+    options: Option<TransformPlainStoresOptions>,
+) -> Result<TransformResult> {
+    crate::plain_stores::transform_plain_stores(code, options).map_err(napi_error)
 }
 
 /// The solid-refresh HMR pass — wraps components in `$$component(...)`

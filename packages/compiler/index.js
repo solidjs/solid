@@ -90,7 +90,7 @@ function transformLazy(code, options) {
     throw new TypeError("@solidjs/compiler transformLazy() expects source code as a string");
   }
 
-  const nativeOptions = validateLazyOptions(options);
+  const nativeOptions = validateModuleOptions("transformLazy", options);
   const result = native.transformLazy(code, nativeOptions);
   return {
     code: result.code,
@@ -100,6 +100,23 @@ function transformLazy(code, options) {
 
 function transformLazyAsync(code, options) {
   return Promise.resolve().then(() => transformLazy(code, options));
+}
+
+function transformPlainStores(code, options) {
+  if (typeof code !== "string") {
+    throw new TypeError("@solidjs/compiler transformPlainStores() expects source code as a string");
+  }
+
+  const nativeOptions = validateModuleOptions("transformPlainStores", options);
+  const result = native.transformPlainStores(code, nativeOptions);
+  return {
+    code: result.code,
+    map: result.map ?? null
+  };
+}
+
+function transformPlainStoresAsync(code, options) {
+  return Promise.resolve().then(() => transformPlainStores(code, options));
 }
 
 function transformRefresh(code, options) {
@@ -160,17 +177,17 @@ function validateSourceNamesOptions(options) {
   return nativeOptions;
 }
 
-const lazyOptionKeys = new Set(["filename", "sourceMap"]);
+const moduleOptionKeys = new Set(["filename", "sourceMap"]);
 
-function validateLazyOptions(options) {
+function validateModuleOptions(pass, options) {
   if (options == null) return options;
   if (typeof options !== "object" || Array.isArray(options)) {
-    throw new TypeError("@solidjs/compiler transformLazy() expects options to be an object");
+    throw new TypeError(`@solidjs/compiler ${pass}() expects options to be an object`);
   }
 
   const nativeOptions = {};
   for (const [key, value] of Object.entries(options)) {
-    if (!lazyOptionKeys.has(key)) {
+    if (!moduleOptionKeys.has(key)) {
       throw new Error(`@solidjs/compiler received unknown option \`${key}\``);
     }
     if (key === "filename" && typeof value !== "string") {
@@ -559,6 +576,8 @@ module.exports = {
   transformDirectivesAsync,
   transformLazy,
   transformLazyAsync,
+  transformPlainStores,
+  transformPlainStoresAsync,
   transformRefresh,
   transformRefreshAsync,
   transformSourceNames,
