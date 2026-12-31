@@ -275,7 +275,13 @@ function builds(c: Computed<any>): unknown {
     for (let s = n._subs; s; s = s._nextSub) {
       const r = s._sub;
       fed.add(r);
-      heldUnder(r, null, h => (found ||= (h._statusFlags | r._statusFlags) & STATUS_PENDING));
+      heldUnder(
+        r,
+        null,
+        h =>
+          (found ||=
+            h._config & CONFIG_HELD_FRAME && (h._statusFlags | r._statusFlags) & STATUS_PENDING)
+      );
     }
   return found;
 }
