@@ -190,14 +190,15 @@ export function renderToString<T>(
     onError?: ServerErrorHook;
     /**
      * Embedded-render contract for hosts that own the document. When the
-     * render output contains no `</head>`, everything head-bound (resolved
+     * render output isn't a document (it doesn't start with `<html><head>`
+     * or `<head>`, doctype aside), everything head-bound (resolved
      * `useHead` winners, eager resources, tracked asset links, inline
      * styles) is delivered here as one HTML string — prelude (charset/base)
      * first — for the host to splice into its own `<head>` template, instead
      * of being dropped. The resolved `useHead` title is a literal `<title>`
      * tag in the string (see `renderToStream`'s `onHead`). Called
      * synchronously before `renderToString` returns; not called when the
-     * output has a `</head>` (splicing is automatic then).
+     * output is a document (splicing is automatic then).
      */
     onHead?: (head: string) => void;
   }
@@ -251,7 +252,8 @@ export function renderToStream<T>(
     onError?: ServerErrorHook;
     /**
      * Embedded-render contract for hosts that own the document. When the
-     * shell contains no `</head>`, everything head-bound at first flush
+     * shell isn't a document (it doesn't start with `<html><head>` or
+     * `<head>`, doctype aside), everything head-bound at first flush
      * (resolved `useHead` winners, eager resources, tracked asset links,
      * inline styles) is delivered here as one HTML string — prelude first —
      * before the shell chunk is emitted, so the host can write its own
@@ -260,7 +262,7 @@ export function renderToStream<T>(
      * `useHead` title is a literal `<title>` tag in the string: a host that
      * writes its own `<title>` should route it through `useHead` instead
      * (one source, precedence resolved by Solid), or place this string
-     * ahead of its tag. Not called when the shell has a `</head>`
+     * ahead of its tag. Not called when the shell is a document
      * (splicing is automatic then).
      */
     onHead?: (head: string) => void;
