@@ -404,14 +404,11 @@ const standsOf = (t: any): boolean | 2 | 3 => {
   // A guess over a question in flight it does not answer (D-34): a reader
   // in the frame's hold keeps observing the flight (F-1, #4561) — linked as
   // a stale reader of its hold, and served the guess like lane work.
-  if (
-    f.over &&
-    c?._statusFlags & STATUS_PENDING &&
-    !reasked(d) &&
-    (c._type === EFFECT_RENDER || held(c))
-  ) {
-    if (d._x?._transaction) return keep(2);
-    read(d);
+  if (f.over && c?._statusFlags & STATUS_PENDING && !reasked(d)) {
+    if (c._type === EFFECT_RENDER || held(c)) {
+      if (!d._x?._transaction) read(d);
+      else return keep(2);
+    }
   }
   // #4786 (store/optimistic.ts): guesses standing in (A17) for a
   // `refresh()` another action holds (D-34 ¶3) leave a derivation reading

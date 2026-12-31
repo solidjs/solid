@@ -916,10 +916,10 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
       // An effect that has run is not being opened: it shows with the lane (F-1).
       if (
         !pending &&
-        (c as any)._prevValue === undefined &&
         c._config & CONFIG_HELD &&
         txOf(c) === resolveTx(l._parent!) &&
-        screenOf(el) === NOT_PENDING
+        screenOf(el) === NOT_PENDING &&
+        (c as any)._prevValue === undefined
       )
         return latestOf(el);
       if (l._held || pending) {
