@@ -913,12 +913,9 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
       }
       // A leaf of the content that lane's own hold is opening waits for no reveal
       // of a value never shown: the lane may be waiting for that hold (F-7, #5767).
-      if (
-        !pending &&
-        c._config & CONFIG_HELD &&
-        txOf(c) === resolveTx(l._parent!) &&
-        screenOf(el) === NOT_PENDING
-      )
+      // Only one born into that hold, not a reader already on screen whose run
+      // waits there (F-1, #5861).
+      if (!pending && bornInto(c, resolveTx(l._parent!)) && screenOf(el) === NOT_PENDING)
         return latestOf(el);
       if (l._held || pending) {
         // S-58 (D-25): a mount a probing pass opened (CONFIG_MOUNT_AHEAD) is
