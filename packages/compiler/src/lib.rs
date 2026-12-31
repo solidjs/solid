@@ -6,8 +6,8 @@
 //! compiler directly. Frontends that build an Oxc AST themselves instead of
 //! source text hand it to [`compile_program`], which runs the same back ends.
 //! The secondary passes the Node package exports ([`transform_directives`],
-//! [`transform_lazy`], [`transform_refresh`], [`transform_source_names`]) are
-//! available to Rust hosts too.
+//! [`transform_lazy`], [`transform_plain_stores`], [`transform_refresh`],
+//! [`transform_source_names`]) are available to Rust hosts too.
 //!
 //! # Stability
 //!
@@ -28,6 +28,7 @@ mod lazy;
 #[cfg(feature = "node")]
 mod node_adapter;
 mod pass;
+mod plain_stores;
 mod refresh;
 mod shared;
 mod source_names;
@@ -48,6 +49,7 @@ pub use directives::{
 pub use error::{CompileError, CompileErrorKind};
 pub use lazy::{LAZY_PLACEHOLDER_PREFIX, TransformLazyOptions, transform_lazy};
 pub use pass::TransformResult;
+pub use plain_stores::{TransformPlainStoresOptions, transform_plain_stores};
 pub use refresh::{TransformRefreshOptions, transform_refresh};
 pub use source_names::{TransformSourceNamesOptions, transform_source_names};
 #[cfg(feature = "tsrx")]

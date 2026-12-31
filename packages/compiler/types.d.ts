@@ -231,6 +231,30 @@ export function transformLazyAsync(
 ): Promise<TransformResult>;
 
 /**
+ * Options for the plain-store pass: a `createStore(value)` call whose `value`
+ * cannot be a function calls `createPlainStore`, an internal export of
+ * `solid-js` and `@solidjs/signals`, so a bundle without a derived store
+ * sheds the projection engine. A call the module alone does not prove is left
+ * as it is. Plain JavaScript in and out, so it applies to `.ts`/`.js` modules
+ * too. For production builds that bundle the runtime: do not publish the
+ * output, an older runtime lacks the export.
+ */
+export interface TransformPlainStoresOptions {
+  /** Picks the parser dialect (`.ts`, `.tsx`, `.js`, `.jsx`); TSX without one. */
+  filename?: string;
+  sourceMap?: boolean;
+}
+
+export function transformPlainStores(
+  code: string,
+  options?: TransformPlainStoresOptions | null
+): TransformResult;
+export function transformPlainStoresAsync(
+  code: string,
+  options?: TransformPlainStoresOptions | null
+): Promise<TransformResult>;
+
+/**
  * Options for the experimental solid-refresh HMR pass (ported from the
  * `solid-refresh` Babel plugin, `jsx: false` mode). Dev-only.
  */

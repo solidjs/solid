@@ -5,7 +5,8 @@
 // from), `alias` routes bare specifiers to the built dists so nothing here
 // touches the workspace dependency graph, `external` leaves specifiers
 // unbundled, `platform` (default "browser") and `conditions` set how
-// third-party imports resolve, and `limit` is the brotli cap on
+// third-party imports resolve, `topLevelVar` emits top-level `let` and
+// `const` as `var`, as Vite 8 does, and `limit` is the brotli cap on
 // the eager entry chunk. Lazy chunks are reported, never counted. Limits
 // carry a little headroom over the sizes at landing: a breach means
 // tree-shaking regressed (or a deliberate feature landed — bump the limit in
@@ -1138,10 +1139,23 @@ module.exports = [
     // #4689): measured 15,114 B / 43,914 B minified; the cap raised in
     // its PR with the growth accepted (the rulings' cost on this chunk).
     // 2026-11-26 (re-record on main @ 5420b4a, after the 11-24 fix batch and 2.0.4): measured 15,147 B brotli / 43,972 B minified (was over its cap with the minified allowance nearly spent). Cap at measured + 10 B; recorded minified reset to the measure.
-    limit: "15.16 KB",
+    // 2026-12-30 (the optimistic list code folds out of a bundle with no optimistic store; measured locally over main @ 5b21d70ac, -296 B brotli, -922 B minified): 15.16 KB -> 14.75 KB, recorded minified 43,972 -> 41,250 B, measured at 14,729 B brotli.
+    limit: "14.75 KB",
     // 2026-11-19 (re-record over main @ 7e7938b): recorded minified 43,914 -> 43,939 B (+25 B: #5044, #5005 held-key leaves on a user's adoption), measured 15,103 B brotli in CI; the cap is unchanged. Recorded minified = measured.
     // 2026-11-19 (#5055: markRaw accepts a class, +6 B minified on store bundles; CI size head job 135428351139 on 8d9bf2b, over main @ 7f86b2d): recorded minified 43,939 -> 43,964 B, measured 15,128 B brotli; cap unchanged. Recorded minified = measured.
-    capMinified: 43972,
+    capMinified: 41250,
+    alias
+  },
+  {
+    // What the compiler's plain-store pass turns `createStore(value)` into.
+    // With `topLevelVar`, because a hook that folds as `let` can stay as `var`.
+    // Added 2026-12-30: measured locally at 11,218 B brotli, 30,185 B minified.
+    name: "signals: + createPlainStore (compiled createStore of a value)",
+    path: "../../packages/signals/dist/prod/index.js",
+    import: "{ createSignal, createMemo, createEffect, createRoot, flush, createPlainStore }",
+    limit: "11.23 KB",
+    capMinified: 30185,
+    topLevelVar: true,
     alias
   },
   {
@@ -2917,12 +2931,13 @@ module.exports = [
     // 2026-12-28 (batch for #5721-#5724: optimistic updates beside held changes, errors and refreshes; the four PRs measured locally together over main @ da97ee490, +48 B brotli, +159 B minified): cap 36.85 -> 36.90 KB, recorded minified 108,192 -> 108,351 B, measured 36,882 B brotli.
     // 2026-12-28 (fixes for 30 regressions since 2.0.6 beside guesses, latest(), isPending() and refresh() (#5743-#5757, #5760, #5761, #5765-#5772, #5776, #5785, #5786, #5791, #5792); measured locally over main @ 6276fca9f): cap 36.90 -> 36.95 KB, recorded minified 108,351 -> 108,507 B, measured 36,935 B brotli.
     // 2026-12-28 (#5796: a switch made in an action no longer waits behind an isPending gate (F-1, D-25); scheduler.ts unheld/reruns, isPending/latest bundles only, +53 B brotli, +102 B minified over main @ aa9ad1e4b, CI size job of 887a612a8; growth accepted by the maintainer 2026-12-28, PR #5797): cap 36.95 -> 37.03 KB, recorded minified 108,507 -> 108,626 B, measured 37,011 B brotli.
-    limit: "37.03 KB",
+    // 2026-12-30 (store branches test first whether a derived or an optimistic store exists, which is what lets a bundle without one drop that code; measured locally over main @ 5b21d70ac, +114 B brotli, +534 B minified): 37.03 KB -> 37.18 KB, recorded minified 108,626 -> 109,176 B, measured at 37,163 B brotli.
+    limit: "37.18 KB",
     // An Errored heals when the last reader that caught its error is disposed (#4373, #4384, 2026-10-28, re-recorded over next @ cbc0eebd): recorded minified 96,989 -> 97,047 B (+58 B minified over next's record), measured locally (linux) at 31,811 B brotli. Recorded minified = measured; CI re-bases.
     // Boundary readers keyed by the source they wait on (#4373), with enterLane's tail folded into one else-chain as an offset (-29 B on lane pages) (#4384, 2026-10-28, re-recorded over next @ 1b32ff2e): recorded minified 97,024 -> 97,045 B (+21 B minified over next's record), measured locally (linux) at 31,798 B brotli. Recorded minified = measured; CI re-bases.
     // latest() read inline and through a memo show the same screen (#4284 through a memo; a plain write beside an async memo), 2026-10-29, over next @ 7ebd4a32: recorded minified 97,045 -> 97,426 B (+240 B minified over next), measured locally (linux) at 31,976 B brotli (+109 B over next). A render effect a verdict memo's change re-runs reads as its verdict reader for that pass (`laneDirty`), a pass that read a staging before the frame had a transaction re-derives once as a verdict reader only if the frame parks, `latest()` of a first load in flight in a verdict lane is loading (also through an identity memo, a derived store and `isPending`), a lane's dissolution leaves such a load and the nodes pending on it uninitialized instead of committing `undefined`, a verdict lane born at a seam is judged at it, a pass born in a staged reader stays the frame's on a verdict-memo read (C4, #4010), a plain write beside `latest()` computes once (the seam re-derives a pre-transaction staged reader only if the frame parks), a verdict reader's plain read of a staging in a transaction only a `latest()` opened is the frame's read, so a memo of `latest()` computes once too (D-22; not a pass with no value yet, D-6), and an error stays the display while the memo it came through re-asks, a Loading fallback behind it included (D-39, async-gen 91501 #1831). recompute's CONFIG_VERDICT clear now sits behind the lane engine: -21 B minified on every floor. Correctness; the maintainer: "only flag me if brotli goes more than 20kb" (2026-10-29). Cap unchanged; recorded minified = measured.
     // 2026-11-19 (#5055: markRaw accepts a class; CI size head job 135428351139 on 8d9bf2b, over main @ 7f86b2d): recorded minified 106,661 -> 106,711 B, measured 35,368 B brotli; cap unchanged. Recorded minified = measured.
-    capMinified: 108626,
+    capMinified: 109176,
     alias
   },
   {
@@ -4388,8 +4403,9 @@ module.exports = [
     // its PR with the growth accepted (the rulings' cost on this chunk).
     // 2026-11-26 (re-record on main @ 5420b4a, after the 11-24 fix batch and 2.0.4): measured 26,784 B brotli / 80,414 B minified (was over its cap with the minified allowance nearly spent). Cap at measured + 10 B; recorded minified reset to the measure.
     // 2026-12-27 (#5707: a projection's row keeps its proxy, and the views below it, when its source record is replaced; measured locally over main @ f1563ff7f, +224 B brotli, +527 B minified; growth accepted by the maintainer 2026-12-27): cap 26.80 -> 26.93 KB, recorded minified 80,414 -> 79,238 B, measured 26,914 B brotli.
-    limit: "26.93 KB",
-    capMinified: 79238,
+    // 2026-12-30 (the compiler's plain-store pass: the app's one store is made from a value, so the projection engine is left out; measured locally over main @ 5b21d70ac, -4,415 B brotli, -13,714 B minified): 26.93 KB -> 22.46 KB, recorded minified 79,238 -> 65,320 B, measured at 22,450 B brotli.
+    limit: "22.46 KB",
+    capMinified: 65320,
     alias
   },
   {
@@ -4580,8 +4596,9 @@ module.exports = [
     // 2026-12-25 (batch for #5633-#5639, #5651, #5652: optimistic updates beside held changes, refreshes and errors (#5641-#5647, #5654) and a held error kept past `equals` (#5655, the only one outside the optimistic code, +16 B minified); all nine merged over main @ 9f98d758a, -5 B brotli, +16 B minified; the rest is drift of earlier merges; growth accepted by the maintainer 2026-12-25): cap 33.10 -> 33.14 KB, recorded minified 101,333 -> 100,042 B, measured 33,129 B brotli.
     // 2026-12-25 (batch for #5547, #5118, #5608, #5610, #5614 and two linked guesses in one action (#5657-#5660, #5615, #5611): most of it is the re-ask check that refresh() loads (#5659) and the hydration snapshot read (#5615); measured locally on all six merged together over main @ f3aaac803, -99 B brotli, +65 B minified; growth accepted by the maintainer 2026-12-25): cap 33.14 -> 33.16 KB, recorded minified 100,042 -> 100,094 B, measured 33,143 B brotli.
     // 2026-12-27 (#5707: a projection's row keeps its proxy, and the views below it, when its source record is replaced; measured locally over main @ f1563ff7f, +143 B brotli, +528 B minified; growth accepted by the maintainer 2026-12-27): cap 33.16 -> 33.43 KB, recorded minified 100,094 -> 100,542 B, measured 33,415 B brotli.
-    limit: "33.43 KB",
-    capMinified: 100542,
+    // 2026-12-30 (the compiler's plain-store pass, as in the CSR scenario; measured locally over main @ 5b21d70ac, -5,050 B brotli, -16,460 B minified): 33.43 KB -> 28.31 KB, recorded minified 100,542 -> 83,859 B, measured at 28,292 B brotli.
+    limit: "28.31 KB",
+    capMinified: 83859,
     alias
   },
   {

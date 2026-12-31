@@ -1,7 +1,8 @@
 # Size scenarios (#2883)
 
 Tree-shaken import-cost tracking: `scenarios.js` defines scenario entries
-(signals floor, +createStore, +isPending/latest, the render+one-signal simple
+(signals floor, +createStore, +createPlainStore (what the compiler turns
+`createStore(value)` into), +isPending/latest, the render+one-signal simple
 app, a representative CSR app, a hydrating pair — with and without store
 primitives — that keeps the store engine pay-for-use under `hydrate()`, three
 compiled-template scenarios — a compiled floor and a JSX todo app in CSR and

@@ -60,6 +60,7 @@ export function installAsk(fn: typeof storeAsk): void {
   storeAsk = fn;
 }
 const protoOf = Object.getPrototypeOf;
+import { enableFamilies } from "./hooks.js";
 import {
   $STORE,
   isStoreProxy,
@@ -442,6 +443,7 @@ export function createProjectionInternal<T extends object = {}>(
   // Seedless (`fn` takes no draft): the root starts as an empty record. It is
   // a draft like any seed, never observable before the first landing (A25).
   seed ||= {} as T;
+  enableFamilies();
   // A store as the seed: the derived store chains to it (#2941).
   let seedStore: any = null;
   if (isStoreProxy(seed)) {
