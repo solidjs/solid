@@ -50,7 +50,9 @@ export interface CookieOptions {
  * values are `decodeURIComponent`-decoded (falling back to the raw text
  * when decoding throws — cookies set by other producers are not
  * necessarily percent-encoded); a quoted value keeps its content, per the
- * RFC 6265 grammar. `null`/empty input parses to an empty map.
+ * RFC 6265 grammar. When a name repeats, the first value is kept: browsers
+ * send the cookie with the most specific path first. `null`/empty input
+ * parses to an empty map.
  *
  * The read half of the platform gap — the blessed request-cookie read is
  * `parseCookieHeader(event.request.headers.get("cookie"))`.
@@ -62,6 +64,8 @@ export function parseCookieHeader(header: string | null | undefined): Record<str
     const eq = part.indexOf("=");
     if (eq < 0) continue;
     const name = decodeSafe(part.slice(0, eq).trim());
+    // Browsers send the cookie with the longest path first (RFC 6265 §5.4).
+    if (Object.prototype.hasOwnProperty.call(cookies, name)) continue;
     let value = part.slice(eq + 1).trim();
     if (value.length > 1 && value[0] === '"' && value[value.length - 1] === '"') {
       value = value.slice(1, -1);

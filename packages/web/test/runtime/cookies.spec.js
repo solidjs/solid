@@ -165,6 +165,15 @@ describe("parseCookieHeader", () => {
     expect(parseCookieHeader("garbage; a=1")).toEqual({ a: "1" });
   });
 
+  it("keeps the first value of a repeated name, the one with the most specific path", () => {
+    expect(parseCookieHeader("session=admin; theme=dark; session=root")).toEqual({
+      session: "admin",
+      theme: "dark"
+    });
+    expect(parseCookieHeader("session=; session=root")).toEqual({ session: "" });
+    expect(parseCookieHeader("toString=1")).toEqual({ toString: "1" });
+  });
+
   it("unquotes quoted values", () => {
     expect(parseCookieHeader('a="quoted value"')).toEqual({ a: "quoted value" });
   });
