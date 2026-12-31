@@ -256,6 +256,17 @@ latest(id);
 // the change; isPending(() => rows()) reports the refetch.
 const rows = createDeferred(() => fetchRows(period()));
 
+// Opening a view that reads a pending memo can hold the click that opens it.
+// If the last reading is useful, create this memo alongside the sensor's
+// temperature memo so it has a reading before the chart opens.
+// The first reading still waits. During updates even a new reader gets the
+// previous reading immediately. Other views can still read temperature().
+const chartReading = createDeferred(() => temperature());
+// Keep this memo per sensor. Choose among deferred readings when switching
+// sensors. Deferring the selection could show a value under the wrong name.
+// If temperature() returns null synchronously on reset, chartReading()
+// also clears in that commit.
+
 // External push source -> memo: from() takes a subscribe fn
 // ((next, error, complete) => unsubscribe), an Observable (RxJS, Symbol.observable)
 // or an AsyncIterable (streamed as is). A subscription keeps the latest value;
