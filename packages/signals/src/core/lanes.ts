@@ -267,7 +267,8 @@ function heldCreator(c: Computed<any>, h: Transaction): unknown {
 /** The hold that holds `c` built content from it that still loads off screen: a
  * guess `c` also reads is that content's too, and re-run as the guess's, `c` would
  * drop it and what it waits on (F-7, #5581). What loads nothing, the guess may
- * show (F-6, #5769). */
+ * show (F-6, #5769), and what is on screen, the guess changes with the rest of its
+ * readers (F-1, #5845). */
 function builds(c: Computed<any>): unknown {
   let found: unknown;
   const fed = new Set([c]);
@@ -275,7 +276,13 @@ function builds(c: Computed<any>): unknown {
     for (let s = n._subs; s; s = s._nextSub) {
       const r = s._sub;
       fed.add(r);
-      heldUnder(r, null, h => (found ||= (h._statusFlags | r._statusFlags) & STATUS_PENDING));
+      heldUnder(
+        r,
+        null,
+        (h: any) =>
+          (found ||=
+            h._prevValue === undefined && (r._statusFlags | h._statusFlags) & STATUS_PENDING)
+      );
     }
   return found;
 }
@@ -757,8 +764,14 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
       // A render effect born in the lane's frame (it never ran) whose first
       // run the lane parked, dropped below: the frame stays, so the row it
       // draws must too — it runs on the committed world (F-1, #4831, #5749).
-      // (A lane's pass of an effect always owes a run.)
-      if (effect && (n as any)._prevValue === undefined) enqueueSub(n as Computed<any>);
+      // (A lane's pass of an effect always owes a run.) So does one another
+      // lane has a run for too: that run would show this lane's void value (D-34, #5846).
+      if (
+        effect &&
+        ((n as any)._prevValue === undefined ||
+          lanes.some(u => u._queues[effect - 1].includes(n as any)))
+      )
+        enqueueSub(n as Computed<any>);
     }
   }
   // The parent landed: the runs the lane held (blocked on its own judgment
@@ -1079,13 +1092,13 @@ function readsChange(c: Computed<any>, t: Transaction): unknown {
     } else for (let d = n._deps; d; d = d._nextDep) all.add(d._dep);
 }
 /** Its answer is still to come. Removed content's never shows (F-3, #5745). */
-const waits = (a: (typeof asked)[0]): unknown =>
-  a[1]._statusFlags & STATUS_PENDING && !(a[1]._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE));
+const waits = (n: Computed<any>): unknown =>
+  n._statusFlags & STATUS_PENDING && !(n._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE));
 /** A lane that read this flush's staging waits on a flight: the flush holds on
  * it. Not on a flight the lane asked for content already on screen: a plain
  * write does not wait for it (#3460, #3698). */
 export function askStaged(): void {
-  asked = asked.filter(waits);
+  asked = asked.filter(a => waits(a[1]));
   // Nothing staged: there is nothing to hold (#5761).
   if (!flushTransaction && !pendingNodes.length) return;
   for (const r of stagedReaders) {
@@ -1138,18 +1151,15 @@ function lanesBlocked(t: Transaction): boolean {
       // A render effect the lane took off a re-ask, until its pass there: a store's
       // leaves do not link it to the derive, so `blockedBy` misses it (F-6, #5821).
       if (
+        guessed &&
         !isVerdict(l) &&
         l._nodes.some(
-          (n: any) =>
-            n._statusFlags & STATUS_PENDING &&
-            ownSource(n, t) &&
-            !n._type !== reasks(n) &&
-            shownBy(n)
+          (n: any) => ownSource(n, t) && waits(n) && !n._type !== reasks(n) && shownBy(n)
         )
       )
         return true;
     }
-  if (guessed && asked.some(a => waits(a) && resolveTx(a[0]) === t && readsChange(a[2], t)))
+  if (guessed && asked.some(a => waits(a[1]) && resolveTx(a[0]) === t && readsChange(a[2], t)))
     return true;
   // S-46 (D-25): a mount a display-ahead read gates attaches at the
   // landing; the verdict lane that opened it reveals with that landing, not
