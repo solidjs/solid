@@ -35,11 +35,13 @@ import {
   REACTIVE_DISPOSED,
   REACTIVE_REASK,
   REACTIVE_RECOMPUTING_DEPS,
+  STATUS_PENDING,
   STATUS_UNINITIALIZED
 } from "./core/constants.js";
 import { handleAsync, isThenable } from "./core/async.js";
-import { cleanup, computed, getOwner, NotReadyError } from "./core/index.js";
-import { GlobalQueue, holdNode, schedule, txOf } from "./core/scheduler.js";
+import { cleanup, computed, getOwner, NotReadyError, read } from "./core/index.js";
+import { isSame } from "./core/core.js";
+import { GlobalQueue, holdNode, reasks, schedule, txOf } from "./core/scheduler.js";
 import type { Computed } from "./core/types.js";
 import { mark, repoll, unmark } from "./affects-marks.js";
 import { accessor, type MemoOptions, type SourceAccessor } from "./signals.js";
@@ -63,6 +65,24 @@ function lagOf(c: Computed<any>, seen: Set<Computed<any>>): Computed<any> | unde
     }
 }
 GlobalQueue._lagging = c => (lagging.size !== 0 ? lagOf(c, new Set()) : undefined);
+
+/** Whether what `c` waits on is a new question, not only a re-ask of the
+ * answered one (F-9): here or below, a source asks one or has a new value. The
+ * whole dependency list: a pass stops at its first unready source. */
+function asksNew(c: Computed<any>, seen = new Set<Computed<any>>()): boolean {
+  if (seen.has(c)) return false;
+  seen.add(c);
+  for (let l = c._deps ?? null; l !== null; l = l._nextDep) {
+    const d = l._dep as Computed<any>;
+    if (
+      d._statusFlags & STATUS_PENDING
+        ? !reasks(d) || asksNew(d, seen)
+        : d._pendingValue !== NOT_PENDING && !d._x?._reask && !isSame(d, d._value, d._pendingValue)
+    )
+      return true;
+  }
+  return false;
+}
 
 /**
  * Creates an async memo that may lag, but never leads. Before its first
@@ -121,7 +141,11 @@ export function createDeferred<T>(
   const ask = (r: unknown) => {
     flight = r;
     lagging.add(node);
-    if (!marked && !(node._flags & REACTIVE_REASK)) {
+    if (
+      !marked &&
+      (!(node._flags & REACTIVE_REASK || r instanceof NotReadyError) ||
+        (node._pendingValue === NOT_PENDING && asksNew(node)))
+    ) {
       marked = true;
       mark(node);
       repoll(node);
@@ -186,8 +210,12 @@ export function createDeferred<T>(
       } catch (e) {
         // The wrapping form: an unready source parks the node in the window,
         // and the wait is its flight until the source's settle re-runs it.
-        if (open && e instanceof NotReadyError) ask(e);
-        else land(flight);
+        if (open && e instanceof NotReadyError) {
+          ask(e);
+          // A re-ask may turn into a new question, which a memo between does
+          // not pass on: this pass listens to the flight itself (F-9).
+          if (!marked && e.source) read(e.source);
+        } else land(flight);
         throw e;
       }
     }, options)

@@ -14,7 +14,8 @@ import {
   createLoadingBoundary,
   until,
   getOwner,
-  runWithOwner
+  runWithOwner,
+  type SourceAccessor
 } from "../src/index.js";
 
 const tick = async () => {
@@ -430,5 +431,101 @@ describe("createDeferred (D-40)", () => {
     g.gates.shift()!();
     await tick();
     expect(log[log.length - 1]).toBe("2 false");
+  });
+
+  // F-9: only a new question is loud. Each case refreshes `source` or the node
+  // itself; `write` is what makes the question new, if anything does.
+  describe("a refresh beneath a deferred node", () => {
+    type Page = {
+      source: SourceAccessor<string>;
+      derived: SourceAccessor<string>;
+      setId: (v: number) => void;
+      setTag: (v: number) => void;
+    };
+    async function page(shape: "direct" | "memo" | "tag" | "own") {
+      const g = gated();
+      const log: string[] = [];
+      let p!: Page;
+      let round = 0;
+      createRoot(() => {
+        const [id, setId] = createSignal(1);
+        const [tag, setTag] = createSignal(1);
+        const source = createMemo(() => g.wait(`${id()}/${++round}`));
+        const memo = createMemo(() => `m${source()}`);
+        const derived = createDeferred(
+          shape === "direct"
+            ? () => source()
+            : shape === "memo"
+              ? () => memo()
+              : shape === "tag"
+                ? () => `${tag()}:${source()}`
+                : () => g.wait(`own${id()}/${++round}`)
+        ) as SourceAccessor<string>;
+        createRenderEffect(derived, () => {});
+        createRenderEffect(
+          () => isPending(derived),
+          v => void log.push(String(v))
+        );
+        p = { source, derived, setId, setTag };
+      });
+      const land = async () => {
+        for (const open of g.gates.splice(0)) open();
+        await tick();
+      };
+      flush();
+      await land();
+      expect(log.splice(0).at(-1)).toBe("false");
+      return { ...p, land, log };
+    }
+
+    for (const shape of ["direct", "memo", "tag"] as const)
+      it(`refreshing what it reads is quiet: ${shape}`, async () => {
+        const p = await page(shape);
+        const before = p.derived();
+        void refresh(p.source);
+        await tick();
+        expect(p.derived()).toBe(before);
+        await p.land();
+        expect(p.derived()).not.toBe(before);
+        expect(p.log).not.toContain("true");
+        expect(isPending(p.derived)).toBe(false);
+      });
+
+    for (const shape of ["direct", "memo"] as const)
+      it(`a write that re-asks the refreshed source is loud: ${shape}`, async () => {
+        const p = await page(shape);
+        void refresh(p.source);
+        await tick();
+        p.setId(2);
+        await tick();
+        expect(p.log).toEqual(["true"]);
+        await p.land();
+        expect(p.log).toEqual(["true", "false"]);
+      });
+
+    it("so is a write in the refresh's own tick, to the source or beside it", async () => {
+      const a = await page("direct");
+      void refresh(a.source);
+      a.setId(2);
+      await tick();
+      expect(a.log).toEqual(["true"]);
+      const b = await page("tag");
+      void refresh(b.source);
+      b.setTag(2);
+      await tick();
+      expect(b.log).toEqual(["true"]);
+      await b.land();
+      expect(b.log).toEqual(["true", "false"]);
+    });
+
+    it("and a write in the tick of its own refresh", async () => {
+      const p = await page("own");
+      void refresh(p.derived);
+      p.setId(2);
+      await tick();
+      expect(p.log).toEqual(["true"]);
+      await p.land();
+      expect(p.log).toEqual(["true", "false"]);
+    });
   });
 });
