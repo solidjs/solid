@@ -168,6 +168,7 @@ function ssrLoadingBoundary(
   // when it does (#4316). `discarded` once it settled with a failure: a
   // later failure from inside it has nothing left to fail.
   const container: FragmentContainer = {
+    id,
     open: false,
     region: (from, to, err) => void regions.push({ from, to, err })
   };
@@ -778,8 +779,10 @@ function ssrLoadingBoundary(
   }
 
   if (ctx.async) {
-    const regOpts = revealGroup ? { revealGroup: revealGroup.id } : undefined;
-    const settle = ctx.registerFragment(id, regOpts);
+    const settle = ctx.registerFragment(id, {
+      revealGroup: revealGroup?.id,
+      pendingParent: () => fragmentContainer(parent, true)?.id
+    });
     done = (value, error, escaped, failed) => (
       (container.open = false),
       settle(value, error, escaped, failed)

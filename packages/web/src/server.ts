@@ -1292,7 +1292,7 @@ function commitHeadBoundary(registry, boundary, isPendingFragment) {
 }
 
 // Reassigns a resolved child fragment's pending registrations to the parent
-// that absorbed its payload (waitForFragments), so they evaluate and commit
+// that absorbed its payload, so they evaluate and commit
 // at the parent's flush — the nearest boundary that actually flushes.
 function adoptHeadBoundary(registry, childKey, parentKey) {
   for (let i = 0; i < registry.pending.length; i++) {
@@ -3270,9 +3270,11 @@ export function renderToStream(code, options = {}) {
             }
           }
 
-          const parentKey = waitForFragments(registry, key);
-          if (parentKey) {
-            const parent = registry.get(parentKey);
+          const parentKey = options?.pendingParent
+            ? options.pendingParent()
+            : waitForFragments(registry, key);
+          const parent = parentKey && registry.get(parentKey);
+          if (parent) {
             parent.children ||= {};
             parent.children[key] = value !== undefined ? value : "";
             if (splices && !failed) (parent.splices ||= []).push(...splices);

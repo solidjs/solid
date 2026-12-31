@@ -594,6 +594,82 @@ describe("SSR Streaming — Basic Rendering", () => {
     expect(full).toContain("Slow");
   });
 
+  test.each([
+    ["outer", "middle", "inner"],
+    ["outer", "inner", "middle"],
+    ["middle", "outer", "inner"],
+    ["middle", "inner", "outer"],
+    ["inner", "outer", "middle"],
+    ["inner", "middle", "outer"]
+  ] as const)("streams all nested Loading content in %s-%s-%s order", async (...order) => {
+    const sources = {
+      outer: deferred<string>(),
+      middle: deferred<string>(),
+      inner: deferred<string>()
+    };
+
+    function App() {
+      const outer = createMemo(() => sources.outer.promise);
+      const middle = createMemo(() => sources.middle.promise);
+      const inner = createMemo(() => sources.inner.promise);
+      return (
+        <Loading fallback={<p>Outer pending</p>}>
+          <p>{outer()}</p>
+          <Loading fallback={<p>Middle pending</p>}>
+            <p>{middle()}</p>
+            <Loading fallback={<p>Inner pending</p>}>
+              <p>{inner()}</p>
+            </Loading>
+          </Loading>
+        </Loading>
+      );
+    }
+
+    const result = collectChunks(() => <App />);
+    for (const name of order) {
+      sources[name].resolve(`${name} resolved`);
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+
+    const html = (await result).chunks.join("").replace(/<script[\s\S]*?<\/script>/g, "");
+    for (const name of order) {
+      expect(html.match(new RegExp(`${name} resolved`, "g")) ?? [], html).toHaveLength(1);
+    }
+  });
+
+  test("streams a Loading inside a visible fallback while the outer content is pending", async () => {
+    const content = deferred<string>();
+    const fallback = deferred<string>();
+    const shell = deferred<void>();
+
+    function App() {
+      const outer = createMemo(() => content.promise);
+      const inner = createMemo(() => fallback.promise);
+      return (
+        <Loading
+          fallback={
+            <Loading fallback={<p>Fallback pending</p>}>
+              <p>{inner()}</p>
+            </Loading>
+          }
+        >
+          <p>{outer()}</p>
+        </Loading>
+      );
+    }
+
+    const result = collectChunks(() => <App />, { onCompleteShell: () => shell.resolve() });
+    await shell.promise;
+    fallback.resolve("Fallback resolved");
+    await new Promise<void>(resolve => setImmediate(resolve));
+    content.resolve("Content resolved");
+
+    const html = (await result).chunks.join("").replace(/<script[\s\S]*?<\/script>/g, "");
+    expect(html).toContain("Fallback pending");
+    expect(html).toContain("Fallback resolved");
+    expect(html.indexOf("Fallback resolved")).toBeLessThan(html.indexOf("Content resolved"));
+  });
+
   test("nested Loading boundaries", async () => {
     function App() {
       const outer = createMemo(async () => asyncValue("Outer", 20));

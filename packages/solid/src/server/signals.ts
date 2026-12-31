@@ -3835,6 +3835,7 @@ export const ESCALATE: unique symbol = Symbol("escalate") as any;
  * @internal
  */
 export type FragmentContainer = {
+  id: string;
   open: boolean;
   region(from: string, to: string | (() => Promise<string | undefined>), err: any): void;
 };
