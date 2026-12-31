@@ -107,6 +107,7 @@ import {
   pendingNodes,
   queuePendingNode,
   releaseQueues,
+  takenBy,
   reruns,
   liveTx,
   resolveTx,
@@ -1161,6 +1162,11 @@ function lanesBlocked(t: Transaction): boolean {
     }
   if (guessed && asked.some(a => waits(a[1]) && resolveTx(a[0]) === t && readsChange(a[2], t)))
     return true;
+  // An effect `t` holds a run for that a waiting lane has taken over since: landing
+  // first, `t` would show its change beside what the effect still shows (F-1).
+  if (guessed && !t._lane)
+    for (const r of t._queues.flat() as any[])
+      if (takenBy(r) && !(r._flags & REACTIVE_FRAME_READ) && readsChange(r, t)) return true;
   // S-46 (D-25): a mount a display-ahead read gates attaches at the
   // landing; the verdict lane that opened it reveals with that landing, not
   // ahead of it (shown now, the branch attached with its hole empty, #4417,
