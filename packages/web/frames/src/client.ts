@@ -331,7 +331,17 @@ function followAddress(host: any, frame: { rebind(address: string): void }, bind
  * `value`: no pending beat, no fallback flicker, and a hydrating consumer
  * never sees the node go async.
  */
-function landing<T>(host: any, address: string, value: T, failed: () => unknown): () => T {
+function landing<T>(
+  host: any,
+  address: string,
+  value: T,
+  failed: () => unknown,
+  ready?: () => Promise<void> | undefined
+): () => T {
+  const valueWhenReady = () => {
+    const wait = ready?.();
+    return wait ? wait.then(() => value) : value;
+  };
   // A record is its response's: the version that carried the error names
   // it, not the payload — the server's is a message string, and two flights
   // that fail alike carry equal ones. `errored` reads the address: false
@@ -349,10 +359,10 @@ function landing<T>(host: any, address: string, value: T, failed: () => unknown)
     const state = errored();
     if ((state as number) > 1) throw frame.error;
     const wait = host.landing(address);
-    if (!wait) return value;
+    if (!wait) return valueWhenReady();
     // An errored address with no flight open (a flight's `start` clears
     // the mounts' error): this read is the re-ask.
-    const landed = (state ? reask(address, wait) : wait).then(() => value);
+    const landed = (state ? reask(address, wait) : wait).then(valueWhenReady);
     // Observe tier: the wrapper is the flight the engine sees — it carries
     // the delivery's origin (the request's start, see `FrameHost.landing`),
     // so a consumer mounted while the response streams reads it as work
@@ -950,6 +960,9 @@ function boundaryComponent(host: any, fnId: string) {
     const id = binding ? contentAddress(binding()) : fnId;
     // The frame's error, announced to the mount's content node (`landing`).
     const [failed, onApply] = failing();
+    let applied = false;
+    let pending: Promise<void> | undefined;
+    let release: (() => void) | undefined;
     // The boundary is a DOM element (`<solid-frame>`), not a branded value:
     // `insert` places it natively in any position (array/fragment/single —
     // no #550), and the frame mounts INTO it.
@@ -962,9 +975,20 @@ function boundaryComponent(host: any, fnId: string) {
       slots: slotsFor(props),
       ownerScope: boundaryScope(owner),
       reveal: revealSeam(owner),
-      onApply
+      onApply: info => {
+        applied = true;
+        release?.();
+        onApply(info);
+      }
     });
     onCleanup(dispose);
+    const ready = () => {
+      const root = frame.store[""] as { kind?: string } | undefined;
+      const assets = frame.store["seg::assets"] as { styles?: unknown[] } | undefined;
+      // Record arrival cannot dismiss the fallback ahead of its stylesheet (F-4).
+      if (applied || root?.kind !== "html" || !assets?.styles?.length) return;
+      return (pending ??= new Promise<void>(resolve => (release = resolve)));
+    };
     // The shell: the covering <Loading> pends on the bound address's first
     // flush (`landing`), the enclosing <Errored> catches its error. The
     // binding resolves at response-header time while content streams in
@@ -974,7 +998,7 @@ function boundaryComponent(host: any, fnId: string) {
     // seam to reconstruct, the mount's own boundary is the covering one). A
     // warm direct mount has its content before we return and IS the
     // element: the node reads it synchronously, no pending beat.
-    if (!binding) return landing(host, id, element, failed) as unknown as SolidElement;
+    if (!binding) return landing(host, id, element, failed, ready) as unknown as SolidElement;
     // Follow the live address binding (the identity split's delivery
     // path): a `dynamic` site whose call switched arguments keeps this
     // instance and pushes the new address through the accessor — the frame
@@ -985,7 +1009,7 @@ function boundaryComponent(host: any, fnId: string) {
     // reads warm, and the refetch's pending is the transaction's).
     followAddress(host, frame, binding);
     return createMemo(() =>
-      landing(host, contentAddress(binding()), element, failed)
+      landing(host, contentAddress(binding()), element, failed, ready)
     ) as unknown as SolidElement;
   };
 }
