@@ -98,13 +98,15 @@ function echoes(a: any, b: any, fam?: StoreFamily | null): boolean {
 }
 /** Families with a guess out: a commit drops the ones that ended (#5669). */
 const guessing = new Set<StoreFamily>();
+/** Waits on a new question, not on a `refresh()` (D-34). */
+const asksNew = (d: any) => d?._statusFlags & STATUS_PENDING && !reasked(d);
 const echo = (GlobalQueue._echoes = installGuesses(
   (n, v) => {
     optimisticWrite(n, v);
     const fam = (n as any)._host._fam;
     guessing.add(fam);
     // Written over a question in flight, it does not answer it (D-34).
-    if (fam.node?._statusFlags & STATUS_PENDING && !reasked(fam.node)) fam.over = true;
+    if (asksNew(fam.node)) fam.over = true;
   },
   guessedValueOf,
   underOf,
@@ -187,7 +189,7 @@ onListGuess((t: any, view: any[], rows: any[], committed: any[], carried: boolea
   if (!kf) return;
   // Written while the derive asks a new question (an input changed, not a
   // `refresh()`): it does not answer that question.
-  if (d && d._statusFlags & STATUS_PENDING && !reasked(d)) t.over = true;
+  if (asksNew(d)) t.over = true;
   const kOf = (r: any) => keyOf(t._fam.map as any, kf, r);
   const kept = new Set(rows.map(kOf));
   const base = new Set(committed);
