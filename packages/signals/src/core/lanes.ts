@@ -1524,10 +1524,14 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
   // the lane, and the verdict beside it would freeze — it re-derives next
   // round from the frame's seat, a stale reader of the lane (#4284). Not one
   // disposed since (F-3), or one `enterLane` kept for its own hold (F-7): a
-  // verdict lane or no lane seats it.
+  // verdict lane or no lane seats it. Nor one whose new content still loads: the
+  // lane waits on that content, and re-run, it would drop it (F-1, F-7).
   if (guessed)
     for (let r; (r = entered.pop()); )
-      if (r._x?._transaction?._held && !(r._flags & REACTIVE_DISPOSED || isVerdict(txOf(r)))) {
+      if (
+        r._x?._transaction?._held &&
+        !(r._flags & REACTIVE_DISPOSED || isVerdict(txOf(r)) || loads(r))
+      ) {
         r._flags &= ~REACTIVE_LANE_DIRTY;
         enqueueSub(r);
       }
@@ -1604,6 +1608,12 @@ const laneServed = (
 /** This flush's verdict readers that read a flight ahead of the frame
  * (#4661, the seam). */
 export const ahead: Computed<any>[] = [];
+/** Content under `o` still loads. */
+function loads(o: any): boolean {
+  for (let c = o._firstChild; c; c = c._nextSibling)
+    if (c._statusFlags & STATUS_PENDING || loads(c)) return true;
+  return false;
+}
 /** Render effects that read a verdict and entered a lane before its seam (#4284). */
 const entered: Computed<any>[] = [];
 if (__OBSERVE__)
