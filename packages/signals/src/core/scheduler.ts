@@ -29,6 +29,7 @@ import {
   REACTIVE_MANUAL_WRITE,
   REACTIVE_MISSED_WAKE,
   REACTIVE_RECOMPUTING_DEPS,
+  REACTIVE_SCREEN_READ,
   REACTIVE_SNAPSHOT_STALE,
   REACTIVE_ZOMBIE,
   STATUS_ERROR,
@@ -1239,7 +1240,17 @@ export class GlobalQueue implements IQueue {
       const count = pendingNodes.length;
       for (let i = 0; i < count; i++) {
         const n = pendingNodes[i];
-        const lane = n._x?._transaction?._lane;
+        // Content on screen that a pass from the frame's seat replaces is the
+        // frame's to remove at its landing, not the lane's at its next reveal
+        // (F-1).
+        const lane =
+          n._x?._transaction?._lane &&
+          !(
+            laneStageHook &&
+            !(n._config & CONFIG_VERDICT) &&
+            n._x!._pendingDisposal &&
+            !((n as Computed<any>)._flags & REACTIVE_SCREEN_READ)
+          );
         // Already held: the pass that re-staged it joined its transaction,
         // which is `t` (or merged into it) — but for a held frame's, below.
         // Lane work is the lane's (a pending mark propagated onto it queued
@@ -1315,18 +1326,19 @@ export class GlobalQueue implements IQueue {
       // so a `t` that lands at this very seam runs them first, ahead of
       // the runs it held from earlier flushes.)
       // The batch joins: the writes that dirtied these are held with it — a
-      // zombie never displays that world. A verdict reader among them does
-      // (#3444: `latest()` inside a branch a held Show is removing peers
-      // through like the same read outside): it re-runs now, as the
-      // holder's verdict lane's work — before the lane seams, which reveal
+      // zombie never displays that world while it is held. A verdict reader
+      // among them does (#3444: `latest()` inside a branch a held Show is
+      // removing peers through like the same read outside): it re-runs now, as
+      // the holder's verdict lane's work — before the lane seams, which reveal
       // it (nothing commits this seam that could dispose it).
       // (Verdict readers exist only with the verdict engine installed.)
-      const zombies = deferredZombies.splice(0);
+      // Effects wait for the landings below: if this frame lands at this seam,
+      // they show it (F-1).
       // A zombie only its own owner reads is not on screen: the owner's pass
       // replaced it (a lowered `<Show>`'s condition memo, #5327). Re-running
       // it would wake that owner to make another, without end.
-      if (observeFlightHook) {
-        zombies.sort((a, b) => a._height - b._height);
+      const zombies = deferredZombies.splice(0).sort((a, b) => a._height - b._height);
+      if (observeFlightHook)
         for (const z of zombies) {
           const s = z._subs;
           if (
@@ -1336,8 +1348,8 @@ export class GlobalQueue implements IQueue {
             !(laneStageHook && zombieState(z) === 1)
           )
             recompute(z);
+          else if ((z as any)._type) deferredZombies.push(z);
         }
-      }
       // The unchanged passes' tails stay linked (A30, #3469): their inputs
       // are held, and the committed frame still derives from them — no trim.
     } else {
@@ -1445,11 +1457,11 @@ export class GlobalQueue implements IQueue {
     }
     if (deferredZombies.length !== 0) {
       // Survivors are the displayed frame of a held pass: they rerun for the
-      // live write, parents before children.
+      // live write, parents before children. Of a frame that landed at its own
+      // seam, only the effects: a memo would ask again for what just landed.
       const zombies = deferredZombies.splice(0).sort((a, b) => a._height - b._height);
-      for (let i = 0; i < zombies.length; i++) {
-        if (!(zombies[i]._flags & REACTIVE_DISPOSED)) recompute(zombies[i]);
-      }
+      for (const z of zombies)
+        if (!(z._flags & REACTIVE_DISPOSED || (observeFlightHook && parked))) recompute(z);
     }
     // Boundaries: readers that settled, landed or died this flush are
     // dropped; a fallback with none left reveals next round.
