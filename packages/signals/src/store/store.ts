@@ -336,7 +336,7 @@ export function wrapStore(v: any, fam: StoreFamily | null = null, u: Target | nu
       sv: v
     };
     const shell: any = r ? [] : {};
-    shell[$S] = t;
+    Object.defineProperty(shell, $S, { value: t, configurable: true });
     t.rt = u === null ? t : u.rt;
     t.p = new Proxy(shell, BASE);
     map.set(v, t);
