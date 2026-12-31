@@ -6212,12 +6212,10 @@ function assembleDocument(
   // The prelude (charset/base) splices right after the `<head>` open tag —
   // before any content the existing `</head>` splice could produce — so it is
   // applied first, shifting `</head>` but nothing this function has indexed.
-  if (headPrelude) {
-    const open = html.match(/<head(?:\s[^>]*)?>/);
-    if (open) {
-      const at = open.index + open[0].length;
-      html = html.slice(0, at) + headPrelude + html.slice(at);
-    }
+  const open = html.match(/<head(?:\s[^>]*)?>/);
+  const headStart = open ? open.index + open[0].length : 0;
+  if (headPrelude && open) {
+    html = html.slice(0, headStart) + headPrelude + html.slice(headStart);
   }
   let headIdx = html.indexOf("</head>");
   if (headIdx === -1) {
@@ -6257,11 +6255,9 @@ function assembleDocument(
   // real title.
   if (title != null) {
     const winner = escape(title);
-    const open = html.match(/<head(?:\s[^>]*)?>/);
-    const from = open ? open.index + open[0].length : 0;
-    const m = /<title(\s[^>]*)?>([\s\S]*?)<\/title>/.exec(html.slice(from, headIdx));
+    const m = /<title(\s[^>]*)?>([\s\S]*?)<\/title>/.exec(html.slice(headStart, headIdx));
     if (m) {
-      const at = from + m.index;
+      const at = headStart + m.index;
       // The stash is the raw inner bytes (already element-escaped by the
       // author); only quotes need attribute escaping on top.
       const stash = m[2].replace(/"/g, "&quot;");
