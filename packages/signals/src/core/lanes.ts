@@ -1093,7 +1093,7 @@ function readsChange(c: Computed<any>, t: Transaction): unknown {
 }
 /** Its answer is still to come. Removed content's never shows (F-3, #5745). */
 const waits = (n: Computed<any>): unknown =>
-  n._statusFlags & STATUS_PENDING && !(n._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE));
+  !(n._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) && n._statusFlags & STATUS_PENDING;
 /** A lane that read this flush's staging waits on a flight: the flush holds on
  * it. Not on a flight the lane asked for content already on screen: a plain
  * write does not wait for it (#3460, #3698). */
@@ -1154,7 +1154,7 @@ function lanesBlocked(t: Transaction): boolean {
         guessed &&
         !isVerdict(l) &&
         l._nodes.some(
-          (n: any) => ownSource(n, t) && waits(n) && !n._type !== reasks(n) && shownBy(n)
+          (n: any) => waits(n) && !n._type !== reasks(n) && shownBy(n) && ownSource(n, t)
         )
       )
         return true;
