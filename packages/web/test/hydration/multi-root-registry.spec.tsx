@@ -23,8 +23,8 @@
  * shell flushed so each root streams its content fragment late.
  */
 import { describe, expect, test, vi, beforeEach, afterEach } from "vitest";
-import { createMemo, createSignal, flush, Loading } from "solid-js";
-import { hydrate } from "@solidjs/web";
+import { createMemo, createRenderEffect, createSignal, flush, Loading, Show } from "solid-js";
+import { hydrate, render } from "@solidjs/web";
 import { A_SHELL, A_REST, B_SHELL, B_REST } from "./multi-root-registry.chunks.js";
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -134,4 +134,164 @@ describe("multi-root hydration — per-root registry/gather (#2917)", () => {
     containerA.remove();
     containerB.remove();
   });
+});
+
+describe("a client-rendered root beside a hydrating one (#5858)", () => {
+  let client: HTMLElement, server: HTMLElement;
+  let disposers: (() => void)[];
+
+  function setup(html: string, preload?: Promise<unknown>) {
+    (globalThis as any)._$HY = {
+      events: [],
+      completed: new WeakSet(),
+      r: preload ? { i1_assets: { k1: "/assets/never-fetched.js" } } : {},
+      modules: {},
+      loading: preload ? { k1: preload } : {},
+      fe() {}
+    };
+    document.body.innerHTML = `<div id="client"></div><div id="server">${html}</div>`;
+    client = document.getElementById("client")!;
+    server = document.getElementById("server")!;
+    const [count, setCount] = createSignal(0);
+    disposers.push(
+      render(
+        () => (
+          <Show when={count()} keyed>
+            {value => <p>{value}</p>}
+          </Show>
+        ),
+        client
+      )
+    );
+    return setCount;
+  }
+  const hydrateButton = () =>
+    disposers.push(hydrate(() => <button>server</button>, server, { renderId: "i1" }));
+
+  beforeEach(() => (disposers = []));
+  afterEach(() => disposers.forEach(dispose => dispose()));
+
+  test("a client root updates while hydrate() waits for a module", async () => {
+    let loaded!: () => void;
+    const setCount = setup(
+      `<button _hk="i10">server</button>`,
+      new Promise<void>(r => (loaded = r))
+    );
+    const button = server.firstChild;
+    hydrateButton();
+
+    setCount(1);
+    flush();
+    expect(client.innerHTML).toBe("<p>1</p>");
+
+    loaded();
+    await sleep(0);
+    flush();
+    expect(server.firstChild).toBe(button);
+  });
+
+  test("render() mounts a new root while hydrate() waits for a module", () => {
+    setup(`<button _hk="i10">server</button>`, new Promise<void>(() => {}));
+    hydrateButton();
+
+    disposers.push(render(() => <p>fresh</p>, client));
+    expect(client.innerHTML).toContain("<p>fresh</p>");
+  });
+
+  const hops = [0, 1, 2, 3, 4, 5, 6, 7];
+
+  test.each(hops)("a write %i hops after the awaited module arrives", async hop => {
+    let loaded!: () => void;
+    const preload = new Promise<void>(r => (loaded = r));
+    const setCount = setup(`<button _hk="i10">server</button>`, preload);
+    const button = server.firstChild;
+    hydrateButton();
+
+    loaded();
+    for (let i = 0; i < hop; i++) await null;
+    setCount(1);
+    await sleep(0);
+    flush();
+    expect(client.innerHTML).toBe("<p>1</p>");
+    expect(server.firstChild).toBe(button);
+  });
+
+  test("a client root's queued update renders when hydrate() starts", () => {
+    const setCount = setup(`<button _hk="i10">server</button>`);
+    const button = server.firstChild;
+
+    setCount(1);
+    hydrateButton();
+    flush();
+    expect(client.innerHTML).toBe("<p>1</p>");
+    expect(server.firstChild).toBe(button);
+  });
+
+  test("a client root's queued update renders when a streamed boundary resumes", async () => {
+    const setCount = setup(
+      `<template id="pl-i10"></template><i _hk="i100">loading</i><!--pl-i10-->`
+    );
+    let resolve!: (value: boolean) => void;
+    (globalThis as any)._$HY.r["i10_fr"] = new Promise<boolean>(r => (resolve = r));
+    disposers.push(
+      hydrate(
+        () => (
+          <Loading fallback={<i>loading</i>}>
+            <b>content</b>
+          </Loading>
+        ),
+        server,
+        { renderId: "i1" }
+      )
+    );
+    await sleep(0);
+    server.innerHTML = `<b _hk="i10000">content</b>`;
+    const content = server.firstChild;
+
+    resolve(true);
+    for (let value = 1; value <= 10; value++) {
+      setCount(value);
+      await null;
+    }
+    flush();
+    expect(client.innerHTML).toBe("<p>10</p>");
+    expect(server.firstChild).toBe(content);
+  });
+
+  test.each(hops)(
+    "a root disposed by a write %i hops after its module never runs late",
+    async hop => {
+      let loaded!: () => void;
+      const preload = new Promise<void>(r => (loaded = r));
+      setup(`<button _hk="i10">server</button>`, preload);
+      let disposed = false;
+      let ranDisposed = false;
+      const [count, setCount] = createSignal(0);
+      disposers.push(
+        render(() => {
+          createRenderEffect(count, value => {
+            if (!value) return;
+            disposed = true;
+            dispose();
+          });
+          return null;
+        }, client)
+      );
+      const dispose = hydrate(
+        () => {
+          ranDisposed = disposed;
+          return <button>server</button>;
+        },
+        server,
+        { renderId: "i1" }
+      );
+
+      loaded();
+      for (let i = 0; i < hop; i++) await null;
+      setCount(1);
+      await sleep(0);
+      flush();
+      expect(ranDisposed).toBe(false);
+    }
+  );
 });
