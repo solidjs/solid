@@ -269,7 +269,7 @@ const template12 = _$ssr(_tmpl$10, _v$17);
 var _v$18 = _$ssrHydrationKey();
 const template13 = _$ssr(_tmpl$11, _v$18);
 var _v$19 = _$ssrHydrationKey(), _v$20 = () => {
-	return _$ssrAttribute("checked", _$escape(state.visible, true));
+	return _$ssrAttribute("checked", !!state.visible);
 };
 const template14 = _$ssr(_tmpl$12, _v$19, _v$20);
 var _v$21 = _$ssrHydrationKey();
@@ -292,7 +292,7 @@ var _v$27 = _$ssrHydrationKey(), _g$3 = _$ssrGroup(() => {
 }, 2), _v$28 = () => {
 	return _$ssrAttribute("value", _$escape(s(), true));
 }, _v$31 = () => {
-	return _$ssrAttribute("checked", _$escape(s2(), true));
+	return _$ssrAttribute("checked", !!s2());
 };
 const template20 = _$ssr(_tmpl$17, _v$27, _v$28, _g$3, _g$3, _v$31, _g$2, _g$2, _$ssrAttribute("readonly", _$escape(value, true)));
 var _v$34 = _$ssrHydrationKey(), _v$35 = () => {
@@ -558,7 +558,7 @@ var _v$129 = _$ssrHydrationKey(), _v$130 = () => {
 };
 const template90 = _$ssr(_tmpl$16, _v$129, _v$130);
 var _v$131 = _$ssrHydrationKey(), _v$132 = () => {
-	return _$ssrAttribute("muted", _$escape(dynamicAttribute(), true));
+	return _$ssrAttribute("muted", !!dynamicAttribute());
 };
 const template91 = _$ssr(_tmpl$49, _v$131, _v$132);
 function MyVideo() {
@@ -573,7 +573,7 @@ var _v$134 = _$ssrHydrationKey(), _v$135 = () => {
 }, _v$136 = () => {
 	return _$escape(`${getLabel(props.id) ?? ""}` || " ");
 }, _v$137 = () => {
-	return _$ssrAttribute("checked", _$escape(checked(), true));
+	return _$ssrAttribute("checked", !!checked());
 };
 // solidjs/solid#3015: innerHTML/textContent redirects are opaque content — a
 // call-shaped value must not get the _$scope id reservation (the client
