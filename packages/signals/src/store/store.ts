@@ -899,7 +899,7 @@ function pullFamily(t: Target): void {
     if (r?._root) r = r._parentComputed;
     if (r) pullComputed(fw, r);
     // A function that failed during the pull has no property read to subscribe through (D-41).
-    if (fw._statusFlags & STATUS_ERROR || fw._config & CONFIG_STAGED_ERROR) read(fw);
+    if (fw._statusFlags & STATUS_ERROR) read(fw);
     else untrack(() => read(fw));
     if (
       observeFlightHook &&
