@@ -19,7 +19,10 @@ export function createEngine(options = {}) {
   const settleQ = new Set();
   const obsQ = []; // { r, H }
   const owedAll = new Set(); // { X, n, by }
-  const trace = options.trace ? (...a) => console.log("  ·", ...a) : null;
+  // COUNTERFACTUAL, off by default: a plain write is scheduled like a guess (it shows at once if nothing of its
+  // own has to wait, and merges only when it must). This contradicts S-12's memo arm.
+  const screenFirst = options.screenFirst ?? (typeof process !== "undefined" && !!process.env.SCREEN_FIRST);
+  const trace = (options.trace ?? (typeof process !== "undefined" && !!process.env.TURNS_TRACE)) ? (...a) => console.log("  ·", ...a) : null;
 
   // ---------------------------------------------------------------- nodes
   function mkNode(kind, fn, name) {
@@ -108,6 +111,7 @@ export function createEngine(options = {}) {
   }
   function read(x) {
     if (x.disposed) return x.value;
+    if (latestDepth && !probing) { const d = latestDepth; latestDepth = 0; try { return latestOf(x); } finally { latestDepth = d; } }
     if (probing) probing.push(x);
     if (curRun) curRun.deps.add(x);
     if (ses) {
@@ -160,8 +164,13 @@ export function createEngine(options = {}) {
     }
     return res;
   }
+  let latestDepth = 0;
   function latest(arg) {
-    const x = arg.node; observe(x);
+    if (!arg.node) { latestDepth++; try { return arg(); } finally { latestDepth--; } } // a function: every read inside it reads ahead
+    return latestOf(arg.node);
+  }
+  function latestOf(x) {
+    observe(x);
     const C = ses ? root(ses.C) : null;
     if (C && !(C.kind === "obs")) return read(x);
     if (x.wc) { const H = root(x.wc); if (!H.done && H.writes.has(x)) return H.writes.get(x); }
@@ -174,12 +183,13 @@ export function createEngine(options = {}) {
   function markObservers(x, level) {
     for (const set of [x.sObs, x.wObs]) for (const o of set) {
       if (o.disposed || !evaluable(o)) continue;
-      if (o.fresh && o.w && !o.w.dead && !same(o.w.change, ses.C) && o.w.deps.has(x) && root(ses.C).kind === "plain") {
+      if (o.fresh && o.w && !o.w.dead && !same(o.w.change, ses.C) && o.w.deps.has(x) && root(ses.C).kind === "plain" && !screenFirst) {
         // a plain write reaches content that another change is still building: it joins, or waits its turn
         const D = root(o.w.change);
         if (relation(ses.C, D) === "behind") owe(ses.C, o, D); else ses.joins.add(D);
         continue;
       }
+      { const r = runIn(o, root(ses.C)); if (r && !same(r.change, ses.C)) root(ses.C).through = true; } // seen through its own guess
       if (!depsIn(o, root(ses.C)).has(x)) continue;
       const cur = ses.state.get(o);
       if (cur === DIRTY || cur === level) continue;
@@ -253,7 +263,7 @@ export function createEngine(options = {}) {
   function disposeRow(row, C) {
     for (const c of row.nodes) dispose(c);
     if (C) root(C).writes.delete(row.idx);
-    row.idx.disposed = true;
+    row.idx.disposed = true; row.dead = true;
   }
   function dispose(n) {
     if (n.disposed) return;
@@ -304,7 +314,7 @@ export function createEngine(options = {}) {
     }
     C = root(ses.C);
     existing = runIn(n, C); if (existing && !same(existing.change, C)) existing = null;
-    if (existing && !forced && n.hasValue && n.deps && !n.odeps && !n.isList && sameInputs(n, C)) {
+    if (existing && !forced && n.hasValue && n.deps && !n.odeps && !n.isList && !n.opt && sameInputs(n, C)) { // not a guessed slot: its screen value may be a write
       // the world no longer differs from the screen here: no waiting run is needed
       const differed = !eq(visible(existing), n.value);
       dropRun(n, existing);
@@ -314,7 +324,7 @@ export function createEngine(options = {}) {
     }
     const refreshing = ses.refresh.has(n);
     const run = { node: n, change: C, deps: new Set(), odeps: null, children: [], state: OK, value: undefined, q: 0, quiet: false, dead: false, rows: null };
-    stats.evals++; stats.runs++; trace && trace("eval", n.name, "in", C.id, C.kind, forced ? "forced" : "", refreshing ? "refresh" : "");
+    stats.evals++; stats.runs++; trace && trace("eval", (n.name || "") + "#" + n.id + (n.opt ? "(opt)" : n.isList ? "(list)" : ""), "in", C.id, C.kind, forced ? "forced" : "", refreshing ? "refresh" : "");
     const pn = curNode, pr = curRun, po = owner;
     curNode = n; curRun = run; owner = run.children;
     try {
@@ -325,7 +335,7 @@ export function createEngine(options = {}) {
         v.then(x => land(run, x));
       } else run.value = v;
     } catch (e) {
-      if (e instanceof NotReady) run.state = BLOCKED; else throw e;
+      if (e instanceof NotReady) { run.state = BLOCKED; run.blocker = e.node; } else throw e;
     } finally { curNode = pn; curRun = pr; owner = po; }
     C = root(ses.C); run.change = C;
     run.q = refreshing ? (existing ? existing.q : n.q) : ++qCounter;
@@ -353,7 +363,7 @@ export function createEngine(options = {}) {
     const srcRun = runIn(n.src, C);
     const srcQ = srcRun ? srcRun.q : n.src.q;
     const newQuestion = g.q !== undefined && srcQ !== g.q && !allEnded;
-    trace && trace("authority", n.name, { allEnded, srcState: srcRun && srcRun.state, srcQ, gq: g.q, world: C.id });
+    trace && trace("authority", (n.name || "") + "#" + n.id, { allEnded, srcState: srcRun && srcRun.state, srcQ, gq: g.q, world: C.id });
     let a;
     if (!newQuestion && inFlight(n.src, C)) { if (allEnded) awaiting.add(n); return true; } // something authoritative is in flight (D-35)
     awaiting.delete(n);
@@ -390,11 +400,18 @@ export function createEngine(options = {}) {
     trace && trace("merge", C.id, D.id);
     const cross = [];
     for (const [X, Y] of [[C, D], [D, C]]) {
-      const xs = [...X.writes.keys(), ...X.runs, ...X.tRuns];
+      const xs = [...X.writes.keys(), ...X.runs];
+      for (const n of X.tRuns) if (!(n.w && !n.w.dead && root(n.w.change) === Y)) xs.push(n); // an attempt beside Y's own run is dropped below
       for (const x of xs) for (const set of [x.sObs, x.wObs]) for (const o of set) {
         if (!evaluable(o) || o.disposed) continue;
         if (X === D && C.writes.has(x)) continue; // C's own write wins: its runs already saw it
-        for (const r of [o.w, o.t]) if (r && !r.dead && root(r.change) === Y && r.deps.has(x)) cross.push(o);
+        const both = o.w && !o.w.dead && o.t && !o.t.dead && (root(o.w.change) === X || root(o.w.change) === Y); // o.t is dropped below
+        for (const r of both ? [o.w] : [o.w, o.t]) if (r && !r.dead && root(r.change) === Y && r.deps.has(x)) cross.push(o);
+      }
+      // a run of Y that observed X's work as pending now belongs to the same change: what it observed is its own
+      for (const x of xs) if (x.oObs) for (const o of x.oObs) {
+        if (o.disposed) continue;
+        for (const r of [o.w, o.t]) if (r && !r.dead && root(r.change) === Y && r.odeps && r.odeps.has(x)) cross.push(o);
       }
     }
     // D joins C
@@ -405,16 +422,18 @@ export function createEngine(options = {}) {
     for (const g of D.gates) C.gates.add(g);
     for (const a of D.acts) C.acts.add(a);
     if (C.kind !== D.kind) C.kind = C.kind === "guess" || D.kind === "guess" ? "guess" : "plain";
-    C.installed = C.installed || D.installed;
+    C.installed = C.installed || D.installed; C.through = C.through || D.through;
     C.newEffects.push(...D.newEffects);
     if (D.obs && !C.obs) { C.obs = D.obs; D.obs.of = C; }
     const wd = work.get(D);
     if (wd) { work.delete(D); const wc = workOf(C); for (const k of ["changed", "force", "refresh"]) for (const x of wd[k]) wc[k].add(x); }
     settleQ.delete(D); settleQ.add(C);
-    // a node that now has two runs in one change keeps the newer (its t run)
+    // a node that now has two runs in one change keeps the established one; the attempt beside it is dropped.
+    // It is evaluated again only if one of its own inputs differs in the merged change (the cross list above).
     for (const n of [...C.tRuns]) if (n.w && same(n.w.change, C)) {
-      const t = n.t; for (const o of n.wObs) if (o.w && same(o.w.change, C) && o.w.deps.has(n)) cross.push(o);
-      n.t = null; C.tRuns.delete(n); dropRun(n, n.w, t); n.w = t; C.runs.add(n); cross.push(n);
+      const t = n.t, w = n.w;
+      n.t = null; C.tRuns.delete(n); dropRun(n, t, w);
+      for (const d of t.deps) if (!w.deps.has(d) && (C.writes.has(d) || runIn(d, C))) { cross.push(n); break; }
     }
     if (ses && same(ses.C, C)) { ses.C = C; for (const o of cross) setDirty(o); }
     else { const w = workOf(C); for (const o of cross) w.force.add(o); }
@@ -516,7 +535,12 @@ export function createEngine(options = {}) {
       if (sig.wc && same(sig.wc, C)) sig.wc = null;
       if (sig.guess && same(sig.guess.G, C)) sig.guess.shown = true;
       lost.push(sig);
-      if (!eq(sig.value, v) || !sig.hasValue) { sig.value = v; sig.hasValue = true; changed.push(sig); }
+      if (!eq(sig.value, v) || !sig.hasValue) {
+        sig.value = v; sig.hasValue = true; changed.push(sig);
+        // another change holds a run of this slot: what it derives now differs from the screen for the slot's readers
+        // A newer guess on the slot also supersedes an older derivation of its authority that still waits there.
+        for (const r of [sig.w, sig.t]) if (r && !r.dead && !same(r.change, C)) { const D = root(r.change); if (sig.opt) dropRun(sig, r); workOf(D).changed.add(sig); settleQ.add(D); }
+      }
     }
     const rule3 = [];
     for (const [set, slot] of [[C.runs, "w"], [C.tRuns, "t"]]) for (const n of set) {
@@ -557,6 +581,7 @@ export function createEngine(options = {}) {
     }
     // rule 3: a waiting run derives from the screen's value of its own node
     for (const n of rule3) {
+      if (!n.w || n.w.dead) continue; // its waiting run was dropped while the others were handled
       const D = root(n.w.change);
       if (C.kind === "obs" && C.of && root(C.of) === D) continue; // a change does not depend on observations of itself
       workOf(D).force.add(n); settleQ.add(D);
@@ -580,7 +605,32 @@ export function createEngine(options = {}) {
     C = root(C);
     if (C.done || !C.installed) return;
     if (C.kind === "guess" && !C.writes.size && !C.runs.size && !C.tRuns.size && !C.gates.size) { dropChange(C); return; }
-    if (ready(C)) publish(C);
+    if (!ready(C)) {
+      // An observation pass that needs a value only the observed change has is that change's work (D-1):
+      // it cannot go first. It is dropped and the change takes its turn back.
+      if (C.kind === "obs" && C.of && !root(C.of).done) {
+        const H = root(C.of);
+        for (const [set, slot] of [[C.runs, "w"], [C.tRuns, "t"]]) for (const n of set) {
+          const r = n[slot], x = r && r.state === BLOCKED ? r.blocker : null;
+          if (x && ((x.w && !x.w.dead && same(x.w.change, H)) || H.writes.has(x))) { trace && trace("observation pass dropped: it needs", x.name, "of", H.id); dropChange(C); return; }
+        }
+      }
+      return;
+    }
+    if (C.through) { // it looked through a guess of its own: every screen reader of what it writes must be covered before it shows
+      let again = false;
+      for (const [x, v] of C.writes) {
+        if (eq(x.value, v) && x.hasValue) continue;
+        for (const o of x.sObs) {
+          if (o.kind !== MEMO || o.disposed || (o.w && same(o.w.change, C))) continue;
+          const D = o.w && !o.w.dead ? root(o.w.change) : null;
+          if (D && !D.done) C = merge(C, D);
+          workOf(C).force.add(o); again = true;
+        }
+      }
+      if (again) { C.through = false; settleQ.add(C); return; }
+    }
+    publish(C);
   }
   function runEffect(n) {
     if (n.disposed || n.isCleanup) return;
@@ -606,7 +656,7 @@ export function createEngine(options = {}) {
           const C = root(C0);
           if (C.done) continue;
           if (C !== C0) { const m = workOf(C); for (const k of ["changed", "force", "refresh"]) for (const x of w[k]) m[k].add(x); continue; }
-          runSession(C, w, C.kind !== "plain" && !C.installed);
+          runSession(C, w, (screenFirst || C.kind !== "plain") && !C.installed);
           continue;
         }
         if (obsQ.length) { runObs(); continue; }
@@ -634,7 +684,7 @@ export function createEngine(options = {}) {
   function startWrite(C, sig, v) {
     C = root(C);
     // a second proposal for a slot another change holds: the two finish together (D-8)
-    if (sig.wc && !same(sig.wc, C)) { const D = root(sig.wc); if (!D.done && D.writes.has(sig) && relation(C, D) === "merge") C = merge(C, D); }
+    if (sig.wc && !same(sig.wc, C)) { const D = root(sig.wc); if (!D.done && D.writes.has(sig)) C = merge(C, D); }
     let cur; try { cur = valueIn(sig, C, false); } catch { cur = NotReady; }
     if (eq(cur, v)) return C;
     if (eq(sig.value, v) && C.writes.has(sig)) { C.writes.delete(sig); if (sig.wc && same(sig.wc, C)) sig.wc = null; } // nets to the screen's value
@@ -770,7 +820,7 @@ export function createEngine(options = {}) {
       arr.forEach((item, i) => {
         const k = keyFn(item);
         let row = (ownRows && ownRows.get(k)) || n.screenRows.get(k);
-        if (!row) {
+        if (!row || row.dead) { // a row the screen removed meanwhile is made again
           row = { key: k, idx: null, nodes: [], result: undefined, onScreen: false };
           const po = owner; owner = null;
           row.idx = sigNode(i, "index");
