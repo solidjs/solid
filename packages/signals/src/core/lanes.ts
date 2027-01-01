@@ -399,13 +399,16 @@ export function verdictLane(t: Transaction): Transaction {
 /** A pass read the flush's staging through a memo it made (an inline
  * condition): `c` read it. Not one born into a hold: it waits there (#5768). */
 function madeStaged(c: Computed<any>): void {
-  if (!(c._flags & REACTIVE_STAGED_READ))
-    for (let k: any = c._firstChild; k; k = k._nextSibling)
-      if (!k._type && k._flags & REACTIVE_STAGED_READ && !(k._config & CONFIG_HELD)) {
-        c._flags |= REACTIVE_STAGED_READ;
-        stagedReaders.push(c);
-        break;
-      }
+  if (
+    !(c._flags & REACTIVE_STAGED_READ) &&
+    hasDep(
+      c,
+      (k: any) => k._parent === c && k._flags & REACTIVE_STAGED_READ && !(k._config & CONFIG_HELD)
+    )
+  ) {
+    c._flags |= REACTIVE_STAGED_READ;
+    stagedReaders.push(c);
+  }
 }
 
 /** A lane pass's node (core.ts `recompute`, before its staging; a pending
