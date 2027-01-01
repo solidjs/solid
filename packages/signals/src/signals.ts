@@ -908,6 +908,8 @@ export function resolve<T>(fn: () => T): Promise<T> {
  * read:
  * - Accessor targets resolve with the settled value; store targets resolve
  *   with the store node passed (reads through it are fresh after the await).
+ *   Inside an action the landing is staged until the action commits, and a
+ *   plain read sees the screen: read it with `latest(() => store.row)`.
  * - A failed re-ask rejects with the error.
  * - Semantics are quiescence, not flight identity: if an invalidation
  *   supersedes this one mid-flight, the promise waits for — and delivers —

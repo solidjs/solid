@@ -87,14 +87,15 @@ const submit = action(async function* (order) {
   setOptimisticOrder(order);
   yield api.placeOrder(order);
   // Wait for the refetch to actually land, then act on fresh server state.
-  const inv = yield refresh(inventory);
-  if (inv[order.sku] < threshold) yield api.flagRestock(order.sku);
+  yield refresh(inventory);
+  // A plain read still sees the screen here; `latest` sees what landed.
+  if (latest(() => inventory[order.sku]) < threshold) yield api.flagRestock(order.sku);
 });
 ```
 
 The contract:
 
-- **Value delivery.** Accessor targets resolve with the settled value. Store targets resolve with the store you passed — stores are identity-stable containers, so the await is the ordering and any read through the store (or any node nested in it) afterwards is fresh. Pass the derived store's root: refresh granularity is the derive function's granularity, so there is no per-node re-ask, and `refresh(store)` followed by reading `store.row` is the way to wait on a nested row.
+- **Value delivery.** Accessor targets resolve with the settled value. Store targets resolve with the store you passed — stores are identity-stable containers, so the await is the ordering and any read through the store (or any node nested in it) afterwards is fresh. Inside an action, what landed is staged until the action commits, and a plain read sees the screen, as it does for a signal the action wrote: read the new rows with `latest(() => store.row)` or `yield resolve(() => store.row)`. An accessor target hands you the new value itself. Pass the derived store's root: refresh granularity is the derive function's granularity, so there is no per-node re-ask, and `refresh(store)` followed by reading `store.row` is the way to wait on a nested row.
 - **Quiescence, not flight identity.** If a second refresh — or any invalidation — supersedes this one mid-flight, the promise waits for whatever finally lands and delivers that. A superseded flight that never settles on its own means nothing; the superseding answer contains or replaces it.
 - **Failures propagate.** A failed re-ask rejects the promise. Inside an action, `yield refresh(x)` throws back at the yield point, so the failure joins the action's normal story: catch it to compensate, or let it revert the optimistic state with the failed action.
 - **Staged delivery inside actions.** Truth landing into the open transaction stages (it cannot commit while the action holds); the promise still settles then, delivering the staged value — matching `resolve()`/`until()` delivery. The caller's own optimistic override is never the delivered value.
