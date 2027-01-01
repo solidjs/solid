@@ -12,6 +12,8 @@
       "outputs": ["dist/**", "scripts/mangle-props.json"]
     },
     "@solidjs/signals#types": {
+      // The build writes dist/types too: a task reading them waits for both.
+      "dependsOn": ["@solidjs/signals#build"],
       "outputs": ["dist/types/**"]
     },
     "@solidjs/diagnostics#build": {
