@@ -2069,6 +2069,12 @@ export function read<T>(el: any): T {
       // staging (F-2, S-57).
       committed = laneServedHook!(c as Computed<any>, el, true) as boolean;
   }
+  if (
+    el._statusFlags & STATUS_PENDING &&
+    el._flags & REACTIVE_DISPOSED &&
+    !(el._statusFlags & STATUS_UNINITIALIZED)
+  )
+    committed = true;
   if (el._statusFlags & STATUS_PENDING && !committed) {
     // Untracked, an uninitialized node has nothing to serve and throws. A
     // frame-only reader sees the frame (D-29), and so does a ref callback's
