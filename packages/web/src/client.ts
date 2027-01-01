@@ -991,6 +991,8 @@ export function setAttribute(node, name, value) {
         if (options[i].defaultSelected) options[i].selected = true;
       }
     }
+    // An array `value` written first could select only one option.
+    if (selectMultiple && selectInsert) selectInsert(node);
   }
   if (selectMultiple) node._$multiple = true;
   // Frozen contract with compiled output: a claimed element's attributes can
@@ -3478,7 +3480,7 @@ function applySelectValue(p) {
   if (v.map) {
     const o = [...p.options];
     for (let i = 0; i < o.length; i++) o[i].selected = v.some(x => x == o[i].value);
-    v.every(x => o.some(el => el.value == x)) && selectChange(p);
+    v.every(x => o.some(el => el.selected && el.value == x)) && selectChange(p);
   } else ((p.value = v), p.selectedIndex > -1 && p.value == v && (p._$v = null));
 }
 
