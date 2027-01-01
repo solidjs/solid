@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import {
   action,
+  createEffect,
   createMemo,
   createOptimisticStore,
   createProjection,
@@ -22,6 +23,31 @@ const plainKeys = (seed: object, write: (o: any) => void) => {
 };
 
 describe("store key order", () => {
+  it("orders newly added properties by writes, even if they were read first", () => {
+    const [state, setState] = createStore<Record<string, boolean>>({});
+    const dispose = createRoot(dispose => {
+      for (const key of ["third", "second"])
+        createEffect(
+          () => state[key],
+          () => {}
+        );
+      return dispose;
+    });
+
+    try {
+      flush();
+      for (const key of ["first", "second", "third"]) {
+        setState(draft => {
+          draft[key] = true;
+        });
+        flush();
+      }
+      expect(Object.keys(state)).toEqual(["first", "second", "third"]);
+    } finally {
+      dispose();
+    }
+  });
+
   it("lists an index key added to a record before its named keys", () => {
     const write = (d: any) => {
       d[0] = "x";

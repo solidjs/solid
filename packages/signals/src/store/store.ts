@@ -792,6 +792,10 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
   if (__OBSERVE__ && attrHooks !== null && userWrite && obsReconciling === 0)
     noteWrite(t, key, prev, v);
   if ((node as any).pxv !== undefined) (node as any).px = (node as any).pxv = undefined;
+  if (n0 && !t.r && t._fam === null && prev === ABSENT && !hasOwn.call(t.v, key)) {
+    delete t.n![key];
+    t.n![key] = node;
+  }
   // A function value is set as itself, not run as an updater.
   put(t, node, typeof v === "function" ? () => v : v);
   t.w = true;
