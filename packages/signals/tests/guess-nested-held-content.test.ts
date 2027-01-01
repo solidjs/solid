@@ -1,5 +1,7 @@
 import {
   action,
+  createEffect,
+  createLoadingBoundary,
   createMemo,
   createOptimistic,
   createRenderEffect,
@@ -149,4 +151,106 @@ it("a panel rebuilt for its pending label reads the key on screen", async () => 
   await settle();
   expect(shown()).toBe("0 row 0 | 0 answer 0 old");
   dispose();
+});
+
+describe("an item written inside a guessed page that reads it directly", () => {
+  /** `show` renders the detail's request; `o` is what the page shows of the item. */
+  const mount = (show: (detail: () => string, o: any) => void) => {
+    const [page, setPage] = createOptimistic(1);
+    const [item, setItem] = createSignal("a");
+    let shown: any;
+    const dispose = createRoot(dispose => {
+      const pages = createMemo(() => {
+        const view: any = { page: page() };
+        createRenderEffect(
+          () => {
+            const row: any = { item: item() };
+            show(
+              createMemo(() => ask("detail " + item())),
+              row
+            );
+            return row;
+          },
+          v => void (view.row = v)
+        );
+        return view;
+      });
+      createRenderEffect(pages, v => void (shown = v));
+      return dispose;
+    });
+    flush();
+    return {
+      setPage,
+      setItem,
+      dispose,
+      screen: () => `${shown.page} ${shown.row.item} ${shown.row.detail}`
+    };
+  };
+
+  it("waits for that item's detail", async () => {
+    const { setPage, setItem, screen, dispose } = mount((detail, o) =>
+      createRenderEffect(detail, v => void (o.detail = v))
+    );
+    await answer();
+    expect(screen()).toBe("1 a detail a");
+
+    const end = guess(() => setPage(2));
+    await settle();
+    setItem("b");
+    flush();
+    await settle();
+    // F-2, F-7: not "2 b undefined".
+    expect(screen()).toBe("1 a detail a");
+
+    await answer();
+    expect(screen()).toBe("2 b detail b");
+    end();
+    await settle();
+    await answer();
+    expect(screen()).toBe("1 b detail b");
+    dispose();
+  });
+
+  it("shows at once when the detail has a fallback", async () => {
+    const { setPage, setItem, screen, dispose } = mount((detail, o) =>
+      createRenderEffect(
+        createLoadingBoundary(detail, () => "loading"),
+        v => void (o.detail = v)
+      )
+    );
+    await answer();
+    expect(screen()).toBe("1 a detail a");
+
+    const end = guess(() => setPage(2));
+    await settle();
+    expect(screen()).toBe("2 a loading");
+    setItem("b");
+    flush();
+    await settle();
+    expect(screen()).toBe("2 b loading");
+    await answer();
+    expect(screen()).toBe("2 b detail b");
+    end();
+    await settle();
+    await answer();
+    dispose();
+  });
+
+  it("does not wait for a request only a user effect reads", async () => {
+    const { setPage, setItem, screen, dispose } = mount((detail, o) =>
+      createEffect(detail, v => void (o.detail = v))
+    );
+    await answer();
+    const end = guess(() => setPage(2));
+    await settle();
+    setItem("b");
+    flush();
+    await settle();
+    expect(screen()).toBe("2 b undefined");
+    await answer();
+    end();
+    await settle();
+    await answer();
+    dispose();
+  });
 });
