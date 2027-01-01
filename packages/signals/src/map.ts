@@ -1,5 +1,5 @@
 import { setStrictRead } from "./core/core.js";
-import { CONFIG_HELD, EFFECT_RENDER, STATUS_UNINITIALIZED } from "./core/constants.js";
+import { CONFIG_HELD } from "./core/constants.js";
 import { disposeChildren } from "./core/owner.js";
 import { laneStageHook, passLane } from "./core/scheduler.js";
 import {
@@ -415,35 +415,22 @@ function updateKeyedMap<Item, MappedItem>(this: MapData<Item, MappedItem>): any[
   return this._mappings;
 }
 
-/** 1: a binding born held that never ran; 2: a binding that ran (the row has
- * shown). */
-function bindings(o: Owner, s: number): number {
-  for (let c: any = o._firstChild; c !== null; c = c._nextSibling)
-    s = bindings(
-      c,
-      c._type !== EFFECT_RENDER
-        ? s
-        : c._statusFlags & STATUS_UNINITIALIZED
-          ? s | (c._config & CONFIG_HELD && 1)
-          : s | 2
-    );
-  return s;
-}
-
 /** A row a held pass mounted is that hold's: its bindings are born held and
- * run at its commit (F-7). A row that has shown is never dropped, whatever a
- * hold mounted inside it since. A lane pass's rows are the lane's (F-6), so the
- * lane mounts its own in that row's place rather than show one whose
- * bindings never ran (F-1, #5192). Held rows are new ones, so in the
+ * run at its commit (F-7). A row that has shown, one in the list's committed
+ * value, is never dropped. A lane pass's rows are the lane's (F-6), so the
+ * lane mounts its own in that row's place rather than show one that is not
+ * ready (F-1, F-2, #5192). Held rows are new ones, so in the
  * positional modes they sit at the window's ends and every other row keeps
  * its index. Lanes only: a build without them folds the body away. */
 function laneRows(d: any): void {
-  if (!laneStageHook || passLane === null || !(d._owner._parentComputed._config & CONFIG_HELD))
-    return;
+  if (!laneStageHook || passLane === null) return;
+  const c = d._owner._parentComputed;
+  if (!(c._config & CONFIG_HELD) || c._pendingValue !== d._mappings) return;
+  const shown = new Set(c._value);
   let k = 0,
     all: any[] | undefined;
   for (let i = 0; i < d._len; i++) {
-    if (bindings(d._nodes[i], 0) === 1) {
+    if (!shown.has(d._mappings[i])) {
       // Never shown: it dies now, no zombie.
       disposeChildren(d._nodes[i], true);
       // `_mappings` is the value the list's readers hold: never edited in place.

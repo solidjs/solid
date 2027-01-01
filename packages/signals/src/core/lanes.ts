@@ -1498,7 +1498,7 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
           ? (guessed && madeBy(r)) ||
             (l._links || [l]).some(u => u.over && liveTx(u.over) == t) ||
             !(isVerdict(l) && r._config & CONFIG_VERDICT
-              ? r._flags & REACTIVE_PROBE_UNANSWERED
+              ? r._flags & REACTIVE_PROBE_UNANSWERED || (guessed && blocked(t!))
               : blocked(t!))
           : l &&
             !(
@@ -1590,7 +1590,10 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
         hasDep(e, d => nodes.has(d)) &&
         !hasDep(e, (d: any) => d._statusFlags & STATUS_PENDING && asks.has(d))
     );
-  if (t && last.some(shows)) releaseQueues({ _queues: own } as Transaction);
+  // So do the runs of a hold that lands at this very seam: one a waiting lane has
+  // taken over is the lane's, as at any later landing (F-1, F-7).
+  if (t && (last.some(shows) || (!blocked(t) && t._reruns.every(r => r._x?._transaction?._lane))))
+    releaseQueues({ _queues: own } as Transaction);
   // (verdict.ts `r5`: the round's armed readers and re-asked passes ran.)
   if (r5Hook) r5Hook(null, null);
 };
