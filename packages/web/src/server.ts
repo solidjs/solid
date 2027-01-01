@@ -7694,6 +7694,7 @@ export {
   notSup as hydrate,
   notSup as getNextElement,
   notSup as getNextMatch,
+  notSup as getHeadStart,
   notSup as getNextMarker,
   notSup as runHydrationEvents,
   notSup as ref,

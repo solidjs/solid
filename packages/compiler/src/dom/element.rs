@@ -75,6 +75,10 @@ pub(crate) struct AstDomTransform<'a, 'source> {
     /// `firstChild.nextSibling…` paths would land inside the marker region.
     /// `(end node identifier, template index of the end node)`.
     pub(crate) hydration_walk_anchor: Option<(String, usize)>,
+    /// Hydratable `<head>` element ids: their child walks start after the
+    /// server's head marker (`getHeadStart`), past nodes placed ahead of the
+    /// shell's children (the head prelude, browser extensions).
+    pub(crate) head_ids: std::collections::HashSet<String>,
     /// Babel's `tempPath`: the last declared positional walk variable of the
     /// current parent and its template index. Dev-mode validated walks
     /// (`getFirstChild`/`getNextSibling`) chain from it by name — the plain
@@ -195,6 +199,7 @@ impl<'a, 'source> AstDomTransform<'a, 'source> {
             statement_depth: 0,
             skip_xmlns_attribute: false,
             hydration_walk_anchor: None,
+            head_ids: std::collections::HashSet::new(),
             last_child_walk: None,
             pending_child_walk: None,
             dropped_leading_children: 0,
@@ -434,6 +439,9 @@ impl<'a, 'source> AstDomTransform<'a, 'source> {
         let has_hydratable_event = self.has_hydratable_event;
         self.has_hydratable_event = saved_hydratable_event;
         let declarations = prune_unused_walks(declarations, &operations);
+        if !self.head_ids.is_empty() && reads_head_start(&declarations) {
+            self.template_state.uses_get_head_start = true;
+        }
 
         if declarations.is_empty() && operations.is_empty() && !has_hydratable_event {
             Ok((
@@ -753,7 +761,24 @@ fn prune_unused_walks<'a>(
     kept
 }
 
-/// The declared name of a plain `var x = y.firstChild` / `y.nextSibling`.
+/// Whether a kept walk starts a `<head>` walk with `_$getHeadStart`.
+fn reads_head_start(declarations: &[Statement<'_>]) -> bool {
+    use oxc_ast_visit::Visit;
+    struct Find(bool);
+    impl<'b> Visit<'b> for Find {
+        fn visit_identifier_reference(&mut self, it: &oxc_ast::ast::IdentifierReference<'b>) {
+            self.0 |= it.name == "_$getHeadStart";
+        }
+    }
+    let mut find = Find(false);
+    for statement in declarations {
+        find.visit_statement(statement);
+    }
+    find.0
+}
+
+/// The declared name of a plain `var x = y.firstChild` / `y.nextSibling`
+/// (or `_$getHeadStart(y)`, the head's first-child walk).
 fn walk_target<'s>(statement: &'s Statement<'_>) -> Option<&'s str> {
     let Statement::VariableDeclaration(declaration) = statement else {
         return None;
@@ -764,6 +789,11 @@ fn walk_target<'s>(statement: &'s Statement<'_>) -> Option<&'s str> {
     let oxc_ast::ast::BindingPattern::BindingIdentifier(id) = &declarator.id else {
         return None;
     };
+    if let Some(Expression::CallExpression(call)) = &declarator.init {
+        let is_walk = matches!(&call.callee, Expression::Identifier(callee) if callee.name == "_$getHeadStart")
+            && matches!(call.arguments.as_slice(), [arg] if matches!(arg.as_expression(), Some(Expression::Identifier(_))));
+        return is_walk.then(|| id.name.as_str());
+    }
     let Some(Expression::StaticMemberExpression(member)) = &declarator.init else {
         return None;
     };

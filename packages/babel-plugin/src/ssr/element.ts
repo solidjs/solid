@@ -301,6 +301,15 @@ export function transformElement(
     );
   }
   appendToTemplate(results.template, ">");
+  // The client's head walk starts after this marker: the server's prelude
+  // lands ahead of it, and so do nodes a browser extension prepends before
+  // hydration (#5480). A head with no children has no walk to start.
+  if (
+    config.hydratable &&
+    tagName === "head" &&
+    path.node.children.some(c => !t.isJSXText(c) || c.value.trim())
+  )
+    appendToTemplate(results.template, "<!--h-->");
   if (!voidTag) {
     transformChildren(path, results, { ...config, ...info, select });
     appendToTemplate(results.template, `</${tagName}>`);

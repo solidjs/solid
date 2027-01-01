@@ -21,6 +21,7 @@ pub(crate) struct DomTemplateState {
     pub(crate) uses_get_next_match: bool,
     pub(crate) uses_get_first_child: bool,
     pub(crate) uses_get_next_sibling: bool,
+    pub(crate) uses_get_head_start: bool,
     pub(crate) uses_get_owner: bool,
     pub(crate) uses_insert: bool,
     pub(crate) uses_scope: bool,
@@ -142,6 +143,7 @@ impl DomTemplateState {
             uses_get_next_match: false,
             uses_get_first_child: false,
             uses_get_next_sibling: false,
+            uses_get_head_start: false,
             uses_get_owner: false,
             uses_insert: false,
             uses_scope: false,
@@ -193,6 +195,9 @@ impl<'a> AstDomTransform<'a, '_> {
         }
         if self.template_state.uses_get_next_sibling {
             statements.push(self.import_named("getNextSibling", "_$getNextSibling"));
+        }
+        if self.template_state.uses_get_head_start {
+            statements.push(self.import_named("getHeadStart", "_$getHeadStart"));
         }
         if self.template_state.uses_get_owner {
             statements.push(self.import_named("getOwner", "_$getOwner"));
@@ -509,13 +514,27 @@ impl<'a> AstDomTransform<'a, '_> {
         ))
     }
 
+    /// `parent.firstChild`, or `_$getHeadStart(parent)` for a hydratable
+    /// `<head>`: its shell children start after the server's head marker.
+    pub(crate) fn first_child_expression(&self, span: Span, parent: &str) -> Expression<'a> {
+        if self.head_ids.contains(parent) {
+            self.call_identifier(
+                span,
+                "_$getHeadStart",
+                vec![self.identifier_expression(span, parent)],
+            )
+        } else {
+            self.static_member_expression(span, parent, "firstChild")
+        }
+    }
+
     pub(crate) fn child_node_expression(
         &self,
         span: Span,
         parent: &str,
         index: usize,
     ) -> Expression<'a> {
-        let mut expression = self.static_member_expression(span, parent, "firstChild");
+        let mut expression = self.first_child_expression(span, parent);
         for _ in 0..index {
             expression =
                 self.static_member_expression_from_expression(span, expression, "nextSibling");
