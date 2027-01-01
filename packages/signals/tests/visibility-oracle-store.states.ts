@@ -80,7 +80,10 @@ export const STATES: State[] = [
       childrenForbidden: rule(1, "the flush carries the write"),
       latest: rule(0, "A28: latest() reads the flushed staged world"),
       isPending: rule(false, "A28 (2): false for an unflushed write"),
-      authoritative: rule(1, "A28 (4): the predicate runs in the carrying flush and sees the write")
+      authoritative: rule(
+        1,
+        "A28 (4): the predicate runs after the carrying flush (#5880) and sees the write"
+      )
     }
   },
   {

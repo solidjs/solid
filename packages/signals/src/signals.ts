@@ -40,12 +40,14 @@ import {
   armQuiet,
   resolveTx,
   schedule,
+  scheduled,
   staleReader,
   type Transaction
 } from "./core/scheduler.js";
 import {
   REACTIVE_CHECK,
   REACTIVE_DIRTY,
+  REACTIVE_DISPOSED,
   REACTIVE_JOINED,
   STATUS_ERROR,
   STATUS_PENDING
@@ -784,6 +786,18 @@ export function createReaction(
   };
 }
 
+/** Starts a `resolve` or `until` called beside an unflushed change after the flush
+ * that carries it. Before it, a memo would give the answer the change replaces, or
+ * ask the old question again (F-10, D-31, #5877, #5880). */
+function afterFlush(start: (own: Transaction | null) => void): void {
+  const owner = getOwner();
+  const own = flushTransaction;
+  if (!scheduled) return start(own);
+  queueMicrotask(() => {
+    if (!owner || !(owner._flags & REACTIVE_DISPOSED)) runWithOwner(owner, () => start(own));
+  });
+}
+
 /** A promise over a reactive expression (`resolve`, `until`): a pass that
  * runs the expression and settles on a microtask. Not an effect — an
  * effect's run is the flush's effect phase, and a flush parked by the
@@ -881,15 +895,20 @@ export function resolve<T>(fn: () => T): Promise<T> {
       "Cannot call resolve inside a reactive scope; it only resolves the current value and does not track updates."
     );
   }
-  return new Promise((res, rej) => {
-    createRoot(dispose =>
-      watch(
-        fn,
-        value => (res(value), dispose()),
-        err => (rej(err), dispose())
+  return new Promise((res, rej) =>
+    afterFlush(own =>
+      createRoot(dispose =>
+        watch(
+          fn,
+          value => (res(value), dispose()),
+          err => (rej(err), dispose()),
+          0,
+          undefined,
+          own
+        )
       )
-    );
-  });
+    )
+  );
 }
 
 /**
@@ -958,9 +977,8 @@ export function refresh<T>(
   // which the read either parks on the re-ask's pending window (async — the
   // settle walk re-runs it on every landing, equal-value included, and a
   // rejection arrives through the effect's error channel) or serves the sync
-  // answer. resolve()'s own eager compute is untouched: created after a
-  // refresh it still settles stale-while-revalidate (#2930) — its contract is
-  // "first settled value", not "next quiescent state".
+  // answer. `resolve()` after a refresh waits for that flush only (`afterFlush`):
+  // with no hold open it delivers the value shown while the re-ask is out (D-31).
   // The transaction `refresh()` is called in (an action's slice): the
   // waiter, created on the microtask below, is its reader (`watch`).
   armQuiet();
@@ -1091,54 +1109,56 @@ export function until<T>(fn: () => T, options?: UntilOptions): Promise<Truthy<T>
       "Cannot call until inside a reactive scope; await it from an action or another imperative scope."
     );
   }
-  return new Promise((res, rej) => {
-    const signal = options?.signal;
-    if (signal?.aborted) return rej(signal.reason);
-    // The awaiting action's transaction, if any (its body runs joined to
-    // it). `until()` is a declaration of relatedness (#3164 follow-up): the
-    // predicate names the condition that confirms the action, so the frame
-    // whose landing flips it truthy is the confirming event by the user's
-    // own definition — it reveals WITH the action's settle, not before
-    // (`saving=true` beside the confirmed `version=1` is a tear no timeline
-    // contains). Updates that do not flip the predicate reveal freely.
-    const t = flushTransaction;
-    createRoot(dispose => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let onAbort: (() => void) | undefined;
-      const settle = (fire: () => void) => {
-        if (timer !== undefined) clearTimeout(timer);
-        if (onAbort !== undefined) signal!.removeEventListener("abort", onAbort);
-        fire();
-        dispose();
-      };
-      // Authoritative: the predicate sees the truth, never the action's own
-      // optimistic guess — a guess cannot satisfy the wait for its own
-      // confirmation.
-      watch(
-        fn,
-        value => {
-          // Falsy is "not yet": keep the subscription live and wait for the
-          // next evaluation. Only a truthy settled value resolves.
-          if (value) settle(() => res(value as Truthy<T>));
-        },
-        err => settle(() => rej(err)),
-        CONFIG_AUTHORITATIVE,
-        value => {
-          // The flip, inside the pass of the flush carrying it: the flush
-          // joins the action's transaction, and what it staged is held and
-          // revealed with the action.
-          if (value && t !== null && globalQueue._running && resolveTx(t)._open !== 0)
-            joinFuture(t);
+  return new Promise((res, rej) =>
+    afterFlush(t => {
+      const signal = options?.signal;
+      if (signal?.aborted) return rej(signal.reason);
+      // The awaiting action's transaction, if any (its body runs joined to
+      // it). `until()` is a declaration of relatedness (#3164 follow-up): the
+      // predicate names the condition that confirms the action, so the frame
+      // whose landing flips it truthy is the confirming event by the user's
+      // own definition — it reveals WITH the action's settle, not before
+      // (`saving=true` beside the confirmed `version=1` is a tear no timeline
+      // contains). Updates that do not flip the predicate reveal freely.
+      createRoot(dispose => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let onAbort: (() => void) | undefined;
+        const settle = (fire: () => void) => {
+          if (timer !== undefined) clearTimeout(timer);
+          if (onAbort !== undefined) signal!.removeEventListener("abort", onAbort);
+          fire();
+          dispose();
+        };
+        // Authoritative: the predicate sees the truth, never the action's own
+        // optimistic guess — a guess cannot satisfy the wait for its own
+        // confirmation.
+        watch(
+          fn,
+          value => {
+            // Falsy is "not yet": keep the subscription live and wait for the
+            // next evaluation. Only a truthy settled value resolves.
+            if (value) settle(() => res(value as Truthy<T>));
+          },
+          err => settle(() => rej(err)),
+          CONFIG_AUTHORITATIVE,
+          value => {
+            // The flip, inside the pass of the flush carrying it: the flush
+            // joins the action's transaction, and what it staged is held and
+            // revealed with the action.
+            if (value && t !== null && globalQueue._running && resolveTx(t)._open !== 0)
+              joinFuture(t);
+          },
+          t
+        );
+        if (options?.timeout !== undefined)
+          timer = setTimeout(() => settle(() => rej(new TimeoutError())), options.timeout);
+        if (signal !== undefined) {
+          onAbort = () => settle(() => rej(signal.reason));
+          signal.addEventListener("abort", onAbort, { once: true });
         }
-      );
-      if (options?.timeout !== undefined)
-        timer = setTimeout(() => settle(() => rej(new TimeoutError())), options.timeout);
-      if (signal !== undefined) {
-        onAbort = () => settle(() => rej(signal.reason));
-        signal.addEventListener("abort", onAbort, { once: true });
-      }
-    });
-  });
+      });
+    })
+  );
 }
 
 /**
