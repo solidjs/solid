@@ -200,7 +200,7 @@ export function storeName(_proxy: object | undefined): string | undefined {
   return undefined;
 }
 /** @internal */
-export { ssrHandleError, ssrScope } from "./hydration.js";
+export { ssrHandleError, ssrScope, ssrHoleOwner, ssrScopedHole } from "./hydration.js";
 // After the runtime modules above, so this import adds no edge to the module
 // graph's evaluation order (shared.js is long loaded) and the prod artifact
 // is unchanged.

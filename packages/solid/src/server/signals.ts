@@ -721,14 +721,35 @@ export function ssrScope<T>(fn: () => T): () => unknown {
   if (!parent || parent.id == null) return fn;
   while (parent._transparent && parent._parent) parent = parent._parent;
   const prefix = parent._scopeSlot >= 0 ? materializeId(parent)! : parent.id!;
-  const slot = parent._childCount++;
+  return ssrScopedHole(fn, parent, prefix, parent._childCount++);
+}
+
+/**
+ * The owner `ssrHoles` swaps hole scopes onto, its id materialized, or null when
+ * its holes must go through `ssrScope` (no ids to protect, or edge hooks watching).
+ */
+export function ssrHoleOwner(): SSROwner | null {
+  let parent = currentOwner;
+  if (edgeHooks !== null || !parent || parent.id == null) return null;
+  while (parent._transparent && parent._parent) parent = parent._parent;
+  if (parent._scopeSlot >= 0) materializeId(parent);
+  return parent;
+}
+
+/** `ssrScope`'s hole for a slot that is already reserved. */
+export function ssrScopedHole<T>(
+  fn: () => T,
+  parent: SSROwner,
+  prefix: string,
+  slot: number,
+  resume?: () => unknown,
+  resumeCount = 0
+): () => unknown {
   // An accessor the unwrap below reached that suspended, with the scope's
   // counter at its call: the retry pull resumes there. Re-running `fn`
   // re-reads the hole's expression, and a `props.children` getter creates
   // its components afresh — the client reads it once and unwraps in an
   // inner effect.
-  let resume: (() => unknown) | undefined;
-  let resumeCount = 0;
   return () => {
     const prevId = parent.id;
     const prevSlot = parent._scopeSlot;

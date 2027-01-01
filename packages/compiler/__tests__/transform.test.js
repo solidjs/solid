@@ -782,9 +782,11 @@ describe("@solidjs/compiler transform", () => {
       generate: "ssr",
       hydratable: true
     });
-    expect(ssr.code).toContain("_$scope(() => _$escape(App({})))");
+    const flatSsr = ssr.code.replace(/\s+/g, " ");
+    expect(flatSsr).toContain("(_i$) => { return _$escape(App({})); }");
     expect(ssr.code).toContain("_$scope(_$escape((() => App({})) as any))");
-    expect(ssr.code.match(/_\$scope\(/g)).toHaveLength(3);
+    expect(ssr.code.match(/_\$ssrHoles\(_tmpl\$, 1, /g)).toHaveLength(2);
+    expect(ssr.code.match(/_\$scope\(/g)).toHaveLength(1);
 
     const dom = transform(source, {
       filename: "fn-children.tsx",
@@ -826,12 +828,25 @@ describe("@solidjs/compiler transform", () => {
         hydratable: true
       }).code
     );
-    expect(ssr).toContain("_$scope(() => { return _$escape(props.header); })");
-    expect(ssr).toContain("_$scope(() => { return _$escape(p.slots[name]); })");
-    expect(ssr).toContain('_$scope(() => { return _$escape(p.renderItem?.("x")); })');
-    expect(ssr).toContain('_$scope(() => { return _$escape(rows() || "none"); })');
-    expect(ssr).toContain("_$scope(() => { return _$escape((track(), props.header)); })");
-    expect(ssr.match(/_\$scope\(/g)).toHaveLength(9);
+    const holes = (index, ...values) =>
+      `(${index}) => { return ${values
+        .map((value, i) => (i < values.length - 1 ? `${index} === ${i} ? ${value} : ` : value))
+        .join("")}; }`;
+    expect(ssr).toContain(holes("_i$", "_$escape(props.header)", "_$escape(props.children)"));
+    expect(ssr).toContain(holes("_i$2", "_$escape(p.slots.header)", "_$escape(p.slots[name])"));
+    expect(ssr).toContain(
+      holes("_i$3", '_$escape(p.renderItem?.("x"))', '_$escape(rows() || "none")')
+    );
+    expect(ssr).toContain(
+      holes(
+        "_i$4",
+        "_$escape((track(), props.header))",
+        "cond() ? _$escape(renderHead) : _$escape(null)"
+      )
+    );
+    expect(ssr.match(/_\$ssrHoles\(_tmpl\$, 3, /g)).toHaveLength(4);
+    // `d` memoizes its condition before the hole runs, so it keeps its own scope.
+    expect(ssr.match(/_\$scope\(/g)).toHaveLength(1);
 
     const dom = flat(
       transform(source, {

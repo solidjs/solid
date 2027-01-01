@@ -466,6 +466,17 @@ export function ssrAttribute(key: string, value: any): string {}
  */
 export function ssrGroup<T extends () => any[]>(fn: T, n: number): T {}
 /**
+ * Compiler primitive — renders a template whose holes are all deferred. Not
+ * meant for hand-written code.
+ * @internal
+ */
+export function ssrHoles(
+  t: string[],
+  scopes: number,
+  key: string,
+  fn: (i: number) => any
+): { t: string } {}
+/**
  * Compiler primitive — generates the hydration-key attribute for SSR
  * output. Not meant for hand-written code.
  * @internal

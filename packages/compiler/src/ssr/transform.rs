@@ -86,6 +86,7 @@ pub(crate) struct AstSsrTransform<'a, 'source> {
     uses_ssr_style_properties: bool,
     uses_ssr_class_name: bool,
     uses_ssr_group: bool,
+    uses_ssr_holes: bool,
     uses_apply_ref: bool,
     uses_ssr_link_claim: bool,
     pub(crate) pending_this_capture: Option<String>,
@@ -97,6 +98,7 @@ pub(crate) struct AstSsrTransform<'a, 'source> {
     value_index: usize,
     ref_index: usize,
     group_index: usize,
+    hole_index: usize,
     condition_index: usize,
     /// Last used 0-based `_tmpl$` index (collision skips advance it past the
     /// registry length).
@@ -291,6 +293,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             uses_ssr_style_properties: false,
             uses_ssr_class_name: false,
             uses_ssr_group: false,
+            uses_ssr_holes: false,
             uses_apply_ref: false,
             uses_ssr_link_claim: false,
             pending_this_capture: None,
@@ -302,6 +305,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             value_index: 0,
             ref_index: 0,
             group_index: 0,
+            hole_index: 0,
             condition_index: 0,
             template_index: 0,
             statement_depth: 0,
@@ -618,6 +622,9 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         if self.uses_ssr_group {
             statements.push(self.import_named("ssrGroup", "_$ssrGroup"));
         }
+        if self.uses_ssr_holes {
+            statements.push(self.import_named("ssrHoles", "_$ssrHoles"));
+        }
         if self.uses_ssr_element {
             statements.push(self.import_named("ssrElement", "_$ssrElement"));
         }
@@ -896,7 +903,10 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         // Grouping runs once at the top-level element so contiguous closures
         // across nested elements can collapse into a single grouped function.
         if top_level {
-            self.group_attribute_closures(&mut template);
+            self.merge_deferred_holes(&mut template);
+            if template.scoped_holes.is_none() {
+                self.group_attribute_closures(&mut template);
+            }
         }
         self.finalize_template(element, template)
     }
@@ -957,8 +967,24 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 .ast()
                 .expression_identifier(span, self.ast().ident(&template_local)));
         }
-        self.uses_ssr = true;
-        let ssr_call = self.ssr_call(span, &template_local, template.parts.len(), template.values);
+        let ssr_call = if let Some(scopes) = template.scoped_holes {
+            self.uses_ssr_holes = true;
+            let mut args = vec![
+                self.ast()
+                    .expression_identifier(span, self.ast().ident(&template_local)),
+                self.ast().expression_numeric_literal(
+                    SPAN,
+                    f64::from(scopes),
+                    None,
+                    oxc_ast::ast::NumberBase::Decimal,
+                ),
+            ];
+            args.extend(template.values);
+            self.helper_call(span, "_$ssrHoles", args)
+        } else {
+            self.uses_ssr = true;
+            self.ssr_call(span, &template_local, template.parts.len(), template.values)
+        };
         let declarations: std::vec::Vec<(String, Expression<'a>)> = template
             .declarations
             .into_iter()
@@ -1130,6 +1156,125 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 .collect();
             template.values.splice(run.start..run.end, replacements);
         }
+    }
+
+    /// When the hydration key is the only value evaluated in argument position,
+    /// turns the remaining closures into one `_i$ => _i$ === 0 ? … : …` for
+    /// `_$ssrHoles`. Any other value could run code before the holes, or take a
+    /// hydration id between them, so those templates keep `_$ssr`.
+    fn merge_deferred_holes(&mut self, template: &mut SsrTemplate<'a>) {
+        let count = template.values.len();
+        // One bit per hole after the key.
+        if !self.hydratable
+            || !(2..=32).contains(&count)
+            || !template.post_declarations.is_empty()
+            || template.grouped_claim
+            || template.declarations.iter().flatten().count() != count
+        {
+            return;
+        }
+        let mut slots = std::vec::Vec::with_capacity(count);
+        let mut scopes = 0u32;
+        for (index, value) in template.values.iter().enumerate() {
+            let Expression::Identifier(identifier) = value else {
+                return;
+            };
+            let Some(slot) = template.declarations.iter().position(|declaration| {
+                declaration
+                    .as_ref()
+                    .is_some_and(|(name, _)| name == identifier.name.as_str())
+            }) else {
+                return;
+            };
+            let (_, init) = template.declarations[slot]
+                .as_ref()
+                .expect("declaration slot exists after position check");
+            if index == 0 {
+                if helper_call_argument(init, "_$ssrHydrationKey").is_none() {
+                    return;
+                }
+            } else if is_return_thunk(init) {
+                // An attribute hole.
+            } else if let Some(Some(argument)) = helper_call_argument(init, "_$scope")
+                && is_return_thunk(argument)
+            {
+                scopes |= 1 << (index - 1);
+            } else {
+                return;
+            }
+            slots.push(slot);
+        }
+        if scopes == 0 {
+            return;
+        }
+        let hole_slot = slots[1];
+        let hole_name = template.declarations[hole_slot]
+            .as_ref()
+            .expect("declaration slots are distinct")
+            .0
+            .clone();
+        let index_local =
+            crate::shared::utils::next_unique_local("_i", &mut self.hole_index, &self.bindings);
+        let mut body: Option<Expression<'a>> = None;
+        for (hole, slot) in slots.into_iter().enumerate().skip(1).rev() {
+            let (_, init) = template.declarations[slot]
+                .take()
+                .expect("declaration slots are distinct");
+            let thunk = match init {
+                Expression::CallExpression(call) => call
+                    .unbox()
+                    .arguments
+                    .into_iter()
+                    .next()
+                    .expect("checked above")
+                    .into_expression(),
+                init => init,
+            };
+            let value = self.unwrap_expression_arrow(thunk);
+            body = Some(match body {
+                None => value,
+                Some(rest) => {
+                    let test = self.ast().expression_binary(
+                        SPAN,
+                        self.ast()
+                            .expression_identifier(SPAN, self.ast().ident(&index_local)),
+                        oxc_ast::ast::BinaryOperator::StrictEquality,
+                        self.ast().expression_numeric_literal(
+                            SPAN,
+                            (hole - 1) as f64,
+                            None,
+                            oxc_ast::ast::NumberBase::Decimal,
+                        ),
+                    );
+                    self.ast().expression_conditional(SPAN, test, value, rest)
+                }
+            });
+        }
+        let Expression::ArrowFunctionExpression(mut arrow) = arrow_return_expression(
+            self.allocator,
+            SPAN,
+            body.expect("at least one hole follows the key"),
+        ) else {
+            unreachable!("arrow_return_expression builds an arrow");
+        };
+        arrow.params.items.push(
+            self.ast().formal_parameter(
+                SPAN,
+                self.ast().vec(),
+                self.ast()
+                    .binding_pattern_binding_identifier(SPAN, self.ast().ident(&index_local)),
+                None,
+                None,
+                false,
+                None,
+                false,
+                false,
+            ),
+        );
+        template.declarations[hole_slot] =
+            Some((hole_name, Expression::ArrowFunctionExpression(arrow)));
+        template.values.truncate(2);
+        template.scoped_holes = Some(scopes);
     }
 
     /// Every props literal a component call (or a spread element's source
@@ -3238,6 +3383,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         let object = self.ast().expression_object(span, properties);
         let call = self.helper_call(span, "_$ssrLinkClaim", vec![object]);
         if dynamic {
+            template.grouped_claim = true;
             let arrow = self.arrow_return_expression(span, call);
             self.hoist_expression(template, span, arrow, true, false)
         } else {
@@ -4450,6 +4596,37 @@ fn calls_outside_functions(expression: &Expression<'_>) -> bool {
     let mut finder = CallFinder { found: false };
     finder.visit_expression(expression);
     finder.found
+}
+
+/// The first argument of a call to the runtime helper `name` (`Some(None)`
+/// without arguments); `None` for any other expression.
+fn helper_call_argument<'s, 'a>(
+    init: &'s Expression<'a>,
+    name: &str,
+) -> Option<Option<&'s Expression<'a>>> {
+    let Expression::CallExpression(call) = init else {
+        return None;
+    };
+    matches!(&call.callee, Expression::Identifier(callee) if callee.name == name)
+        .then(|| call.arguments.first().and_then(Argument::as_expression))
+}
+
+/// A `() => value` that `unwrap_expression_arrow` reduces to `value`.
+fn is_return_thunk(init: &Expression<'_>) -> bool {
+    let Expression::ArrowFunctionExpression(arrow) = init else {
+        return false;
+    };
+    if arrow.r#async || !arrow.params.items.is_empty() || arrow.params.rest.is_some() {
+        return false;
+    }
+    arrow.is_expression()
+        || arrow.get_function_body().is_some_and(|body| {
+            body.directives.is_empty()
+                && matches!(
+                    body.statements.as_slice(),
+                    [Statement::ReturnStatement(ret)] if ret.argument.is_some()
+                )
+        })
 }
 
 /// Serializes a static SSR attribute value: empty values become bare

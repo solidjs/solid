@@ -32,6 +32,8 @@ const INTERNAL = [
   // server-scope seams (real on the server entry, stubs on the client)
   "ssrHandleError",
   "ssrScope",
+  "ssrHoleOwner",
+  "ssrScopedHole",
   "runInServerComponentScope",
   "inServerComponentScope",
   "creationStamp",

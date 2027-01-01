@@ -176,6 +176,69 @@ function groupAttributeClosures(path: BabelPath, results: SSRTransformResult): v
   );
 }
 
+const isHelperCall = (node: babelTypes.Node, name: string): node is babelTypes.CallExpression =>
+  t.isCallExpression(node) && t.isIdentifier(node.callee, { name: `_$${name}` });
+
+// The value of a `() => value` whose body can move into another function.
+function returnThunkValue(node: babelTypes.Node): babelTypes.Expression | undefined {
+  if (!t.isArrowFunctionExpression(node) || node.async || node.params.length) return;
+  if (!t.isBlockStatement(node.body)) return node.body;
+  const { body, directives } = node.body;
+  if (body.length !== 1 || directives.length || !t.isReturnStatement(body[0])) return;
+  return body[0].argument || undefined;
+}
+
+// When the hydration key is the only value evaluated in argument position,
+// turns the remaining closures into one `_i$ => _i$ === 0 ? … : …` for `_$ssrHoles`.
+// Any other value could run code before the holes, or take a hydration id
+// between them, so those templates keep `_$ssr`.
+function mergeDeferredHoles(path: BabelPath, results: SSRTransformResult): void {
+  const values = results.templateValues as babelTypes.Expression[];
+  const count = values.length;
+  // One bit per hole after the key.
+  if (count < 2 || count > 32 || results.postDeclarations?.length) return;
+  if (results.groupedClaim || results.declarations.length !== count) return;
+  const inits = new Map<string, babelTypes.Expression>();
+  for (const d of results.declarations) {
+    if (!d || !t.isIdentifier(d.id) || !d.init) return;
+    inits.set(d.id.name, d.init);
+  }
+  let scopes = 0;
+  const bodies: babelTypes.Expression[] = [];
+  for (let i = 0; i < count; i++) {
+    const value = values[i];
+    const init = t.isIdentifier(value) ? inits.get(value.name) : undefined;
+    if (!init) return;
+    if (i === 0) {
+      if (!isHelperCall(init, "ssrHydrationKey")) return;
+      continue;
+    }
+    const scoped = isHelperCall(init, "scope");
+    const thunk = scoped ? init.arguments[0] : init;
+    const body = thunk && returnThunkValue(thunk);
+    if (!body) return;
+    if (scoped) scopes |= 1 << (i - 1);
+    bodies.push(body);
+  }
+  if (!scopes) return;
+  const index = path.scope.generateUidIdentifier("i$");
+  let body = bodies[bodies.length - 1];
+  for (let i = bodies.length - 2; i >= 0; i--) {
+    body = t.conditionalExpression(
+      t.binaryExpression("===", t.cloneNode(index), t.numericLiteral(i)),
+      bodies[i],
+      body
+    );
+  }
+  const [key, hole] = values as babelTypes.Identifier[];
+  results.declarations = [
+    t.variableDeclarator(key, inits.get(key.name)),
+    t.variableDeclarator(hole, t.arrowFunctionExpression([index], body))
+  ];
+  results.templateValues = [key, hole];
+  results.scopedHoles = scopes;
+}
+
 export function transformElement(
   path: BabelPath<babelTypes.JSXElement> & { doNotEscape?: boolean },
   info: TransformInfo = {}
@@ -307,7 +370,10 @@ export function transformElement(
   }
   // Run grouping once at the top-level element so contiguous closures
   // across nested elements can collapse into a single grouped function.
-  if (info.topLevel) groupAttributeClosures(path, results);
+  if (info.topLevel) {
+    if (config.hydratable) mergeDeferredHoles(path, results);
+    if (results.scopedHoles === undefined) groupAttributeClosures(path, results);
+  }
   return results;
 }
 
@@ -1097,10 +1163,12 @@ function transformAttributes(
           )
         )
       ]);
-      if (linkEntries.some(([, , dynamic]) => dynamic))
+      if (linkEntries.some(([, , dynamic]) => dynamic)) {
+        results.groupedClaim = true;
         hole = hoistExpression(path, results, t.arrowFunctionExpression([], hole), {
           group: true
         });
+      }
     }
     results.template.push("");
     results.templateValues.push(hole);
@@ -1197,6 +1265,7 @@ function transformChildren(
       for (const name of child.groupable) results.groupable.add(name);
     }
     results.groupId ||= child.groupId;
+    results.groupedClaim ||= child.groupedClaim;
     if (child.exprs.length) {
       if (!doNotEscape && !child.spreadElement)
         child.exprs[0] = escapeExpression(path, child.exprs[0] as babelTypes.Expression)!;

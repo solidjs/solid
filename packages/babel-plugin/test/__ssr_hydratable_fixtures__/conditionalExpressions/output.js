@@ -1,4 +1,5 @@
 import { memo as _$memo } from "r-server";
+import { ssrHoles as _$ssrHoles } from "r-server";
 import { scope as _$scope } from "r-server";
 import { ssr as _$ssr } from "r-server";
 import { escape as _$escape } from "r-server";
@@ -9,17 +10,17 @@ var _v$ = _$ssrHydrationKey(),
   _v$2 = _$escape(simple);
 const template1 = _$ssr(_tmpl$, _v$, _v$2);
 var _v$3 = _$ssrHydrationKey(),
-  _v$4 = _$scope(() => _$escape(state.dynamic));
-const template2 = _$ssr(_tmpl$, _v$3, _v$4);
+  _v$4 = _i$ => _$escape(state.dynamic);
+const template2 = _$ssrHoles(_tmpl$, 1, _v$3, _v$4);
 var _v$5 = _$ssrHydrationKey(),
   _v$6 = simple ? _$escape(good) : _$escape(bad);
 const template3 = _$ssr(_tmpl$, _v$5, _v$6);
 var _v$7 = _$ssrHydrationKey(),
-  _v$8 = _$scope(() => (simple ? _$escape(good()) : _$escape(bad)));
-const template4 = _$ssr(_tmpl$, _v$7, _v$8);
+  _v$8 = _i$2 => (simple ? _$escape(good()) : _$escape(bad));
+const template4 = _$ssrHoles(_tmpl$, 1, _v$7, _v$8);
 var _v$9 = _$ssrHydrationKey(),
-  _v$0 = _$scope(() => (simple ? _$escape(good.good) : _$escape(bad)));
-const template4a = _$ssr(_tmpl$, _v$9, _v$0);
+  _v$0 = _i$3 => (simple ? _$escape(good.good) : _$escape(bad));
+const template4a = _$ssrHoles(_tmpl$, 1, _v$9, _v$0);
 var _v$1 = _$ssrHydrationKey(),
   _v$10 = _$scope(
     (() => {
@@ -246,8 +247,8 @@ var _v$43 = _$ssrHydrationKey(),
   _v$44 = () => state.dynamic ?? Comp({});
 const template27 = _$ssr(_tmpl$, _v$43, _v$44);
 var _v$45 = _$ssrHydrationKey(),
-  _v$46 = _$scope(() => _$escape(state.dynamic ?? Comp({})));
-const template28 = _$ssr(_tmpl$, _v$45, _v$46);
+  _v$46 = _i$4 => _$escape(state.dynamic ?? Comp({}));
+const template28 = _$ssrHoles(_tmpl$, 1, _v$45, _v$46);
 var _v$47 = _$ssrHydrationKey(),
   _v$48 = _$scope(
     (() => {
@@ -266,11 +267,11 @@ var _v$49 = _$ssrHydrationKey(),
   );
 const template29a = _$ssr(_tmpl$, _v$49, _v$50);
 var _v$51 = _$ssrHydrationKey(),
-  _v$52 = _$scope(() => _$escape(thing() || thing1() || thing2()));
-const template30 = _$ssr(_tmpl$, _v$51, _v$52);
+  _v$52 = _i$5 => _$escape(thing() || thing1() || thing2());
+const template30 = _$ssrHoles(_tmpl$, 1, _v$51, _v$52);
 var _v$53 = _$ssrHydrationKey(),
-  _v$54 = _$scope(() => _$escape(thing.thing || thing1.thing1 || thing2.thing2));
-const template30a = _$ssr(_tmpl$, _v$53, _v$54);
+  _v$54 = _i$6 => _$escape(thing.thing || thing1.thing1 || thing2.thing2);
+const template30a = _$ssrHoles(_tmpl$, 1, _v$53, _v$54);
 const template31 = Comp({
   get value() {
     return _$memo(() => !!count())() ? (_$memo(() => !!count())() ? count() : count()) : count();
@@ -286,8 +287,8 @@ const template31a = Comp({
   }
 });
 var _v$55 = _$ssrHydrationKey(),
-  _v$56 = _$scope(() => _$escape(something?.()));
-const template32 = _$ssr(_tmpl$, _v$55, _v$56);
+  _v$56 = _i$7 => _$escape(something?.());
+const template32 = _$ssrHoles(_tmpl$, 1, _v$55, _v$56);
 const template33 = Comp({
   get children() {
     return something?.();

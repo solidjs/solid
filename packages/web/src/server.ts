@@ -26,6 +26,8 @@ import {
   viewOf,
   sourceOwners,
   ssrScope as scope,
+  ssrHoleOwner,
+  ssrScopedHole,
   ssrSanitizeError,
   reportServerError,
   beginEdgesRender
@@ -5309,6 +5311,118 @@ export function ssr(t) {
   if (result === null) return { t: s, $: SSR_NODE };
   return result;
 }
+
+// Compiler-emitted: `ssr()` for a template whose holes are all deferred, as one
+// `fn(i)` instead of a closure per hole. `key` fills the first hole; a set bit of
+// `scopes` marks a hole with its own id scope (`scope()`).
+export function ssrHoles(
+  t: string[],
+  scopes: number,
+  key: string,
+  fn: (i: number) => any
+): { t: string };
+
+export function ssrHoles(t, scopes, key, fn) {
+  const live = sharedConfig.context && sharedConfig.context.liveHoles;
+  const owner = live ? null : ssrHoleOwner();
+  const count = t.length - 2;
+  if (owner === null) {
+    const args = [t, key];
+    for (let i = 0; i < count; i++) {
+      const hole = ssrHoleAt(fn, i);
+      args.push((scopes >> i) & 1 ? scope(hole) : hole);
+    }
+    return ssr.apply(null, args);
+  }
+  const prefix = owner.id;
+  let slot = owner._childCount;
+  let end = slot;
+  for (let m = scopes; m; m &= m - 1) end++;
+  owner._childCount = end;
+  let s = t[0] + key + t[1];
+  let i = 0;
+  let value;
+  // The accessor being unwrapped and the id counter at its call, for a retry.
+  let next;
+  let nextCount = 0;
+  let resolved;
+  let swapped = false;
+  for (;;) {
+    let pending = false;
+    try {
+      for (; i < count; i++) {
+        const scoped = (scopes >> i) & 1;
+        if (scoped) {
+          // An unscoped hole takes its ids from the template's own counter.
+          if (!swapped) end = owner._childCount;
+          swapped = true;
+          owner.id = prefix;
+          owner._scopeSlot = slot++;
+          owner._childCount = 0;
+        } else if (swapped) {
+          swapped = false;
+          leaveHoleScope(owner, prefix, end);
+        }
+        value = fn(i);
+        let type = typeof value;
+        if (type !== "string" && type !== "number") {
+          if (scoped && type === "function") {
+            do {
+              next = value;
+              nextCount = owner._childCount;
+              value = next();
+            } while (typeof value === "function");
+            next = undefined;
+            type = typeof value;
+          }
+          if (value == null || type === "boolean") value = "";
+          else if (type !== "string" && type !== "number") {
+            pending = true;
+            break;
+          }
+        }
+        s += value + t[i + 2];
+      }
+    } catch (err) {
+      if (swapped) leaveHoleScope(owner, prefix, end);
+      swapped = false;
+      resolved =
+        buildAsyncWrap(
+          err,
+          (scopes >> i) & 1
+            ? ssrScopedHole(ssrHoleAt(fn, i), owner, prefix, slot - 1, next, nextCount)
+            : ssrHoleAt(fn, i)
+        ) || "";
+      next = undefined;
+      pending = true;
+      value = undefined;
+    }
+    if (swapped) leaveHoleScope(owner, prefix, end);
+    swapped = false;
+    if (!pending) return { t: s, $: SSR_NODE };
+    if (value !== undefined) resolved = tryResolveString(value);
+    if (typeof resolved !== "string") break;
+    s += resolved + t[++i + 1];
+  }
+  const result = { t: [s], h: [], p: [], $: SSR_NODE };
+  appendResolvedNode(result, resolved);
+  result.t[result.t.length - 1] += t[i + 2];
+  while (++i < count) {
+    const hole = ssrHoleAt(fn, i);
+    resolveSSRNode((scopes >> i) & 1 ? ssrScopedHole(hole, owner, prefix, slot++) : hole, result);
+    result.t[result.t.length - 1] += t[i + 2];
+  }
+  return result;
+}
+
+const ssrHoleAt = (fn, i) => () => fn(i);
+
+function leaveHoleScope(owner, prefix, childCount) {
+  owner.id = prefix;
+  owner._scopeSlot = -1;
+  owner._childCount = childCount;
+}
+
 export function ssrClassName(value: string | { [k: string]: boolean } | Array<any>): string;
 
 export function ssrClassName(value) {
