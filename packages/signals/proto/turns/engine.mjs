@@ -18,7 +18,7 @@ export function createEngine(options = {}) {
   const work = new Map(); // change -> { changed:Set, force:Set, refresh:Set }
   const settleQ = new Set();
   const obsQ = []; // { r, H }
-  const owedAll = new Set(); // { X, n, by }
+  let owedCount = 0; // outstanding turns, for the tests
   // COUNTERFACTUAL, off by default: a plain write is scheduled like a guess (it shows at once if nothing of its
   // own has to wait, and merges only when it must). This contradicts S-12's memo arm.
   const screenFirst = options.screenFirst ?? (typeof process !== "undefined" && !!process.env.SCREEN_FIRST);
@@ -119,6 +119,8 @@ export function createEngine(options = {}) {
       if (x.kind === MEMO && x.odeps && !ses.state.has(x) && !runIn(x, root(ses.C)) && deferrable(x)) evalNode(x);
       return valueIn(x, root(ses.C), true);
     }
+    // A direct read (no owner, no pass) of a guessed slot gives the guess at once, shown or not (the CategoryDisplay pin).
+    if (!curNode && x.opt && x.guess && x.wc) { const H = root(x.wc); if (!H.done && H.writes.has(x)) return H.writes.get(x); }
     return valueIn(x, null, false);
   }
 
@@ -129,24 +131,37 @@ export function createEngine(options = {}) {
     if (x.kind === SIGNAL && x.wc) { const H = root(x.wc); if (!H.done && H.writes.has(x)) return H; }
     return null;
   }
-  // tell the readers of an observation only when what they observe changed
-  function obsTouch(x, exclude) {
-    if (!x.oObs) return;
-    const p = pendingOf(x);
-    let v = x.value;
-    if (x.wc && !root(x.wc).done && root(x.wc).writes.has(x)) v = root(x.wc).writes.get(x);
-    else if (x.w && !x.w.dead && (x.w.state === OK || x.w.quiet)) v = x.w.value;
-    if (x.obsP === p && eq(x.obsV, v)) return;
-    x.obsP = p; x.obsV = v;
-    for (const r of x.oObs) if (!r.disposed && !(exclude && exclude.has(r))) obsQ.push({ r, H: p });
+  // Observation subscriptions. x.oObs maps a reader to what it observes of x: PEND (isPending) and/or AHEAD (latest).
+  // Readers are told only when that changed: PEND readers when x starts or stops being pending, AHEAD readers when
+  // the engine itself knows the value ahead moved (a write, a waiting run with a new value, a dropped change).
+  // No copy of the observed value is kept: x.obsOn is one flag, "a pending notification has been sent".
+  const PEND = 1, AHEAD = 2;
+  function obsTouch(x, exclude, moved) {
+    if (!x.oObs || !x.oObs.size) return;
+    const p = pendingOf(x), on = !!p, flipped = on !== x.obsOn;
+    if (!flipped && !moved) return;
+    x.obsOn = on;
+    for (const [r, bits] of x.oObs) {
+      if (r.disposed || (exclude && exclude.has(r))) continue;
+      if ((flipped && bits & PEND) || (moved && bits & AHEAD)) obsQ.push({ r, H: p });
+    }
   }
-  function observe(x) {
+  function observe(x, bit) {
     if (!curNode) return;
     (curRun.odeps ||= new Set()).add(x);
     for (let y = x; y; y = y.opt ? y.src : null) {
-      if (!y.oObs) { y.oObs = new Set(); y.obsP = pendingOf(y); y.obsV = y.value; }
-      y.oObs.add(curNode);
+      if (!y.oObs) y.oObs = new Map();
+      if (!y.oObs.size) y.obsOn = !!pendingOf(y); // nobody was told while nobody listened
+      y.oObs.set(curNode, (y.oObs.get(curNode) || 0) | bit); stats.obsSubs = (stats.obsSubs || 0) + 1;
     }
+  }
+  // A reader's subscriptions live as long as one of its runs (the screen's or a waiting one) still observes.
+  function unobserve(n, old, replacement) {
+    if (!old) return;
+    let keep = null;
+    const add = set => { if (set) for (const x of set) for (let y = x; y; y = y.opt ? y.src : null) (keep ||= new Set()).add(y); };
+    if (!n.disposed) { add(n.odeps); if (n.w && !n.w.dead) add(n.w.odeps); if (n.t && !n.t.dead) add(n.t.odeps); if (replacement) add(replacement.odeps); }
+    for (const x of old) for (let y = x; y; y = y.opt ? y.src : null) if (y.oObs && !(keep && keep.has(y))) y.oObs.delete(n);
   }
   function probe(arg) {
     if (arg.node) return [arg.node];
@@ -158,7 +173,7 @@ export function createEngine(options = {}) {
     const C = ses ? root(ses.C) : null;
     let res = false;
     for (const x of probe(arg)) {
-      observe(x);
+      observe(x, PEND);
       const H = pendingOf(x);
       if (H && !(C && ahead(H, C))) res = true;
     }
@@ -170,7 +185,7 @@ export function createEngine(options = {}) {
     return latestOf(arg.node);
   }
   function latestOf(x) {
-    observe(x);
+    observe(x, AHEAD | PEND);
     const C = ses ? root(ses.C) : null;
     if (C && !(C.kind === "obs")) return read(x);
     if (x.wc) { const H = root(x.wc); if (!H.done && H.writes.has(x)) return H.writes.get(x); }
@@ -222,6 +237,17 @@ export function createEngine(options = {}) {
     for (const x of n.odeps) { if (C.writes.has(x)) return true; const r = x.w; if (r && same(r.change, C)) return true; }
     return false;
   }
+  // Does the screen's run of o have to be evaluated again because of what it observes? Only if a pending state it
+  // observes flipped since it was told, or a value it reads ahead moved in this pass.
+  function needsPass(o) {
+    if (!o.odeps || !o.hasValue) return true;
+    for (const x of o.odeps) for (let y = x; y; y = y.opt ? y.src : null) {
+      const bits = (y.oObs && y.oObs.get(o)) || 0;
+      if (bits & PEND && !!pendingOf(y) !== y.obsOn) return true;
+      if (bits & AHEAD && ses.moved.has(y)) return true;
+    }
+    return false;
+  }
   function hasWaits(C) {
     if (C.gates.size) return true;
     for (const n of C.runs) if (n.w.state !== OK) return true;
@@ -230,18 +256,24 @@ export function createEngine(options = {}) {
   }
   function ready(C) {
     if (hasWaits(C)) return false;
-    for (const e of owedAll) if (root(e.X) === C) return false;
-    return true;
+    return !C.owes || !C.owes.size;
   }
+  // Turns are kept on the two changes they are between, so a change unrelated to a turn never looks at it.
+  // X.owes: the places where X waits; by.holds: the places where others wait behind it.
   function owe(X, n, by) {
-    for (const e of owedAll) if (e.n === n && same(e.X, X)) { e.by = by; return; }
-    owedAll.add({ X, n, by }); stats.turns++;
-    trace && trace("turn: change", root(X).id, "waits at", n.name, "behind", root(by).id);
+    X = root(X); by = root(by);
+    if (X.owes) for (const e of X.owes) if (e.n === n) { if (e.by !== by) { e.by.holds.delete(e); e.by = by; (by.holds ||= new Set()).add(e); } return; }
+    const e = { X, n, by };
+    (X.owes ||= new Set()).add(e); (by.holds ||= new Set()).add(e); owedCount++; stats.turns++;
+    trace && trace("turn: change", X.id, "waits at", n.name, "behind", by.id);
   }
+  function unowe(e) { if (e.X.owes.delete(e)) owedCount--; e.by.holds.delete(e); }
   function release(by) {
-    for (const e of [...owedAll]) if (same(e.by, by)) {
-      owedAll.delete(e);
-      if (!root(e.X).done && !e.n.disposed) { workOf(e.X).force.add(e.n); settleQ.add(root(e.X)); }
+    by = root(by);
+    if (!by.holds) return;
+    for (const e of [...by.holds]) {
+      unowe(e);
+      if (!e.X.done && !e.n.disposed) { workOf(e.X).force.add(e.n); settleQ.add(e.X); }
     }
   }
 
@@ -258,6 +290,7 @@ export function createEngine(options = {}) {
     const C = root(run.change);
     if (n.w === run) { n.w = null; C.runs.delete(n); }
     if (n.t === run) { n.t = null; C.tRuns.delete(n); }
+    if (run.odeps) unobserve(n, run.odeps, replacement);
     if (n.disposed && !C.done) settleQ.add(C); // one thing less to wait for
   }
   function disposeRow(row, C) {
@@ -270,6 +303,7 @@ export function createEngine(options = {}) {
     n.disposed = true;
     if (n.cleanup) n.cleanup();
     if (n.deps) for (const d of n.deps) d.sObs.delete(n);
+    if (n.odeps) unobserve(n, n.odeps);
     if (n.w) dropRun(n, n.w);
     if (n.t) dropRun(n, n.t);
     if (n.children) for (const c of n.children) dispose(c);
@@ -298,7 +332,7 @@ export function createEngine(options = {}) {
     if (held) {
       const D = root(held.change), rel = relation(C, D);
       if (rel === "behind") { owe(C, n, D); return; }
-      if (ses.tentative) toT = true;
+      if (ses.tentative || n.leaf) { toT = true; ses.hasT = true; } // a render effect's compute tries the screen first (D-3, S-12 effect arm)
       else if (rel === "front") { dropRun(n, held); owe(D, n, C); }
       else { merge(C, D); C = root(ses.C); if (!forced && !ses.state.has(n)) { setDirty(n); } ses.state.delete(n); existing = runIn(n, C); }
     }
@@ -344,7 +378,7 @@ export function createEngine(options = {}) {
     if (toT && n.w && !n.w.dead && !same(n.w.change, C)) { if (n.t) dropRun(n, n.t, run); n.t = run; C.tRuns.add(n); }
     else { n.w = run; C.runs.add(n); }
     for (const d of run.deps) d.wObs.add(n);
-    if (!eqn(n, before, visible(run))) markObservers(n, DIRTY);
+    if (!eqn(n, before, visible(run))) { ses.moved.add(n); markObservers(n, DIRTY); }
     ses.touched.add(n);
   }
 
@@ -409,13 +443,16 @@ export function createEngine(options = {}) {
         for (const r of both ? [o.w] : [o.w, o.t]) if (r && !r.dead && root(r.change) === Y && r.deps.has(x)) cross.push(o);
       }
       // a run of Y that observed X's work as pending now belongs to the same change: what it observed is its own
-      for (const x of xs) if (x.oObs) for (const o of x.oObs) {
+      for (const x of xs) if (x.oObs) for (const o of x.oObs.keys()) {
         if (o.disposed) continue;
         for (const r of [o.w, o.t]) if (r && !r.dead && root(r.change) === Y && r.odeps && r.odeps.has(x)) cross.push(o);
       }
     }
     // D joins C
     D.up = C; live.delete(D);
+    for (const [k, side] of [["owes", "X"], ["holds", "by"]]) if (D[k]) { for (const e of D[k]) { e[side] = C; (C[k] ||= new Set()).add(e); } D[k] = null; }
+    const selfTurns = [];
+    if (C.owes) for (const e of [...C.owes]) if (e.by === C) { unowe(e); selfTurns.push(e.n); } // a turn inside one change is no turn
     for (const [k, v] of D.writes) if (!C.writes.has(k)) C.writes.set(k, v);
     for (const n of D.runs) C.runs.add(n);
     for (const n of D.tRuns) C.tRuns.add(n);
@@ -435,6 +472,7 @@ export function createEngine(options = {}) {
       n.t = null; C.tRuns.delete(n); dropRun(n, t, w);
       for (const d of t.deps) if (!w.deps.has(d) && (C.writes.has(d) || runIn(d, C))) { cross.push(n); break; }
     }
+    for (const n of selfTurns) if (!n.disposed) cross.push(n);
     if (ses && same(ses.C, C)) { ses.C = C; for (const o of cross) setDirty(o); }
     else { const w = workOf(C); for (const o of cross) w.force.add(o); }
     return C;
@@ -446,18 +484,18 @@ export function createEngine(options = {}) {
     if (eq(cur, v)) return;
     if (eq(sig.value, v)) { C.writes.delete(sig); if (sig.wc && same(sig.wc, C)) sig.wc = null; }
     else { C.writes.set(sig, v); sig.wc = C; }
-    markObservers(sig, DIRTY);
+    ses.moved.add(sig); markObservers(sig, DIRTY);
   }
 
   function runSession(C0, w, tentative, body) {
     const prev = ses;
-    ses = { C: root(C0), state: new Map(), order: [], joins: new Set(), touched: new Set(), tentative, forced: new Set(), refresh: new Set(), lateOK: false };
+    ses = { C: root(C0), state: new Map(), order: [], joins: new Set(), touched: new Set(), moved: new Set(), tentative, forced: new Set(), refresh: new Set(), lateOK: false };
     try {
       if (body) body();
       if (w) {
         for (const n of w.refresh) { ses.refresh.add(n); ses.forced.add(n); setDirty(n); }
         for (const n of w.force) { ses.forced.add(n); setDirty(n); }
-        for (const x of w.changed) markObservers(x, DIRTY);
+        for (const x of w.changed) { ses.moved.add(x); markObservers(x, DIRTY); }
       }
       for (;;) {
         while (ses.order.length) { const o = ses.order.shift(); if (ses.state.has(o) && !o.disposed) update(o); }
@@ -466,19 +504,22 @@ export function createEngine(options = {}) {
         if (late.length) {
           const C = root(ses.C);
           if (hasWaits(C)) {
-            for (const o of late) { ses.state.delete(o); owe(C, o, obsFor(C)); obsQ.push({ r: o, H: C }); }
+            for (const o of late) {
+              if (!needsPass(o)) { ses.forced.add(o); update(o); continue; } // the screen already observed this: no pass, no turn
+              ses.state.delete(o); owe(C, o, obsFor(C)); obsQ.push({ r: o, H: C });
+            }
           } else { ses.lateOK = true; for (const o of late) update(o); ses.lateOK = false; }
           continue;
         }
         if (ses.joins.size) { for (const H of ses.joins) if (!same(H, ses.C)) merge(ses.C, H); ses.joins.clear(); ses.C = root(ses.C); continue; }
-        if (ses.tentative && !ready(root(ses.C))) { ses.tentative = false; resolveContests(); continue; }
+        if ((ses.tentative || ses.hasT) && !ready(root(ses.C))) { ses.tentative = false; ses.hasT = false; resolveContests(); continue; }
         break;
       }
       const C = root(ses.C);
       if (ses.tentative) publish(C);
       else {
         C.installed = true; settleQ.add(C); if (C.runs.size || C.tRuns.size || C.writes.size) live.add(C);
-        if (C.kind !== "obs") for (const x of [...ses.touched, ...C.writes.keys()]) obsTouch(x);
+        if (C.kind !== "obs") { for (const x of ses.touched) obsTouch(x, null, ses.moved.has(x)); for (const x of C.writes.keys()) obsTouch(x, null, ses.moved.has(x)); }
       }
       return C;
     } finally { ses = prev; }
@@ -564,7 +605,9 @@ export function createEngine(options = {}) {
         for (const row of r.rows.values()) row.onScreen = true;
         n.screenRows = r.rows;
       }
+      const oldObs = n.odeps;
       n.deps = r.deps; n.odeps = r.odeps; n.children = r.children; n.q = r.q; n.fresh = false;
+      if (oldObs) unobserve(n, oldObs);
       if (n.kind === EFFECT) { n.value = r.value; n.hasValue = true; n.pendingCb = true; effectQueue.add(n); continue; }
       if (!n.hasValue || !eqn(n, n.value, r.value)) { n.value = r.value; n.hasValue = true; changed.push(n); if (other) rule3.push(n); }
     }
@@ -595,9 +638,11 @@ export function createEngine(options = {}) {
     F = root(F);
     if (F.done) return;
     F.done = true; live.delete(F);
+    const held = F.kind === "obs" ? null : [...F.runs, ...F.tRuns, ...F.writes.keys()];
     for (const n of [...F.runs]) dropRun(n, n.w);
     for (const n of [...F.tRuns]) dropRun(n, n.t);
     for (const sig of F.writes.keys()) if (sig.wc && same(sig.wc, F)) sig.wc = null;
+    if (held) for (const x of held) obsTouch(x, null, true);
     work.delete(F); settleQ.delete(F);
     release(F);
   }
@@ -642,7 +687,9 @@ export function createEngine(options = {}) {
     try { v = n.fn(n.value); } catch (e) { if (e instanceof NotReady) ok = false; else throw e; } finally { curNode = pn; curRun = pr; }
     if (n.deps) for (const d of n.deps) if (!run.deps.has(d)) d.sObs.delete(n);
     for (const d of run.deps) d.sObs.add(n);
+    const oldObs = n.odeps;
     n.deps = run.deps; n.odeps = run.odeps;
+    if (oldObs) unobserve(n, oldObs);
     if (ok) { n.value = v; n.hasValue = true; if (n.cb) n.cb(v); }
   }
   function pump() {
@@ -746,10 +793,10 @@ export function createEngine(options = {}) {
     act.ended = true;
     const A = root(act.A);
     A.gates.delete(act);
-    for (const e of [...owedAll]) { // turns between this action and its guesses end: they merge
-      const X = root(e.X), by = root(e.by);
-      if (X.done || by.done) continue;
-      if ((X === A && by.acts.has(act)) || (by === A && X.acts.has(act))) { owedAll.delete(e); const M = merge(X, by); workOf(M).force.add(e.n); }
+    for (const e of [...(A.owes || []), ...(A.holds || [])]) { // turns between this action and its guesses end: they merge
+      const X = e.X, by = e.by;
+      if (X.done || by.done || !(X.owes && X.owes.has(e))) continue;
+      if ((root(X) === root(act.A) && by.acts.has(act)) || (root(by) === root(act.A) && X.acts.has(act))) { unowe(e); const M = merge(X, by); workOf(M).force.add(e.n); }
     }
     finalize(act);
     settleQ.add(root(act.A));
@@ -779,6 +826,12 @@ export function createEngine(options = {}) {
   function createEffect(fn, cb, name) {
     const n = mkNode(EFFECT, fn, name); n.cb = cb;
     if (ses) evalNode(n); else { n.fresh = false; effectQueue.add(n); pump(); }
+  }
+  // A render effect: compute may build content and may wait, so it has runs like a memo; apply is a leaf.
+  // Where its compute meets another change's waiting run it tries the screen first, which a memo does not (S-12).
+  function createRenderEffect(fn, cb, name) {
+    const g = createMemo(fn, name); g.node.leaf = true;
+    createEffect(g, cb, name);
   }
   function createOptimistic(init, name, equals) {
     let src;
@@ -846,6 +899,6 @@ export function createEngine(options = {}) {
   const onCleanup = fn => { const n = mkNode(EFFECT, null, "cleanup"); n.cleanup = fn; n.isCleanup = true; };
   const unowned = fn => { const po = owner; owner = null; try { return fn(); } finally { owner = po; } };
   const untrack = fn => { const r = curRun; curRun = null; try { return fn(); } finally { curRun = r; } };
-  return { createSignal, createMemo, createEffect, createOptimistic, createRoot, action, flush, isPending, latest, refresh, mapList, untrack, unowned, onCleanup, stats,
-    debug: { owed: () => owedAll.size, waiting: n => !!(n.node.w || n.node.t), open: () => live.size, tentative: () => { let k = 0; for (const c of live) k += root(c).tRuns.size; return k; } } };
+  return { createSignal, createMemo, createEffect, createOptimistic, createRoot, action, flush, isPending, latest, refresh, mapList, createRenderEffect, untrack, unowned, onCleanup, stats,
+    debug: { subscribers: g => (g.node.oObs ? g.node.oObs.size : 0), owed: () => owedCount, waiting: n => !!(n.node.w || n.node.t), open: () => live.size, tentative: () => { let k = 0; for (const c of live) k += root(c).tRuns.size; return k; } } };
 }

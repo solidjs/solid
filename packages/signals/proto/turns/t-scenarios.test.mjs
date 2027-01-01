@@ -179,24 +179,47 @@ test("S-54: isPending of a ready answer the frame still holds", async () => {
   assert.equal(t.screen(), "left 1 | total 3 | pending false");
 });
 
-// NOT a contract. This records what the prototype does, so the report can state it exactly.
-// After "checking" is on the screen, the waiting run is evaluated again for a reason of its own
-// (a second write to id). Its prev is then the screen's value, which is the observed "checking" text,
-// not the last answer. Keeping the last answer for it would take another value slot.
-test("observation + prev: a second write while \"checking\" shows gives prev = the observed value (known leak)", async () => {
+// Ryan, 2027-01-01: provisionally, the last published memo value is a legitimate prev, including an observed value.
+// What must hold: the observation pass runs once per flip of what it observes, not once per write.
+test("observation + prev: prev is the last published value; a second write does not repeat the observation pass", async () => {
   const t = setup();
   const [id, setId] = t.createSignal(0, "id");
+  let screenRuns = 0;
   t.createRoot(() => {
-    const result = t.createMemo(prev => (t.isPending(id) ? "checking (was " + prev + ")" : t.ask("details" + id() + " after " + prev)), "result");
+    const result = t.createMemo(prev => {
+      if (t.isPending(id)) { screenRuns++; return "checking (was " + prev + ")"; }
+      return t.ask("details" + id() + " after " + prev);
+    }, "result");
     t.show(() => result());
   });
-  await t.answer(); t.asked.length = 0;
-  const first = t.screen();
+  await t.answer(); t.asked.length = 0; screenRuns = 0;
   await t.step(() => setId(2));
-  assert.equal(t.screen(), `checking (was ${first})`);
+  assert.equal(t.screen(), "checking (was details0 after undefined)");
   await t.step(() => setId(3));
-  console.log("      prev-leak screen:", t.screen(), "| asked:", JSON.stringify(t.asked));
+  assert.equal(t.screen(), "checking (was details0 after undefined)", "no second observation pass: nothing it observes changed");
+  assert.equal(screenRuns, 1);
+  assert.deepEqual(t.asked, ["details2 after details0 after undefined", "details3 after checking (was details0 after undefined)"]);
   await t.answer();
-  console.log("      prev-leak end:", t.screen(), "| asked:", JSON.stringify(t.asked));
-  assert.ok(t.screen().startsWith("details3 after "));
+  assert.equal(t.screen(), "details3 after checking (was details0 after undefined)");
+});
+
+test("observation subscriptions end with the reader's runs", async () => {
+  const t = setup();
+  const [id, setId] = t.createSignal(0, "id"), [on, setOn] = t.createSignal(true, "on");
+  let data;
+  t.createRoot(() => {
+    data = t.createMemo(() => t.ask("d" + id()), "data");
+    const gate = t.keyed(on, () => { const x = t.text(() => (t.isPending(data) ? "busy" : "idle")); const y = t.text(() => t.latest(id)); return { render: () => x.render() + "/" + y.render() }; }, "gate");
+    t.slot(() => gate());
+  });
+  await t.answer();
+  assert.equal(t.screen(), "idle/0");
+  assert.deepEqual([t.debug.subscribers(data), t.debug.subscribers(id)], [1, 1]);
+  for (let i = 1; i <= 5; i++) { await t.step(() => setId(i)); assert.equal(t.screen(), "busy/" + i); await t.answer(); assert.equal(t.screen(), "idle/" + i); }
+  assert.deepEqual([t.debug.subscribers(data), t.debug.subscribers(id)], [1, 1], "evaluating again does not add subscriptions");
+  await t.step(() => setOn(false));
+  assert.deepEqual([t.debug.subscribers(data), t.debug.subscribers(id)], [0, 0], "removed content leaves none");
+  await t.step(() => setId(9)); await t.answer();
+  for (let i = 0; i < 3; i++) { await t.step(() => setOn(true)); await t.step(() => setOn(false)); }
+  assert.deepEqual([t.debug.subscribers(data), t.debug.subscribers(id)], [0, 0]);
 });

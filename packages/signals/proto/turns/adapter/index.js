@@ -1,15 +1,14 @@
 // The prototype behind the signatures of @solidjs/signals that the other thread's random harness imports
 // (/mnt/project-files/random-harness-2027-01-01). One engine per page or program: a new one at every createRoot.
 // Two modelling choices, both stated in the report:
-// - createRenderEffect(compute, apply) is a memo for compute plus a leaf effect for apply. The prototype's effects
-//   do not own content that waits; a compute that builds content needs a run, which only memos have.
+// - createRenderEffect is the engine's own (compute with runs, apply as a leaf).
 // - mapArray rows are keyed by value.
 import { createEngine } from "../engine.mjs";
 let e = createEngine();
 export const createRoot = fn => { e = createEngine(); let r; r = e.createRoot(() => fn(() => r.dispose())); return r.value; };
 export const createSignal = (...a) => e.createSignal(...a);
 export const createMemo = (...a) => e.createMemo(...a);
-export const createRenderEffect = (f, cb) => (typeof process !== "undefined" && process.env.LEAF ? e.createEffect(f, cb) : e.createEffect(e.createMemo(f), cb));
+export const createRenderEffect = (f, cb) => (typeof process !== "undefined" && process.env.LEAF ? e.createEffect(f, cb) : e.createRenderEffect(f, cb));
 export const flush = () => e.flush();
 export const onCleanup = f => e.onCleanup(f);
 export const createOptimistic = v => e.createOptimistic(v);
