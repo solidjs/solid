@@ -1411,6 +1411,13 @@ function walk(u: Transaction): void {
 const readsHeld = (r: Computed<any>): unknown => hasDep(r, d => d._config & CONFIG_HELD);
 const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => {
   const last = landed;
+  // In new content a pass the frame holds made, and nothing around it re-ran over
+  // the screen or is about to.
+  const madeBy = (n: any, held?: unknown): unknown =>
+    (n = creatorPass(n._parent)) && n._config & (CONFIG_HELD | CONFIG_STAGED)
+      ? !(n._flags & (REACTIVE_IN_HEAP | REACTIVE_FRAME_READ)) &&
+        madeBy(n, held || (n._config & CONFIG_HELD && txOf(n) === t))
+      : held;
   landed = [];
   // Passes that read a write the parked frame holds as the screen
   // (`stagedReaders`: lane work, a verdict reader before the verdict): they
@@ -1481,9 +1488,7 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
       if (
         r._flags & REACTIVE_DISPOSED ||
         (l?._lane
-          ? (guessed &&
-              creatorPass(r._parent)?._config! & CONFIG_HELD &&
-              txOf(creatorPass(r._parent)!) === t) ||
+          ? (guessed && madeBy(r)) ||
             (l._links || [l]).some(u => u.over && liveTx(u.over) == t) ||
             !(isVerdict(l) && r._config & CONFIG_VERDICT
               ? r._flags & REACTIVE_PROBE_UNANSWERED
@@ -1522,10 +1527,10 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
       else if (!l?._lane && r._flags & REACTIVE_PROBE_UNANSWERED) {
         // (verdict.ts `r5`: only the verdict engine leaves a probe unanswered.)
         if (r5Hook!(r, t)) continue;
-        if (t?._verdict && !leaked.includes(t._verdict)) leaked.push(t._verdict);
+        if (t?._verdict) leaked.push(t._verdict);
       }
       enqueueSub(r);
-      if (l?._lane && !leaked.includes(l)) leaked.push(l);
+      if (l?._lane) leaked.push(l);
     }
   // Content a waiting guess mounts read another guess off the screen, and the two
   // have been linked since: it re-derives before they show, not after (F-1, F-7).
