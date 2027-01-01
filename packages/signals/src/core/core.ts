@@ -214,6 +214,23 @@ import type {
   Signal
 } from "./types.js";
 
+function pullCheckAncestors(p: Computed<any> | null, el: Computed<any>): boolean {
+  if (!p) return false;
+  if (pullCheckAncestors(creatorPass(p._parent), el)) return true;
+  if (
+    p._flags & REACTIVE_CHECK &&
+    p._height < el._height &&
+    !(p._flags & (REACTIVE_ZOMBIE | REACTIVE_RECOMPUTING_DEPS | REACTIVE_DISPOSED))
+  ) {
+    markHeap(dirtyQueue);
+    updateIfNecessary(p);
+    if (el._flags & REACTIVE_DISPOSED) return true;
+    if (el._flags & REACTIVE_ZOMBIE) return (deferZombie(el), true);
+    if (!(el._flags & REACTIVE_IN_HEAP)) return true;
+  }
+  return false;
+}
+
 // A tracked effect's heap visit is its empty compute phase, then the user
 // queue: routing through the heap orders the run after the commit whatever
 // phase the write came from (#3291).
@@ -239,7 +256,20 @@ GlobalQueue._update = el => {
   }
   // A reader the landing re-derives whose frame flight the seam parked
   // adopts it at its turn (verdict.ts `adoptParked`, D-25, F-9).
-  else if (!(laneAdoptHook && el._x?._parked && laneAdoptHook(el, 1))) recompute(el);
+  else if (!(laneAdoptHook && el._x?._parked && laneAdoptHook(el, 1))) {
+    // An owner reading its own child stays below it (REACTIVE_OWNER_READS), so
+    // pull live REACTIVE_CHECK ancestors top-down before running `el` (#5869).
+    const parent = creatorPass(el._parent);
+    if (
+      !(el._flags & REACTIVE_LANE_DIRTY) &&
+      pullCheckAncestors(
+        el._flags & REACTIVE_OWNER_READS ? parent && creatorPass(parent._parent) : parent,
+        el
+      )
+    )
+      return;
+    recompute(el);
+  }
 };
 
 export const PRIMITIVE_IN_FORBIDDEN_SCOPE_MESSAGE =
@@ -535,7 +565,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   const releaseAfter = el._flags & REACTIVE_RELEASE_AFTER;
   // Read before the end-of-pass wipe clears it: the guess layer's outcome needs it.
   const refreshed = el._flags & REACTIVE_REASK;
-  el._flags = REACTIVE_RECOMPUTING_DEPS | (el._flags & (REACTIVE_ZOMBIE | REACTIVE_REASK));
+  el._flags =
+    REACTIVE_RECOMPUTING_DEPS |
+    (el._flags & (REACTIVE_ZOMBIE | REACTIVE_REASK | REACTIVE_OWNER_READS));
   el._time = clock;
   // The previous value: the staging, else the committed value.
   let value = el._pendingValue !== NOT_PENDING ? el._pendingValue : el._value;
@@ -667,7 +699,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
           REACTIVE_STAGED_READ |
           REACTIVE_LANE_READ |
           REACTIVE_SCREEN_READ |
-          REACTIVE_PROBE_UNANSWERED)) |
+          REACTIVE_PROBE_UNANSWERED |
+          REACTIVE_OWNER_READS)) |
       (create ? el._flags & REACTIVE_SNAPSHOT_STALE : 0);
     context = oldcontext;
     if (released) for (const node of released) releaseIfSettledUnobserved(node);
@@ -941,7 +974,8 @@ function updateIfNecessary(el: Computed<unknown>): void {
       REACTIVE_STAGED_READ |
       REACTIVE_LANE_READ |
       REACTIVE_SCREEN_READ |
-      REACTIVE_PROBE_UNANSWERED);
+      REACTIVE_PROBE_UNANSWERED |
+      REACTIVE_OWNER_READS);
 }
 
 export function computed<T>(fn: (prev?: T) => T | PromiseLike<T> | AsyncIterable<T>): Computed<T>;
