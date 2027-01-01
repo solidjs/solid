@@ -483,7 +483,7 @@ export function laneStage(
       ? (el as any)._type === EFFECT_RENDER &&
         creatorReads(el, 0) &&
         !(creatorPass(el._parent)!._flags & REACTIVE_LANE_READ)
-      : !errored && h._verdict === l && mountsPending(el, h);
+      : !errored && h._verdict === l && loads(el, h);
   if (gate && !create) {
     joinFuture(h);
     // What the pass mounted queued its first runs with the lane: the hold's too (F-1, #5770).
@@ -1002,9 +1002,16 @@ function laneSeam(l: Transaction, leaked: boolean): void {
   // its runs wait, the pass re-derives on the screen next round.
   // Re-based over a question still parked on another read (#4525): its rows
   // are that answer's, shown only with the question (F-1, D-34 ¶3, #4559), and so
-  // are a linked lane's: one reveal unit (#5724).
+  // are a linked lane's: one reveal unit (#5724). Or content it has yet to show
+  // re-ran for a held write, which took that content's request (F-2, F-7).
   l._held =
-    leaked || blocked(l) || (l._links || [l]).some(u => u.over && blocked(liveTx(u.over) || u));
+    leaked ||
+    blocked(l) ||
+    (l._links || [l]).some(u => u.over && blocked(liveTx(u.over) || u)) ||
+    (guessed &&
+      l._nodes.some(
+        (n: any) => n._type && creatorPass(n._parent)?._config! & CONFIG_STAGED && loads(n)
+      ));
   if (l._held) return;
   l._shown = true;
   const p = resolveTx(l._parent!),
@@ -1223,19 +1230,6 @@ function replacedIn(r: Computed<any>, l: Transaction): unknown {
   const t = o._x?._transaction;
   return t && sameLane(t, l);
 }
-/** Whether `o`'s pass mounted content that waits on its own async, on screen
- * once attached (F-2, S-46): not behind a fallback of its own (S-31). */
-function mountsPending(o: Owner, t: Transaction): unknown {
-  for (let c: any = o._firstChild; c; c = c._nextSibling)
-    if (
-      (c._statusFlags & STATUS_UNINITIALIZED &&
-        c._statusFlags & STATUS_PENDING &&
-        shownBy(c) &&
-        ownSource(c, t)) ||
-      mountsPending(c, t)
-    )
-      return 1;
-}
 /** Whether `r` is a render effect not behind a fallback, or one on screen reads it. */
 function shownBy(r: Computed<any>): unknown {
   if ((r as any)._type) return (r as any)._type === EFFECT_RENDER && !hiddenHook?.(r);
@@ -1411,6 +1405,13 @@ function walk(u: Transaction): void {
 const readsHeld = (r: Computed<any>): unknown => hasDep(r, d => d._config & CONFIG_HELD);
 const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => {
   const last = landed;
+  // In new content a pass the frame holds made, and nothing around it re-ran over
+  // the screen or is about to.
+  const madeBy = (n: any, held?: unknown): unknown =>
+    (n = creatorPass(n._parent)) && n._config & (CONFIG_HELD | CONFIG_STAGED)
+      ? !(n._flags & (REACTIVE_IN_HEAP | REACTIVE_FRAME_READ)) &&
+        madeBy(n, held || (n._config & CONFIG_HELD && txOf(n) === t))
+      : held;
   landed = [];
   // Passes that read a write the parked frame holds as the screen
   // (`stagedReaders`: lane work, a verdict reader before the verdict): they
@@ -1481,9 +1482,7 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
       if (
         r._flags & REACTIVE_DISPOSED ||
         (l?._lane
-          ? (guessed &&
-              creatorPass(r._parent)?._config! & CONFIG_HELD &&
-              txOf(creatorPass(r._parent)!) === t) ||
+          ? (guessed && madeBy(r)) ||
             (l._links || [l]).some(u => u.over && liveTx(u.over) == t) ||
             !(isVerdict(l) && r._config & CONFIG_VERDICT
               ? r._flags & REACTIVE_PROBE_UNANSWERED
@@ -1522,10 +1521,10 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
       else if (!l?._lane && r._flags & REACTIVE_PROBE_UNANSWERED) {
         // (verdict.ts `r5`: only the verdict engine leaves a probe unanswered.)
         if (r5Hook!(r, t)) continue;
-        if (t?._verdict && !leaked.includes(t._verdict)) leaked.push(t._verdict);
+        if (t?._verdict) leaked.push(t._verdict);
       }
       enqueueSub(r);
-      if (l?._lane && !leaked.includes(l)) leaked.push(l);
+      if (l?._lane) leaked.push(l);
     }
   // Content a waiting guess mounts read another guess off the screen, and the two
   // have been linked since: it re-derives before they show, not after (F-1, F-7).
@@ -1642,10 +1641,18 @@ const laneServed = (
 /** This flush's verdict readers that read a flight ahead of the frame
  * (#4661, the seam). */
 export const ahead: Computed<any>[] = [];
-/** Content under `o` still loads. */
-function loads(o: any): boolean {
+/** Content under `o` still loads, on screen once attached: not behind a fallback
+ * of its own (F-2, S-31, S-46). With `t`, for what `t` asked. */
+function loads(o: any, t?: Transaction): boolean {
   for (let c = o._firstChild; c; c = c._nextSibling)
-    if (c._statusFlags & STATUS_PENDING || loads(c)) return true;
+    if (
+      (c._type === EFFECT_RENDER &&
+        c._statusFlags & STATUS_PENDING &&
+        !hiddenHook?.(c) &&
+        (!t || ownSource(c, t))) ||
+      loads(c, t)
+    )
+      return true;
   return false;
 }
 /** Render effects that read a verdict and entered a lane before its seam (#4284). */
