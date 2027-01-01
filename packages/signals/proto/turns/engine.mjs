@@ -10,7 +10,7 @@ const eq = Object.is;
 const eqn = (n, a, b) => Object.is(a, b) || (!!n.equals && a !== NotReady && b !== NotReady && a !== undefined && b !== undefined && n.equals(a, b));
 
 export function createEngine(options = {}) {
-  const stats = { evals: 0, changes: 0, merges: 0, turns: 0, wasted: 0, voided: 0, published: 0, runs: 0 };
+  const stats = { evals: 0, changes: 0, merges: 0, turns: 0, wasted: 0, voided: 0, published: 0, runs: 0, fast: 0, bails: 0, declined: 0 };
   let nextId = 1, qCounter = 1;
   let ses = null, curNode = null, curRun = null, owner = null, probing = null;
   let batch = null, curAction = null, pumping = false;
@@ -21,11 +21,13 @@ export function createEngine(options = {}) {
   let owedCount = 0; // outstanding turns, for the tests
   // COUNTERFACTUAL, off by default: a plain write is scheduled like a guess (it shows at once if nothing of its
   // own has to wait, and merges only when it must). This contradicts S-12's memo arm.
+  const fastPath = options.fastPath ?? !(typeof process !== "undefined" && !!process.env.NO_FAST);
   const screenFirst = options.screenFirst ?? (typeof process !== "undefined" && !!process.env.SCREEN_FIRST);
   const trace = (options.trace ?? (typeof process !== "undefined" && !!process.env.TURNS_TRACE)) ? (...a) => console.log("  ·", ...a) : null;
 
   // ---------------------------------------------------------------- nodes
   function mkNode(kind, fn, name) {
+    if (fastOn) materialize();
     const n = { id: nextId++, kind, fn, name, value: undefined, hasValue: false, fresh: true, w: null, t: null, wc: null,
       sObs: new Set(), wObs: new Set(), oObs: null, deps: null, odeps: null, children: null, disposed: false, q: 0 };
     if (owner) owner.push(n);
@@ -114,6 +116,7 @@ export function createEngine(options = {}) {
     if (latestDepth && !probing) { const d = latestDepth; latestDepth = 0; try { return latestOf(x); } finally { latestDepth = d; } }
     if (probing) probing.push(x);
     if (curRun) curRun.deps.add(x);
+    if (fastOn) { const r = fastRead(x); if (r !== FAST_OFF) return r; }
     if (ses) {
       update(x);
       if (x.kind === MEMO && x.odeps && !ses.state.has(x) && !runIn(x, root(ses.C)) && deferrable(x)) evalNode(x);
@@ -148,6 +151,7 @@ export function createEngine(options = {}) {
   }
   function observe(x, bit) {
     if (!curNode) return;
+    if (fastOn) materialize();
     (curRun.odeps ||= new Set()).add(x);
     for (let y = x; y; y = y.opt ? y.src : null) {
       if (!y.oObs) y.oObs = new Map();
@@ -361,17 +365,24 @@ export function createEngine(options = {}) {
     stats.evals++; stats.runs++; trace && trace("eval", (n.name || "") + "#" + n.id + (n.opt ? "(opt)" : n.isList ? "(list)" : ""), "in", C.id, C.kind, forced ? "forced" : "", refreshing ? "refresh" : "");
     const pn = curNode, pr = curRun, po = owner;
     curNode = n; curRun = run; owner = run.children;
-    try {
-      const v = n.fn(n.value, run);
-      if (v && typeof v.then === "function") {
-        run.state = PENDING;
-        if (refreshing && (existing ? existing.state === OK || existing.quiet : n.hasValue)) { run.quiet = true; run.value = existing ? existing.value : n.value; }
-        v.then(x => land(run, x));
-      } else run.value = v;
-    } catch (e) {
-      if (e instanceof NotReady) { run.state = BLOCKED; run.blocker = e.node; } else throw e;
-    } finally { curNode = pn; curRun = pr; owner = po; }
-    C = root(ses.C); run.change = C;
+    let v, err = null;
+    try { v = n.fn(n.value, run); } catch (e) { if (e instanceof NotReady) err = e; else throw e; } finally { curNode = pn; curRun = pr; owner = po; }
+    settle(n, run, v, err, existing, refreshing);
+    install(n, run, existing, toT, refreshing);
+  }
+  // what an evaluation produced: a value, a request, or nothing yet
+  function settle(n, run, v, err, existing, refreshing) {
+    if (err) { run.state = BLOCKED; run.blocker = err.node; }
+    else if (v && typeof v.then === "function") {
+      run.state = PENDING;
+      if (refreshing && (existing ? existing.state === OK || existing.quiet : n.hasValue)) { run.quiet = true; run.value = existing ? existing.value : n.value; }
+      v.then(x => land(run, x));
+    } else run.value = v;
+    if (run.state === PENDING || run.odeps || run.children.length || n.isList) n.slow = true; // never a candidate for the fast pass (a node that only waited on another is one again once it has its value)
+  }
+  // the run takes its place in the pass's change
+  function install(n, run, existing, toT, refreshing) {
+    const C = root(ses.C); run.change = C;
     run.q = refreshing ? (existing ? existing.q : n.q) : ++qCounter;
     const before = existing ? visible(existing) : n.hasValue ? n.value : NotReady;
     if (existing) dropRun(n, existing, run);
@@ -489,7 +500,7 @@ export function createEngine(options = {}) {
 
   function runSession(C0, w, tentative, body) {
     const prev = ses;
-    ses = { C: root(C0), state: new Map(), order: [], joins: new Set(), touched: new Set(), moved: new Set(), tentative, forced: new Set(), refresh: new Set(), lateOK: false };
+    ses = newSession(C0, tentative);
     try {
       if (body) body();
       if (w) {
@@ -497,6 +508,12 @@ export function createEngine(options = {}) {
         for (const n of w.force) { ses.forced.add(n); setDirty(n); }
         for (const x of w.changed) { ses.moved.add(x); markObservers(x, DIRTY); }
       }
+      return drain();
+    } finally { ses = prev; }
+  }
+  const newSession = (C0, tentative) => ({ C: root(C0), state: new Map(), order: [], joins: new Set(), touched: new Set(), moved: new Set(), tentative, forced: new Set(), refresh: new Set(), lateOK: false });
+  function drain() {
+    {
       for (;;) {
         while (ses.order.length) { const o = ses.order.shift(); if (ses.state.has(o) && !o.disposed) update(o); }
         // nodes that observe this change go last (S-51): behind the screen if the change waits anyway
@@ -522,7 +539,7 @@ export function createEngine(options = {}) {
         if (C.kind !== "obs") { for (const x of ses.touched) obsTouch(x, null, ses.moved.has(x)); for (const x of C.writes.keys()) obsTouch(x, null, ses.moved.has(x)); }
       }
       return C;
-    } finally { ses = prev; }
+    }
   }
   function resolveContests() {
     let C = root(ses.C);
@@ -692,6 +709,138 @@ export function createEngine(options = {}) {
     if (oldObs) unobserve(n, oldObs);
     if (ok) { n.value = v; n.hasValue = true; if (n.cb) n.cb(v); }
   }
+  // ---------------------------------------------------------------- the synchronous fast pass
+  // A batch of plain writes whose downstream cone is synchronous and touches nothing that waits is applied in place:
+  // no change, no session, no run objects. New values sit in n.nv until every node is done and are then committed
+  // together. It is the ordinary pass with inline storage: when it meets something that needs a change (a request,
+  // content being built, an observation, a value that waits) it turns what it has into a change and a session
+  // (materialize) and the ordinary pass carries on from that point. No user function runs twice.
+  // A node that is known to wait, to observe, to own content or to be a list (n.slow) is never started here.
+  let fastOn = false, epoch = 1, fdepth = 0;
+  const fq = [], fwritten = [], fpool = [], fruns = [], fstack = [], feff = [];
+  const waitsAt = x => x.wc || x.w || x.t || x.wObs.size || (x.oObs && x.oObs.size);
+  function fastMark(x, level) {
+    if (waitsAt(x)) return false;
+    for (const o of x.sObs) {
+      if (o.disposed || o.kind !== MEMO) continue;
+      if (o.fm === epoch) { if (o.fs !== DIRTY && level === DIRTY) o.fs = DIRTY; continue; }
+      if (o.slow || o.guess || !o.hasValue) return false;
+      o.fm = epoch; o.fs = level; o.fdone = false; o.fev = false; fq.push(o);
+      if (!fastMark(o, CHECK)) return false;
+    }
+    return true;
+  }
+  // returns FAST_OFF when the pass was handed over while reading
+  const FAST_OFF = { off: true };
+  function fastRead(x) {
+    if (x.fm !== epoch && x.fe !== epoch && (x.wc || x.w || x.t || !x.hasValue)) { materialize(); return FAST_OFF; } // a new dependency on something that waits
+    if (x.fm === epoch && !x.fdone) { fastUpdate(x); if (!fastOn) return FAST_OFF; }
+    return x.fe === epoch ? x.nv : x.value;
+  }
+  function fastUpdate(n) {
+    if (n.fs === CHECK) {
+      for (const d of n.deps) {
+        if (d.fm === epoch && !d.fdone) { fastUpdate(d); if (!fastOn) { update(n); return; } }
+        if (n.fs === DIRTY) break;
+      }
+      if (n.fs !== DIRTY) { n.fdone = true; return; }
+    }
+    n.fdone = true; n.fev = true;
+    const depth = fdepth++;
+    const deps = fpool[depth] || (fpool[depth] = new Set()), run = fruns[depth] || (fruns[depth] = { deps: null, odeps: null });
+    deps.clear(); run.deps = deps; fstack[depth] = n;
+    const pn = curNode, pr = curRun, po = owner;
+    curNode = n; curRun = run;
+    let v, err = null;
+    try {
+      v = n.fn(n.value, run);
+      if (fastOn && v && typeof v.then === "function") materialize(); // it asks
+    } catch (e) { if (!fastOn && e instanceof NotReady) err = e; else throw e; }
+    finally { curNode = pn; curRun = pr; fdepth = depth; owner = fastOn ? po : (pr && pr.children) || null; }
+    stats.evals++;
+    if (!fastOn) { // handed over while this evaluation was running: it ends as a run of the change
+      settle(n, run, v, err, null, false); install(n, run, null, false, false); return;
+    }
+    let same = deps.size === n.deps.size;
+    if (same) for (const d of deps) if (!n.deps.has(d)) { same = false; break; }
+    n.ndeps = same ? null : new Set(deps);
+    if (!eqn(n, n.value, v)) {
+      n.nv = v; n.fe = epoch;
+      for (const o of n.sObs) if (o.fm === epoch && !o.fdone) o.fs = DIRTY;
+    }
+  }
+  // The pass needs a change after all. Everything it has so far becomes that change and its session.
+  function materialize() {
+    fastOn = false; stats.bails++; trace && trace("hand over at depth", fdepth, "node", curNode && curNode.id, "written", fwritten.map(x => x.id + "=" + x.nv).join(), "marked", fq.map(n => n.id + (n.fdone ? "d" : "") + (n.fev ? "e" : "")).join());
+    const C = mkChange("plain");
+    ses = newSession(C, screenFirst);
+    for (const sig of fwritten) { if (!eq(sig.value, sig.nv)) { C.writes.set(sig, sig.nv); sig.wc = C; ses.moved.add(sig); } sig.nv = undefined; sig.fe = 0; }
+    const onStack = new Set();
+    for (let d = 0; d < fdepth; d++) { // evaluations in progress: their scratch becomes their run
+      const run = fruns[d]; onStack.add(fstack[d]);
+      run.node = fstack[d]; run.change = C; run.odeps = null; run.children = []; run.state = OK; run.value = undefined; run.q = 0; run.quiet = false; run.dead = false; run.rows = null;
+      fruns[d] = null; fpool[d] = null; stats.runs++;
+    }
+    owner = fdepth ? curRun.children : owner;
+    for (const n of fq) {
+      if (onStack.has(n)) continue;
+      if (!n.fdone) { ses.state.set(n, n.fs); ses.order.push(n); continue; }
+      if (n.fev && (n.fe === epoch || n.ndeps)) { // done: its result is a run that already has its value
+        const run = { node: n, change: C, deps: n.ndeps || n.deps, odeps: null, children: [], state: OK, value: n.fe === epoch ? n.nv : n.value, q: ++qCounter, quiet: false, dead: false, rows: null };
+        n.w = run; C.runs.add(n); stats.runs++;
+        for (const d of run.deps) d.wObs.add(n);
+        ses.touched.add(n); if (n.fe === epoch) ses.moved.add(n);
+      }
+      n.ndeps = null; n.nv = undefined; n.fe = 0;
+    }
+    epoch++;
+  }
+  function fastPass(plain) {
+    fq.length = 0; fwritten.length = 0; fdepth = 0;
+    for (const { node, v } of plain) {
+      if (node.wc) { for (const sig of fwritten) { sig.nv = undefined; sig.fe = 0; } epoch++; stats.declined++; return false; } // a held slot: the write joins that change (D-8)
+      if (eq(node.fe === epoch ? node.nv : node.value, v)) continue;
+      if (node.fe !== epoch) fwritten.push(node);
+      node.nv = v; node.fe = epoch;
+      if (!fastMark(node, DIRTY)) { for (const sig of fwritten) { sig.nv = undefined; sig.fe = 0; } epoch++; stats.declined++; return false; } // nothing has run yet
+    }
+    fastOn = true;
+    try {
+      for (let i = 0; i < fq.length; i++) {
+        if (!fq[i].fdone) fastUpdate(fq[i]);
+        if (!fastOn) { drain(); return true; } // handed over: the ordinary pass finishes it
+      }
+    } finally { fastOn = false; if (ses) ses = null; }
+    // commit
+    const ep = epoch++; feff.length = 0;
+    const tell = x => { for (const o of x.sObs) if (o.kind === EFFECT && !o.disposed && o.fq !== ep) { o.fq = ep; feff.push(o); } };
+    for (const sig of fwritten) { if (!eq(sig.value, sig.nv)) { sig.value = sig.nv; tell(sig); } sig.nv = undefined; }
+    for (const n of fq) {
+      if (n.ndeps) { for (const d of n.deps) if (!n.ndeps.has(d)) d.sObs.delete(n); for (const d of n.ndeps) d.sObs.add(n); n.deps = n.ndeps; n.ndeps = null; }
+      if (n.fe === ep) { n.value = n.nv; n.q = ++qCounter; tell(n); }
+      n.nv = undefined;
+    }
+    stats.fast++;
+    for (let i = 0; i < feff.length; i++) fastEffect(feff[i]);
+    return true;
+  }
+  // a leaf effect outside any change: the same as runEffect without allocating when its dependencies stay the same
+  function fastEffect(n) {
+    if (n.disposed || n.isCleanup || n.pendingCb || n.odeps || !n.deps) { effectQueue.add(n); return; }
+    const depth = fdepth++;
+    const deps = fpool[depth] || (fpool[depth] = new Set()), run = fruns[depth] || (fruns[depth] = { deps: null, odeps: null });
+    deps.clear(); run.deps = deps; run.odeps = null;
+    const pn = curNode, pr = curRun;
+    curNode = n; curRun = run;
+    let v, ok = true;
+    try { v = n.fn(n.value); } catch (e) { if (e instanceof NotReady) ok = false; else throw e; } finally { curNode = pn; curRun = pr; fdepth = depth; }
+    let same = deps.size === n.deps.size;
+    if (same) for (const d of deps) if (!n.deps.has(d)) { same = false; break; }
+    if (!same) { for (const d of n.deps) if (!deps.has(d)) d.sObs.delete(n); for (const d of deps) d.sObs.add(n); n.deps = new Set(deps); }
+    if (run.odeps) { n.odeps = run.odeps; run.odeps = null; }
+    if (ok) { n.value = v; n.hasValue = true; if (n.cb) n.cb(v); }
+  }
+
   function pump() {
     if (pumping || ses) return;
     pumping = true;
@@ -743,6 +892,10 @@ export function createEngine(options = {}) {
     if (ses || pumping) return;
     while (batch) {
       const b = batch; batch = null;
+      if (fastPath && !b.guesses.length && !b.refresh.length && !work.size && !settleQ.size && !obsQ.length && !effectQueue.size && !awaiting.size) {
+        let plainOnly = true; for (const e of b.plain) if (e.act) { plainOnly = false; break; }
+        if (plainOnly && fastPass(b.plain)) { pump(); continue; }
+      }
       const frames = new Map(); // action or null -> { plain, guesses, refresh }
       const frame = a => { if (!frames.has(a)) frames.set(a, { plain: [], guesses: [], refresh: [] }); return frames.get(a); };
       for (const k of ["plain", "guesses", "refresh"]) for (const e of b[k]) frame(e.act)[k].push(e);
