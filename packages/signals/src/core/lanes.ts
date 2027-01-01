@@ -268,8 +268,8 @@ function heldCreator(c: Computed<any>, h: Transaction): unknown {
 /** The hold that holds `c` built content from it that still loads off screen: a
  * guess `c` also reads is that content's too, and re-run as the guess's, `c` would
  * drop it and what it waits on (F-7, #5581). What loads nothing, the guess may
- * show (F-6, #5769), and what is on screen, the guess changes with the rest of its
- * readers (F-1, #5845). */
+ * show (F-6, #5769), and what is on screen, in no held frame, the guess changes
+ * with the rest of its readers (F-1, #5845). */
 function builds(c: Computed<any>): unknown {
   let found: unknown;
   const fed = new Set([c]);
@@ -280,9 +280,9 @@ function builds(c: Computed<any>): unknown {
       heldUnder(
         r,
         null,
-        (h: any) =>
+        h =>
           (found ||=
-            h._prevValue === undefined && (r._statusFlags | h._statusFlags) & STATUS_PENDING)
+            h._config & CONFIG_HELD_FRAME && (r._statusFlags | h._statusFlags) & STATUS_PENDING)
       );
     }
   return found;
@@ -913,11 +913,13 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
       }
       // A leaf of the content that lane's own hold is opening waits for no reveal
       // of a value never shown: the lane may be waiting for that hold (F-7, #5767).
+      // An effect that has run is not being opened: it shows with the lane (F-1).
       if (
         !pending &&
         c._config & CONFIG_HELD &&
         txOf(c) === resolveTx(l._parent!) &&
-        screenOf(el) === NOT_PENDING
+        screenOf(el) === NOT_PENDING &&
+        (c as any)._prevValue === undefined
       )
         return latestOf(el);
       if (l._held || pending) {
