@@ -13,15 +13,13 @@ import {
   CONFIG_STAGED,
   NOT_PENDING,
   REACTIVE_LANE_READ,
-  REACTIVE_CHECK,
-  REACTIVE_OWNER_READS,
   REACTIVE_ZOMBIE,
   STATUS_UNINITIALIZED
 } from "./constants.js";
 import { attrHooks } from "./attribution-hooks.js";
 import { creatorPass, ext } from "./core.js";
 import { devWarnOptimisticWhileLoading } from "./dev.js";
-import { enqueueSub, markNode } from "./heap.js";
+import { enqueueSub } from "./heap.js";
 import { covers, latestOf, underOf } from "./truth.js";
 import {
   armGuessing,
@@ -175,12 +173,7 @@ const applyGuessesAt = (parent: Transaction | null): void => {
  * (`endLanes`): now, it would ask an answered question again (F-9). */
 function corrected(n: Signal<any> | Computed<any>): void {
   if (!marked.has(n)) return insertSubs(n);
-  for (let s = n._subs; s; s = s._nextSub)
-    if (s._keptGen !== s._sub._depGen) {
-      enqueueSub(s._sub);
-      if (s._sub._flags & REACTIVE_OWNER_READS)
-        markNode(s._sub._parent as Computed<any>, REACTIVE_CHECK);
-    }
+  for (let s = n._subs; s; s = s._nextSub) if (s._keptGen !== s._sub._depGen) enqueueSub(s._sub);
 }
 
 /** A guess's truth arrived: a different one corrects, an equal one confirms

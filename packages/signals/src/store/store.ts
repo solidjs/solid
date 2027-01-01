@@ -1819,7 +1819,7 @@ export function storeSetter<T>(proxy: T, fn: (draft: T) => T | void, guard = tru
     heldHit = null;
     if (!(fw._flags & REACTIVE_DIRTY)) {
       fw._flags = (fw._flags & ~REACTIVE_CHECK) | REACTIVE_DIRTY;
-      insertIntoHeap(fw, dirtyQueue);
+      insertIntoHeap(fw);
       schedule();
     }
   }

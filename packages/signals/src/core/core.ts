@@ -49,6 +49,7 @@ import {
   NOT_PENDING,
   REACTIVE_CHECK,
   REACTIVE_OWNER_READS,
+  REACTIVE_READS_OWN,
   REACTIVE_DIRTY,
   REACTIVE_DISPOSED,
   REACTIVE_FRAME_READ,
@@ -98,7 +99,7 @@ import {
   deleteFromHeap,
   enqueueSub,
   insertIntoHeap,
-  insertIntoHeapHeight,
+  heightSubs,
   markHeap,
   markNode,
   liftOwned
@@ -220,7 +221,7 @@ import type {
 GlobalQueue._update = el => {
   let s: number;
   if ((el as any)._type === EFFECT_TRACKED) {
-    deleteFromHeap(el, dirtyQueue);
+    deleteFromHeap(el);
     (el as any)._modified = true;
     globalQueue.enqueue(EFFECT_USER, (el as any)._run);
   }
@@ -233,7 +234,7 @@ GlobalQueue._update = el => {
   else if (laneStageHook && el._flags & REACTIVE_ZOMBIE && (s = zombieState(el))) {
     if (s > 1) deferZombie(el);
     else {
-      deleteFromHeap(el, dirtyQueue);
+      deleteFromHeap(el);
       el._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK | REACTIVE_LANE_DIRTY);
     }
   }
@@ -335,7 +336,7 @@ function releaseSubtree(owner: Owner): void {
         comp._flags &= ~REACTIVE_SNAPSHOT_STALE;
         comp._flags |= REACTIVE_DIRTY;
         if (dirtyQueue._min > comp._height) dirtyQueue._min = comp._height;
-        insertIntoHeap(comp, dirtyQueue);
+        insertIntoHeap(comp);
       }
     }
     releaseSubtree(child);
@@ -416,7 +417,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   const replaced = el._config & CONFIG_STAGED_ERROR;
   let linked: unknown;
   if (!create) {
-    deleteFromHeap(el, dirtyQueue);
+    deleteFromHeap(el);
     // A pending flight is the hold's own work (#3884), and so is a held async
     // memo's re-run with no window of its own (D-25, `holdWork`): clear the
     // verdict posture before the flight is superseded, or a frame read would
@@ -535,7 +536,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   const releaseAfter = el._flags & REACTIVE_RELEASE_AFTER;
   // Read before the end-of-pass wipe clears it: the guess layer's outcome needs it.
   const refreshed = el._flags & REACTIVE_REASK;
-  el._flags = REACTIVE_RECOMPUTING_DEPS | (el._flags & (REACTIVE_ZOMBIE | REACTIVE_REASK));
+  el._flags =
+    REACTIVE_RECOMPUTING_DEPS |
+    (el._flags & (REACTIVE_ZOMBIE | REACTIVE_REASK | REACTIVE_OWNER_READS));
   el._time = clock;
   // The previous value: the staging, else the committed value.
   let value = el._pendingValue !== NOT_PENDING ? el._pendingValue : el._value;
@@ -657,6 +660,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
         (el._flags & REACTIVE_PROBED) |
         ((el._flags & REACTIVE_WINDOW) << 9) |
         ((el._flags & REACTIVE_AHEAD) << 11);
+    // What it created after a condition of its own sits above that (#5869).
+    if (el._flags & REACTIVE_READS_OWN) liftOwned(el, el._height);
     // REACTIVE_DISPOSED survives: the pass may have disposed its own owner (#3621).
     // REACTIVE_FRAME_READ is this pass's verdict for the landing.
     el._flags =
@@ -667,7 +672,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
           REACTIVE_STAGED_READ |
           REACTIVE_LANE_READ |
           REACTIVE_SCREEN_READ |
-          REACTIVE_PROBE_UNANSWERED)) |
+          REACTIVE_PROBE_UNANSWERED |
+          REACTIVE_OWNER_READS)) |
       (create ? el._flags & REACTIVE_SNAPSHOT_STALE : 0);
     context = oldcontext;
     if (released) for (const node of released) releaseIfSettledUnobserved(node);
@@ -815,7 +821,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // Lane work notifies its members as lane work (`laneDirty`).
       if (el._subs !== null) lane !== null ? laneDirty(el, lane) : insertSubs(el);
     } else if (el._height != oldHeight) {
-      for (let s = el._subs; s !== null; s = s._nextSub) insertIntoHeapHeight(s._sub, dirtyQueue);
+      heightSubs(el);
     }
 
     if (!el._x?._error) {
@@ -941,7 +947,8 @@ function updateIfNecessary(el: Computed<unknown>): void {
       REACTIVE_STAGED_READ |
       REACTIVE_LANE_READ |
       REACTIVE_SCREEN_READ |
-      REACTIVE_PROBE_UNANSWERED);
+      REACTIVE_PROBE_UNANSWERED |
+      REACTIVE_OWNER_READS);
 }
 
 export function computed<T>(fn: (prev?: T) => T | PromiseLike<T> | AsyncIterable<T>): Computed<T>;
@@ -1762,7 +1769,7 @@ export function resyncUnflushedCompanions(): void {
 export function pullComputed(owner: Computed<any>, c: Computed<any>): void {
   if (owner._height >= dirtyQueue._min || owner._flags & REACTIVE_CHECK) {
     markNode(c);
-    markHeap(dirtyQueue);
+    markHeap();
     updateIfNecessary(owner);
   }
   // A fresh-pull waiter (awaitable refresh) recomputes a dirty source inline:
@@ -1770,8 +1777,10 @@ export function pullComputed(owner: Computed<any>, c: Computed<any>): void {
   else if (c._config & CONFIG_FRESH_READ) updateIfNecessary(owner);
   const height = owner._height;
   // parent check is shallow, might need to be recursive
-  if (owner._parent === c) owner._flags |= REACTIVE_OWNER_READS;
-  else if (height >= c._height) liftOwned(c, (c._height = height + 1));
+  if (owner._parent === c) {
+    owner._flags |= REACTIVE_OWNER_READS;
+    c._flags |= REACTIVE_READS_OWN;
+  } else if (height >= c._height) liftOwned(c, (c._height = height + 1));
 }
 
 /** Dev: every read's diagnostics. `nodeValue`'s first landing serves a store
@@ -2444,7 +2453,7 @@ export function setMemo<T>(el: Computed<T>, v: T | ((prev: T) => T)): T {
     // The staging it replaced came from inputs the writer never saw: the hold
     // re-derives over the write (D-8).
     el._flags = (el._flags & ~REACTIVE_CHECK) | REACTIVE_DIRTY;
-    insertIntoHeap(el, dirtyQueue);
+    insertIntoHeap(el);
     schedule();
   } else if (el._pendingValue !== NOT_PENDING) el._flags |= REACTIVE_MANUAL_WRITE;
   return v;
@@ -2549,7 +2558,7 @@ export function markRefresh(node: Computed<any>, check?: boolean): void {
       (node._flags & (REACTIVE_DIRTY | REACTIVE_CHECK | REACTIVE_IN_HEAP) ? 0 : REACTIVE_REASK);
     // Observe: a refresh is a root cause; the run points here.
     if (__OBSERVE__ && attrHooks !== null) attrHooks.refreshed(node);
-    insertIntoHeap(node, dirtyQueue);
+    insertIntoHeap(node);
     schedule();
   }
 }

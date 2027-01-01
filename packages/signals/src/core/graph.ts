@@ -98,7 +98,7 @@ export let deferredReleases: Computed<any>[] | null = null;
 export const deferReleases = (list: Computed<any>[] | null) => (deferredReleases = list);
 
 export function unobserved(el: Computed<unknown>) {
-  deleteFromHeap(el, dirtyQueue);
+  deleteFromHeap(el);
   clearDeps(el);
   disposeChildren(el, true);
 }

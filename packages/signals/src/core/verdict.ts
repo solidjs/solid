@@ -689,7 +689,7 @@ function keepReaders(el: Computed<any>): void {
     if (d !== null) continue;
     // A mount a probing pass opened attaches at the landing, not now (D-25, S-46).
     if (heldMountUnder(r, null)) continue;
-    deleteFromHeap(r, dirtyQueue);
+    deleteFromHeap(r);
     r._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK);
     r._config &= ~CONFIG_HELD;
     queuePendingNode(r);
@@ -865,7 +865,7 @@ const adoptParked = (r: Computed<any>, visit?: number): unknown => {
     // The flight's own reads are the pass's again; the lane pass's are the
     // screen's until the answer commits (D-10).
     r._depsTail = askedTail(r);
-    deleteFromHeap(r, dirtyQueue);
+    deleteFromHeap(r);
     r._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK);
     r._x!._parked = undefined;
     releaseFlightTeardown(r);
@@ -968,7 +968,7 @@ function unwake(n: Signal<any>): void {
           isSame(dep, tickBase(dep), dep._pendingValue));
     }
     if (same) {
-      deleteFromHeap(sub, dirtyQueue);
+      deleteFromHeap(sub);
       sub._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK);
     }
   }
