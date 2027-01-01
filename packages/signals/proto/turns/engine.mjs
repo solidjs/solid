@@ -27,9 +27,12 @@ export function createEngine(options = {}) {
   const trace = (options.trace ?? (typeof process !== "undefined" && !!process.env.TURNS_TRACE)) ? (...a) => console.log("  ·", ...a) : null;
 
   // ---------------------------------------------------------------- nodes
-  function mkNode(kind, fn, name) {
+  function mkNode(kind, fn, name, unread) {
+    // every field a node can have, so that all nodes have one shape; an effect is never observed, and few nodes ever have waiting observers
     const n = { id: nextId++, kind, fn, name, value: undefined, hasValue: false, fresh: true, w: null, t: null, wc: null,
-      sObs: new Set(), wObs: new Set(), oObs: null, deps: null, odeps: null, children: null, disposed: false, q: 0 };
+      sObs: unread || kind === EFFECT ? EMPTY : new Set(), wObs: EMPTY, oObs: null, deps: null, depA: null, odeps: null, children: null, disposed: false, q: 0,
+      sm: 0, ss: 0, ie: 0, ic: false, nv: undefined, ndeps: null, nkids: null, cb: null, cleanup: null, equals: undefined, leaf: false, opt: false, src: null, guess: null,
+      isList: false, isCleanup: false, pendingCb: false, stale: false, obsOn: false, screenRows: null, iord: 0 };
     if (owner) owner.push(n);
     return n;
   }
@@ -453,7 +456,7 @@ export function createEngine(options = {}) {
       stats.runs++;
       if (n.disposed) { for (const c of run.children) dispose(c); continue; }
       n.w = run; C.runs.add(n);
-      for (const d of run.deps) d.wObs.add(n);
+      for (const d of run.deps) (d.wObs === EMPTY ? (d.wObs = new Set()) : d.wObs).add(n);
       ses.touched.add(n); if (n.ic) ses.moved.add(n);
     }
   }
@@ -475,7 +478,7 @@ export function createEngine(options = {}) {
     if (existing) dropRun(n, existing, run);
     if (toT && n.w && !n.w.dead && !same(n.w.change, C)) { if (n.t) dropRun(n, n.t, run); n.t = run; C.tRuns.add(n); }
     else { n.w = run; C.runs.add(n); }
-    for (const d of run.deps) d.wObs.add(n);
+    for (const d of run.deps) (d.wObs === EMPTY ? (d.wObs = new Set()) : d.wObs).add(n);
     if (!eqn(n, before, visible(run))) { ses.moved.add(n); markObservers(n, DIRTY); }
     ses.touched.add(n);
   }
@@ -736,7 +739,7 @@ export function createEngine(options = {}) {
       n.deps = r.deps; n.depA = null; n.odeps = r.odeps; n.children = r.children; n.q = r.q; n.fresh = false;
       if (oldObs) unobserve(n, oldObs);
       if (n.kind === EFFECT) { n.value = r.value; n.hasValue = true; n.pendingCb = true; effectQueue.add(n); continue; }
-      if (!n.hasValue || !eqn(n, n.value, r.value)) { n.value = r.value; n.hasValue = true; changed.push(n); if (other) rule3.push(n); }
+      if (!n.hasValue || !eqn(n, n.value, r.value)) { n.value = r.value; n.hasValue = true; changed.push(n); if (other) rule3.push(n); if (n.cb) { n.pendingCb = true; effectQueue.add(n); } }
     }
     C.runs.clear(); C.tRuns.clear();
     if (inl) for (const n of inl) { // results that stayed on their nodes
@@ -749,14 +752,14 @@ export function createEngine(options = {}) {
       if (nd) {
         if (n.deps) for (const d of n.deps) if (!nd.has(d)) d.sObs.delete(n);
         for (const d of nd) {
-          if (!d.sObs.has(n)) for (const D0 of [d.wc, d.w && d.w.change, d.t && d.t.change]) { const D = D0 && root(D0); if (D && D !== C && !D.done) { workOf(D).changed.add(d); settleQ.add(D); } }
+          if ((d.wc || d.w || d.t) && !d.sObs.has(n)) for (const D0 of [d.wc, d.w && d.w.change, d.t && d.t.change]) { const D = D0 && root(D0); if (D && D !== C && !D.done) { workOf(D).changed.add(d); settleQ.add(D); } }
           d.sObs.add(n);
         }
         n.deps = nd; n.depA = null; n.ndeps = null;
       }
       n.q = ++qCounter; n.fresh = false;
       if (n.kind === EFFECT) { n.value = n.nv; n.hasValue = true; n.pendingCb = true; effectQueue.add(n); }
-      else if (n.ic) { n.value = n.nv; n.hasValue = true; changed.push(n); }
+      else if (n.ic) { n.value = n.nv; n.hasValue = true; if (n.cb) { n.pendingCb = true; effectQueue.add(n); } if (n.sObs.size || n.wObs.size) changed.push(n); }
       n.nv = undefined;
     }
     for (const x of changed) {
@@ -991,7 +994,7 @@ export function createEngine(options = {}) {
     pump();
     return out;
   }
-  function createMemo(fn, name, equals) { const n = mkNode(MEMO, fn, name); n.equals = equals; inSession(() => evalNode(n)); return getter(n); }
+  function createMemo(fn, name, equals) { const n = mkNode(MEMO, fn, name); n.equals = equals; if (ses) evalNode(n); else inSession(() => evalNode(n)); return getter(n); }
   function createEffect(fn, cb, name) {
     const n = mkNode(EFFECT, fn, name); n.cb = cb;
     if (ses) evalNode(n); else { n.fresh = false; effectQueue.add(n); pump(); }
@@ -999,8 +1002,9 @@ export function createEngine(options = {}) {
   // A render effect: compute may build content and may wait, so it has runs like a memo; apply is a leaf.
   // Where its compute meets another change's waiting run it tries the screen first, which a memo does not (S-12).
   function createRenderEffect(fn, cb, name) {
-    const g = createMemo(fn, name); g.node.leaf = true;
-    createEffect(g, cb, name);
+    // one node: a compute with runs like a memo's, that nothing reads, and whose callback runs when its value is shown
+    const n = mkNode(MEMO, fn, name, true); n.leaf = true; n.cb = cb;
+    if (ses) evalNode(n); else inSession(() => evalNode(n));
   }
   function createOptimistic(init, name, equals) {
     let src;

@@ -20,3 +20,4 @@ export const refresh = f => e.refresh(f);
 const missing = name => () => { throw new Error(name + " is not in the prototype"); };
 export const createEffect = missing("createEffect");
 export const createOptimisticStore = missing("createOptimisticStore");
+export const debugOwed = () => e.debug.owed();
