@@ -450,7 +450,7 @@ export function laneStage(
   // lane's work, on the answer shown (F-6, F-1, #5634). Not a verdict lane's: what
   // its passes make is mainline (D-25), so each pass would wait on a new one.
   // Once: still waiting, it would send this pass around again (#5791).
-  if (guessed && errored && !isVerdict(l) && el._statusFlags & STATUS_PENDING && reasks(el))
+  if (guessed && !isVerdict(l) && el._statusFlags & STATUS_PENDING && reasks(el))
     for (let d = el._deps; d; d = d._nextDep) {
       const m = d._dep as Computed<any>;
       if (
@@ -464,14 +464,26 @@ export function laneStage(
         enqueueSub(m);
       }
     }
-  if (!create && el._statusFlags & STATUS_PENDING && el._flags & REACTIVE_STAGED_READ) {
-    // Pending on a flight it waits on as the frame's work (core.ts `read`:
-    // it read the flush's staging, then the flight that staging re-asked)
-    // with none of the lane's world read: it left the lane, its pending the
-    // frame's — a boundary catches it as a mainline pass's (F-4).
-    if (!(el._flags & REACTIVE_LANE_READ) && !(el._config & CONFIG_ASYNC)) errored = false;
-    else laneWait(el, l);
-  }
+  if (!create && el._statusFlags & STATUS_PENDING)
+    if (el._flags & REACTIVE_STAGED_READ) {
+      // Pending on a flight it waits on as the frame's work (core.ts `read`:
+      // it read the flush's staging, then the flight that staging re-asked)
+      // with none of the lane's world read: it left the lane, its pending the
+      // frame's — a boundary catches it as a mainline pass's (F-4).
+      if (!(el._flags & REACTIVE_LANE_READ) && !(el._config & CONFIG_ASYNC)) errored = false;
+      else laneWait(el, l);
+    }
+    // The guess's pass did not read a write that the answer on screen derives from
+    // (kept in its dependencies): the write waits for the pass that replaces that
+    // answer, or it would show beside it (F-1, F-2).
+    else if (
+      guessed &&
+      !reasks(el) &&
+      hasDep(el, d => !(d._config & CONFIG_OVERRIDE) && d._pendingValue !== NOT_PENDING)
+    ) {
+      joinFuture(null);
+      asked.push([flushTransaction!, el, el]);
+    }
   // A verdict reader that mounted content still waiting on its async is the
   // hold's: the fallback stays until the landing, and the lane's other readers
   // show now (D-25, F-2, S-46, #5092).
@@ -1111,7 +1123,9 @@ function readsChange(c: Computed<any>, t: Transaction): unknown {
 }
 /** Its answer is still to come. Removed content's never shows (F-3, #5745). */
 const waits = (n: Computed<any>): unknown =>
-  !(n._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) && n._statusFlags & STATUS_PENDING;
+  !(n._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) &&
+  n._statusFlags & STATUS_PENDING &&
+  !hiddenHook?.(n);
 /** A lane that read this flush's staging waits on a flight: the flush holds on
  * it. Not on a flight the lane asked for content already on screen: a plain
  * write does not wait for it (#3460, #3698). */
@@ -1124,8 +1138,7 @@ export function askStaged(): void {
     if (l?._lane && !isVerdict(l) && blocked(l))
       for (const n of l._nodes as Computed<any>[])
         if (
-          n._statusFlags & STATUS_PENDING &&
-          !hiddenHook?.(n) &&
+          waits(n) &&
           !reasks(n) &&
           (n._statusFlags & STATUS_UNINITIALIZED || ownSource(n, flushTransaction!))
         ) {
@@ -1161,7 +1174,7 @@ function lanesBlocked(t: Transaction): boolean {
         l.waits !== undefined &&
         l.over !== undefined &&
         liveTx(l.over) === t &&
-        l.waits.some(n => n._statusFlags & STATUS_PENDING)
+        l.waits.some(waits)
       )
         return true;
       // A memo in a guess's lane keeps showing the old answer of `t`'s flight:
@@ -1645,13 +1658,7 @@ export const ahead: Computed<any>[] = [];
  * of its own (F-2, S-31, S-46). With `t`, for what `t` asked. */
 function loads(o: any, t?: Transaction): boolean {
   for (let c = o._firstChild; c; c = c._nextSibling)
-    if (
-      (c._type === EFFECT_RENDER &&
-        c._statusFlags & STATUS_PENDING &&
-        !hiddenHook?.(c) &&
-        (!t || ownSource(c, t))) ||
-      loads(c, t)
-    )
+    if ((c._type === EFFECT_RENDER && waits(c) && (!t || ownSource(c, t))) || loads(c, t))
       return true;
   return false;
 }
