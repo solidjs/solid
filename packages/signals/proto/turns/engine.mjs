@@ -7,6 +7,7 @@ const DIRTY = 2, CHECK = 1;
 const EMPTY = new Set();
 class NotReady { constructor(node) { this.node = node; } }
 const eq = Object.is;
+const eqn = (n, a, b) => Object.is(a, b) || (!!n.equals && a !== NotReady && b !== NotReady && a !== undefined && b !== undefined && n.equals(a, b));
 
 export function createEngine(options = {}) {
   const stats = { evals: 0, changes: 0, merges: 0, turns: 0, wasted: 0, voided: 0, published: 0, runs: 0 };
@@ -294,7 +295,7 @@ export function createEngine(options = {}) {
       if (!H.done && H.writes.has(n) && ahead(H, root(ses.C))) {
         let a = NotReady;
         try { update(n.src); a = valueIn(n.src, root(ses.C), false); } catch (e) { if (!(e instanceof NotReady)) throw e; }
-        if (a === NotReady || eq(a, H.writes.get(n))) return;
+        if (a === NotReady || eqn(n, a, H.writes.get(n))) return;
         H.writes.delete(n); n.wc = null; workOf(H).changed.add(n); settleQ.add(H);
       }
     }
@@ -330,7 +331,7 @@ export function createEngine(options = {}) {
     if (toT && n.w && !n.w.dead && !same(n.w.change, C)) { if (n.t) dropRun(n, n.t, run); n.t = run; C.tRuns.add(n); }
     else { n.w = run; C.runs.add(n); }
     for (const d of run.deps) d.wObs.add(n);
-    if (!eq(before, visible(run))) markObservers(n, DIRTY);
+    if (!eqn(n, before, visible(run))) markObservers(n, DIRTY);
     ses.touched.add(n);
   }
 
@@ -359,12 +360,15 @@ export function createEngine(options = {}) {
       if (newQuestion && C !== A && !A.done) merge(C, A);
       return true;
     }
-    n.base = a;
-    if (newQuestion) { if (C !== A && !A.done) merge(C, A); return true; } // held with the guess's hold (D-33, S-44)
+    const was = n.base; n.base = a;
+    if (newQuestion) { // held with the guess's hold if it alters what the guess sits on (D-33, S-44)
+      if (!eqn(n, a, was) && C !== A && !A.done) merge(C, A);
+      return true;
+    }
     if (g.q === undefined && !allEnded) return true;
     n.guess = null;
     for (const act of g.acts) act.guesses.delete(n);
-    if (eq(a, g.value)) { trace && trace("confirm", n.name); return true; } // silent (D-34)
+    if (eqn(n, a, g.value)) { trace && trace("confirm", n.name); return true; } // silent (D-34)
     const G = root(g.G);
     if (!G.done && G.writes.has(n) && !g.shown) { // never shown: void
       G.writes.delete(n); if (n.wc && same(n.wc, G)) n.wc = null;
@@ -528,7 +532,7 @@ export function createEngine(options = {}) {
       }
       n.deps = r.deps; n.odeps = r.odeps; n.children = r.children; n.q = r.q; n.fresh = false;
       if (n.kind === EFFECT) { n.value = r.value; n.hasValue = true; n.pendingCb = true; effectQueue.add(n); continue; }
-      if (!n.hasValue || !eq(n.value, r.value)) { n.value = r.value; n.hasValue = true; changed.push(n); if (other) rule3.push(n); }
+      if (!n.hasValue || !eqn(n, n.value, r.value)) { n.value = r.value; n.hasValue = true; changed.push(n); if (other) rule3.push(n); }
     }
     C.runs.clear(); C.tRuns.clear();
     for (const x of changed) {
@@ -647,7 +651,8 @@ export function createEngine(options = {}) {
             const old = node.guess;
             if (old && !root(old.G).done) G = merge(G, old.G);
             const acts = new Set(old ? old.acts : []); acts.add(act);
-            node.guess = { value: v, acts, G, q: undefined, shown: !!old && old.shown && false };
+            node.guess = { value: v, acts, G, q: undefined, shown: false };
+            try { node.base = valueIn(node.src, root(act.A), false); } catch (e) { if (!(e instanceof NotReady)) throw e; node.base = NotReady; }
             act.guesses.add(node);
             G.writes.set(node, v); node.wc = G; workOf(G).changed.add(node);
             newGuesses.push(node);
@@ -709,16 +714,16 @@ export function createEngine(options = {}) {
     pump();
     return out;
   }
-  function createMemo(fn, name) { const n = mkNode(MEMO, fn, name); inSession(() => evalNode(n)); return getter(n); }
+  function createMemo(fn, name, equals) { const n = mkNode(MEMO, fn, name); n.equals = equals; inSession(() => evalNode(n)); return getter(n); }
   function createEffect(fn, cb, name) {
     const n = mkNode(EFFECT, fn, name); n.cb = cb;
     if (ses) evalNode(n); else { n.fresh = false; effectQueue.add(n); pump(); }
   }
-  function createOptimistic(init, name) {
+  function createOptimistic(init, name, equals) {
     let src;
     if (typeof init === "function") { const sn = mkNode(MEMO, init, name + ".source"); inSession(() => evalNode(sn)); src = sn; }
     else src = sigNode(init, name + ".base");
-    const n = mkNode(MEMO, () => read(src), name); n.opt = true; n.src = src; n.guess = null;
+    const n = mkNode(MEMO, () => read(src), name); n.opt = true; n.src = src; n.guess = null; n.equals = equals;
     inSession(() => evalNode(n));
     const set = v => { ensureBatch().guesses.push({ node: n, v, act: curAction }); };
     const g = getter(n); g.source = src;
@@ -778,7 +783,8 @@ export function createEngine(options = {}) {
     return { value: out, dispose: () => nodes.forEach(dispose) };
   }
   const onCleanup = fn => { const n = mkNode(EFFECT, null, "cleanup"); n.cleanup = fn; n.isCleanup = true; };
+  const unowned = fn => { const po = owner; owner = null; try { return fn(); } finally { owner = po; } };
   const untrack = fn => { const r = curRun; curRun = null; try { return fn(); } finally { curRun = r; } };
-  return { createSignal, createMemo, createEffect, createOptimistic, createRoot, action, flush, isPending, latest, refresh, mapList, untrack, onCleanup, stats,
+  return { createSignal, createMemo, createEffect, createOptimistic, createRoot, action, flush, isPending, latest, refresh, mapList, untrack, unowned, onCleanup, stats,
     debug: { owed: () => owedAll.size, waiting: n => !!(n.node.w || n.node.t) } };
 }
