@@ -38,9 +38,11 @@ export function createEngine(options = {}) {
   // ---------------------------------------------------------------- changes
   function mkChange(kind) {
     stats.changes++;
-    return { id: nextId++, kind, up: null, gates: new Set(), acts: new Set(), writes: new Map(), runs: new Set(), tRuns: new Set(),
+    const c = { id: nextId++, kind, up: null, gates: new Set(), acts: new Set(), writes: new Map(), runs: new Set(), tRuns: new Set(),
       of: null, obs: null, installed: false, done: false, newEffects: [] };
+    return c;
   }
+  const live = new Set(); // changes that are waiting (for the tests: nothing may be left here)
   const root = c => { while (c.up) c = c.up; return c; };
   const same = (a, b) => !!a && !!b && root(a) === root(b);
   // true when the waiting state of H is visible in the world of C
@@ -246,6 +248,7 @@ export function createEngine(options = {}) {
     const C = root(run.change);
     if (n.w === run) { n.w = null; C.runs.delete(n); }
     if (n.t === run) { n.t = null; C.tRuns.delete(n); }
+    if (n.disposed && !C.done) settleQ.add(C); // one thing less to wait for
   }
   function disposeRow(row, C) {
     for (const c of row.nodes) dispose(c);
@@ -360,7 +363,7 @@ export function createEngine(options = {}) {
       if (newQuestion && C !== A && !A.done) merge(C, A);
       return true;
     }
-    const was = n.base; n.base = a;
+    const was = n.src.hasValue ? n.src.value : NotReady; // what the screen holds beneath the guess
     if (newQuestion) { // held with the guess's hold if it alters what the guess sits on (D-33, S-44)
       if (!eqn(n, a, was) && C !== A && !A.done) merge(C, A);
       return true;
@@ -395,7 +398,7 @@ export function createEngine(options = {}) {
       }
     }
     // D joins C
-    D.up = C;
+    D.up = C; live.delete(D);
     for (const [k, v] of D.writes) if (!C.writes.has(k)) C.writes.set(k, v);
     for (const n of D.runs) C.runs.add(n);
     for (const n of D.tRuns) C.tRuns.add(n);
@@ -455,7 +458,7 @@ export function createEngine(options = {}) {
       const C = root(ses.C);
       if (ses.tentative) publish(C);
       else {
-        C.installed = true; settleQ.add(C);
+        C.installed = true; settleQ.add(C); if (C.runs.size || C.tRuns.size || C.writes.size) live.add(C);
         if (C.kind !== "obs") for (const x of [...ses.touched, ...C.writes.keys()]) obsTouch(x);
       }
       return C;
@@ -505,7 +508,7 @@ export function createEngine(options = {}) {
   function publish(C) {
     C = root(C);
     if (C.done) return;
-    C.done = true; stats.published++;
+    C.done = true; stats.published++; live.delete(C);
     trace && trace("publish", C.id, C.kind, [...C.writes].map(([k, v]) => `${k.name}#${k.id}${k.disposed ? "(disposed)" : ""}=${JSON.stringify(v)}`).join(" "));
     const changed = [], shown = new Set(), lost = [];
     for (const [sig, v] of C.writes) {
@@ -524,7 +527,14 @@ export function createEngine(options = {}) {
       if (n.children) for (const c of n.children) dispose(c);
       if (n.deps) for (const d of n.deps) if (!r.deps.has(d)) d.sObs.delete(n);
       const other = n.w && !n.w.dead ? n.w : null;
-      for (const d of r.deps) { d.sObs.add(n); if (!(other && other.deps.has(d))) d.wObs.delete(n); }
+      for (const d of r.deps) {
+        // a dependency the screen gains on something another change is changing: that change covers it
+        if (!d.sObs.has(n)) for (const D0 of [d.wc, d.w && d.w.change, d.t && d.t.change]) {
+          const D = D0 && root(D0);
+          if (D && D !== C && !D.done && !(other && root(other.change) === D)) { workOf(D).changed.add(d); settleQ.add(D); }
+        }
+        d.sObs.add(n); if (!(other && other.deps.has(d))) d.wObs.delete(n);
+      }
       if (n.isList) {
         for (const [k, row] of n.screenRows) if (r.rows.get(k) !== row) disposeRow(row, null);
         for (const row of r.rows.values()) row.onScreen = true;
@@ -559,7 +569,7 @@ export function createEngine(options = {}) {
   function dropChange(F) {
     F = root(F);
     if (F.done) return;
-    F.done = true;
+    F.done = true; live.delete(F);
     for (const n of [...F.runs]) dropRun(n, n.w);
     for (const n of [...F.tRuns]) dropRun(n, n.t);
     for (const sig of F.writes.keys()) if (sig.wc && same(sig.wc, F)) sig.wc = null;
@@ -623,10 +633,12 @@ export function createEngine(options = {}) {
   function ensureBatch() { return (batch ||= { plain: [], guesses: [], refresh: [] }); }
   function startWrite(C, sig, v) {
     C = root(C);
+    // a second proposal for a slot another change holds: the two finish together (D-8)
+    if (sig.wc && !same(sig.wc, C)) { const D = root(sig.wc); if (!D.done && D.writes.has(sig) && relation(C, D) === "merge") C = merge(C, D); }
     let cur; try { cur = valueIn(sig, C, false); } catch { cur = NotReady; }
     if (eq(cur, v)) return C;
-    if (sig.wc && !same(sig.wc, C)) { const D = root(sig.wc); if (!D.done && D.writes.has(sig) && relation(C, D) === "merge") C = merge(C, D); }
-    C.writes.set(sig, v); sig.wc = C;
+    if (eq(sig.value, v) && C.writes.has(sig)) { C.writes.delete(sig); if (sig.wc && same(sig.wc, C)) sig.wc = null; } // nets to the screen's value
+    else { C.writes.set(sig, v); sig.wc = C; }
     workOf(C).changed.add(sig);
     return C;
   }
@@ -652,7 +664,6 @@ export function createEngine(options = {}) {
             if (old && !root(old.G).done) G = merge(G, old.G);
             const acts = new Set(old ? old.acts : []); acts.add(act);
             node.guess = { value: v, acts, G, q: undefined, shown: false };
-            try { node.base = valueIn(node.src, root(act.A), false); } catch (e) { if (!(e instanceof NotReady)) throw e; node.base = NotReady; }
             act.guesses.add(node);
             G.writes.set(node, v); node.wc = G; workOf(G).changed.add(node);
             newGuesses.push(node);
@@ -786,5 +797,5 @@ export function createEngine(options = {}) {
   const unowned = fn => { const po = owner; owner = null; try { return fn(); } finally { owner = po; } };
   const untrack = fn => { const r = curRun; curRun = null; try { return fn(); } finally { curRun = r; } };
   return { createSignal, createMemo, createEffect, createOptimistic, createRoot, action, flush, isPending, latest, refresh, mapList, untrack, unowned, onCleanup, stats,
-    debug: { owed: () => owedAll.size, waiting: n => !!(n.node.w || n.node.t) } };
+    debug: { owed: () => owedAll.size, waiting: n => !!(n.node.w || n.node.t), open: () => live.size, tentative: () => { let k = 0; for (const c of live) k += root(c).tRuns.size; return k; } } };
 }

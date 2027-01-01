@@ -178,3 +178,25 @@ test("S-54: isPending of a ready answer the frame still holds", async () => {
   await t.answer();
   assert.equal(t.screen(), "left 1 | total 3 | pending false");
 });
+
+// NOT a contract. This records what the prototype does, so the report can state it exactly.
+// After "checking" is on the screen, the waiting run is evaluated again for a reason of its own
+// (a second write to id). Its prev is then the screen's value, which is the observed "checking" text,
+// not the last answer. Keeping the last answer for it would take another value slot.
+test("observation + prev: a second write while \"checking\" shows gives prev = the observed value (known leak)", async () => {
+  const t = setup();
+  const [id, setId] = t.createSignal(0, "id");
+  t.createRoot(() => {
+    const result = t.createMemo(prev => (t.isPending(id) ? "checking (was " + prev + ")" : t.ask("details" + id() + " after " + prev)), "result");
+    t.show(() => result());
+  });
+  await t.answer(); t.asked.length = 0;
+  const first = t.screen();
+  await t.step(() => setId(2));
+  assert.equal(t.screen(), `checking (was ${first})`);
+  await t.step(() => setId(3));
+  console.log("      prev-leak screen:", t.screen(), "| asked:", JSON.stringify(t.asked));
+  await t.answer();
+  console.log("      prev-leak end:", t.screen(), "| asked:", JSON.stringify(t.asked));
+  assert.ok(t.screen().startsWith("details3 after "));
+});
