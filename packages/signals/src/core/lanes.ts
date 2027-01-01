@@ -1468,10 +1468,15 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
       // memo seated in one whose pass read through the other read the
       // frame's staging there, and, re-derived, it re-entered that lane,
       // read it again and parked again, every round (#4643).
+      // Nor what a pass the frame holds made: asked again over the
+      // screen, new content showed the old question's answer (F-1).
       if (
         r._flags & REACTIVE_DISPOSED ||
         (l?._lane
-          ? (l._links || [l]).some(u => u.over && liveTx(u.over) == t) ||
+          ? (guessed &&
+              creatorPass(r._parent)?._config! & CONFIG_HELD &&
+              txOf(creatorPass(r._parent)!) === t) ||
+            (l._links || [l]).some(u => u.over && liveTx(u.over) == t) ||
             !(isVerdict(l) && r._config & CONFIG_VERDICT
               ? r._flags & REACTIVE_PROBE_UNANSWERED
               : blocked(t!))
@@ -1514,6 +1519,25 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
       enqueueSub(r);
       if (l?._lane && !leaked.includes(l)) leaked.push(l);
     }
+  // Content a waiting guess mounts read another guess off the screen, and the two
+  // have been linked since: it re-derives before they show, not after (F-1, F-7).
+  if (guessed)
+    for (const l of lanes)
+      for (const r of l._reruns) {
+        const u = r._x?._transaction;
+        if (
+          u &&
+          u !== l &&
+          sameLane(u, l) &&
+          !(r._flags & REACTIVE_DISPOSED) &&
+          r._flags & REACTIVE_FRAME_READ &&
+          creatorPass(r._parent)?._config! & CONFIG_STAGED
+        ) {
+          r._flags = (r._flags ^ REACTIVE_FRAME_READ) | REACTIVE_LANE_DIRTY;
+          enqueueSub(r);
+          leaked.push(u, l);
+        }
+      }
   // A verdict lane born at this seam is judged with it: it exists only once
   // a pass routed into it — the park seam's zombie verdict readers re-run
   // as its work so that this seam reveals them (#3444).
