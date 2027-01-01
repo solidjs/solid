@@ -98,10 +98,10 @@ import {
   deleteFromHeap,
   enqueueSub,
   insertIntoHeap,
-  insertIntoHeapHeight,
   markHeap,
   markNode,
-  liftOwned
+  liftOwned,
+  checkOwners
 } from "./heap.js";
 import {
   clearSignals,
@@ -219,6 +219,17 @@ import type {
 // phase the write came from (#3291).
 GlobalQueue._update = el => {
   let s: number;
+  let parent: Computed<any> | undefined;
+  // A closing outer branch can retire even the condition of an inner one (F-1).
+  if (checkOwners) {
+    for (let p = el._parent; p; p = p._parent) {
+      if (
+        (p._flags & (REACTIVE_CHECK | REACTIVE_RECOMPUTING_DEPS | REACTIVE_DISPOSED)) ===
+        REACTIVE_CHECK
+      )
+        parent = p as Computed<any>;
+    }
+  }
   if ((el as any)._type === EFFECT_TRACKED) {
     deleteFromHeap(el, dirtyQueue);
     (el as any)._modified = true;
@@ -236,7 +247,7 @@ GlobalQueue._update = el => {
       deleteFromHeap(el, dirtyQueue);
       el._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK | REACTIVE_LANE_DIRTY);
     }
-  }
+  } else if (parent) updateIfNecessary(parent);
   // A reader the landing re-derives whose frame flight the seam parked
   // adopts it at its turn (verdict.ts `adoptParked`, D-25, F-9).
   else if (!(laneAdoptHook && el._x?._parked && laneAdoptHook(el, 1))) recompute(el);
@@ -535,7 +546,9 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   const releaseAfter = el._flags & REACTIVE_RELEASE_AFTER;
   // Read before the end-of-pass wipe clears it: the guess layer's outcome needs it.
   const refreshed = el._flags & REACTIVE_REASK;
-  el._flags = REACTIVE_RECOMPUTING_DEPS | (el._flags & (REACTIVE_ZOMBIE | REACTIVE_REASK));
+  el._flags =
+    REACTIVE_RECOMPUTING_DEPS |
+    (el._flags & (REACTIVE_ZOMBIE | REACTIVE_REASK | REACTIVE_OWNER_READS));
   el._time = clock;
   // The previous value: the staging, else the committed value.
   let value = el._pendingValue !== NOT_PENDING ? el._pendingValue : el._value;
@@ -662,6 +675,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     el._flags =
       (el._flags &
         (REACTIVE_ZOMBIE |
+          REACTIVE_OWNER_READS |
           REACTIVE_DISPOSED |
           REACTIVE_FRAME_READ |
           REACTIVE_STAGED_READ |
@@ -815,7 +829,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // Lane work notifies its members as lane work (`laneDirty`).
       if (el._subs !== null) lane !== null ? laneDirty(el, lane) : insertSubs(el);
     } else if (el._height != oldHeight) {
-      for (let s = el._subs; s !== null; s = s._nextSub) insertIntoHeapHeight(s._sub, dirtyQueue);
+      for (let s = el._subs; s !== null; s = s._nextSub)
+        insertIntoHeap(s._sub, dirtyQueue, REACTIVE_IN_HEAP_HEIGHT);
     }
 
     if (!el._x?._error) {
@@ -935,6 +950,7 @@ function updateIfNecessary(el: Computed<unknown>): void {
       REACTIVE_IN_HEAP |
       REACTIVE_IN_HEAP_HEIGHT |
       REACTIVE_ZOMBIE |
+      REACTIVE_OWNER_READS |
       REACTIVE_DISPOSED |
       REACTIVE_MANUAL_WRITE |
       REACTIVE_FRAME_READ |

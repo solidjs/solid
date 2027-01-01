@@ -20,7 +20,6 @@ import {
   NOT_PENDING,
   CONFIG_HAS_SNAPSHOT,
   REACTIVE_CHECK,
-  REACTIVE_OWNER_READS,
   REACTIVE_DIRTY,
   REACTIVE_IN_HEAP,
   REACTIVE_DISPOSED,
@@ -59,7 +58,7 @@ import {
   type DiagnosticSubject
 } from "./dev.js";
 import { sweepDormant, trimStaleDeps } from "./graph.js";
-import { deleteFromHeap, enqueueSub, markNode, runHeap, type Heap } from "./heap.js";
+import { deleteFromHeap, enqueueSub, runHeap, type Heap } from "./heap.js";
 import { devCheckQuiescent } from "./invariants.js";
 import { disposeChildren, rethrowCleanupError } from "./owner.js";
 import type { Computed, Owner, Signal } from "./types.js";
@@ -1709,7 +1708,6 @@ export function insertSubs(node: Signal<any> | Computed<any>): void {
       continue;
     }
     enqueueSub(sub);
-    if (sub._flags & REACTIVE_OWNER_READS) markNode(sub._parent as Computed<any>, REACTIVE_CHECK);
   }
   if (__OBSERVE__ && fanOut >= GRAPH_SIZE_WARN_AT) noteFanOut(node, fanOut);
 }

@@ -4,6 +4,7 @@ import {
   REACTIVE_DIRTY,
   REACTIVE_IN_HEAP,
   REACTIVE_IN_HEAP_HEIGHT,
+  REACTIVE_OWNER_READS,
   REACTIVE_RECOMPUTING_DEPS
 } from "./constants.js";
 import { dirtyQueue } from "./scheduler.js";
@@ -20,6 +21,8 @@ export function enqueueSub(node: Computed<any>): void {
   if (dirtyQueue._min > node._height) dirtyQueue._min = node._height;
   insertIntoHeap(node, dirtyQueue);
 }
+
+export let checkOwners = false;
 
 export interface Heap {
   _heap: (Computed<unknown> | undefined)[];
@@ -48,16 +51,15 @@ function actualInsertIntoHeap(n: Computed<unknown>, heap: Heap) {
   }
   if (height > heap._max) heap._max = height;
 }
-export function insertIntoHeap(n: Computed<any>, heap: Heap) {
-  let flags = n._flags;
+export function insertIntoHeap(n: Computed<any>, heap: Heap, kind = REACTIVE_IN_HEAP) {
+  const flags = n._flags;
   // RECOMPUTING refusals are not always losses: a genuinely missed wake (a
   // write to a link this pass already validated) is latched link-side in
   // insertSubs as REACTIVE_MISSED_WAKE for recompute's tail (#3037).
   if (flags & (REACTIVE_IN_HEAP | REACTIVE_RECOMPUTING_DEPS)) return;
-  if (flags & REACTIVE_CHECK) {
-    n._flags = (flags & ~(REACTIVE_CHECK | REACTIVE_DIRTY)) | REACTIVE_DIRTY | REACTIVE_IN_HEAP;
-  } else {
-    n._flags = flags | REACTIVE_IN_HEAP;
+  n._flags = flags | kind;
+  if (kind & REACTIVE_IN_HEAP) {
+    if (flags & REACTIVE_OWNER_READS) checkOwners = true;
     // An unmarked node entering an already-marked heap is marked on the
     // spot, keeping the markHeap memo valid. `_marked` is only reset by
     // runHeap, so a write between two mid-tick pulls (read-time markHeap +
@@ -68,16 +70,9 @@ export function insertIntoHeap(n: Computed<any>, heap: Heap) {
     // parked in the heap for a synchronous mount (each row writing a ref
     // signal its effect subscribes to), mounting N rows was O(N²) (#3350).
     // markNode's own guard skips an already-DIRTY node.
-    if (heap._marked) markNode(n);
+    if (heap._marked || flags & (REACTIVE_CHECK | REACTIVE_OWNER_READS)) markNode(n);
   }
   if (!(flags & REACTIVE_IN_HEAP_HEIGHT)) actualInsertIntoHeap(n, heap);
-}
-
-export function insertIntoHeapHeight(n: Computed<unknown>, heap: Heap) {
-  let flags = n._flags;
-  if (flags & (REACTIVE_IN_HEAP | REACTIVE_RECOMPUTING_DEPS | REACTIVE_IN_HEAP_HEIGHT)) return;
-  n._flags = flags | REACTIVE_IN_HEAP_HEIGHT;
-  actualInsertIntoHeap(n, heap);
 }
 
 export function deleteFromHeap(n: Computed<unknown>, heap: Heap) {
@@ -127,6 +122,7 @@ export function runHeap(heap: Heap, recompute: (el: Computed<unknown>) => void):
       el = heap._heap[heap._min];
     }
   }
+  checkOwners = false;
   heap._max = 0;
 }
 
@@ -154,7 +150,7 @@ function adjustHeight(el: Computed<unknown>, heap: Heap) {
     // (Not an owner reading it: it sits below its child by construction,
     // REACTIVE_OWNER_READS, and a seat below the cursor is never visited.)
     for (let s = el._subs; s !== null; s = s._nextSub)
-      if (s._sub !== el._parent) insertIntoHeapHeight(s._sub, heap);
+      if (s._sub !== el._parent) insertIntoHeap(s._sub, heap, REACTIVE_IN_HEAP_HEIGHT);
   }
 }
 
@@ -175,7 +171,7 @@ export function liftOwned(o: Owner, h: number) {
       const f = c._flags & (REACTIVE_IN_HEAP | REACTIVE_IN_HEAP_HEIGHT);
       deleteFromHeap(c, dirtyQueue);
       c._height = h + 1;
-      if (f) (f & REACTIVE_IN_HEAP ? insertIntoHeap : insertIntoHeapHeight)(c, dirtyQueue);
+      if (f) insertIntoHeap(c, dirtyQueue, f);
       liftOwned(c, h + 1);
     }
 }
