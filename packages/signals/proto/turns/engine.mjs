@@ -30,6 +30,8 @@ export function createEngine(options = {}) {
   function sigNode(v, name) {
     const n = mkNode(SIGNAL, null, name); n.value = v; n.hasValue = true; n.fresh = false; return n;
   }
+  // a memo, or an effect born inside a change (its compute runs there; its callback at the showing)
+  const evaluable = n => n.kind === MEMO || (n.kind === EFFECT && n.fresh && !n.isCleanup);
   const getter = n => { const g = () => read(n); g.node = n; return g; };
 
   // ---------------------------------------------------------------- changes
@@ -90,7 +92,7 @@ export function createEngine(options = {}) {
         if (mayJoin) join(H);
       }
     }
-    if (x.kind !== SIGNAL) {
+    if (x.kind === MEMO) {
       const r = runIn(x, C);
       if (r) {
         if (r.state !== OK && !r.quiet) throw new NotReady(x);
@@ -168,7 +170,13 @@ export function createEngine(options = {}) {
   // ---------------------------------------------------------------- sessions
   function markObservers(x, level) {
     for (const set of [x.sObs, x.wObs]) for (const o of set) {
-      if (o.disposed || o.kind === EFFECT) continue;
+      if (o.disposed || !evaluable(o)) continue;
+      if (o.fresh && o.w && !o.w.dead && !same(o.w.change, ses.C) && o.w.deps.has(x) && root(ses.C).kind === "plain") {
+        // a plain write reaches content that another change is still building: it joins, or waits its turn
+        const D = root(o.w.change);
+        if (relation(ses.C, D) === "behind") owe(ses.C, o, D); else ses.joins.add(D);
+        continue;
+      }
       if (!depsIn(o, root(ses.C)).has(x)) continue;
       const cur = ses.state.get(o);
       if (cur === DIRTY || cur === level) continue;
@@ -177,7 +185,7 @@ export function createEngine(options = {}) {
     }
   }
   function setDirty(o) {
-    if (o.disposed || o.kind !== MEMO) return;
+    if (o.disposed || !evaluable(o)) return;
     const cur = ses.state.get(o);
     if (cur === DIRTY) return;
     ses.state.set(o, DIRTY); ses.order.push(o);
@@ -185,12 +193,12 @@ export function createEngine(options = {}) {
   }
   function update(x) {
     const st = ses.state.get(x);
-    if (!st || x.kind !== MEMO) return;
+    if (!st || !evaluable(x)) return;
     if (st === CHECK) {
       for (const d of depsIn(x, root(ses.C))) { update(d); if (ses.state.get(x) === DIRTY) break; }
       if (ses.state.get(x) !== DIRTY) { ses.state.delete(x); return; }
     }
-    if (!ses.lateOK && deferrable(x)) return; // stays DIRTY, handled at the end of the session
+    if (!ses.lateOK && !ses.forced.has(x) && deferrable(x)) return; // stays DIRTY, handled at the end of the session
     ses.state.delete(x);
     evalNode(x);
   }
@@ -246,6 +254,7 @@ export function createEngine(options = {}) {
   function dispose(n) {
     if (n.disposed) return;
     n.disposed = true;
+    if (n.cleanup) n.cleanup();
     if (n.deps) for (const d of n.deps) d.sObs.delete(n);
     if (n.w) dropRun(n, n.w);
     if (n.t) dropRun(n, n.t);
@@ -376,7 +385,7 @@ export function createEngine(options = {}) {
     for (const [X, Y] of [[C, D], [D, C]]) {
       const xs = [...X.writes.keys(), ...X.runs, ...X.tRuns];
       for (const x of xs) for (const set of [x.sObs, x.wObs]) for (const o of set) {
-        if (o.kind !== MEMO || o.disposed) continue;
+        if (!evaluable(o) || o.disposed) continue;
         if (X === D && C.writes.has(x)) continue; // C's own write wins: its runs already saw it
         for (const r of [o.w, o.t]) if (r && !r.dead && root(r.change) === Y && r.deps.has(x)) cross.push(o);
       }
@@ -493,7 +502,7 @@ export function createEngine(options = {}) {
     C = root(C);
     if (C.done) return;
     C.done = true; stats.published++;
-    trace && trace("publish", C.id, C.kind);
+    trace && trace("publish", C.id, C.kind, [...C.writes].map(([k, v]) => `${k.name}#${k.id}${k.disposed ? "(disposed)" : ""}=${JSON.stringify(v)}`).join(" "));
     const changed = [], shown = new Set(), lost = [];
     for (const [sig, v] of C.writes) {
       if (sig.disposed) continue;
@@ -518,6 +527,7 @@ export function createEngine(options = {}) {
         n.screenRows = r.rows;
       }
       n.deps = r.deps; n.odeps = r.odeps; n.children = r.children; n.q = r.q; n.fresh = false;
+      if (n.kind === EFFECT) { n.value = r.value; n.hasValue = true; n.pendingCb = true; effectQueue.add(n); continue; }
       if (!n.hasValue || !eq(n.value, r.value)) { n.value = r.value; n.hasValue = true; changed.push(n); if (other) rule3.push(n); }
     }
     C.runs.clear(); C.tRuns.clear();
@@ -559,7 +569,8 @@ export function createEngine(options = {}) {
     if (ready(C)) publish(C);
   }
   function runEffect(n) {
-    if (n.disposed) return;
+    if (n.disposed || n.isCleanup) return;
+    if (n.pendingCb) { n.pendingCb = false; if (n.cb) n.cb(n.value); return; }
     const run = { deps: new Set(), odeps: null };
     const pn = curNode, pr = curRun;
     curNode = n; curRun = run;
@@ -701,7 +712,7 @@ export function createEngine(options = {}) {
   function createMemo(fn, name) { const n = mkNode(MEMO, fn, name); inSession(() => evalNode(n)); return getter(n); }
   function createEffect(fn, cb, name) {
     const n = mkNode(EFFECT, fn, name); n.cb = cb;
-    if (ses) root(ses.C).newEffects.push(n); else { effectQueue.add(n); pump(); }
+    if (ses) evalNode(n); else { n.fresh = false; effectQueue.add(n); pump(); }
   }
   function createOptimistic(init, name) {
     let src;
@@ -744,8 +755,10 @@ export function createEngine(options = {}) {
         const k = keyFn(item);
         let row = (ownRows && ownRows.get(k)) || n.screenRows.get(k);
         if (!row) {
-          row = { key: k, idx: sigNode(i, "index"), nodes: [], result: undefined, onScreen: false };
-          const po = owner; owner = row.nodes;
+          row = { key: k, idx: null, nodes: [], result: undefined, onScreen: false };
+          const po = owner; owner = null;
+          row.idx = sigNode(i, "index");
+          owner = row.nodes;
           try { row.result = rowFn(item, getter(row.idx)); } finally { owner = po; }
         }
         rows.set(k, row); sessWrite(row.idx, i); out.push(row.result);
@@ -764,7 +777,8 @@ export function createEngine(options = {}) {
     pump();
     return { value: out, dispose: () => nodes.forEach(dispose) };
   }
+  const onCleanup = fn => { const n = mkNode(EFFECT, null, "cleanup"); n.cleanup = fn; n.isCleanup = true; };
   const untrack = fn => { const r = curRun; curRun = null; try { return fn(); } finally { curRun = r; } };
-  return { createSignal, createMemo, createEffect, createOptimistic, createRoot, action, flush, isPending, latest, refresh, mapList, untrack, stats,
+  return { createSignal, createMemo, createEffect, createOptimistic, createRoot, action, flush, isPending, latest, refresh, mapList, untrack, onCleanup, stats,
     debug: { owed: () => owedAll.size, waiting: n => !!(n.node.w || n.node.t) } };
 }
