@@ -1,0 +1,770 @@
+// Prototype only. Not part of the published package, not imported by anything in src/.
+// "Turn-taking" engine: a node has the screen's run and at most one waiting run.
+// Two changes that meet on a node either merge or take turns.
+const OK = 0, PENDING = 1, BLOCKED = 2;
+const SIGNAL = 0, MEMO = 1, EFFECT = 2;
+const DIRTY = 2, CHECK = 1;
+const EMPTY = new Set();
+class NotReady { constructor(node) { this.node = node; } }
+const eq = Object.is;
+
+export function createEngine(options = {}) {
+  const stats = { evals: 0, changes: 0, merges: 0, turns: 0, wasted: 0, voided: 0, published: 0, runs: 0 };
+  let nextId = 1, qCounter = 1;
+  let ses = null, curNode = null, curRun = null, owner = null, probing = null;
+  let batch = null, curAction = null, pumping = false;
+  const effectQueue = new Set();
+  const work = new Map(); // change -> { changed:Set, force:Set, refresh:Set }
+  const settleQ = new Set();
+  const obsQ = []; // { r, H }
+  const owedAll = new Set(); // { X, n, by }
+  const trace = options.trace ? (...a) => console.log("  ·", ...a) : null;
+
+  // ---------------------------------------------------------------- nodes
+  function mkNode(kind, fn, name) {
+    const n = { id: nextId++, kind, fn, name, value: undefined, hasValue: false, fresh: true, w: null, t: null, wc: null,
+      sObs: new Set(), wObs: new Set(), oObs: null, deps: null, odeps: null, children: null, disposed: false, q: 0 };
+    if (owner) owner.push(n);
+    return n;
+  }
+  function sigNode(v, name) {
+    const n = mkNode(SIGNAL, null, name); n.value = v; n.hasValue = true; n.fresh = false; return n;
+  }
+  const getter = n => { const g = () => read(n); g.node = n; return g; };
+
+  // ---------------------------------------------------------------- changes
+  function mkChange(kind) {
+    stats.changes++;
+    return { id: nextId++, kind, up: null, gates: new Set(), acts: new Set(), writes: new Map(), runs: new Set(), tRuns: new Set(),
+      of: null, obs: null, installed: false, done: false, newEffects: [] };
+  }
+  const root = c => { while (c.up) c = c.up; return c; };
+  const same = (a, b) => !!a && !!b && root(a) === root(b);
+  // true when the waiting state of H is visible in the world of C
+  function ahead(H, C) {
+    H = root(H); C = root(C);
+    if (H === C) return true;
+    if (H.kind === "guess") for (const a of H.acts) if (root(a.A) === C) return true;
+    return false;
+  }
+  function actBetween(G, C) { for (const a of root(G).acts) if (root(a.A) === root(C)) return a; return null; }
+  // C arrives at a node where D holds the waiting run
+  function relation(C, D) {
+    C = root(C); D = root(D);
+    if (C.kind === "obs" && C.of && root(C.of) === D) return "front";
+    if (D.kind === "obs" && D.of && root(D.of) === C) return "behind";
+    let a = C.kind === "guess" ? actBetween(C, D) : null;
+    if (a) return a.ended ? "merge" : "front";
+    a = D.kind === "guess" ? actBetween(D, C) : null;
+    if (a) return a.ended ? "merge" : "behind";
+    return "merge";
+  }
+  function workOf(C) {
+    C = root(C);
+    let w = work.get(C);
+    if (!w) work.set(C, (w = { changed: new Set(), force: new Set(), refresh: new Set() }));
+    return w;
+  }
+
+  // ---------------------------------------------------------------- reading
+  function runIn(n, C) {
+    if (!C) return null;
+    if (n.t && !n.t.dead && ahead(n.t.change, C)) return n.t;
+    if (n.w && !n.w.dead && ahead(n.w.change, C)) return n.w;
+    return null;
+  }
+  const depsIn = (n, C) => { const r = runIn(n, C); return (r ? r.deps : n.deps) || EMPTY; };
+  function join(H) {
+    if (!ses || !curNode || !curNode.fresh) return;
+    const C = root(ses.C); H = root(H);
+    if (C.kind === "obs" || H.kind === "obs" || H === C || H.done) return;
+    if (ahead(C, H)) return; // C is a guess ahead of H: it does not see H
+    ses.joins.add(H);
+  }
+  function valueIn(x, C, mayJoin) {
+    if (C && C.writes.has(x)) return C.writes.get(x);
+    if (x.wc) {
+      const H = root(x.wc);
+      if (!H.done && H.writes.has(x)) {
+        if (C && ahead(H, C)) return H.writes.get(x);
+        if (mayJoin) join(H);
+      }
+    }
+    if (x.kind !== SIGNAL) {
+      const r = runIn(x, C);
+      if (r) {
+        if (r.state !== OK && !r.quiet) throw new NotReady(x);
+        return r.value;
+      }
+      if (x.w && mayJoin) join(x.w.change);
+      if (!x.hasValue) throw new NotReady(x);
+    }
+    return x.value;
+  }
+  function read(x) {
+    if (x.disposed) return x.value;
+    if (probing) probing.push(x);
+    if (curRun) curRun.deps.add(x);
+    if (ses) {
+      update(x);
+      if (x.kind === MEMO && x.odeps && !ses.state.has(x) && !runIn(x, root(ses.C)) && deferrable(x)) evalNode(x);
+      return valueIn(x, root(ses.C), true);
+    }
+    return valueIn(x, null, false);
+  }
+
+  // ---------------------------------------------------------------- observations
+  function pendingOf(x) {
+    if (x.w && !x.w.dead && !(x.w.quiet && x.w.q === x.q)) return root(x.w.change);
+    if (x.opt) return pendingOf(x.src);
+    if (x.kind === SIGNAL && x.wc) { const H = root(x.wc); if (!H.done && H.writes.has(x)) return H; }
+    return null;
+  }
+  // tell the readers of an observation only when what they observe changed
+  function obsTouch(x, exclude) {
+    if (!x.oObs) return;
+    const p = pendingOf(x);
+    let v = x.value;
+    if (x.wc && !root(x.wc).done && root(x.wc).writes.has(x)) v = root(x.wc).writes.get(x);
+    else if (x.w && !x.w.dead && (x.w.state === OK || x.w.quiet)) v = x.w.value;
+    if (x.obsP === p && eq(x.obsV, v)) return;
+    x.obsP = p; x.obsV = v;
+    for (const r of x.oObs) if (!r.disposed && !(exclude && exclude.has(r))) obsQ.push({ r, H: p });
+  }
+  function observe(x) {
+    if (!curNode) return;
+    (curRun.odeps ||= new Set()).add(x);
+    for (let y = x; y; y = y.opt ? y.src : null) {
+      if (!y.oObs) { y.oObs = new Set(); y.obsP = pendingOf(y); y.obsV = y.value; }
+      y.oObs.add(curNode);
+    }
+  }
+  function probe(arg) {
+    if (arg.node) return [arg.node];
+    const p = probing, r = curRun; probing = []; curRun = null;
+    try { arg(); } catch (e) { if (!(e instanceof NotReady)) throw e; }
+    const out = probing; probing = p; curRun = r; return out;
+  }
+  function isPending(arg) {
+    const C = ses ? root(ses.C) : null;
+    let res = false;
+    for (const x of probe(arg)) {
+      observe(x);
+      const H = pendingOf(x);
+      if (H && !(C && ahead(H, C))) res = true;
+    }
+    return res;
+  }
+  function latest(arg) {
+    const x = arg.node; observe(x);
+    const C = ses ? root(ses.C) : null;
+    if (C && !(C.kind === "obs")) return read(x);
+    if (x.wc) { const H = root(x.wc); if (!H.done && H.writes.has(x)) return H.writes.get(x); }
+    if (x.w && !x.w.dead && (x.w.state === OK || x.w.quiet)) return x.w.value;
+    if (curRun) curRun.deps.add(x);
+    return valueIn(x, null, false);
+  }
+
+  // ---------------------------------------------------------------- sessions
+  function markObservers(x, level) {
+    for (const set of [x.sObs, x.wObs]) for (const o of set) {
+      if (o.disposed || o.kind === EFFECT) continue;
+      if (!depsIn(o, root(ses.C)).has(x)) continue;
+      const cur = ses.state.get(o);
+      if (cur === DIRTY || cur === level) continue;
+      ses.state.set(o, level); ses.order.push(o);
+      if (!cur) markObservers(o, CHECK);
+    }
+  }
+  function setDirty(o) {
+    if (o.disposed || o.kind !== MEMO) return;
+    const cur = ses.state.get(o);
+    if (cur === DIRTY) return;
+    ses.state.set(o, DIRTY); ses.order.push(o);
+    if (!cur) markObservers(o, CHECK);
+  }
+  function update(x) {
+    const st = ses.state.get(x);
+    if (!st || x.kind !== MEMO) return;
+    if (st === CHECK) {
+      for (const d of depsIn(x, root(ses.C))) { update(d); if (ses.state.get(x) === DIRTY) break; }
+      if (ses.state.get(x) !== DIRTY) { ses.state.delete(x); return; }
+    }
+    if (!ses.lateOK && deferrable(x)) return; // stays DIRTY, handled at the end of the session
+    ses.state.delete(x);
+    evalNode(x);
+  }
+  // a node whose screen run observes the very change being propagated
+  function deferrable(n) {
+    if (!n.odeps || root(ses.C).kind === "obs") return false;
+    const C = root(ses.C);
+    for (const x of n.odeps) { if (C.writes.has(x)) return true; const r = x.w; if (r && same(r.change, C)) return true; }
+    return false;
+  }
+  function hasWaits(C) {
+    if (C.gates.size) return true;
+    for (const n of C.runs) if (n.w.state !== OK) return true;
+    for (const n of C.tRuns) if (n.t.state !== OK) return true;
+    return false;
+  }
+  function ready(C) {
+    if (hasWaits(C)) return false;
+    for (const e of owedAll) if (root(e.X) === C) return false;
+    return true;
+  }
+  function owe(X, n, by) {
+    for (const e of owedAll) if (e.n === n && same(e.X, X)) { e.by = by; return; }
+    owedAll.add({ X, n, by }); stats.turns++;
+    trace && trace("turn: change", root(X).id, "waits at", n.name, "behind", root(by).id);
+  }
+  function release(by) {
+    for (const e of [...owedAll]) if (same(e.by, by)) {
+      owedAll.delete(e);
+      if (!root(e.X).done && !e.n.disposed) { workOf(e.X).force.add(e.n); settleQ.add(root(e.X)); }
+    }
+  }
+
+  function dropRun(n, run, replacement) {
+    if (!run || run.dead) return;
+    run.dead = true;
+    if (run.state === PENDING) stats.wasted++;
+    const other = n.w === run ? n.t : n.w;
+    for (const d of run.deps) if (!(other && !other.dead && other.deps.has(d)) && !(replacement && replacement.deps.has(d))) d.wObs.delete(n);
+    if (run.rows) {
+      for (const row of run.rows.values()) if (!row.onScreen && !(replacement && replacement.rows && replacement.rows.get(row.key) === row)) disposeRow(row, run.change);
+    }
+    for (const c of run.children) dispose(c);
+    const C = root(run.change);
+    if (n.w === run) { n.w = null; C.runs.delete(n); }
+    if (n.t === run) { n.t = null; C.tRuns.delete(n); }
+  }
+  function disposeRow(row, C) {
+    for (const c of row.nodes) dispose(c);
+    if (C) root(C).writes.delete(row.idx);
+    row.idx.disposed = true;
+  }
+  function dispose(n) {
+    if (n.disposed) return;
+    n.disposed = true;
+    if (n.deps) for (const d of n.deps) d.sObs.delete(n);
+    if (n.w) dropRun(n, n.w);
+    if (n.t) dropRun(n, n.t);
+    if (n.children) for (const c of n.children) dispose(c);
+    if (n.screenRows) for (const row of n.screenRows.values()) disposeRow(row, null);
+    effectQueue.delete(n);
+  }
+
+  function sameInputs(n, C) {
+    for (const d of n.deps) {
+      let v;
+      try { v = valueIn(d, C, false); } catch (e) { if (e instanceof NotReady) return false; throw e; }
+      if (!eq(v, d.value)) return false;
+      if (d.kind === MEMO && runIn(d, C) && runIn(d, C).quiet) return false;
+    }
+    return true;
+  }
+  const visible = r => (r.state === OK || r.quiet ? r.value : NotReady);
+
+  function evalNode(n) {
+    let C = root(ses.C);
+    let existing = runIn(n, C);
+    if (existing && !same(existing.change, C)) existing = null; // a guess ahead of C holds it
+    const forced = ses.forced.has(n);
+    let toT = false;
+    const held = n.w && !n.w.dead && !same(n.w.change, C) ? n.w : null;
+    if (held) {
+      const D = root(held.change), rel = relation(C, D);
+      if (rel === "behind") { owe(C, n, D); return; }
+      if (ses.tentative) toT = true;
+      else if (rel === "front") { dropRun(n, held); owe(D, n, C); }
+      else { merge(C, D); C = root(ses.C); if (!forced && !ses.state.has(n)) { setDirty(n); } ses.state.delete(n); existing = runIn(n, C); }
+    }
+    if (n.opt && n.guess && authority(n, C)) return;
+    if (n.opt && !n.guess && n.wc) { // a confirmed guess that has not shown yet still holds the value
+      const H = root(n.wc);
+      if (!H.done && H.writes.has(n) && ahead(H, root(ses.C))) {
+        let a = NotReady;
+        try { update(n.src); a = valueIn(n.src, root(ses.C), false); } catch (e) { if (!(e instanceof NotReady)) throw e; }
+        if (a === NotReady || eq(a, H.writes.get(n))) return;
+        H.writes.delete(n); n.wc = null; workOf(H).changed.add(n); settleQ.add(H);
+      }
+    }
+    C = root(ses.C);
+    existing = runIn(n, C); if (existing && !same(existing.change, C)) existing = null;
+    if (existing && !forced && n.hasValue && n.deps && !n.odeps && !n.isList && sameInputs(n, C)) {
+      // the world no longer differs from the screen here: no waiting run is needed
+      const differed = !eq(visible(existing), n.value);
+      dropRun(n, existing);
+      if (differed) markObservers(n, DIRTY);
+      ses.touched.add(n);
+      return;
+    }
+    const refreshing = ses.refresh.has(n);
+    const run = { node: n, change: C, deps: new Set(), odeps: null, children: [], state: OK, value: undefined, q: 0, quiet: false, dead: false, rows: null };
+    stats.evals++; stats.runs++; trace && trace("eval", n.name, "in", C.id, C.kind, forced ? "forced" : "", refreshing ? "refresh" : "");
+    const pn = curNode, pr = curRun, po = owner;
+    curNode = n; curRun = run; owner = run.children;
+    try {
+      const v = n.fn(n.value, run);
+      if (v && typeof v.then === "function") {
+        run.state = PENDING;
+        if (refreshing && (existing ? existing.state === OK || existing.quiet : n.hasValue)) { run.quiet = true; run.value = existing ? existing.value : n.value; }
+        v.then(x => land(run, x));
+      } else run.value = v;
+    } catch (e) {
+      if (e instanceof NotReady) run.state = BLOCKED; else throw e;
+    } finally { curNode = pn; curRun = pr; owner = po; }
+    C = root(ses.C); run.change = C;
+    run.q = refreshing ? (existing ? existing.q : n.q) : ++qCounter;
+    const before = existing ? visible(existing) : n.hasValue ? n.value : NotReady;
+    if (existing) dropRun(n, existing, run);
+    if (toT && n.w && !n.w.dead && !same(n.w.change, C)) { if (n.t) dropRun(n, n.t, run); n.t = run; C.tRuns.add(n); }
+    else { n.w = run; C.runs.add(n); }
+    for (const d of run.deps) d.wObs.add(n);
+    if (!eq(before, visible(run))) markObservers(n, DIRTY);
+    ses.touched.add(n);
+  }
+
+  const awaiting = new Set(); // guessed values whose actions ended while a re-ask was out
+  function inFlight(x, C) {
+    const r = runIn(x, C);
+    if (r && r.state === PENDING) return true;
+    for (const d of depsIn(x, C)) if (d.kind === MEMO && !d.opt && inFlight(d, C)) return true;
+    return false;
+  }
+  // The authority of a guessed value answered or changed. Returns true when n needs no run.
+  function authority(n, C) {
+    const g = n.guess;
+    const allEnded = [...g.acts].every(a => a.ended);
+    const A = root([...g.acts][0].A);
+    const srcRun = runIn(n.src, C);
+    const srcQ = srcRun ? srcRun.q : n.src.q;
+    const newQuestion = g.q !== undefined && srcQ !== g.q && !allEnded;
+    trace && trace("authority", n.name, { allEnded, srcState: srcRun && srcRun.state, srcQ, gq: g.q, world: C.id });
+    let a;
+    if (!newQuestion && inFlight(n.src, C)) { if (allEnded) awaiting.add(n); return true; } // something authoritative is in flight (D-35)
+    awaiting.delete(n);
+    try { update(n.src); a = valueIn(n.src, C, false); }
+    catch (e) {
+      if (!(e instanceof NotReady)) throw e;
+      if (newQuestion && C !== A && !A.done) merge(C, A);
+      return true;
+    }
+    n.base = a;
+    if (newQuestion) { if (C !== A && !A.done) merge(C, A); return true; } // held with the guess's hold (D-33, S-44)
+    if (g.q === undefined && !allEnded) return true;
+    n.guess = null;
+    for (const act of g.acts) act.guesses.delete(n);
+    if (eq(a, g.value)) { trace && trace("confirm", n.name); return true; } // silent (D-34)
+    const G = root(g.G);
+    if (!G.done && G.writes.has(n) && !g.shown) { // never shown: void
+      G.writes.delete(n); if (n.wc && same(n.wc, G)) n.wc = null;
+      workOf(G).changed.add(n); settleQ.add(G); stats.voided++;
+      trace && trace("void", n.name);
+    }
+    if (C !== A && !A.done) merge(C, A);
+    ses.forced.add(n);
+    return false; // evaluate n as a plain derivation of its authority, as the hold's work
+  }
+
+  function merge(C, D) {
+    C = root(C); D = root(D);
+    if (C === D) return C;
+    stats.merges++;
+    trace && trace("merge", C.id, D.id);
+    const cross = [];
+    for (const [X, Y] of [[C, D], [D, C]]) {
+      const xs = [...X.writes.keys(), ...X.runs, ...X.tRuns];
+      for (const x of xs) for (const set of [x.sObs, x.wObs]) for (const o of set) {
+        if (o.kind !== MEMO || o.disposed) continue;
+        if (X === D && C.writes.has(x)) continue; // C's own write wins: its runs already saw it
+        for (const r of [o.w, o.t]) if (r && !r.dead && root(r.change) === Y && r.deps.has(x)) cross.push(o);
+      }
+    }
+    // D joins C
+    D.up = C;
+    for (const [k, v] of D.writes) if (!C.writes.has(k)) C.writes.set(k, v);
+    for (const n of D.runs) C.runs.add(n);
+    for (const n of D.tRuns) C.tRuns.add(n);
+    for (const g of D.gates) C.gates.add(g);
+    for (const a of D.acts) C.acts.add(a);
+    if (C.kind !== D.kind) C.kind = C.kind === "guess" || D.kind === "guess" ? "guess" : "plain";
+    C.installed = C.installed || D.installed;
+    C.newEffects.push(...D.newEffects);
+    if (D.obs && !C.obs) { C.obs = D.obs; D.obs.of = C; }
+    const wd = work.get(D);
+    if (wd) { work.delete(D); const wc = workOf(C); for (const k of ["changed", "force", "refresh"]) for (const x of wd[k]) wc[k].add(x); }
+    settleQ.delete(D); settleQ.add(C);
+    // a node that now has two runs in one change keeps the newer (its t run)
+    for (const n of [...C.tRuns]) if (n.w && same(n.w.change, C)) {
+      const t = n.t; for (const o of n.wObs) if (o.w && same(o.w.change, C) && o.w.deps.has(n)) cross.push(o);
+      n.t = null; C.tRuns.delete(n); dropRun(n, n.w, t); n.w = t; C.runs.add(n); cross.push(n);
+    }
+    if (ses && same(ses.C, C)) { ses.C = C; for (const o of cross) setDirty(o); }
+    else { const w = workOf(C); for (const o of cross) w.force.add(o); }
+    return C;
+  }
+
+  function sessWrite(sig, v) {
+    const C = root(ses.C);
+    const cur = valueIn(sig, C, false);
+    if (eq(cur, v)) return;
+    if (eq(sig.value, v)) { C.writes.delete(sig); if (sig.wc && same(sig.wc, C)) sig.wc = null; }
+    else { C.writes.set(sig, v); sig.wc = C; }
+    markObservers(sig, DIRTY);
+  }
+
+  function runSession(C0, w, tentative, body) {
+    const prev = ses;
+    ses = { C: root(C0), state: new Map(), order: [], joins: new Set(), touched: new Set(), tentative, forced: new Set(), refresh: new Set(), lateOK: false };
+    try {
+      if (body) body();
+      if (w) {
+        for (const n of w.refresh) { ses.refresh.add(n); ses.forced.add(n); setDirty(n); }
+        for (const n of w.force) { ses.forced.add(n); setDirty(n); }
+        for (const x of w.changed) markObservers(x, DIRTY);
+      }
+      for (;;) {
+        while (ses.order.length) { const o = ses.order.shift(); if (ses.state.has(o) && !o.disposed) update(o); }
+        // nodes that observe this change go last (S-51): behind the screen if the change waits anyway
+        const late = [...ses.state.keys()].filter(o => ses.state.get(o) === DIRTY && !o.disposed);
+        if (late.length) {
+          const C = root(ses.C);
+          if (hasWaits(C)) {
+            for (const o of late) { ses.state.delete(o); owe(C, o, obsFor(C)); obsQ.push({ r: o, H: C }); }
+          } else { ses.lateOK = true; for (const o of late) update(o); ses.lateOK = false; }
+          continue;
+        }
+        if (ses.joins.size) { for (const H of ses.joins) if (!same(H, ses.C)) merge(ses.C, H); ses.joins.clear(); ses.C = root(ses.C); continue; }
+        if (ses.tentative && !ready(root(ses.C))) { ses.tentative = false; resolveContests(); continue; }
+        break;
+      }
+      const C = root(ses.C);
+      if (ses.tentative) publish(C);
+      else {
+        C.installed = true; settleQ.add(C);
+        if (C.kind !== "obs") for (const x of [...ses.touched, ...C.writes.keys()]) obsTouch(x);
+      }
+      return C;
+    } finally { ses = prev; }
+  }
+  function resolveContests() {
+    let C = root(ses.C);
+    for (const n of [...C.tRuns]) {
+      const t = n.t;
+      if (!n.w || n.w.dead) { n.t = null; C.tRuns.delete(n); n.w = t; C.runs.add(n); continue; }
+      const D = root(n.w.change), rel = same(D, C) ? "same" : relation(C, D);
+      if (rel === "behind") { dropRun(n, t); owe(C, n, D); continue; }
+      if (rel === "front") {
+        for (const o of n.wObs) if (o.w && same(o.w.change, D) && o.w.deps.has(n)) workOf(D).force.add(o);
+        dropRun(n, n.w, t); owe(D, n, C);
+        n.t = null; C.tRuns.delete(n); n.w = t; C.runs.add(n);
+        continue;
+      }
+      C = merge(C, D); ses.C = C;
+    }
+  }
+
+  function obsFor(H) {
+    H = root(H);
+    if (!H.obs || H.obs.done) { H.obs = mkChange("obs"); H.obs.of = H; }
+    return H.obs;
+  }
+  function runObs() {
+    const items = obsQ.splice(0);
+    const byH = new Map();
+    for (const { r, H } of items) {
+      if (r.disposed) continue;
+      const k = H && !root(H).done ? root(H) : null;
+      if (!byH.has(k)) byH.set(k, new Set());
+      byH.get(k).add(r);
+    }
+    for (const [H, readers] of byH) {
+      const F = H ? obsFor(H) : mkChange("obs");
+      const memos = [...readers].filter(r => r.kind === MEMO), effects = [...readers].filter(r => r.kind === EFFECT);
+      F.newEffects.push(...effects);
+      if (F.installed) { for (const m of memos) workOf(F).force.add(m); settleQ.add(F); }
+      else runSession(F, { changed: EMPTY, force: new Set(memos), refresh: EMPTY }, true);
+    }
+  }
+
+  // ---------------------------------------------------------------- showing
+  function publish(C) {
+    C = root(C);
+    if (C.done) return;
+    C.done = true; stats.published++;
+    trace && trace("publish", C.id, C.kind);
+    const changed = [], shown = new Set(), lost = [];
+    for (const [sig, v] of C.writes) {
+      if (sig.disposed) continue;
+      if (sig.wc && same(sig.wc, C)) sig.wc = null;
+      if (sig.guess && same(sig.guess.G, C)) sig.guess.shown = true;
+      lost.push(sig);
+      if (!eq(sig.value, v) || !sig.hasValue) { sig.value = v; sig.hasValue = true; changed.push(sig); }
+    }
+    const rule3 = [];
+    for (const [set, slot] of [[C.runs, "w"], [C.tRuns, "t"]]) for (const n of set) {
+      const r = n[slot]; n[slot] = null;
+      if (n.disposed || !r || r.dead) continue;
+      if (C.writes.has(n)) { r.dead = true; for (const c of r.children) dispose(c); continue; } // a guess on the node outranks a derivation of its authority
+      shown.add(n); lost.push(n);
+      if (n.children) for (const c of n.children) dispose(c);
+      if (n.deps) for (const d of n.deps) if (!r.deps.has(d)) d.sObs.delete(n);
+      const other = n.w && !n.w.dead ? n.w : null;
+      for (const d of r.deps) { d.sObs.add(n); if (!(other && other.deps.has(d))) d.wObs.delete(n); }
+      if (n.isList) {
+        for (const [k, row] of n.screenRows) if (r.rows.get(k) !== row) disposeRow(row, null);
+        for (const row of r.rows.values()) row.onScreen = true;
+        n.screenRows = r.rows;
+      }
+      n.deps = r.deps; n.odeps = r.odeps; n.children = r.children; n.q = r.q; n.fresh = false;
+      if (!n.hasValue || !eq(n.value, r.value)) { n.value = r.value; n.hasValue = true; changed.push(n); if (other) rule3.push(n); }
+    }
+    C.runs.clear(); C.tRuns.clear();
+    for (const x of changed) {
+      for (const o of x.sObs) if (o.kind === EFFECT && !o.disposed) effectQueue.add(o);
+      // other changes that read x from the screen re-derive
+      for (const o of x.wObs) for (const r of [o.w, o.t]) {
+        if (!r || r.dead || !r.deps.has(x)) continue;
+        const D = root(r.change);
+        if (D.done || D.writes.has(x) || runIn(x, D)) continue;
+        workOf(D).changed.add(x); settleQ.add(D);
+      }
+    }
+    // rule 3: a waiting run derives from the screen's value of its own node
+    for (const n of rule3) {
+      const D = root(n.w.change);
+      if (C.kind === "obs" && C.of && root(C.of) === D) continue; // a change does not depend on observations of itself
+      workOf(D).force.add(n); settleQ.add(D);
+    }
+    for (const e of C.newEffects) if (!e.disposed) effectQueue.add(e);
+    if (C.obs && !C.obs.done) dropChange(C.obs);
+    if (C.kind !== "obs" || !C.of) for (const x of lost) obsTouch(x, shown);
+    release(C);
+  }
+  function dropChange(F) {
+    F = root(F);
+    if (F.done) return;
+    F.done = true;
+    for (const n of [...F.runs]) dropRun(n, n.w);
+    for (const n of [...F.tRuns]) dropRun(n, n.t);
+    for (const sig of F.writes.keys()) if (sig.wc && same(sig.wc, F)) sig.wc = null;
+    work.delete(F); settleQ.delete(F);
+    release(F);
+  }
+  function trySettle(C) {
+    C = root(C);
+    if (C.done || !C.installed) return;
+    if (C.kind === "guess" && !C.writes.size && !C.runs.size && !C.tRuns.size && !C.gates.size) { dropChange(C); return; }
+    if (ready(C)) publish(C);
+  }
+  function runEffect(n) {
+    if (n.disposed) return;
+    const run = { deps: new Set(), odeps: null };
+    const pn = curNode, pr = curRun;
+    curNode = n; curRun = run;
+    let v, ok = true;
+    try { v = n.fn(n.value); } catch (e) { if (e instanceof NotReady) ok = false; else throw e; } finally { curNode = pn; curRun = pr; }
+    if (n.deps) for (const d of n.deps) if (!run.deps.has(d)) d.sObs.delete(n);
+    for (const d of run.deps) d.sObs.add(n);
+    n.deps = run.deps; n.odeps = run.odeps;
+    if (ok) { n.value = v; n.hasValue = true; if (n.cb) n.cb(v); }
+  }
+  function pump() {
+    if (pumping || ses) return;
+    pumping = true;
+    try {
+      for (let guard = 0; ; guard++) {
+        if (guard > 100000) throw new Error("engine does not settle");
+        if (work.size) {
+          const [C0, w] = work.entries().next().value; work.delete(C0);
+          const C = root(C0);
+          if (C.done) continue;
+          if (C !== C0) { const m = workOf(C); for (const k of ["changed", "force", "refresh"]) for (const x of w[k]) m[k].add(x); continue; }
+          runSession(C, w, C.kind !== "plain" && !C.installed);
+          continue;
+        }
+        if (obsQ.length) { runObs(); continue; }
+        if (settleQ.size) { const C = settleQ.values().next().value; settleQ.delete(C); trySettle(C); continue; }
+        if (effectQueue.size) { const e = effectQueue.values().next().value; effectQueue.delete(e); runEffect(e); continue; }
+        break;
+      }
+    } finally { pumping = false; }
+  }
+  function land(run, v) {
+    if (run.dead) return;
+    run.state = OK; run.quiet = false; run.value = v;
+    const C = root(run.change);
+    workOf(C).changed.add(run.node); settleQ.add(C);
+    for (const n of awaiting) {
+      if (!n.guess || n.disposed) { awaiting.delete(n); continue; }
+      const A = root([...n.guess.acts][0].A);
+      if (A.done) { const F = mkChange("plain"); for (const a of n.guess.acts) a.A = F; workOf(F).force.add(n); } else workOf(A).force.add(n);
+    }
+    pump();
+  }
+
+  // ---------------------------------------------------------------- writes
+  function ensureBatch() { return (batch ||= { plain: [], guesses: [], refresh: [] }); }
+  function startWrite(C, sig, v) {
+    C = root(C);
+    let cur; try { cur = valueIn(sig, C, false); } catch { cur = NotReady; }
+    if (eq(cur, v)) return C;
+    if (sig.wc && !same(sig.wc, C)) { const D = root(sig.wc); if (!D.done && D.writes.has(sig) && relation(C, D) === "merge") C = merge(C, D); }
+    C.writes.set(sig, v); sig.wc = C;
+    workOf(C).changed.add(sig);
+    return C;
+  }
+  function flush() {
+    if (ses || pumping) return;
+    while (batch) {
+      const b = batch; batch = null;
+      const frames = new Map(); // action or null -> { plain, guesses, refresh }
+      const frame = a => { if (!frames.has(a)) frames.set(a, { plain: [], guesses: [], refresh: [] }); return frames.get(a); };
+      for (const k of ["plain", "guesses", "refresh"]) for (const e of b[k]) frame(e.act)[k].push(e);
+      const implicit = [];
+      for (const [act0, f] of frames) {
+        let act = act0;
+        if (!act && (f.guesses.length || f.plain.length || f.refresh.length)) {
+          act = { A: mkChange("plain"), ended: true, guesses: new Set(), implicit: true };
+          if (f.guesses.length) implicit.push(act);
+        }
+        const newGuesses = [];
+        if (f.guesses.length) {
+          let G = mkChange("guess"); G.acts.add(act);
+          for (const { node, v } of f.guesses) {
+            const old = node.guess;
+            if (old && !root(old.G).done) G = merge(G, old.G);
+            const acts = new Set(old ? old.acts : []); acts.add(act);
+            node.guess = { value: v, acts, G, q: undefined, shown: !!old && old.shown && false };
+            act.guesses.add(node);
+            G.writes.set(node, v); node.wc = G; workOf(G).changed.add(node);
+            newGuesses.push(node);
+          }
+        }
+        let A = root(act.A);
+        for (const { node, v } of f.plain) A = startWrite(A, node, v);
+        for (const { node } of f.refresh) { workOf(A).refresh.add(node); A.installed = A.installed || false; }
+        pump();
+        for (const node of newGuesses) if (node.guess) { const r = runIn(node.src, root(act.A)); node.guess.q = r ? r.q : node.src.q; }
+      }
+      pump();
+      for (const act of implicit) { finalize(act); }
+      pump();
+    }
+    pump();
+  }
+  function finalize(act) {
+    const A = root(act.A);
+    for (const n of [...act.guesses]) {
+      const g = n.guess;
+      if (!g || !g.acts.has(act)) { act.guesses.delete(n); continue; }
+      if ([...g.acts].some(a => !a.ended)) continue;
+      if (A.done) { // the frame is over: decide in a fresh change
+        const C = mkChange("plain"); for (const a of g.acts) a.A = C; workOf(C).force.add(n);
+      } else workOf(A).force.add(n);
+    }
+  }
+  function endAction(act) {
+    act.ended = true;
+    const A = root(act.A);
+    A.gates.delete(act);
+    for (const e of [...owedAll]) { // turns between this action and its guesses end: they merge
+      const X = root(e.X), by = root(e.by);
+      if (X.done || by.done) continue;
+      if ((X === A && by.acts.has(act)) || (by === A && X.acts.has(act))) { owedAll.delete(e); const M = merge(X, by); workOf(M).force.add(e.n); }
+    }
+    finalize(act);
+    settleQ.add(root(act.A));
+    pump();
+  }
+
+  // ---------------------------------------------------------------- public
+  function createSignal(v, name) {
+    const n = sigNode(v, name);
+    const set = x => { const val = typeof x === "function" ? x(pendingValue(n)) : x; ensureBatch().plain.push({ node: n, v: val, act: curAction }); return val; };
+    return [getter(n), set];
+  }
+  function pendingValue(n) { // what a setter function sees: the newest proposal
+    if (batch) for (let i = batch.plain.length - 1; i >= 0; i--) if (batch.plain[i].node === n) return batch.plain[i].v;
+    if (n.wc) { const H = root(n.wc); if (!H.done && H.writes.has(n)) return H.writes.get(n); }
+    return n.value;
+  }
+  function inSession(fn) {
+    if (ses) return fn();
+    const M = mkChange("plain");
+    let out;
+    runSession(M, null, false, () => { out = fn(); });
+    pump();
+    return out;
+  }
+  function createMemo(fn, name) { const n = mkNode(MEMO, fn, name); inSession(() => evalNode(n)); return getter(n); }
+  function createEffect(fn, cb, name) {
+    const n = mkNode(EFFECT, fn, name); n.cb = cb;
+    if (ses) root(ses.C).newEffects.push(n); else { effectQueue.add(n); pump(); }
+  }
+  function createOptimistic(init, name) {
+    let src;
+    if (typeof init === "function") { const sn = mkNode(MEMO, init, name + ".source"); inSession(() => evalNode(sn)); src = sn; }
+    else src = sigNode(init, name + ".base");
+    const n = mkNode(MEMO, () => read(src), name); n.opt = true; n.src = src; n.guess = null;
+    inSession(() => evalNode(n));
+    const set = v => { ensureBatch().guesses.push({ node: n, v, act: curAction }); };
+    const g = getter(n); g.source = src;
+    return [g, set];
+  }
+  function refresh(g) { let n = g.node; if (n.opt) n = n.src; ensureBatch().refresh.push({ node: n, act: curAction }); }
+  function action(gen) {
+    return (...args) => {
+      const act = { A: mkChange("plain"), ended: false, guesses: new Set() };
+      act.A.gates.add(act); act.A.installed = true;
+      const it = gen(...args);
+      let done; const finished = new Promise(r => (done = r));
+      const step = (v, isErr) => {
+        const pa = curAction; curAction = act;
+        let r;
+        try { r = isErr ? it.throw(v) : it.next(v); } finally { curAction = pa; }
+        flush();
+        if (r.done) { endAction(act); flush(); done(); return; }
+        Promise.resolve(r.value).then(x => step(x), e => step(e, true));
+      };
+      step();
+      act.finished = finished;
+      return act;
+    };
+  }
+  function mapList(listFn, rowFn, keyFn = x => x, name) {
+    const n = mkNode(MEMO, null, name); n.isList = true; n.screenRows = new Map();
+    n.fn = (prev, run) => {
+      const arr = listFn() || [];
+      const own = runIn(n, root(ses.C));
+      const ownRows = own && same(own.change, ses.C) ? own.rows : null;
+      const rows = new Map(), out = [];
+      arr.forEach((item, i) => {
+        const k = keyFn(item);
+        let row = (ownRows && ownRows.get(k)) || n.screenRows.get(k);
+        if (!row) {
+          row = { key: k, idx: sigNode(i, "index"), nodes: [], result: undefined, onScreen: false };
+          const po = owner; owner = row.nodes;
+          try { row.result = rowFn(item, getter(row.idx)); } finally { owner = po; }
+        }
+        rows.set(k, row); sessWrite(row.idx, i); out.push(row.result);
+      });
+      run.rows = rows;
+      return out;
+    };
+    inSession(() => evalNode(n));
+    return getter(n);
+  }
+  function createRoot(fn) {
+    const nodes = [];
+    const po = owner; owner = nodes;
+    let out;
+    try { out = inSession(fn); } finally { owner = po; }
+    pump();
+    return { value: out, dispose: () => nodes.forEach(dispose) };
+  }
+  const untrack = fn => { const r = curRun; curRun = null; try { return fn(); } finally { curRun = r; } };
+  return { createSignal, createMemo, createEffect, createOptimistic, createRoot, action, flush, isPending, latest, refresh, mapList, untrack, stats,
+    debug: { owed: () => owedAll.size, waiting: n => !!(n.node.w || n.node.t) } };
+}
