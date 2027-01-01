@@ -44,6 +44,7 @@ for (const consumedToo of [false, true]) test("reader switches between latest an
   await t.step(() => { setId(2); setMode("latest"); });
   if (consumedToo) { // the mode write is part of a held change (F-1): the reader on screen still observes, and reports the hold
     assert.equal(scr(), "busy");
+    assert.deepEqual([t.debug.subscribers(data), t.debug.subscribers(id)], [1, 0], "the waiting run's latest() subscribes when its change shows, not before");
     await t.answer();
     assert.deepEqual([t.debug.subscribers(data), t.debug.subscribers(id)], [0, 1]);
   }
