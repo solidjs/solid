@@ -20,6 +20,6 @@
   },
   "devDependencies": {
     "@solidjs/vite-plugin": "3.0.0-next.50",
-    "vite": "^8.0.0"
+    "vite": "^7.3.8"
   }
 }
