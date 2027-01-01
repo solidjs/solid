@@ -1013,7 +1013,12 @@ function laneSeam(l: Transaction, leaked: boolean): void {
   // its answer together (F-6), and the re-derivation follows next round
   // (#4677: `pending: true` on an async memo over `isPending(id)` beside a
   // binding still `false`). Restoring a run `reruns` skipped changes nothing.
-  else if (l._queues[0].length > v.length)
+  // Nor is a run skipped whose old content goes below: the re-derivation may
+  // wait, and the screen would keep what was cleaned up (F-2).
+  else if (
+    l._queues[0].length > v.length ||
+    v.some(r => r._x!._pendingFirstChild || r._x!._pendingDisposal)
+  )
     l._queues[0].unshift(() => v.forEach(r => ((r as any)._modified = true)));
   for (let i = 0; i < l._nodes.length; i++) {
     const n = l._nodes[i] as Computed<any>;
