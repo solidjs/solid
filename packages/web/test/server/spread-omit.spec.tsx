@@ -83,3 +83,34 @@ describe("SSR spread respects omit() over a merge proxy (#3014)", () => {
     expect((viewOf(merged) as MergeView).table).toBe(0);
   });
 });
+
+test("a single omit spread reads the view once and only renders the winning getters", () => {
+  const reads: string[] = [];
+  const props = {
+    get size() {
+      reads.push("size");
+      return "large";
+    },
+    get class() {
+      reads.push("class");
+      return "shadowed";
+    },
+    get title() {
+      reads.push("title");
+      return "Card";
+    }
+  };
+  let lookups = 0;
+  const rest = new Proxy(omit(props, "size"), {
+    get(target, key, receiver) {
+      lookups++;
+      return Reflect.get(target, key, receiver);
+    }
+  });
+
+  const html = renderToString(() => <div {...rest} class="card" />);
+
+  expect(html).toContain('<div _hk=0 title="Card" class="card"></div>');
+  expect(reads).toEqual(["title"]);
+  expect(lookups).toBeLessThanOrEqual(1);
+});
