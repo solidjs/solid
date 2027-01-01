@@ -214,21 +214,23 @@ import type {
   Signal
 } from "./types.js";
 
-function pullCheckAncestors(p: Computed<any> | null, el: Computed<any>): boolean {
-  if (!p) return false;
-  if (pullCheckAncestors(creatorPass(p._parent), el)) return true;
-  if (
-    p._flags & REACTIVE_CHECK &&
-    p._height < el._height &&
-    !(p._flags & (REACTIVE_ZOMBIE | REACTIVE_RECOMPUTING_DEPS | REACTIVE_DISPOSED))
-  ) {
-    markHeap(dirtyQueue);
-    updateIfNecessary(p);
-    if (el._flags & REACTIVE_DISPOSED) return true;
-    if (el._flags & REACTIVE_ZOMBIE) return (deferZombie(el), true);
-    if (!(el._flags & REACTIVE_IN_HEAP)) return true;
-  }
-  return false;
+// Set once a computed reads its own child (REACTIVE_OWNER_READS); zero cost otherwise.
+let hasOwnerReads = 0;
+
+function pullCheckAncestors(o: Owner | null, el: Computed<any>): unknown {
+  const p = creatorPass(o);
+  return (
+    p &&
+    (pullCheckAncestors(p._parent, el) ||
+      (p._flags & REACTIVE_CHECK &&
+        p._height < el._height &&
+        !(p._flags & (REACTIVE_ZOMBIE | REACTIVE_RECOMPUTING_DEPS | REACTIVE_DISPOSED)) &&
+        (markHeap(dirtyQueue),
+        updateIfNecessary(p),
+        el._flags & REACTIVE_DISPOSED ||
+          (el._flags & REACTIVE_ZOMBIE && (deferZombie(el), 1)) ||
+          !(el._flags & REACTIVE_IN_HEAP))))
+  );
 }
 
 // A tracked effect's heap visit is its empty compute phase, then the user
@@ -259,13 +261,10 @@ GlobalQueue._update = el => {
   else if (!(laneAdoptHook && el._x?._parked && laneAdoptHook(el, 1))) {
     // An owner reading its own child stays below it (REACTIVE_OWNER_READS), so
     // pull live REACTIVE_CHECK ancestors top-down before running `el` (#5869).
-    const parent = creatorPass(el._parent);
     if (
+      hasOwnerReads &&
       !(el._flags & REACTIVE_LANE_DIRTY) &&
-      pullCheckAncestors(
-        el._flags & REACTIVE_OWNER_READS ? parent && creatorPass(parent._parent) : parent,
-        el
-      )
+      pullCheckAncestors(el._flags & REACTIVE_OWNER_READS ? el._parent!._parent : el._parent, el)
     )
       return;
     recompute(el);
@@ -1804,8 +1803,10 @@ export function pullComputed(owner: Computed<any>, c: Computed<any>): void {
   else if (c._config & CONFIG_FRESH_READ) updateIfNecessary(owner);
   const height = owner._height;
   // parent check is shallow, might need to be recursive
-  if (owner._parent === c) owner._flags |= REACTIVE_OWNER_READS;
-  else if (height >= c._height) liftOwned(c, (c._height = height + 1));
+  if (owner._parent === c) {
+    owner._flags |= REACTIVE_OWNER_READS;
+    hasOwnerReads = 1;
+  } else if (height >= c._height) liftOwned(c, (c._height = height + 1));
 }
 
 /** Dev: every read's diagnostics. `nodeValue`'s first landing serves a store
