@@ -34,6 +34,7 @@ import {
   isPending,
   latest,
   createDeferred,
+  until,
   from,
   refresh,
   affects,
@@ -266,6 +267,16 @@ const chartReading = createDeferred(() => temperature());
 // sensors. Deferring the selection could show a value under the wrong name.
 // If temperature() returns null synchronously on reset, chartReading()
 // also clears in that commit.
+
+// In an async handler, await a specific promise to follow that request.
+// To follow the current reading even if another request starts while you
+// wait, read the memo inside until. A pending read keeps waiting.
+async function takeReading() {
+  const reading = await until(() => ({ value: temperature() }));
+  return reading.value;
+}
+// The first truthy result ends the wait. The object lets even a settled
+// 0 or null end it. To wait through zero, use until(() => temperature() > 0).
 
 // External push source -> memo: from() takes a subscribe fn
 // ((next, error, complete) => unsubscribe), an Observable (RxJS, Symbol.observable)
