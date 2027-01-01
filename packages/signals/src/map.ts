@@ -1,5 +1,11 @@
 import { setStrictRead } from "./core/core.js";
-import { CONFIG_HELD, EFFECT_RENDER, STATUS_UNINITIALIZED } from "./core/constants.js";
+import {
+  CONFIG_HELD,
+  EFFECT_RENDER,
+  REACTIVE_DISPOSED,
+  REACTIVE_ZOMBIE,
+  STATUS_UNINITIALIZED
+} from "./core/constants.js";
 import { disposeChildren } from "./core/owner.js";
 import { laneStageHook, passLane } from "./core/scheduler.js";
 import {
@@ -460,6 +466,34 @@ function laneRows(d: any): void {
   }
 }
 
+/** Put a parked row back under the map's owner (#5609): unlink it from the
+ * pass frame's pending chain and clear the zombie marks `park` set. */
+function reviveRow(data: MapData, node: Root): void {
+  const c = data._owner._parentComputed!;
+  let prev: Owner | null = null,
+    cur = c._x!._pendingFirstChild;
+  while (cur !== null && cur !== node) {
+    prev = cur;
+    cur = cur._nextSibling;
+  }
+  if (cur === node) {
+    if (prev !== null) prev._nextSibling = node._nextSibling;
+    else c._x!._pendingFirstChild = node._nextSibling;
+  }
+  unmarkZombie(node);
+  const head = data._owner._firstChild;
+  node._parent = data._owner;
+  node._prevSibling = null;
+  node._nextSibling = head;
+  if (head !== null) head._prevSibling = node;
+  data._owner._firstChild = node;
+}
+
+function unmarkZombie(o: Owner): void {
+  (o as any)._flags &= ~REACTIVE_ZOMBIE;
+  for (let ch = o._firstChild; ch !== null; ch = ch._nextSibling) unmarkZombie(ch);
+}
+
 // Not a per-call closure: V8 drops a dead closure's optimized code at each major GC.
 function updateKeyedRows<Item, MappedItem>(
   this: MapData<Item, MappedItem>,
@@ -711,6 +745,19 @@ function updateKeyedRows<Item, MappedItem>(
       try {
         for (j = start; j <= newEnd; j++) {
           if (tempNodes[j - start] !== undefined) continue;
+          if (this._removed) {
+            const nk = this._key ? this._key(newItems[j]) : newItems[j];
+            const entry = this._removed.get(nk);
+            if (entry && !(entry.node._flags & REACTIVE_DISPOSED)) {
+              this._removed.delete(nk);
+              reviveRow(this, entry.node);
+              temp[j] = entry.mapping;
+              tempNodes[j - start] = entry.node;
+              rows && (rows[j - start] = entry.row!);
+              indexes && (indexes[j - start] = entry.index!);
+              continue;
+            }
+          }
           (created ??= []).push((tempNodes[j - start] = createOwner()));
           if (__OBSERVE__ && attrHooks !== null) (createdItems ??= []).push(newItems[j]);
           slot = j - start;
@@ -719,6 +766,27 @@ function updateKeyedRows<Item, MappedItem>(
       } catch (err) {
         if (created) for (i = 0; i < created.length; i++) disposeChildren(created[i], true);
         throw err;
+      }
+    }
+
+    // Removed rows go to the parked stash before the commit mutates the
+    // arrays (#5609): their item keys, mappings and slot signals.
+    let parked: [any, RemovedRow][] | undefined;
+    if (removed) {
+      parked = [];
+      for (i = 0; i < removed.length; i++) {
+        const node = removed[i];
+        const oi = this._nodes.indexOf(node);
+        if (oi < 0) continue;
+        parked.push([
+          this._key ? this._key(this._items[oi]) : this._items[oi],
+          {
+            node,
+            mapping: this._mappings[oi],
+            row: this._rows?.[oi],
+            index: this._indexes?.[oi]
+          }
+        ]);
       }
     }
 
@@ -733,6 +801,11 @@ function updateKeyedRows<Item, MappedItem>(
     this._len = newLen;
     this._items = newItems;
     if (removed) for (i = 0; i < removed.length; i++) removed[i].dispose();
+    if (parked) {
+      const stash = (this._removed ??= new Map());
+      for (const [k, v] of parked) stash.set(k, v);
+      for (const [k, v] of stash) if (v.node._flags & REACTIVE_DISPOSED) stash.delete(k);
+    }
     if (
       __OBSERVE__ &&
       attrHooks !== null &&
@@ -912,4 +985,15 @@ interface MapData<Item = any, MappedItem = any> {
   _fallback?: Accessor<any>;
   /** A lane pass has run over this map: its slot signals may carry a lane's
    * derived override, so every slot write routes through the engine (F1). */
+  /** Rows a held pass removed: parked zombies keyed by item key until the
+   * commit that disposes them, so a pass that puts the item back reuses the
+   * row instead of rebuilding it (#5609). */
+  _removed?: Map<any, RemovedRow>;
+}
+
+interface RemovedRow {
+  node: Root;
+  mapping: any;
+  row: Signal<any> | undefined;
+  index: Signal<number> | undefined;
 }
