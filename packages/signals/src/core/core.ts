@@ -73,6 +73,8 @@ import {
   REACTIVE_NONE,
   REACTIVE_JOINED,
   REACTIVE_RECOMPUTING_DEPS,
+  REACTIVE_RUNNING,
+  REACTIVE_TEARING_DOWN,
   REACTIVE_RELEASE_AFTER,
   REACTIVE_SNAPSHOT_STALE,
   REACTIVE_ZOMBIE,
@@ -470,6 +472,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // re-read (#4142). A throwing cleanup is rethrown when the flush ends.
       const prev = deferredReleases;
       deferReleases((released = []));
+      // Cleanup can wake or pull this pass, but its never-shown roots must not park (F-3, D-9).
+      el._flags |= REACTIVE_TEARING_DOWN;
       disposeChildren(el);
       deferReleases(prev);
     } else if (el._firstChild !== null || el._disposal !== null) parkChildren(el);
@@ -562,7 +566,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // The sync fast arm is prod-only, so dev checks sync nodes too (D-42).
     if (!__DEV__ && el._config & CONFIG_SYNC) {
       value = el._fn(value);
-      if (el._x !== null) el._x._inFlight = null;
+      clearInFlight(el);
       el._loading = false;
     } else {
       // A projection self-registers its flight; its undefined return is not an answer.
@@ -900,7 +904,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
 function updateIfNecessary(el: Computed<unknown>): void {
   // Never re-enter a computing node: its dep bookkeeping is live (#3037).
   // Never recompute a disposed node: it would come back alive (#2983).
-  if (el._flags & (REACTIVE_RECOMPUTING_DEPS | REACTIVE_DISPOSED)) return;
+  if (el._flags & (REACTIVE_RUNNING | REACTIVE_DISPOSED)) return;
   if (el._flags & REACTIVE_CHECK) {
     for (let d = el._deps; d; d = d._nextDep) {
       const dep = d._dep;

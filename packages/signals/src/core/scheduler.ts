@@ -1277,6 +1277,8 @@ export class GlobalQueue implements IQueue {
             )
           )
             continue;
+          if (n._pendingValue === NOT_PENDING && (n as Computed<any>)._flags & REACTIVE_DISPOSED)
+            continue;
           // A34 (2): a tick whose writes net to the committed value made no
           // proposal (`setShow(false); setShow(true)` on a committed true) —
           // not staged, not held, pends nothing; a later write to it is
