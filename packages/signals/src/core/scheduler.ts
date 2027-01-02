@@ -1448,7 +1448,7 @@ export class GlobalQueue implements IQueue {
           ? (lanes ? lanes[i] : []).concat(parked ? [] : own[i], this._queues[i])
           : own[i];
     }
-    if (deferredZombies.length !== 0 && !(observeFlightHook && live?._reguessed)) {
+    if (deferredZombies.length !== 0) {
       // (A seated round keeps them for the landing.)
       // Survivors are the displayed frame of a held pass: they rerun for the
       // live write, parents before children. Of a frame that landed at its own

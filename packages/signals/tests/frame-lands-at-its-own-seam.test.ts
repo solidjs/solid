@@ -135,7 +135,10 @@ function nested(opts: { page: number; item: number; request: boolean; effect: bo
       createRenderEffect(opts.effect ? makeItem : createMemo(makeItem), v => void (p.item = v));
       return p;
     };
-    createRenderEffect(opts.request && opts.effect ? makePage : createMemo(makePage), v => void (shown = v));
+    createRenderEffect(
+      opts.request && opts.effect ? makePage : createMemo(makePage),
+      v => void (shown = v)
+    );
     createRenderEffect(
       () => [page(), item(), note()],
       () => {}
@@ -209,7 +212,7 @@ test("a held write inside a guess's content keeps the content on screen until it
   expect(t.screen()).toBe("page 2, item 2");
 });
 
-test("an answer for an item a guess is replacing shows when the write lands", async () => {
+test("an answer for an item a guess is replacing does not wait for the guess's item", async () => {
   const t = nested({ page: 1, item: 1, request: true, effect: true });
   await answer();
   const endNote = guess(() => t.guessNote(0));
@@ -218,15 +221,12 @@ test("an answer for an item a guess is replacing shows when the write lands", as
   endNote();
   const end = guess(() => t.guessPage(1));
   expect(t.screen()).toBe("page 1, item 1, answer 1");
-  const seen: string[] = [];
   const now = asks.splice(0);
   now.forEach(a => a.go());
   end();
   await settle();
-  seen.push(t.screen());
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
+    expect(t.screen()).toBe("page 1, item 2, answer 2");
     await answer();
-    seen.push(t.screen());
   }
-  expect(seen).toEqual([]);
 });
