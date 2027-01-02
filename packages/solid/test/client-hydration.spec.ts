@@ -7,6 +7,7 @@ import {
   flush,
   getOwner,
   isPending,
+  latest,
   NotReadyError,
   createSignal as coreSignal,
   createMemo as coreMemo
@@ -2922,6 +2923,86 @@ describe("live-branded sources — automatic takeover", () => {
     expect(connections.count).toBe(1); // no second takeover at hydration end
     uninstall();
   });
+
+  test.each(["live", "offline", "no replay", "late reply"])(
+    "a shell memo resumes before an unrelated boundary (%s, #3819)",
+    async outcome => {
+      const value = deferred<string>();
+      const replay = outcome === "live" || outcome === "offline";
+      const reply = deferred<string>();
+      const fast = makeLoadingPromise();
+      const slow = makeLoadingPromise();
+      const data = { t0: value.promise, t1: fast.promise, t2: slow.promise };
+      const uninstall = installHY(data);
+      startHydration(data);
+
+      const connections: unknown[] = [];
+      const seen: string[] = [];
+      function show(text: string) {
+        seen.push(text);
+        return text;
+      }
+      const dispose = createRoot(
+        dispose => {
+          const current = createMemo<string>(() => ({
+            [LIVE]: true,
+            async *[Symbol.asyncIterator]() {
+              const initial = replay
+                ? Reflect.get(this, Symbol.for("solid.LiveResumeFrom"))
+                : undefined;
+              connections.push(initial);
+              if (replay) yield initial;
+              if (outcome === "offline") throw new Error(outcome);
+              yield outcome === "late reply" ? reply.promise : outcome;
+            }
+          }));
+          Loading({
+            get children() {
+              return Errored({
+                get children() {
+                  const text = current();
+                  expect(latest(current)).toBe(text);
+                  return show(text);
+                },
+                fallback: error => show((error() as Error).message)
+              });
+            }
+          });
+          Loading({ children: "other" });
+          return dispose;
+        },
+        { id: "t" }
+      );
+      try {
+        flush();
+        sharedConfig.hydrating = false;
+        await tick();
+        expect(connections).toEqual([]);
+
+        value.resolve("server");
+        await tick();
+        expect(connections).toEqual([replay ? "server" : undefined]);
+        expect(seen).toEqual([]);
+        fast.resolve();
+        await tick();
+        expect(sharedConfig.done).toBe(false);
+        if (outcome === "late reply") {
+          expect(seen).toEqual(["server"]);
+          reply.resolve(outcome);
+          await tick();
+        }
+        expect(seen).toEqual(["server", outcome]);
+
+        slow.resolve();
+        await tick();
+        expect(sharedConfig.done).toBe(true);
+        expect(connections).toHaveLength(1);
+      } finally {
+        dispose();
+        uninstall();
+      }
+    }
+  );
 
   test("a live node whose server value is still streaming waits for hydration's end", async () => {
     // #3764: the streamed value is what a pending boundary will claim
