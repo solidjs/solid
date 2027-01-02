@@ -366,7 +366,7 @@ export function getObserver(): Owner | null {
  * ```
  */
 export function getOwner(): Owner | null {
-  return context || retiring;
+  return context ?? retiring;
 }
 
 /**

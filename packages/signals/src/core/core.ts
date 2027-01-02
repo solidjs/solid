@@ -2326,6 +2326,18 @@ export function isSame(el: Signal<any>, a: unknown, b: unknown): unknown {
   }
 }
 
+/** Tears down the frame a commit replaced. Its cleanups are imperative: they
+ * run with no reader, so a read in one sees the screen and never waits (F-1,
+ * #5884). `getOwner` still answers the node (#4165). */
+export function retire(n: Owner): void {
+  const prev = context;
+  retiring = n;
+  context = null;
+  disposeChildren(n, false, true);
+  retiring = null;
+  context = prev;
+}
+
 /** Observe: the async node landing through `setSignal`, and whether it passed
  * the equality gate. */
 let landing: object | null = null;
@@ -2520,17 +2532,6 @@ export function runWithOwner(owner: Owner | null, fn: (arg?: unknown) => unknown
     tracking = prevTracking;
     if (__DEV__ && prevEntry !== undefined) setAncestorEntry(prevEntry);
   }
-}
-
-/** Tears down the frame a commit replaced. Its cleanups are imperative: they
- * run with no reader, so a read in one sees the screen and never waits (F-1,
- * #5884). `getOwner` still answers the node (#4165). */
-export function retire(n: Owner): void {
-  const prev = context;
-  context = null;
-  disposeChildren((retiring = n), false, true);
-  context = prev;
-  retiring = null;
 }
 
 export function staleValues<T>(fn: () => T, set = true): T {
