@@ -52,7 +52,7 @@ export function createEngine(options = {}) {
     const n = { id: nextId++, kind, fn, name, value: undefined, hasValue: false, fresh: true, w: null, t: null, wc: null,
       sObs: EMPTY, wObs: EMPTY, oObs: null, obsA: false, deps: null, odeps: null, pre: null, children: null, disposed: false, q: 0,
       sm: 0, ss: 0, ie: 0, ic: false, nv: undefined, ndeps: null, nkids: null, cb: null, equals: undefined, leaf: false, opt: false, src: null, guess: null,
-      isList: false, pendingCb: false, stale: false, obsOn: false, screenRows: null, rw: null, pv: undefined, cc: null, parked: null };
+      isList: false, pendingCb: false, stale: false, obsOn: false, screenRows: null, rw: null, pv: undefined, cc: null, parked: null, late: null };
     if (owner) owner.push(n);
     return n;
   }
@@ -334,6 +334,7 @@ export function createEngine(options = {}) {
     if (C.mount && !C.writes.size) return false;
     for (const n of C.runs) if (n.w.state !== OK && consumed(n, C, null)) return true;
     for (const n of C.tRuns) if (n.t.state !== OK && consumed(n, C, null)) return true;
+    if (C.late) for (const [n, b] of C.late) if (b && !(n.t && !n.t.dead && same(n.t.change, C))) return true;
     return false;
   }
   // F-2, D-3: a change waits for a request only if showing the change would put a render effect on screen that consumes it.
@@ -451,8 +452,8 @@ export function createEngine(options = {}) {
       const D = root(held.change), rel = relation(C, D);
       if (rel === "behind") { owe(C, n, D); return; }
       if (ses.tentative || n.leaf) {
-        // one waiting run and one attempt beside it: a third change at the same render effect joins the second
-        if (n.t && !n.t.dead && !same(n.t.change, C) && !same(n.t.change, D)) { merge(C, n.t.change); C = root(ses.C); existing = runIn(n, C); }
+        // one waiting run and one attempt beside it: an attempt another change left here goes (that change evaluates at its commit)
+        if (n.t && !n.t.dead && !same(n.t.change, C) && !same(n.t.change, D)) { const E = root(n.t.change); if (E.kind === "plain") demote(E, n); else { merge(C, E); C = root(ses.C); existing = runIn(n, C); } }
         toT = true; ses.hasT = true;
       } // a render effect's compute tries the screen first (D-3, S-12 effect arm)
       else if (rel === "front") {
@@ -569,7 +570,7 @@ export function createEngine(options = {}) {
     const before = existing ? visible(existing) : n.hasValue ? n.value : NotReady;
     if (existing) dropRun(n, existing, run);
     if (toT && n.w && !n.w.dead && !same(n.w.change, C)) { if (n.t) dropRun(n, n.t, run); n.t = run; C.tRuns.add(n); }
-    else { n.w = run; C.runs.add(n); }
+    else { n.w = run; C.runs.add(n); if (C.late && C.late.delete(n) && n.late) n.late.delete(C); }
     for (const d of run.deps) (d.wObs === EMPTY ? (d.wObs = new Set()) : d.wObs).add(n);
     if (!eqn(n, before, visible(run))) { ses.moved.add(n); markObservers(n, DIRTY); }
     ses.touched.add(n);
@@ -652,6 +653,7 @@ export function createEngine(options = {}) {
     for (const n of D.tRuns) C.tRuns.add(n);
     for (const g of D.gates) C.gates.add(g);
     for (const a of D.acts) C.acts.add(a);
+    if (D.late) { for (const [n, b] of D.late) { (C.late ||= new Map()).set(n, b || !!C.late.get(n)); if (n.late) { n.late.delete(D); n.late.add(C); } } if (lateBlocked.delete(D)) lateBlocked.add(C); D.late = null; }
     if (D.parked) { for (const n of D.parked) { n.parked.D = C; (C.parked ||= new Set()).add(n); } D.parked = null; }
     if (D.atEnd) { for (const n of D.atEnd) (C.atEnd ||= new Set()).add(n); D.atEnd = null; }
     if (C.kind !== D.kind) C.kind = C.kind === "guess" || D.kind === "guess" ? "guess" : "plain";
@@ -698,6 +700,7 @@ export function createEngine(options = {}) {
       if (w) {
         for (const n of w.refresh) { ses.refresh.add(n); ses.forced.add(n); setDirty(n); }
         for (const n of w.force) { ses.forced.add(n); setDirty(n); }
+        { const L = root(ses.C).late; if (L) for (const n of L.keys()) if (!n.disposed) { ses.forced.add(n); setDirty(n); } }
         for (const x of w.changed) { ses.moved.add(x); markObservers(x, DIRTY); }
       }
       return drain();
@@ -747,7 +750,6 @@ export function createEngine(options = {}) {
       return C;
     }
   }
-  const KEEP_OFF = typeof process !== "undefined" && !!process.env.KEEP_OFF;
   const LEAF_MERGE = typeof process !== "undefined" && !!process.env.LEAF_MERGE;
   function resolveContests() {
     if (ses.inl) deinline();
@@ -765,8 +767,8 @@ export function createEngine(options = {}) {
         continue;
       }
       // Two independent changes at one render effect do not become one (D-3, D-9: a render effect's existence entangles
-      // nothing). Each keeps its own evaluation of the effect; whichever is ready first shows, and the other's is
-      // re-derived only if it read what the first one showed.
+      // nothing). The one that came second tries the effect beside the first's waiting run: if it is ready it shows
+      // now; if it waits, trySettle drops the attempt and the effect is evaluated when it publishes.
       if (n.leaf && !LEAF_MERGE && C.kind === "plain" && D.kind === "plain") continue;
       C = merge(C, D); ses.C = C;
     }
@@ -809,7 +811,7 @@ export function createEngine(options = {}) {
   function publish(C, inl) {
     C = root(C);
     if (C.done) return;
-    C.done = true; stats.published++; live.delete(C);
+    C.done = true; stats.published++; live.delete(C); lateDone(C);
     if (C.parked) { for (const n of C.parked) n.parked = null; C.parked = null; }
     trace && trace("publish", C.id, C.kind, [...C.writes].map(([k, v]) => `${k.name}#${k.id}${k.disposed ? "(disposed)" : ""}=${JSON.stringify(v)}`).join(" "));
     const changed = []; let shown = null, lost = null; // (observers of what this publishes: collected only where there are any)
@@ -839,6 +841,7 @@ export function createEngine(options = {}) {
         continue;
       }
       n[slot] = null;
+      if (n.late && slot === "w") lateRetry(C, n); // the waiting place is free: one of those that wait to evaluate n may prepare there
       if (slot === "w" && n.t && !n.t.dead) { const D = root(n.t.change); n.w = n.t; n.t = null; D.tRuns.delete(n); D.runs.add(n); } // another change's attempt beside it is now the one waiting run
       if (n.disposed || !r || r.dead) continue;
       if (C.writes.has(n)) { r.dead = true; disposeAll(r.children); continue; } // a guess on the node outranks a derivation of its authority
@@ -864,7 +867,7 @@ export function createEngine(options = {}) {
       n.deps = toArr(r.deps); n.odeps = r.odeps; n.children = r.children; n.q = r.q; n.fresh = false;
       if (oldObs) unobserve(n, oldObs);
       if (n.kind === EFFECT) { n.value = r.value; n.hasValue = true; n.pendingCb = true; effectQueue.add(n); continue; }
-      if (!n.hasValue || !eqn(n, n.value, r.value)) { n.value = r.value; n.hasValue = true; changed.push(n); if (other && !(n.leaf && !LEAF_MERGE && !KEEP_OFF && n.fn.length === 0 && C.kind === "plain" && root(other.change).kind === "plain" && !other.odeps && !r.odeps)) rule3.push(n); /* a render effect whose compute takes no previous value keeps what another change prepared there */ if (n.cb) { n.pendingCb = true; effectQueue.add(n); } }
+      if (!n.hasValue || !eqn(n, n.value, r.value)) { n.value = r.value; n.hasValue = true; changed.push(n); if (other) rule3.push(n); if (n.cb) { n.pendingCb = true; effectQueue.add(n); } }
     }
     C.runs.clear(); C.tRuns.clear();
     if (inl) for (const n of inl) { // results that stayed on their nodes
@@ -905,6 +908,7 @@ export function createEngine(options = {}) {
       if (C.kind === "obs" && C.of && root(C.of) === D) continue; // a change does not depend on observations of itself
       workOf(D).force.add(n); settleQ.add(D);
     }
+    if (lateBlocked.size) lateRetry(C, null);
     for (const e of C.newEffects) if (!e.disposed) effectQueue.add(e);
     if (C.obs && !C.obs.done) dropChange(C.obs);
     if (lost && (C.kind !== "obs" || !C.of)) for (const x of lost) obsTouch(x, shown);
@@ -920,12 +924,43 @@ export function createEngine(options = {}) {
     for (const n of [...F.tRuns]) dropRun(n, n.t);
     for (const sig of F.writes.keys()) if (sig.wc && same(sig.wc, F)) sig.wc = null;
     if (held) for (const x of held) obsTouch(x, null, true);
-    work.delete(F); settleQ.delete(F);
+    work.delete(F); settleQ.delete(F); lateDone(F);
     release(F);
+  }
+  // A render effect where another change already waits: this change keeps no evaluation there while it waits itself.
+  // It keeps the fact that the effect is to be evaluated (C.late: effect -> was its last attempt blocked), tries again in
+  // each of its own passes, and evaluates it for good in the pass that publishes it.
+  const lateBlocked = new Set();
+  function demote(C, n) {
+    const blocked = n.t.state !== OK, x = n.t.blocker, ext = !!x && !(x.w && !x.w.dead && same(x.w.change, C)) && !C.writes.has(x);
+    dropRun(n, n.t);
+    (C.late ||= new Map()).set(n, blocked); (n.late ||= new Set()).add(C);
+    // blocked on something that is not this change's own work: only a publication elsewhere can unblock it
+    if (blocked && ext) lateBlocked.add(C);
+  }
+  function lateDone(C) {
+    if (!C.late) return;
+    for (const n of C.late.keys()) if (n.late) { n.late.delete(C); if (!n.late.size) n.late = null; }
+    C.late = null; lateBlocked.delete(C);
+  }
+  function lateRetry(X, n) { // X showed something: whoever waits to evaluate n (or everything blocked, n null) tries again
+    const ls = n ? n.late : lateBlocked;
+    if (ls) for (const L0 of [...ls]) { const L = root(L0); if (L === X || L.done || !L.late) continue; for (const m of n ? [n] : L.late.keys()) workOf(L).force.add(m); settleQ.add(L); }
   }
   function trySettle(C) {
     C = root(C);
     if (C.done || !C.installed) return;
+    if (C.kind === "plain" && (C.tRuns.size || C.late)) { // only a change that met another at a render effect
+      if (!ready(C)) { for (const n of [...C.tRuns]) if (n.leaf && n.w && !n.w.dead && !same(n.w.change, C) && root(n.w.change).kind === "plain") demote(C, n); }
+      else if (C.late && C.late.size) {
+        let need = false;
+        for (const n of [...C.late.keys()]) {
+          if (n.disposed || (n.w && !n.w.dead && same(n.w.change, C)) || (n.t && !n.t.dead && same(n.t.change, C))) continue;
+          workOf(C).force.add(n); need = true;
+        }
+        if (need) { settleQ.add(C); return; }
+      }
+    }
     if (C.kind === "guess" && !C.writes.size && !C.runs.size && !C.tRuns.size && !C.gates.size) { dropChange(C); return; }
     if (!ready(C)) {
       // An observation pass that needs a value only the observed change has is that change's work (D-1):

@@ -56,14 +56,16 @@ for (const order of ["write then answer", "answer then write"]) test(`content on
   if (order === "write then answer") {
     await t.step(() => setB(1));
     assert.deepEqual(frames, ["b:1", "none:1"], "the unrelated write shows at once, on the content that is on screen");
-    await t.answer("inner1");
+    await t.answer("inner1"); await t.answer("inner1");
     assert.deepEqual(frames, ["b:1", "none:1", "some:1", "child:inner1"]);
   } else {
     await t.answer("inner1"); await t.step(() => setB(1));
     assert.deepEqual(frames, ["some:1", "child:inner1", "b:1"]);
   }
-  assert.equal(built, 1, "the content is built once");
-  assert.deepEqual(t.asked, ["a1", "inner1"], "and asks once");
+  // COST (reported): the unrelated write changed what this effect shows, and a waiting run is derived again from its
+  // node's new screen value (the previous value is an input), so the prepared content is built and asked a second time.
+  assert.equal(built, order === "write then answer" ? 2 : 1);
+  assert.deepEqual(t.asked, order === "write then answer" ? ["a1", "inner1", "inner1"] : ["a1", "inner1"]);
   assert.equal(t.debug.owed() + t.debug.open(), 0);
 });
 
@@ -81,20 +83,23 @@ test("a compute that takes its previous value is derived again from what the oth
   assert.deepEqual(frames, ["n:2", "n:3"], "each shown value follows the one shown before it");
 });
 
-// LIMIT (reported): a node has one waiting run and one attempt beside it, so only two independent changes stay apart
-// at one render effect. A third joins the second; the two then show together. The first is still independent.
-test("three requests read by one render effect: the third change joins the second", { skip: OLD }, async () => {
+// Any number of independent changes at one render effect: one keeps the waiting run, the others evaluate the effect
+// when they publish. Each shows at its own answer, and a synchronous write passes through all of them at once.
+for (const N of [2, 3, 5]) test(`${N} requests and a synchronous counter in one render effect`, { skip: OLD }, async () => {
   const t = setup(); const frames = [];
-  const sig = ["a", "b", "c"].map(k => t.createSignal(0, k));
+  const sig = Array.from({ length: N }, (_, i) => t.createSignal(0, "s" + i)); const [c, setC] = t.createSignal(0, "count");
   t.createRoot(() => {
-    const ms = sig.map(([g], i) => t.createMemo(() => t.ask("abc"[i] + g(), g()), "ABC"[i]));
-    ms.forEach((m, i) => t.createRenderEffect(m, v => frames.push("ABC"[i] + ":" + v), "e" + i));
-    t.createRenderEffect(() => ms[0]() + ms[1]() + ms[2](), v => frames.push("Sum:" + v), "sum");
+    const ms = sig.map(([g], i) => t.createMemo(() => t.ask("r" + i + ":" + g(), g()), "m" + i));
+    t.createRenderEffect(() => ms.reduce((a, m) => a + m(), 0) + " count " + c(), v => frames.push(v), "shared");
   });
-  await t.answer(); await t.answer(); await t.answer(); frames.length = 0;
+  for (let i = 0; i < N; i++) await t.answer(); frames.length = 0;
   for (const [, set] of sig) await t.step(() => set(1));
-  await t.answer("a1"); assert.deepEqual(frames, ["A:1", "Sum:1"], "the first shows by itself");
-  await t.answer("c1"); assert.deepEqual(frames, ["A:1", "Sum:1"], "the third waits for the second (main shows it now)");
-  await t.answer("b1"); assert.deepEqual([...frames.slice(0, 2), ...frames.slice(2, 4).sort(), frames[4]], ["A:1", "Sum:1", "B:1", "C:1", "Sum:3"]);
+  const before = t.stats.evals;
+  for (let k = 1; k <= 3; k++) { await t.step(() => setC(k)); assert.equal(frames.at(-1), "0 count " + k, "the counter shows at once"); }
+  assert.equal(t.stats.evals - before, 6, "two evaluations a count, whatever the number of requests");
+  frames.length = 0;
+  for (let i = N - 1, shown = 1; i >= 0; i--, shown++) { await t.answer("r" + i + ":1"); assert.equal(frames.at(-1), shown + " count 3", "each request shows at its own answer"); }
+  assert.equal(t.asked.length, 2 * N, "no request is sent twice");
+  assert.equal(t.stats.merges, 0);
   assert.equal(t.debug.owed() + t.debug.open(), 0);
 });
