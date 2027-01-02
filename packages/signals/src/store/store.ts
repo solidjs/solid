@@ -336,7 +336,11 @@ export function wrapStore(v: any, fam: StoreFamily | null = null, u: Target | nu
       sv: v
     };
     const shell: any = r ? [] : {};
-    shell[$S] = t;
+    // Dev: hidden, or Node's `util.inspect` and a failed `assert.equal` print the
+    // whole graph through it (#5842). In production defining it would nearly
+    // double the cost of wrapping an object.
+    if (__DEV__) Object.defineProperty(shell, $S, { value: t, configurable: true });
+    else shell[$S] = t;
     t.rt = u === null ? t : u.rt;
     t.p = new Proxy(shell, BASE);
     map.set(v, t);
@@ -898,7 +902,9 @@ function pullFamily(t: Target): void {
     let r: any = context;
     if (r?._root) r = r._parentComputed;
     if (r) pullComputed(fw, r);
-    untrack(() => read(fw));
+    // A function that failed during the pull has no property read to subscribe through (D-41).
+    if (fw._statusFlags & STATUS_ERROR) read(fw);
+    else untrack(() => read(fw));
     if (
       observeFlightHook &&
       fw._config & CONFIG_VERDICT &&

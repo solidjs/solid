@@ -101,6 +101,7 @@ import {
   staleReader,
   merge,
   newTransaction,
+  observeFlightHook,
   ownFlights,
   ownSource,
   passLane,
@@ -151,7 +152,7 @@ export function newLane(parent: Transaction): Transaction {
  * record and is revealed at once when the lane has shown, unless `wait`:
  * a shown guess re-asked reveals with its lane's passes (F-1, S-30). */
 export function setLaneValue(n: Signal<any>, l: Transaction, v: unknown, wait?: boolean): void {
-  if (n._config & CONFIG_GUESS) {
+  if (guessed && n._config & CONFIG_GUESS) {
     covers.set(n, v);
     if (!wait && (l._shown || n._x!._shown)) reveal(n);
   } else if (l._shown || n._x!._shown) {
@@ -299,7 +300,7 @@ export function enterLane(l: Transaction, c: Computed<any>): void {
   const f = (c._flags |= REACTIVE_LANE_READ),
     p = passLane;
   if (p === null) {
-    const verdict = isVerdict(l);
+    const verdict = observeFlightHook && isVerdict(l);
     // A verdict lane's value (a memo of `latest` / `isPending`, F-6) read by
     // a derivation that already read the frame's staging or joined its
     // hold, or by any pass a pass that did is creating: the verdict read
@@ -352,7 +353,8 @@ export function enterLane(l: Transaction, c: Computed<any>): void {
     setPassLane(l);
   }
 }
-/** Is `l` a verdict lane (its parent's `_verdict`)? False for none. */
+/** Is `l` a verdict lane (its parent's `_verdict`)? False for none. Callers
+ * test `observeFlightHook` first: a bundle without verdicts drops the arm. */
 export function isVerdict(l: Transaction | null | undefined): boolean {
   return l?._parent?._verdict === l;
 }
@@ -450,7 +452,12 @@ export function laneStage(
   // lane's work, on the answer shown (F-6, F-1, #5634). Not a verdict lane's: what
   // its passes make is mainline (D-25), so each pass would wait on a new one.
   // Once: still waiting, it would send this pass around again (#5791).
-  if (guessed && !isVerdict(l) && el._statusFlags & STATUS_PENDING && reasks(el))
+  if (
+    guessed &&
+    !(observeFlightHook && isVerdict(l)) &&
+    el._statusFlags & STATUS_PENDING &&
+    reasks(el)
+  )
     for (let d = el._deps; d; d = d._nextDep) {
       const m = d._dep as Computed<any>;
       if (
@@ -495,7 +502,7 @@ export function laneStage(
       ? (el as any)._type === EFFECT_RENDER &&
         creatorReads(el, 0) &&
         !(creatorPass(el._parent)!._flags & REACTIVE_LANE_READ)
-      : !errored && h._verdict === l && loads(el, h);
+      : observeFlightHook && !errored && h._verdict === l && loads(el, h);
   if (gate && !create) {
     joinFuture(h);
     // What the pass mounted queued its first runs with the lane: the hold's too (F-1, #5770).
@@ -563,7 +570,8 @@ export function laneStage(
       // `recompute`, #4378), also one the guess listed before the park could hold
       // it (#5746). A verdict lane's display-ahead pass leaves the frame's
       // question with its readers (S-51) until it answers (#5743).
-      if (el._pendingValue !== NOT_PENDING && !(isVerdict(l) && errored)) insertSubs(el);
+      if (el._pendingValue !== NOT_PENDING && !(observeFlightHook && errored && isVerdict(l)))
+        insertSubs(el);
       el._pendingValue = NOT_PENDING;
       el._config = (el._config & ~(CONFIG_HELD | CONFIG_HELD_FRAME)) | CONFIG_OVERRIDE;
       // Voided by a source's pending, not by a pass of its own, it re-derives
@@ -590,7 +598,7 @@ export function laneStage(
       const h = resolveTx(el._x!._transaction!._parent!);
       merge(resolveTx(l._parent!), h);
       // Not a verdict lane: the hold waits on it, never it on the hold (F-6, #5118).
-      if (!isVerdict(l)) l.over = resolveTx(h);
+      if (!(observeFlightHook && isVerdict(l))) l.over = resolveTx(h);
       l._held = true;
       return false;
     } else if (!errored && el._flags & REACTIVE_LANE_READ) {
@@ -648,8 +656,8 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
   unlink(l);
   // Its verdicts end with it (a correction's dissolution reaches here before
   // `endLanes` would): the readers re-derive from the truth's notification.
-  const v = l._verdict;
-  if (v !== null) {
+  const v = observeFlightHook && l._verdict;
+  if (v) {
     l._verdict = null;
     if (lanes.includes(v)) dissolveLane(v, null);
   }
@@ -663,14 +671,14 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
     if (n === except || x._transaction !== l || (n as Computed<any>)._flags & REACTIVE_DISPOSED)
       continue;
     const effect = (n as any)._type;
-    const guess = n._config & CONFIG_GUESS;
+    const guess = guessed && n._config & CONFIG_GUESS;
     // What the screen shows of it.
     const shown = n._value;
     // A guess's truth: a landing held beneath it, else the value it covered.
     const truth = guess ? underOf(n) : NOT_PENDING;
     n._config &= ~(CONFIG_OVERRIDE | CONFIG_GUESS);
     n._x!._shown = n._x!._revert = false;
-    covers.delete(n);
+    if (guess) covers.delete(n);
     if (into === null) {
       // The parent landed: a guess lands the truth beneath it or reverts to
       // the one it covered; a derivation's latest (its staging, else what it
@@ -902,7 +910,7 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
     // the leaf into another lane (no link): it reads that lane as from the
     // frame's seat (#4284).
     const p = passLane;
-    const seated = isVerdict(p);
+    const seated = observeFlightHook && isVerdict(p);
     if (seated && (never || p !== l)) setPassLane(null);
     if (passLane === null || !sameLane(passLane, l)) {
       // (A lane that has never shown: the screen is the committed value.)
@@ -915,6 +923,7 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
       // D-26, #4666). It reads the screen and re-derives at the reveal
       // (below), or enters the lane.
       if (
+        observeFlightHook &&
         !guess &&
         l._shown &&
         isVerdict(l) &&
@@ -943,7 +952,12 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
         // served the screen: served, it initializes with S-46's frame, which
         // the lane reveals at its landing. It waits on the flight instead
         // (`read` throws the flight's NotReady below the lane arm).
-        if (pending && c._config & CONFIG_MOUNT_AHEAD && c._statusFlags & STATUS_UNINITIALIZED)
+        if (
+          observeFlightHook &&
+          pending &&
+          c._config & CONFIG_MOUNT_AHEAD &&
+          c._statusFlags & STATUS_UNINITIALIZED
+        )
           return NOT_PENDING;
         // Re-derived at the reveal; once per pass (the pass may also be a stale
         // reader of a transaction, REACTIVE_FRAME_READ — both reruns apply).
@@ -968,7 +982,8 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
       }
       // A verdict reader reads ahead of the seam's verdict: re-derived on the
       // screen if the lane holds (#4284).
-      if (guessed && c._config & CONFIG_VERDICT && !isVerdict(l)) entered.push(c);
+      if (observeFlightHook && guessed && c._config & CONFIG_VERDICT && !isVerdict(l))
+        entered.push(c);
     }
   }
   // A render effect or memo of the lane reading a member that waits on
@@ -1054,7 +1069,7 @@ function laneSeam(l: Transaction, leaked: boolean): void {
     // D-41; the frame it built retires the one it replaces). A truth held
     // beneath a guess stays its staging. An effect's value slot is private.
     if (!(n as any)._type)
-      if (n._config & CONFIG_GUESS) {
+      if (guessed && n._config & CONFIG_GUESS) {
         if (covers.has(n)) reveal(n);
       } else if (n._pendingValue !== NOT_PENDING) {
         commitPendingNode(n);
@@ -1135,7 +1150,7 @@ export function askStaged(): void {
   if (!flushTransaction && !pendingNodes.length) return;
   for (const r of stagedReaders) {
     const l = r._x?._transaction;
-    if (l?._lane && !isVerdict(l) && blocked(l))
+    if (l?._lane && !(observeFlightHook && isVerdict(l)) && blocked(l))
       for (const n of l._nodes as Computed<any>[])
         if (
           waits(n) &&
@@ -1183,7 +1198,7 @@ function lanesBlocked(t: Transaction): boolean {
       // leaves do not link it to the derive, so `blockedBy` misses it (F-6, #5821).
       if (
         guessed &&
-        !isVerdict(l) &&
+        !(observeFlightHook && isVerdict(l)) &&
         l._nodes.some(
           (n: any) => waits(n) && !n._type !== reasks(n) && shownBy(n) && ownSource(n, t)
         )
@@ -1201,17 +1216,15 @@ function lanesBlocked(t: Transaction): boolean {
   // landing; the verdict lane that opened it reveals with that landing, not
   // ahead of it (shown now, the branch attached with its hole empty, #4417,
   // or with the committed value a re-derived mount read).
-  if (
-    t._lane &&
-    t._parent!._verdict === t &&
-    ((t._opened && holdsOn(resolveTx(t._parent!))) || heldMountUnder(null, t))
-  )
-    return true;
-  // A frame flight the seam parked beside its reader's lane pass (R5) is the
-  // hold's question still: the hold waits on it (`park`).
-  if (!t._lane && r5Hook && r5Hook(null, t)) return true;
-  // Lanes do not nest: a lane has a link group, a hold has lanes.
-  return t._lane ? linkBlocked(t) : nestedBlocked(t);
+  return t._lane
+    ? (observeFlightHook &&
+        t._parent!._verdict === t &&
+        ((t._opened && holdsOn(resolveTx(t._parent!))) || heldMountUnder(null, t))) ||
+        // Lanes do not nest: a lane has a link group, a hold has lanes.
+        linkBlocked(t)
+    : // A frame flight the seam parked beside its reader's lane pass (R5) is the
+      // hold's question still: the hold waits on it (`park`).
+      ((r5Hook && r5Hook(null, t)) as boolean) || nestedBlocked(t);
 }
 /** Mounts a probing pass opened and a hold holds (CONFIG_MOUNT_AHEAD,
  * born held render effects): collected from the live transactions' node
@@ -1298,7 +1311,7 @@ function laneWait(el: Computed<any>, l: Transaction): void {
   // A guess's lane (the row's shape). A verdict lane's `latest`-only asker
   // re-asked by an outside write is the same sentence, not built: the
   // write publishes as before.
-  if (!globalQueue._running || l._parent!._verdict === l) return;
+  if (!globalQueue._running || (observeFlightHook && isVerdict(l))) return;
   const t = flushTransaction;
   // The hold's own work (the lane's parent is this flush's frame): it
   // already waits on its lane (`nestedBlocked`), a round after the reveal.
@@ -1337,7 +1350,7 @@ function nestedBlocked(t: Transaction): boolean {
   for (let i = 0; i < lanes.length; i++) {
     const l = lanes[i];
     if (resolveTx(l._parent!) !== t) continue;
-    if (blocked(l) || guessFlights(l)) return true;
+    if (blocked(l) || (guessed && guessFlights(l))) return true;
   }
   return false;
 }
@@ -1350,7 +1363,7 @@ function nestedBlocked(t: Transaction): boolean {
 function laneWrite<T>(el: Signal<T> | Computed<T>, v: T): T {
   // A write on a guess is the guess layer's: judged against the guess, or
   // held beneath it (guesses.ts `guessWrite`).
-  if (el._config & CONFIG_GUESS) return (guessWriteHook!(el, v), v);
+  if (guessed && el._config & CONFIG_GUESS) return (guessWriteHook!(el, v), v);
   const l = txOf(el);
   if (el._equals && el._equals(latestOf(el) as T, v)) return v;
   el._pendingValue = v;
@@ -1396,7 +1409,9 @@ function walk(u: Transaction): void {
   if (
     !kept &&
     !u._reruns.some(
-      r => (!(r as any)._type || r._config & CONFIG_VERDICT) && r._flags & REACTIVE_FRAME_READ
+      r =>
+        (!(r as any)._type || (observeFlightHook && r._config & CONFIG_VERDICT)) &&
+        r._flags & REACTIVE_FRAME_READ
     )
   )
     return;
@@ -1497,7 +1512,7 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
         (l?._lane
           ? (guessed && madeBy(r)) ||
             (l._links || [l]).some(u => u.over && liveTx(u.over) == t) ||
-            !(isVerdict(l) && r._config & CONFIG_VERDICT
+            !(observeFlightHook && isVerdict(l) && r._config & CONFIG_VERDICT
               ? r._flags & REACTIVE_PROBE_UNANSWERED || (guessed && blocked(t!))
               : blocked(t!))
           : l &&
@@ -1531,9 +1546,9 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
       // verdict beside the frame pass's value, before the pass that answers
       // for the lane, and a reader of the re-derived memo read it outside
       // the shown lane and waited for the frame (#4393).
-      else if (!l?._lane && r._flags & REACTIVE_PROBE_UNANSWERED) {
+      else if (r5Hook && !l?._lane && r._flags & REACTIVE_PROBE_UNANSWERED) {
         // (verdict.ts `r5`: only the verdict engine leaves a probe unanswered.)
-        if (r5Hook!(r, t)) continue;
+        if (r5Hook(r, t)) continue;
         if (t?._verdict) leaked.push(t._verdict);
       }
       enqueueSub(r);
@@ -1564,7 +1579,7 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
   // A lane a guess re-asked at this seam is judged with that guess's passes,
   // next round: its reveal is whole (#4775).
   for (let k = lanes.length - 1; k >= 0; k--)
-    if ((k < judged && lanes[k]._reguessed !== clock) || isVerdict(lanes[k]))
+    if ((k < judged && lanes[k]._reguessed !== clock) || (observeFlightHook && isVerdict(lanes[k])))
       laneSeam(lanes[k], leaked.includes(lanes[k]));
   // A verdict reader that entered a lane this seam held: its run waits with
   // the lane, and the verdict beside it would freeze — it re-derives next
@@ -1572,7 +1587,7 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
   // disposed since (F-3), or one `enterLane` kept for its own hold (F-7): a
   // verdict lane or no lane seats it. Nor one whose new content still loads: the
   // lane waits on that content, and re-run, it would drop it (F-1, F-7).
-  if (guessed)
+  if (observeFlightHook && guessed)
     for (let r; (r = entered.pop()); )
       if (
         r._x?._transaction?._held &&

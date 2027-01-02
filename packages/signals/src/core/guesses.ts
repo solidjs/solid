@@ -37,6 +37,7 @@ import {
   merge,
   newTransaction,
   nextQuestion,
+  observeFlightHook,
   ownFlights,
   question,
   resolveTx,
@@ -119,7 +120,7 @@ function applyGuesses(parent: Transaction | null): void {
       changed = !n._equals || !n._equals(latestOf(n), v);
       if (!(n._config & CONFIG_GUESS)) {
         // What `latest` derived is the truth beneath the guess (F-11, #5118).
-        if (!isVerdict(txOf(n))) n._pendingValue = NOT_PENDING;
+        if (!(observeFlightHook && isVerdict(txOf(n)))) n._pendingValue = NOT_PENDING;
         n._config |= CONFIG_GUESS;
       } else if (n._x!._shown) wait = true;
       // A shown guess re-asked waits for the lane's next reveal (F-1, S-30).
@@ -189,7 +190,7 @@ export function supersede(n: Signal<any> | Computed<any>, value: unknown, change
     changed = false;
   if (changed) {
     // The hold's other `latest` readers do not derive from the guess (F-6, #5118).
-    if (!isVerdict(l)) dissolveLane(l, parent, n);
+    if (!(observeFlightHook && isVerdict(l))) dissolveLane(l, parent, n);
     // A shown guess stays on screen until the commit (D-34), so the
     // published-inputs mark no longer applies (#4795).
     if (l._shown) (marked.add(n), (n._config &= ~CONFIG_INPUTS_PUBLISHED));
