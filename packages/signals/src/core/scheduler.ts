@@ -1397,7 +1397,10 @@ export class GlobalQueue implements IQueue {
       // they all re-derive after the landing (`land`, #4491).
       if (
         !u._reguessed &&
-        !(laneSeamsHook && u._reruns.some(r => r._x?._transaction?._lane)) &&
+        !(
+          laneSeamsHook &&
+          u._reruns.some(r => r._x?._transaction?._lane && !(r._config & CONFIG_VERDICT))
+        ) &&
         (u._reguessed = reruns(u, true))
       ) {
         this._queues[1].push(() => (joinFuture(u), releaseQueues(resolveTx(u))));
