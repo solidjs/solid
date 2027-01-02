@@ -761,8 +761,12 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
   const pendingSource = status === STATUS_PENDING && error instanceof NotReadyError && error.source;
 
   if (pendingSource) {
-    // A re-ask of a shown error keeps it on display (D-41).
-    if (el._statusFlags & STATUS_ERROR) el._x!._shownError = el._x!._error;
+    // A re-ask of a shown error keeps it on display until the source asks again,
+    // which it does when its input settles, even to an equal value (D-41).
+    if (el._statusFlags & STATUS_ERROR) {
+      el._x!._shownError = el._x!._error;
+      el._x!._blocked = true;
+    }
     addPendingSource(el, pendingSource);
   } else clearPendingSources(el);
   // An error answering a node with no value keeps it uninitialized; a re-ask
