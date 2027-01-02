@@ -781,12 +781,21 @@ export function heldTrim(el: Computed<any>): void {
  * decides their fate: a park cancels them (the writes that dirtied them are
  * held with it); a commit runs the survivors — the ones whose owner is still
  * awaiting its commit — in height order, after the commits that would have
- * disposed them (#3546). No second heap: the list is the deferral. */
+ * disposed them (#3546). No second heap: the list is the deferral. One whose
+ * removal another hold staged stands until that hold lands: it runs now, like
+ * the rest of the screen (F-1), unless a guess owns it. */
 const deferredZombies: Computed<any>[] = [];
 export function deferZombie(el: Computed<any>): void {
-  deleteFromHeap(el);
-  el._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK);
-  deferredZombies.push(el);
+  if (
+    !(guessing && el._x?._transaction?._lane) &&
+    transactions.some(t => t !== flushTransaction && removalStagedBy(el, t))
+  )
+    recompute(el);
+  else {
+    deleteFromHeap(el);
+    el._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK);
+    if (laneStageHook) deferredZombies.push(el);
+  }
 }
 
 /** Put a staged node in a transaction: flagged, stamped, on its landing
@@ -1345,19 +1354,21 @@ export class GlobalQueue implements IQueue {
       // A zombie only its own owner reads is not on screen: the owner's pass
       // replaced it (a lowered `<Show>`'s condition memo, #5327). Re-running
       // it would wake that owner to make another, without end.
-      const zombies = deferredZombies.splice(0).sort((a, b) => a._height - b._height);
-      if (observeFlightHook)
-        for (const z of zombies) {
-          const s = z._subs;
-          if (
-            (z._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) === REACTIVE_ZOMBIE &&
-            z._config & CONFIG_VERDICT &&
-            !(s && s._sub === z._parent && !s._nextSub) &&
-            !(laneStageHook && zombieState(z) === 1)
-          )
-            recompute(z);
-          else if ((z as any)._type) deferredZombies.push(z);
-        }
+      if (laneStageHook) {
+        const zombies = deferredZombies.splice(0).sort((a, b) => a._height - b._height);
+        if (observeFlightHook)
+          for (const z of zombies) {
+            const s = z._subs;
+            if (
+              (z._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) === REACTIVE_ZOMBIE &&
+              z._config & CONFIG_VERDICT &&
+              !(s && s._sub === z._parent && !s._nextSub) &&
+              zombieState(z) !== 1
+            )
+              recompute(z);
+            else if ((z as any)._type) deferredZombies.push(z);
+          }
+      }
       // The unchanged passes' tails stay linked (A30, #3469): their inputs
       // are held, and the committed frame still derives from them — no trim.
     } else {
@@ -1457,7 +1468,7 @@ export class GlobalQueue implements IQueue {
           ? (lanes ? lanes[i] : []).concat(parked ? [] : own[i], this._queues[i])
           : own[i];
     }
-    if (deferredZombies.length !== 0) {
+    if (laneStageHook && deferredZombies.length !== 0) {
       // Survivors are the displayed frame of a held pass: they rerun for the
       // live write, parents before children. Of a frame that landed at its own
       // seam, only the effects: a memo would ask again for what just landed.

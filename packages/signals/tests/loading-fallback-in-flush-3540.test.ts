@@ -808,7 +808,9 @@ describe("#3540: the boundary scope — committed content, held mounts, no catch
   // committed memo, pending with its committed value.)
   const committed: Record<string, string[]> = {
     "held rearmed memo": [
-      "view fallback | readers=1 view=false m=false latest=c1 1",
+      // The second reader is the replaced content's memo: its removal waits in
+      // the hold, so it re-asks like anything that still stands (F-1).
+      "view fallback | readers=2 view=false m=false latest=c1 1",
       "view c1 1 · x 1 | readers=0 view=false m=false latest=c1 1",
       " | readers=0 view=false m=false latest=c1 1"
     ],
