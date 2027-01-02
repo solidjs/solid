@@ -447,3 +447,11 @@ const template109 = <div {/* @static */ ...props.attrs} />;
 const template110 = <div {/* @static */ ...makeProps()} />;
 
 const template111 = <div {/* @static */ ...props.attrs} {...propsSpread2} />;
+
+const template112 = <div style={{ margin: 0, ...props.style, color: "red" }} />;
+
+const template113 = (
+  <div style={{ ...props.style, color: undefined, width: 1 + 1 + "px", ...rest }} />
+);
+
+const template114 = <div style={{ ...props.style, color: "red", display: "none !important" }} />;

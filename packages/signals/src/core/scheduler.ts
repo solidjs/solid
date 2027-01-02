@@ -606,6 +606,12 @@ export function blocked(t: Transaction): boolean {
  * (`installLaneHooks`), the only path that nests; null otherwise, where the
  * transaction judged is `blockedBy`'s own `owner`. */
 let judge: Transaction | null = null;
+/** The lanes `laneSeam` judges now, one reveal unit: what waits only on their
+ * reveal does not hold them, or each would wait for the other. */
+export let seaming: Transaction[] | null = null;
+export function seam(unit: Transaction[] | null): void {
+  seaming = unit;
+}
 /** Observe tier: the flights `t` waits on — its pending held sources a
  * frame reader observes (`blockedBy`'s predicate, collected; the readers
  * themselves are not sources). */
@@ -667,8 +673,7 @@ function blockedBy(
       // Waiting only on this lane's reveal, or a linked one's: it waits on the lane, not the lane on it (S-30).
       (guessing &&
         !n._x!._pendingSources?.size &&
-        owner._lane &&
-        (owner._links || [owner]).some(l => l._reruns.includes(n))) ||
+        (owner._lane ? owner._links || [owner] : seaming)?.some(l => l._reruns.includes(n))) ||
       // A guess lane's member waiting on re-asks only (`reasks`) keeps what
       // it shows, and a `refresh()` holds nothing new (D-34 ¶3): it does not
       // keep the lane's other work off the screen (#4834: a memo over the
@@ -2056,5 +2061,5 @@ function runItem(item: QueueItem, type: number): void {
  * effect has one value slot, so the run would show the lane's (F-1, F-7). */
 export function takenBy(r: any): Transaction | null | undefined | false {
   const l = r._modified && r._x?._transaction;
-  return l && l._lane && l._held && l;
+  return l && l._lane && l._held && !(guessing && seaming?.includes(l)) && l;
 }
