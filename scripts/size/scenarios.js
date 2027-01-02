@@ -2920,12 +2920,13 @@ module.exports = [
     // 2026-12-31 (PR #5853: a waiting write's answer no longer shows a guess's unready content (F-1, F-7); scheduler.ts releaseQueues/takenBy + lanes.ts lanesBlocked, +28 B brotli, +142 B minified over main @ cece03431, CI size job of 26f389916; growth accepted by the maintainer 2026-12-31): cap 37.03 -> 37.06 KB, recorded minified 108,626 -> 108,969 B, measured 37,050 B brotli.
     // 2026-12-31 (PR #5863: a guess keeps the content it waits on behind an isPending check (F-1, F-7); lanes.ts laneSeams/loads, +49 B brotli, +86 B minified over main @ 8802fc5d8, CI size job of fdd8019b1; growth accepted by the maintainer 2026-12-31): cap 37.06 -> 37.11 KB, recorded minified 108,969 -> 109,055 B, measured 37,099 B brotli.
     // 2027-01-01 (PR #5867: content a guess waits for is rebuilt before it shows, not after (F-1, F-7); lanes.ts laneSeams, every-store bundle only, about +50 B brotli; measured locally over main @ 0ae98a423; growth accepted by the maintainer 2027-01-01): cap 37.11 -> 37.17 KB, recorded minified 109,055 -> 109,269 B, measured 37,155 B brotli.
-    limit: "37.17 KB",
+    // 2027-01-01 (#5200: a store proxy read inside an open setter shows the last committed value until flush (F-10); the setter's draft still sees staged writes; measured locally over main @ df916827, +201 B brotli, +450 B minified): cap 37.17 -> 37.39 KB, recorded minified 109,269 -> 109,732 B, measured 37,378 B brotli.
+    limit: "37.39 KB",
     // An Errored heals when the last reader that caught its error is disposed (#4373, #4384, 2026-10-28, re-recorded over next @ cbc0eebd): recorded minified 96,989 -> 97,047 B (+58 B minified over next's record), measured locally (linux) at 31,811 B brotli. Recorded minified = measured; CI re-bases.
     // Boundary readers keyed by the source they wait on (#4373), with enterLane's tail folded into one else-chain as an offset (-29 B on lane pages) (#4384, 2026-10-28, re-recorded over next @ 1b32ff2e): recorded minified 97,024 -> 97,045 B (+21 B minified over next's record), measured locally (linux) at 31,798 B brotli. Recorded minified = measured; CI re-bases.
     // latest() read inline and through a memo show the same screen (#4284 through a memo; a plain write beside an async memo), 2026-10-29, over next @ 7ebd4a32: recorded minified 97,045 -> 97,426 B (+240 B minified over next), measured locally (linux) at 31,976 B brotli (+109 B over next). A render effect a verdict memo's change re-runs reads as its verdict reader for that pass (`laneDirty`), a pass that read a staging before the frame had a transaction re-derives once as a verdict reader only if the frame parks, `latest()` of a first load in flight in a verdict lane is loading (also through an identity memo, a derived store and `isPending`), a lane's dissolution leaves such a load and the nodes pending on it uninitialized instead of committing `undefined`, a verdict lane born at a seam is judged at it, a pass born in a staged reader stays the frame's on a verdict-memo read (C4, #4010), a plain write beside `latest()` computes once (the seam re-derives a pre-transaction staged reader only if the frame parks), a verdict reader's plain read of a staging in a transaction only a `latest()` opened is the frame's read, so a memo of `latest()` computes once too (D-22; not a pass with no value yet, D-6), and an error stays the display while the memo it came through re-asks, a Loading fallback behind it included (D-39, async-gen 91501 #1831). recompute's CONFIG_VERDICT clear now sits behind the lane engine: -21 B minified on every floor. Correctness; the maintainer: "only flag me if brotli goes more than 20kb" (2026-10-29). Cap unchanged; recorded minified = measured.
     // 2026-11-19 (#5055: markRaw accepts a class; CI size head job 135428351139 on 8d9bf2b, over main @ 7f86b2d): recorded minified 106,661 -> 106,711 B, measured 35,368 B brotli; cap unchanged. Recorded minified = measured.
-    capMinified: 109269,
+    capMinified: 109732,
     alias
   },
   {
@@ -4391,8 +4392,9 @@ module.exports = [
     // its PR with the growth accepted (the rulings' cost on this chunk).
     // 2026-11-26 (re-record on main @ 5420b4a, after the 11-24 fix batch and 2.0.4): measured 26,784 B brotli / 80,414 B minified (was over its cap with the minified allowance nearly spent). Cap at measured + 10 B; recorded minified reset to the measure.
     // 2026-12-27 (#5707: a projection's row keeps its proxy, and the views below it, when its source record is replaced; measured locally over main @ f1563ff7f, +224 B brotli, +527 B minified; growth accepted by the maintainer 2026-12-27): cap 26.80 -> 26.93 KB, recorded minified 80,414 -> 79,238 B, measured 26,914 B brotli.
-    limit: "26.93 KB",
-    capMinified: 79238,
+    // 2027-01-01 (#5200: a store proxy read inside an open setter shows the last committed value until flush (F-10); the setter's draft still sees staged writes; measured locally over main @ df916827, +208 B brotli, +451 B minified): cap 26.93 -> 27.08 KB, recorded minified 79,238 -> 79,493 B, measured 27,063 B brotli.
+    limit: "27.08 KB",
+    capMinified: 79493,
     alias
   },
   {
@@ -4583,8 +4585,9 @@ module.exports = [
     // 2026-12-25 (batch for #5633-#5639, #5651, #5652: optimistic updates beside held changes, refreshes and errors (#5641-#5647, #5654) and a held error kept past `equals` (#5655, the only one outside the optimistic code, +16 B minified); all nine merged over main @ 9f98d758a, -5 B brotli, +16 B minified; the rest is drift of earlier merges; growth accepted by the maintainer 2026-12-25): cap 33.10 -> 33.14 KB, recorded minified 101,333 -> 100,042 B, measured 33,129 B brotli.
     // 2026-12-25 (batch for #5547, #5118, #5608, #5610, #5614 and two linked guesses in one action (#5657-#5660, #5615, #5611): most of it is the re-ask check that refresh() loads (#5659) and the hydration snapshot read (#5615); measured locally on all six merged together over main @ f3aaac803, -99 B brotli, +65 B minified; growth accepted by the maintainer 2026-12-25): cap 33.14 -> 33.16 KB, recorded minified 100,042 -> 100,094 B, measured 33,143 B brotli.
     // 2026-12-27 (#5707: a projection's row keeps its proxy, and the views below it, when its source record is replaced; measured locally over main @ f1563ff7f, +143 B brotli, +528 B minified; growth accepted by the maintainer 2026-12-27): cap 33.16 -> 33.43 KB, recorded minified 100,094 -> 100,542 B, measured 33,415 B brotli.
-    limit: "33.43 KB",
-    capMinified: 100542,
+    // 2027-01-01 (#5200: a store proxy read inside an open setter shows the last committed value until flush (F-10); the setter's draft still sees staged writes; measured locally over main @ df916827, +201 B brotli, +451 B minified): cap 33.43 -> 33.53 KB, recorded minified 100,542 -> 100,778 B, measured 33,519 B brotli.
+    limit: "33.53 KB",
+    capMinified: 100778,
     alias
   },
   {
