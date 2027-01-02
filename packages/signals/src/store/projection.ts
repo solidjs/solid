@@ -19,6 +19,7 @@
 import { attrHooks } from "../core/attribution-hooks.js";
 import {
   CONFIG_AUTO_DISPOSE,
+  CONFIG_NO_SNAPSHOT,
   CONFIG_VERDICT,
   CONFIG_HELD,
   STATUS_ERROR,
@@ -487,7 +488,8 @@ export function createProjectionInternal<T extends object = {}>(
       if (!fam.node) fam.node = getOwner() as Computed<any>;
       runProjectionComputed(store, fn, keyOption);
     }, nodeOptions);
-    node._config &= ~CONFIG_AUTO_DISPOSE;
+    // Like its leaves, the derive keeps no value from before a client write.
+    node._config = (node._config & ~CONFIG_AUTO_DISPOSE) | CONFIG_NO_SNAPSHOT;
     fam.node = node;
     // The derive's leaves are not its dependents: a mark's repoll
     // (affects-marks.ts) and a source's status (core `propagateStatus`,

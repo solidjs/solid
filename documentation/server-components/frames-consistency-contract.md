@@ -963,7 +963,7 @@ harness found.
 | C16 | SC-only          | component identity                                                                                                           | —                                                                 |
 | C17 | SC-only          | shell gate / address                                                                                                         | —                                                                 |
 | C18 | SC-only          | occurrence classification                                                                                                    | —                                                                 |
-| C19 | generic-suspect  | §3 6, 38, 71 — `normalize` adopts the text node without a write; the snapshot scope (#3504) is what makes the read match     | **red GH1, GH3** (sources the snapshot does not cover; GH2 fixed) |
+| C19 | generic-suspect  | §3 6, 38, 71 — `normalize` adopts the text node without a write; the snapshot scope (#3504) is what makes the read match     | **red GH3** (sources the snapshot does not cover; GH1, GH2 fixed) |
 | R1  | generic-restated | a hold registered with nothing hydration counts                                                                              | **GH5** is its plain twin                                         |
 | R2  | SC-only          | `#appliedRootValue`                                                                                                          | —                                                                 |
 | R3  | SC-only          | a plain reveal IS a trigger (C2 row)                                                                                         | holds                                                             |
@@ -999,7 +999,7 @@ as `describeScenario` prints them: `H` hydrate, `Cn` the stream's n-th chunk,
 store list, `Ea`/`Eb` a click on a boundary's button, `t` a 20ms settle, `m` a
 microtask, `X` dispose.
 
-#### GH1 — C19: a memo created before capture is read live by a resume's claim pass
+#### GH1 — C19: a memo created before capture is re-run by a write before a resume's claim pass
 
 **Shape.** `const label = createRoot(() => createMemo(() => "label:" + path()))`
 at module level (a global store module), read in the shell and in both
@@ -1017,12 +1017,15 @@ a computed created BEFORE capture has neither, recomputes live when its
 dependency is written, and the in-scope reader finds no `_snapshotValue` to
 serve. `normalize` then adopts the text node without a write (§3 6) and
 `insertExpression`'s claim arm returns the value (§3 8). **Severity:** stale
-DOM, no diagnostic, until the next distinct change (medium). **Fix direction
-(not applied):** the computed analog of `captureWriteSnapshot` — when a
-computed without a snapshot recomputes while capture is active and it is not
-itself in a snapshot scope, record its pre-recompute value; or make the claim
-pass reconcile a text hole whose read differs from the node (which also
-covers R10).
+DOM, no diagnostic, until the next distinct change (medium). **Fixed:** the
+first write during capture that records a signal's snapshot
+(`core.ts:captureWriteSnapshot`) also records the committed value of every
+settled memo downstream of it, so derived sources keep the value the markup
+shows as the signal does. The resume claims `label:/a` and replays
+`label:/b` at its release, and a settled async memo the write asks again
+serves its earlier answer meanwhile, as in GH4. Pins green;
+`packages/signals/tests/snapshot-derived-write.test.ts` covers chains,
+diamonds, store properties and async memos.
 
 #### GH2 — C19: a shell async memo adopted pending re-runs before a later boundary resumes
 

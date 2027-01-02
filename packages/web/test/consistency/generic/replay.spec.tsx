@@ -43,35 +43,26 @@ const only = (findings: Finding[], id: string, law?: string) =>
     .filter(f => f.id === id && (!law || f.law === law))
     .map(f => `${f.id} ${f.law} @${f.step}: ${f.detail}`);
 
-describe("GH1 — a derived source with no snapshot is read live by the resume's claim pass (C19 / #3504)", () => {
-  // Observed: after the write, the shell shows `label:/b`; each boundary's
-  // resume claims the server text `label:/a` while the memo it read says
-  // `label:/b`, and nothing re-runs the hole until the memo changes again.
-  // Expected (write-before-resume's contract): the boundary resumes against
-  // the server snapshot, then catches up — `label:/b` once settled.
-  test.fails(
-    "C19 claim-shows-memo: module-level memo, write before both reveals — [ab] :: H W t C0 C1 C2 t",
-    async () => {
-      const r = await runScenario(schedule("ab", "H W t C0 C1 C2 t"));
-      expect(only(r.findings, "C19", "claim-shows-memo")).toEqual([]);
-    }
-  );
-  test.fails(
-    "C19 claim-shows-memo: the other fragment order — [ba] :: H W t C0 C1 C2 t",
-    async () => {
-      const r = await runScenario(schedule("ba", "H W t C0 C1 C2 t"));
-      expect(only(r.findings, "C19", "claim-shows-memo")).toEqual([]);
-    }
-  );
-  test.fails(
-    "C19 claim-shows-memo: write between the two reveals — the later boundary is stale — [ab] :: H C0 C1 t W t C2 t",
-    async () => {
-      const r = await runScenario(schedule("ab", "H C0 C1 t W t C2 t"));
-      expect(
-        only(r.findings, "C19", "claim-shows-memo").filter(m => m.includes("b.label"))
-      ).toEqual([]);
-    }
-  );
+describe("GH1 — a memo created before hydration, re-run by a write before a boundary resumes (C19 / #3504)", () => {
+  // The write keeps the memo's earlier value `label:/a` as its snapshot, as
+  // it does the signal's. The shell shows `label:/b`; each boundary's resume
+  // reads `label:/a`, the text its markup shows, and catches up to `label:/b`
+  // at its release. (Was red: the claim read `label:/b` live and kept the
+  // server text `label:/a` until the memo changed again.)
+  test("C19 claim-shows-memo: module-level memo, write before both reveals — [ab] :: H W t C0 C1 C2 t", async () => {
+    const r = await runScenario(schedule("ab", "H W t C0 C1 C2 t"));
+    expect(only(r.findings, "C19", "claim-shows-memo")).toEqual([]);
+  });
+  test("C19 claim-shows-memo: the other fragment order — [ba] :: H W t C0 C1 C2 t", async () => {
+    const r = await runScenario(schedule("ba", "H W t C0 C1 C2 t"));
+    expect(only(r.findings, "C19", "claim-shows-memo")).toEqual([]);
+  });
+  test("C19 claim-shows-memo: write between the two reveals — the later boundary catches up — [ab] :: H C0 C1 t W t C2 t", async () => {
+    const r = await runScenario(schedule("ab", "H C0 C1 t W t C2 t"));
+    expect(only(r.findings, "C19", "claim-shows-memo").filter(m => m.includes("b.label"))).toEqual(
+      []
+    );
+  });
   test("control: the boundary that resumed BEFORE the write is live and catches up — [ab] :: H C0 C1 t W t C2 t", async () => {
     const r = await runScenario(schedule("ab", "H C0 C1 t W t C2 t"));
     expect(only(r.findings, "C19", "claim-shows-memo").filter(m => m.includes("a.label"))).toEqual(

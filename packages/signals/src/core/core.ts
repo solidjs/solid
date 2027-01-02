@@ -1407,7 +1407,7 @@ export function signal<T>(v: T, options?: NodeOptions<T>): Signal<T> {
       };
   if (__DEV__) (s as any)._internal = false;
   if (options?.unobserved) ext(s as any)._unobserved = options.unobserved;
-  if (snapshotCaptureActive && !(s._config & CONFIG_NO_SNAPSHOT)) takeSnapshot(s as Signal<T>, v);
+  if (snapshotCaptureActive) captureWriteSnapshot(s, v);
   return s as Signal<T>;
 }
 
@@ -1865,7 +1865,6 @@ export function read<T>(el: any): T {
 
   if (
     !el._fn &&
-    el._x?._snapshotValue === undefined &&
     !snapshotCaptureActive &&
     (!unflushedStaged || el._pendingValue === NOT_PENDING) && // F-10, see readNodeFast
     !(el._config & CONFIG_OVERRIDE) && // lanes: the slow path's one arm
@@ -2282,16 +2281,17 @@ export function notePromotedWrite(el: Signal<any> | Computed<any>): void {
 }
 
 /** The first write during snapshot capture to a plain user signal records the
- * pre-write value. Async landings reveal, and projection leaves are their
- * compute's, so neither qualifies. */
-export function captureWriteSnapshot<T>(el: Signal<T> | Computed<T>, current: T): void {
+ * pre-write value, for it and for the memos derived from it. Async landings
+ * reveal, and projection leaves are their compute's, so neither qualifies. */
+export function captureWriteSnapshot(el: any, current: any): void {
   if (
-    el._config & CONFIG_NO_SNAPSHOT ||
-    (el as Computed<T>)._fn !== undefined ||
+    (el._config & CONFIG_NO_SNAPSHOT) | el._type | el._statusFlags ||
     el._x?._snapshotValue !== undefined
   )
     return;
   takeSnapshot(el, current);
+  // A later claim is served the frame from before this write (#3504, F-1).
+  for (let l = el._subs; l; l = l._nextSub) captureWriteSnapshot(l._sub, l._sub._value);
 }
 
 function takeSnapshot<T>(el: Signal<T> | Computed<T>, value: T): void {
@@ -2393,7 +2393,7 @@ export function setSignal<T>(el: Signal<T> | Computed<T>, v: T | ((prev: T) => T
   // A write during snapshot capture to a source created before capture
   // captures the pre-write value now, so claims keep the server's value and
   // replay at release. Store leaves qualify too.
-  if (snapshotCaptureActive) captureWriteSnapshot(el, currentValue);
+  if (snapshotCaptureActive && !(el as Computed<T>)._fn) captureWriteSnapshot(el, currentValue);
 
   const wasStaged = el._pendingValue !== NOT_PENDING;
   if (!wasStaged) queuePendingNode(el);
