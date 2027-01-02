@@ -47,6 +47,8 @@ jobs:
             host: ubuntu-24.04-arm
           - target: x86_64-pc-windows-msvc
             host: windows-latest
+          - target: aarch64-pc-windows-msvc
+            host: windows-11-arm
           - target: wasm32-wasip1-threads
             host: ubuntu-latest
             # Rust 1.100.0 links crt1-reactor.o itself and napi-build 2.4.1
