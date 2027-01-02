@@ -40,19 +40,26 @@ const ambient: Marked[] = [];
 
 /** Releases one scope's marks (a landed transaction's, the ambient list at
  * the seam): a node whose last mark drops re-derives its verdict readers. */
+let releaseSeen: Set<Computed<any>> | null = null;
 function release(nodes: Marked[]): void {
-  for (let i = 0; i < nodes.length; i++) {
-    const n = nodes[i];
-    // A store mark's carrier: its scope (and the marks the nodes born in
-    // its window inherited) goes with the last mark.
-    if (unmark(n, CONFIG_VERDICT)) releaseMarkScope(n);
+  const top = releaseSeen === null;
+  const seen = (releaseSeen ??= new Set());
+  try {
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      // A store mark's carrier: its scope (and the marks the nodes born in
+      // its window inherited) goes with the last mark.
+      if (unmark(n, CONFIG_VERDICT, seen)) releaseMarkScope(n);
+    }
+    nodes.length = 0;
+  } finally {
+    if (top) releaseSeen = null;
   }
-  nodes.length = 0;
 }
 
 /** One registration: a count on the node, listed with the scope — the
  * flush's transaction, or the ambient list (released at the seam). */
-function register(node: Marked): void {
+function register(node: Marked, seen?: Set<Computed<any>>): void {
   mark(node);
   const t = flushTransaction;
   if (t === null) ambient.push(node);
@@ -60,7 +67,7 @@ function register(node: Marked): void {
     const u = resolveTx(t);
     (u._marks ??= []).push(node);
   }
-  repoll(node, undefined, CONFIG_VERDICT);
+  repoll(node, seen, CONFIG_VERDICT);
 }
 
 /**
@@ -102,7 +109,8 @@ export function affects(target: any, key?: PropertyKey): void {
   if (t !== undefined) {
     installStoreAffects();
     const nodes = storeMarks(t, key);
-    for (let i = 0; i < nodes.length; i++) register(nodes[i]);
+    const seen = new Set<Computed<any>>();
+    for (let i = 0; i < nodes.length; i++) register(nodes[i], seen);
     schedule();
     return;
   }
