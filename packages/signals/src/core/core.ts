@@ -680,8 +680,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     context = oldcontext;
     if (released) for (const node of released) releaseIfSettledUnobserved(node);
     // A pending pass on a `refresh()`, or one that read only committed values,
-    // is a quiet re-ask (F-9). Asked only of a pending pass: the dep walk is too dear.
-    if (linked && !reask && el._statusFlags & STATUS_PENDING) reask = !!passHook!(el, 1);
+    // is a quiet re-ask; not a `refresh()` beside a write it reads (F-9). Asked only of a pending pass: the dep walk is too dear.
+    if (linked && el._statusFlags & STATUS_PENDING) reask = !!passHook!(el, 1, reask);
     if (el._x !== null)
       el._x._reask =
         reask && ((el._statusFlags & STATUS_PENDING) !== 0 || el._pendingValue !== NOT_PENDING);
