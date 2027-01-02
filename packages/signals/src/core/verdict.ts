@@ -876,7 +876,12 @@ const adoptParked = (r: Computed<any>, visit?: number): unknown => {
   if (!((r as any)._type || r._config & CONFIG_ASYNC))
     for (let s = r._subs; s !== null; s = s._nextSub) {
       const e = s._sub as any;
-      if (e._type && e._modified && (e._x?._transaction || !(r._firstChild || r._disposal))) {
+      const t = e._x?._transaction;
+      if (
+        e._type &&
+        e._modified &&
+        (!(r._firstChild || r._disposal) || (t && (!t._lane || t._held)))
+      ) {
         e._modified = false;
         enqueueSub(e);
       }
