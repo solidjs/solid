@@ -268,6 +268,9 @@ function pendingVerdict(c: Computed<any> | null, el: Computed<any>): void {
   if (probing && (!quietPending(el) || heldBeneath(el))) probeFound = true;
   if (c && tracking) {
     if (el._config & CONFIG_HELD) verdictRead(c, txOf(el));
+    // A flight nobody holds, read by a pass of a parked frame: its verdict shows now,
+    // from that frame (F-6). Left to the seam, it would ask again every round.
+    else if (c._x?._transaction?._lane === false && probing) verdictRead(c, txOf(c));
     else if (globalQueue._running) {
       // `latest` of a flight is the committed value in every world (D-22),
       // so the reader joins the verdict lane now; a seam re-derive would ask
