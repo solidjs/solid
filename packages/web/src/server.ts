@@ -1790,14 +1790,15 @@ export function renderToString<T>(
     onError?: ServerErrorHook;
     /**
      * Embedded-render contract for hosts that own the document. When the
-     * render output contains no `</head>`, everything head-bound (resolved
+     * render output isn't a document (it doesn't start with `<html><head>`
+     * or `<head>`, doctype aside), everything head-bound (resolved
      * `useHead` winners, eager resources, tracked asset links, inline
      * styles) is delivered here as one HTML string — prelude (charset/base)
      * first — for the host to splice into its own `<head>` template, instead
      * of being dropped. The resolved `useHead` title is a literal `<title>`
      * tag in the string (see `renderToStream`'s `onHead`). Called
      * synchronously before `renderToString` returns; not called when the
-     * output has a `</head>` (splicing is automatic then).
+     * output is a document (splicing is automatic then).
      */
     onHead?: (head: string) => void;
   }
@@ -2011,7 +2012,8 @@ export function renderToStream<T>(
     onError?: ServerErrorHook;
     /**
      * Embedded-render contract for hosts that own the document. When the
-     * shell contains no `</head>`, everything head-bound at first flush
+     * shell isn't a document (it doesn't start with `<html><head>` or
+     * `<head>`, doctype aside), everything head-bound at first flush
      * (resolved `useHead` winners, eager resources, tracked asset links,
      * inline styles) is delivered here as one HTML string — prelude first —
      * before the shell chunk is emitted, so the host can write its own
@@ -2020,7 +2022,7 @@ export function renderToStream<T>(
      * `useHead` title is a literal `<title>` tag in the string: a host that
      * writes its own `<title>` should route it through `useHead` instead
      * (one source, precedence resolved by Solid), or place this string
-     * ahead of its tag. Not called when the shell has a `</head>`
+     * ahead of its tag. Not called when the shell is a document
      * (splicing is automatic then).
      */
     onHead?: (head: string) => void;
@@ -6154,6 +6156,12 @@ function withShellEnd(html, context, renderId, nonce, noScripts, tail) {
   return at < 0 ? html + marker : html.slice(0, at) + marker + html.slice(at);
 }
 
+// How a document starts: doctype, comments, <html>, <head>. Anchored, since
+// <head> markup further in is the page's content. One literal, since esbuild
+// keeps a composed RegExp in bundles that don't use it.
+const DOCUMENT_HEAD =
+  /^(?:\s|<!--(?:(?!-->)[\s\S])*-->|<!doctype[^>]*>)*(?:<html(?:\s(?:"[^"]*"|'[^']*'|[^>"'])*)?>(?:\s|<!--(?:(?!-->)[\s\S])*-->)*)?<head(?:\s(?:"[^"]*"|'[^']*'|[^>"'])*)?>/i;
+
 // Single-pass document assembly. This replaced four sequential inject passes
 // (assets, preload links, inline styles, scripts), each of which searched for
 // its anchor and rebuilt the whole document — four full copies of the shell,
@@ -6172,11 +6180,11 @@ function withShellEnd(html, context, renderId, nonce, noScripts, tail) {
 // needs it, keeping a body-only render a pure pass-through.
 //
 // `onHead` is the embedded-render contract (host owns the document): when the
-// output contains no `</head>`, everything head-bound is delivered to the
+// output isn't a document, everything head-bound is delivered to the
 // callback as one string — prelude first — instead of being dropped, and the
-// output passes through with only the script splice. When the output does
-// contain `</head>`, splicing is automatic and `onHead` is not called: one
-// mode or the other, decided by the render output itself.
+// output passes through with only the script splice. When the output is a
+// document, splicing is automatic and `onHead` is not called: one mode or the
+// other, decided by how the render output starts.
 function assembleDocument(
   html,
   emittedAssets,
@@ -6212,14 +6220,12 @@ function assembleDocument(
   // The prelude (charset/base) splices right after the `<head>` open tag —
   // before any content the existing `</head>` splice could produce — so it is
   // applied first, shifting `</head>` but nothing this function has indexed.
-  if (headPrelude) {
-    const open = html.match(/<head(?:\s[^>]*)?>/);
-    if (open) {
-      const at = open.index + open[0].length;
-      html = html.slice(0, at) + headPrelude + html.slice(at);
-    }
+  const open = DOCUMENT_HEAD.exec(html);
+  const headStart = open ? open[0].length : 0;
+  if (headPrelude && open) {
+    html = html.slice(0, headStart) + headPrelude + html.slice(headStart);
   }
-  let headIdx = html.indexOf("</head>");
+  let headIdx = open ? html.indexOf("</head>", headStart) : -1;
   if (headIdx === -1) {
     if (onHead) {
       // Embedded mode: hand the host everything it would have received via
@@ -6257,11 +6263,9 @@ function assembleDocument(
   // real title.
   if (title != null) {
     const winner = escape(title);
-    const open = html.match(/<head(?:\s[^>]*)?>/);
-    const from = open ? open.index + open[0].length : 0;
-    const m = /<title(\s[^>]*)?>([\s\S]*?)<\/title>/.exec(html.slice(from, headIdx));
+    const m = /<title(\s[^>]*)?>([\s\S]*?)<\/title>/.exec(html.slice(headStart, headIdx));
     if (m) {
-      const at = from + m.index;
+      const at = headStart + m.index;
       // The stash is the raw inner bytes (already element-escaped by the
       // author); only quotes need attribute escaping on top.
       const stash = m[2].replace(/"/g, "&quot;");
@@ -6269,7 +6273,7 @@ function assembleDocument(
         html.slice(0, at) +
         `<title${m[1] || ""} data-dh="title" data-dhf="${stash}">${winner}</title>` +
         html.slice(at + m[0].length);
-      headIdx = html.indexOf("</head>");
+      headIdx = html.indexOf("</head>", headStart);
     } else {
       headTagsHtml = `<title data-dh="title">${winner}</title>` + headTagsHtml;
     }
