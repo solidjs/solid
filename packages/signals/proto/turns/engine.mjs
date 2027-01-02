@@ -112,7 +112,7 @@ export function createEngine(options = {}) {
   }
   const depsIn = (n, C) => { if (n.ie === sEpoch && ses) return n.ndeps || n.deps || EMPTY; const r = runIn(n, C); return (r ? r.deps : n.deps) || EMPTY; };
   function join(H) {
-    if (!ses || !curNode || !curNode.fresh) return;
+    if (!ses || !curNode || !(curNode.fresh || (curNode.kind === MEMO && !curNode.leaf && !curNode.opt && !screenFirst && root(ses.C).kind === "plain" && !ses.tentative))) return; // new content, or a memo that starts reading it (S-12 memo arm)
     const C = root(ses.C); H = root(H);
     if (C.kind === "obs" || H.kind === "obs" || H === C || H.done) return;
     if (ahead(C, H)) return; // C is a guess ahead of H: it does not see H
@@ -137,6 +137,9 @@ export function createEngine(options = {}) {
       }
       if (x.w && mayJoin) join(x.w.change);
       if (!x.hasValue) throw new NotReady(x);
+      // Its inputs are on screen and its answer is not: the value left here would tear against them, so a reader
+      // that starts consuming it waits for the answer (D-9; not the stale reader of D-3, whose inputs are still held).
+      if (x.stale && C && C.kind !== "obs" && curNode && x.w && !x.w.dead && x.w.state !== OK && !x.w.quiet && !probing) throw new NotReady(x);
     }
     return x.value;
   }
@@ -853,7 +856,7 @@ export function createEngine(options = {}) {
         // a dependency the screen gains on something another change is changing: that change covers it
         if (!obsHas(d, n)) for (const D0 of [d.wc, d.w && d.w.change, d.t && d.t.change]) {
           const D = D0 && root(D0);
-          if (D && D !== C && !D.done && !(other && root(other.change) === D)) { workOf(D).changed.add(d); settleQ.add(D); }
+          if (D && D !== C && !D.done && !(other && root(other.change) === D)) { workOf(D).force.add(n); settleQ.add(D); }
         }
         obsAdd(d, n); if (!(other && other.deps.has(d))) d.wObs.delete(n);
       }
@@ -862,7 +865,7 @@ export function createEngine(options = {}) {
         for (const row of r.rows.values()) row.onScreen = true;
         n.screenRows = r.rows;
       }
-      n.stale = false;
+      if (n.stale) { n.stale = false; for (const o of n.wObs) for (const q of [o.w, o.t]) if (q && !q.dead && q.state === BLOCKED && q.blocker === n) { const D = root(q.change); if (D !== C && !D.done) { workOf(D).force.add(o); settleQ.add(D); } } }
       const oldObs = n.odeps;
       n.deps = toArr(r.deps); n.odeps = r.odeps; n.children = r.children; n.q = r.q; n.fresh = false;
       if (oldObs) unobserve(n, oldObs);
@@ -880,7 +883,7 @@ export function createEngine(options = {}) {
       if (nd) {
         if (n.deps) { const big = nd.length > 16 ? new Set(nd) : nd; for (const d of n.deps) if (!inDeps(big, d)) obsDel(d, n); }
         for (const d of nd) {
-          if ((d.wc || d.w || d.t) && !obsHas(d, n)) for (const D0 of [d.wc, d.w && d.w.change, d.t && d.t.change]) { const D = D0 && root(D0); if (D && D !== C && !D.done) { workOf(D).changed.add(d); settleQ.add(D); } }
+          if ((d.wc || d.w || d.t) && !obsHas(d, n)) for (const D0 of [d.wc, d.w && d.w.change, d.t && d.t.change]) { const D = D0 && root(D0); if (D && D !== C && !D.done) { workOf(D).force.add(n); settleQ.add(D); } }
           obsAdd(d, n);
         }
         n.deps = nd; n.ndeps = null;
@@ -1085,6 +1088,8 @@ export function createEngine(options = {}) {
           for (const { node, v } of f.guesses) {
             const old = node.guess;
             if (old && !root(old.G).done) G = merge(G, old.G);
+            // a guess over a slot another open action guesses: their held changes are one (D-33)
+            if (old) for (const o of old.acts) if (o !== act && !o.ended && !act.ended && !root(o.A).done && !root(act.A).done) merge(act.A, o.A);
             const acts = new Set(old ? old.acts : []); acts.add(act);
             node.guess = { value: v, acts, G, q: undefined, shown: false };
             act.guesses.add(node);
