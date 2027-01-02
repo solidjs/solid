@@ -1448,7 +1448,7 @@ export class GlobalQueue implements IQueue {
           ? (lanes ? lanes[i] : []).concat(parked ? [] : own[i], this._queues[i])
           : own[i];
     }
-    if (deferredZombies.length !== 0 && !live?._reguessed) {
+    if (deferredZombies.length !== 0 && !(observeFlightHook && live?._reguessed)) {
       // (A seated round keeps them for the landing.)
       // Survivors are the displayed frame of a held pass: they rerun for the
       // live write, parents before children. Of a frame that landed at its own
@@ -1546,7 +1546,9 @@ export function reruns(u: Transaction, seat?: boolean): number | undefined {
       (probe ||
         !((r as any)._type || r._subs) ||
         r._flags & REACTIVE_ZOMBIE ||
-        (laneSeamsHook && hasDep(r, d => d._x?._transaction?._lane)))
+        (laneSeamsHook &&
+          (hasDep(r, d => d._x?._transaction?._lane) ||
+            (r._x?._transaction?._lane && !r._x?._transaction._shown && !(r as any)._type))))
     ) {
       u._reruns.push(r);
     } else if (!(r._flags & REACTIVE_DISPOSED) && (probe || r._flags & REACTIVE_FRAME_READ)) {
