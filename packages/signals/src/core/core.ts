@@ -2284,9 +2284,19 @@ export function notePromotedWrite(el: Signal<any> | Computed<any>): void {
 /** The first write during snapshot capture to a plain user signal records the
  * pre-write value. Async landings reveal, and projection leaves are their
  * compute's, so neither qualifies. */
+/** A derived store's slot is flagged no-snapshot so the seed of a projection
+ * that has not answered yet is never captured (#5832's pending case). Once
+ * the derive has answered, a write to its slot is a real change, and its
+ * pre-write value is the one the server rendered. */
+function derivedSlotSettled(el: Signal<any>): boolean {
+  if (!(el._config & CONFIG_SLOT_NODE)) return false;
+  const node = (el as any)._host?._fam?.node;
+  return !!node && !(node._statusFlags & STATUS_UNINITIALIZED);
+}
+
 export function captureWriteSnapshot<T>(el: Signal<T> | Computed<T>, current: T): void {
   if (
-    el._config & CONFIG_NO_SNAPSHOT ||
+    (el._config & CONFIG_NO_SNAPSHOT && !derivedSlotSettled(el)) ||
     (el as Computed<T>)._fn !== undefined ||
     el._x?._snapshotValue !== undefined
   )
