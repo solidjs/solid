@@ -245,6 +245,8 @@ function caught(b: Boundary, node: Computed<any>, error?: unknown, source = node
     // its message must publish with the swap, including after a first show.
     if (laneStageHook && lane) laneStageHook(b._error! as Computed<any>, lane, true, false);
     setSignal(b._error!, caught);
+    // Off screen, so it shows nothing: a fallback a lane leaves behind still has its error (D-34, D-41).
+    if (!b._fallback) b._error!._value = caught;
     reportClientError(caught, b._owner, source);
   }
   // A loading boundary that catches has not shown content: fresh until it
@@ -904,7 +906,9 @@ function createBoundary<T>(
         (b._error || self._config & CONFIG_HELD) &&
         self._value !== b._fb?._value &&
         // A lane's own swap is that lane's display (D-41, F-11, #5633).
-        !(self._config & CONFIG_OVERRIDE && b._fb && staged(self) === staged(b._fb));
+        !(self._config & CONFIG_OVERRIDE && b._fb && staged(self) === staged(b._fb)) &&
+        // Nor content that already failed ahead of the hold (F-6, D-41).
+        ![...b._readers.keys()].some(r => r._statusFlags & STATUS_ERROR);
       const status = tree._statusFlags & (STATUS_PENDING | STATUS_ERROR);
       if (status !== 0) {
         link(tree, self);

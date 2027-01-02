@@ -79,6 +79,14 @@ describe("#4112 async protocol throws reach the memo", () => {
     expect(unhandled).toEqual([]);
   });
 
+  it("an empty step after a yield reaches the boundary without another pull (F-12)", async () => {
+    const next = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValue({ done: true });
+    const shown = await run(() => iterableWith(next));
+    expect(shown.at(-1)).toBeInstanceOf(TypeError);
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(unhandled).toEqual([]);
+  });
+
   it("later next() throwing synchronously reaches the boundary", async () => {
     const shown = await run(() =>
       iterableWith(() => {

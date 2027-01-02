@@ -13,6 +13,7 @@ import {
   CONFIG_REDERIVE,
   CONFIG_STAGED,
   CONFIG_STAGED_ERROR,
+  STAGING_FLAGS,
   CONFIG_VERDICT,
   EFFECT_RENDER,
   EFFECT_TRACKED,
@@ -1267,14 +1268,16 @@ export class GlobalQueue implements IQueue {
           // blocking (D-6, D-25, #5330).
           if (
             n._pendingValue === NOT_PENDING &&
-            (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED &&
-            // Nor is a render effect behind a fallback, on its first load: it
-            // holds nothing outside its boundary (F-4, #5610).
-            !(
-              (n as any)._type &&
-              (!hiddenHook?.(n as Computed<any>) ||
-                !((n as Computed<any>)._statusFlags & STATUS_PENDING))
-            )
+            // Nor is a disposed node: no answer of its own is coming (F-3).
+            ((n as Computed<any>)._flags & REACTIVE_DISPOSED ||
+              ((n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED &&
+                // Nor is a render effect behind a fallback, on its first load: it
+                // holds nothing outside its boundary (F-4, #5610).
+                !(
+                  (n as any)._type &&
+                  (!hiddenHook?.(n as Computed<any>) ||
+                    !((n as Computed<any>)._statusFlags & STATUS_PENDING))
+                )))
           )
             continue;
           // A34 (2): a tick whose writes net to the committed value made no
@@ -1857,15 +1860,7 @@ export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>): 
   if (!inFlight && n._x) n._x._shownError = null;
   n._config = inFlight
     ? (n._config & ~(CONFIG_HELD | CONFIG_HELD_FRAME)) | CONFIG_INPUTS_PUBLISHED
-    : n._config &
-      ~(
-        CONFIG_HELD |
-        CONFIG_HELD_FRAME |
-        CONFIG_STAGED |
-        CONFIG_INPUTS_PUBLISHED |
-        CONFIG_AHEAD |
-        CONFIG_STAGED_ERROR
-      );
+    : n._config & ~STAGING_FLAGS;
   // D-41: the staged answer is an error — published now, when a value would
   // show, through the ordinary error path (`stageError`).
   if (err) {
