@@ -2,4 +2,4 @@
 "@solidjs/signals": patch
 ---
 
-fix(signals): a guess shows once the content it changes has run for it, not beside the old panel
+An optimistic update now waits for content that switches on `isPending` to run with it. Before, a heading could show the optimistic value while the panel beside it still showed the old one, sometimes already cleaned up.
