@@ -801,11 +801,12 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
         guessed &&
         (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED &&
         (effect || n._config & CONFIG_ASYNC) &&
-        lanes.includes((b = creatorPass((n as Computed<any>)._parent)?._x?._transaction as any))
-      ) {
-        list(n, b);
-        (n as Computed<any>)._flags |= REACTIVE_LANE_DIRTY;
-      }
+        (b = madeIn(n as Computed<any>)!)
+      )
+        if (lanes.includes(b)) {
+          list(n, b);
+          (n as Computed<any>)._flags |= REACTIVE_LANE_DIRTY;
+        } else holdNode(n, b);
     }
   }
   // The parent landed: the runs the lane held (blocked on its own judgment
@@ -1156,6 +1157,11 @@ function readsChange(c: Computed<any>, t: Transaction): unknown {
         return true;
     } else for (let d = n._deps; d; d = d._nextDep) all.add(d._dep);
 }
+/** The transaction whose pass made `n`. */
+const madeIn = (n: Computed<any>): Transaction | null | undefined => {
+  const t = creatorPass(n._parent)?._x?._transaction;
+  return t && resolveTx(t);
+};
 /** Its answer is still to come. Removed content's never shows (F-3, #5745). */
 const waits = (n: Computed<any>): unknown =>
   !(n._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) &&
@@ -1220,7 +1226,15 @@ function lanesBlocked(t: Transaction): boolean {
         guessed &&
         !(observeFlightHook && isVerdict(l)) &&
         l._nodes.some(
-          (n: any) => waits(n) && !n._type !== reasks(n) && shownBy(n) && ownSource(n, t)
+          (n: any) =>
+            (waits(n) && !n._type !== reasks(n) && shownBy(n) && ownSource(n, t)) ||
+            // New content `t` shows once it lands still loads in the lane, or its
+            // answer shows with the lane (F-2).
+            (n._type &&
+              n._prevValue === undefined &&
+              !(n._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) &&
+              (waits(n) || (l._held && l._queues[0].includes(n))) &&
+              madeIn(n) === t)
         )
       )
         return true;
