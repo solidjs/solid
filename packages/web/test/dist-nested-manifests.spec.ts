@@ -54,7 +54,7 @@ import {
   symlinkSync
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
@@ -143,7 +143,7 @@ describe(`${PKG_NAME} nested subpath manifests`, () => {
         expect(existsSync(target), `${dir}: "${field}" → ${manifest[field]} does not exist`).toBe(
           true
         );
-        expect(target.startsWith(PKG_ROOT + "/"), `${dir}: "${field}" escapes the package`).toBe(
+        expect(target.startsWith(PKG_ROOT + sep), `${dir}: "${field}" escapes the package`).toBe(
           true
         );
       }
@@ -260,8 +260,8 @@ describe(`${PKG_NAME} bare self-imports resolve from inside every nested dist`, 
       expect(typeof result.cjsFromRoot, JSON.stringify(result.cjsFromRoot)).toBe("string");
       const esmExpected = fileURLToPath(result.esmFromRoot as string);
       const cjsExpected = result.cjsFromRoot as string;
-      expect(esmExpected.startsWith(PKG_ROOT + "/")).toBe(true);
-      expect(cjsExpected.startsWith(PKG_ROOT + "/")).toBe(true);
+      expect(esmExpected.startsWith(PKG_ROOT + sep)).toBe(true);
+      expect(cjsExpected.startsWith(PKG_ROOT + sep)).toBe(true);
       // Actual: from inside the nested dist. The ESM resolver compares the
       // full package name so it never hit the bug; the CJS resolver is the
       // prefix-matching one and is what #3627 broke.

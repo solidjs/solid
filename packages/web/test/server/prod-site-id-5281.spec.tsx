@@ -17,9 +17,9 @@ const webDir = resolve(import.meta.dirname, "../..");
 
 test("production: sibling mounts, <For> rows and scoped holes get distinct sites; a retry keeps its site", () => {
   const script = `
-    const web = await import(${JSON.stringify(webDir + "/dist/server.js")});
-    const frames = await import(${JSON.stringify(webDir + "/frames/dist/server.js")});
-    const { createMemo } = await import(${JSON.stringify(webDir + "/../solid/dist/server.js")});
+    const web = await import("./dist/server.js");
+    const frames = await import("./frames/dist/server.js");
+    const { createMemo } = await import("../solid/dist/server.js");
     const { renderToStream, createComponent, ssr, escape, For, Loading, scope } = web;
     const Inline = frames.frameTransformDirectResult(p => ssr(["<p>", "</p>"], escape(p.n)), { id: "sc-fn", args: [] });
     const run = App => new Promise(r => { const out = []; renderToStream(() => createComponent(App, {}), { plugins: [frames.ServerComponentPlugin], onError() {} }).pipe({ write: c => out.push(c), end: () => r(out.join("")) }); });

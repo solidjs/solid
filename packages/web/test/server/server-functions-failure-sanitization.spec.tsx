@@ -19,6 +19,7 @@
  * live.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { sep } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { markSafeError } from "@solidjs/web";
 import {
@@ -302,6 +303,7 @@ describe("what the guard must not disturb", () => {
 });
 
 describe("server-function error-stack defaults (#3221)", () => {
+  const stackPath = process.cwd().split(sep).join("/");
   type Artifact = {
     handle: typeof handleServerFunctionRequest;
     register: typeof registerServerFunction;
@@ -385,6 +387,7 @@ describe("server-function error-stack defaults (#3221)", () => {
         expect(body).not.toContain("applicationErrorFrame");
         expect(body).not.toContain("file:///");
         expect(body).not.toContain(process.cwd());
+        expect(body).not.toContain(stackPath);
         expect(body).not.toContain('"stack"');
       }
       expect(bodies[1]).toContain("Internal Server Error");
@@ -403,7 +406,7 @@ describe("server-function error-stack defaults (#3221)", () => {
         throw applicationErrorFrame();
       });
       expect(body).toContain("applicationErrorFrame");
-      expect(body).toContain(process.cwd());
+      expect(body).toContain(stackPath);
     } finally {
       process.env.NODE_ENV = previous;
     }

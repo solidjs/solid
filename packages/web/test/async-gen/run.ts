@@ -443,7 +443,8 @@ function buildApp(
 // ── driving ─────────────────────────────────────────────────────────────────
 
 const micro = () => Promise.resolve();
-const task = () => new Promise<void>(r => setTimeout(r, 0));
+// Yield a task without paying the Windows timer resolution on every step.
+const task = () => new Promise<void>(r => setImmediate(r));
 async function drain(guard: (law: string, fn: () => void) => void) {
   for (let i = 0; i < 4; i++) {
     for (let j = 0; j < 6; j++) await micro();
