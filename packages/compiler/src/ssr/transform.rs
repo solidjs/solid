@@ -3909,6 +3909,8 @@ fn component_children_getter_statements<'a>(
 }
 
 impl<'a> crate::shared::refs::RefPropertyContext<'a> for AstSsrTransform<'a, '_> {
+    const IS_SSR: bool = true;
+
     fn allocator(&self) -> &'a Allocator {
         self.allocator
     }

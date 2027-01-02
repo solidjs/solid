@@ -606,12 +606,12 @@ const template88 = _el$105;
 {
 	const o = { ref: null };
 	const Div = (_) => [];
+	var _ref$11 = o.ref;
 	const valid = _$createComponent(Div, { ref(r$) {
-		var _ref$11 = o.ref;
 		typeof _ref$11 === "function" || Array.isArray(_ref$11) ? _$applyRef(_ref$11, r$) : o.ref = r$;
 	} });
+	var _ref$12 = o?.ref;
 	const invalid = _$createComponent(Div, { ref(r$) {
-		var _ref$12 = o?.ref;
 		typeof _ref$12 === "function" || Array.isArray(_ref$12) ? _$applyRef(_ref$12, r$) : !!o && (o.ref = r$);
 	} });
 }

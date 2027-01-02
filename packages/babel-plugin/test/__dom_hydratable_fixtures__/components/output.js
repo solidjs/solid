@@ -93,28 +93,30 @@ const template = props => {
   );
   _$insert(
     _el$6,
-    _$createComponent(
-      Child,
-      _$mergeProps(
-        {
-          name: "Jason"
-        },
-        () => dynamicSpread(),
-        {
-          ref(r$) {
-            var _ref$3 = props.ref;
-            typeof _ref$3 === "function" || Array.isArray(_ref$3)
-              ? _$applyRef(_ref$3, r$)
-              : (props.ref = r$);
+    (() => {
+      var _ref$3 = props.ref;
+      return _$createComponent(
+        Child,
+        _$mergeProps(
+          {
+            name: "Jason"
           },
-          get children() {
-            var _el$8 = _$getNextElement(_tmpl$2);
-            _$insert(_el$8, content);
-            return _el$8;
+          () => dynamicSpread(),
+          {
+            ref(r$) {
+              typeof _ref$3 === "function" || Array.isArray(_ref$3)
+                ? _$applyRef(_ref$3, r$)
+                : (props.ref = r$);
+            },
+            get children() {
+              var _el$8 = _$getNextElement(_tmpl$2);
+              _$insert(_el$8, content);
+              return _el$8;
+            }
           }
-        }
-      )
-    ),
+        )
+      );
+    })(),
     _el$10,
     _co$3
   );

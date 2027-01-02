@@ -1440,7 +1440,6 @@ impl<'a, 'source> AstUniversalTransform<'a, 'source> {
 
         let ref_id = self.next_ref_id();
         let mut statements = self.ast().vec();
-        statements.push(self.variable_statement(span, &ref_id, value.clone_in(self.allocator)));
         let test = callable_test(
             self.allocator,
             span,
@@ -1454,6 +1453,13 @@ impl<'a, 'source> AstUniversalTransform<'a, 'source> {
             &value,
             self.identifier_expression(span, "r$"),
         )?;
+        let read_in_setup = !matches!(value, Expression::Identifier(_));
+        let read = self.variable_statement(span, &ref_id, value);
+        if read_in_setup {
+            setup.push(read);
+        } else {
+            statements.push(read);
+        }
         statements.push(
             self.expression_statement(
                 span,
