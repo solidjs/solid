@@ -111,12 +111,12 @@ export function createEngine(options = {}) {
     return null;
   }
   const depsIn = (n, C) => { if (n.ie === sEpoch && ses) return n.ndeps || n.deps || EMPTY; const r = runIn(n, C); return (r ? r.deps : n.deps) || EMPTY; };
-  function join(H) {
-    if (!ses || !curNode || !(curNode.fresh || (curNode.kind === MEMO && !curNode.leaf && !curNode.opt && !screenFirst && root(ses.C).kind === "plain" && !ses.tentative))) return; // new content, or a memo that starts reading it (S-12 memo arm)
+  function join(H, write) {
+    if (!ses || !curNode || !(curNode.fresh || (write && curNode.kind === MEMO && !curNode.leaf && !curNode.opt && !screenFirst && root(ses.C).kind === "plain" && !ses.tentative))) return; // new content, or a memo that starts reading a held write (S-12 memo arm)
     const C = root(ses.C); H = root(H);
     if (C.kind === "obs" || H.kind === "obs" || H === C || H.done) return;
     if (ahead(C, H)) return; // C is a guess ahead of H: it does not see H
-    ses.joins.add(H);
+    if (curNode.fresh) ses.joins.add(H); else (ses.wj ||= []).push([curNode, H]); // decided at the end of the pass: a reader that observes the hold is not joined to it
   }
   function valueIn(x, C, mayJoin) {
     if (C && x.ie === sEpoch && ses && x.ic) return x.nv; // evaluated in this pass, result still on the node
@@ -125,7 +125,7 @@ export function createEngine(options = {}) {
       const H = root(x.wc);
       if (!H.done && H.writes.has(x)) {
         if (C && ahead(H, C)) return H.writes.get(x);
-        if (mayJoin) join(H);
+        if (mayJoin) join(H, true);
       }
     }
     if (x.kind === MEMO) {
@@ -617,7 +617,12 @@ export function createEngine(options = {}) {
     if (g.q === undefined && !allEnded) return true;
     n.guess = null;
     for (const act of g.acts) act.guesses.delete(n);
-    if (eqn(n, a, g.value)) { trace && trace("confirm", n.name); return true; } // silent (D-34)
+    if (eqn(n, a, g.value)) { // silent (D-34)
+      trace && trace("confirm", n.name);
+      const r = runIn(n, C); // unless this change still carries an older derivation of the slot (a rollback of an earlier guess)
+      if (r && same(r.change, C) && (r.state !== OK || !eqn(n, r.value, a))) { ses.forced.add(n); return false; }
+      return true;
+    }
     const G = root(g.G);
     if (!G.done && G.writes.has(n) && !g.shown) { // never shown: void
       G.writes.delete(n); if (n.wc && same(n.wc, G)) n.wc = null;
@@ -661,6 +666,7 @@ export function createEngine(options = {}) {
     for (const n of D.tRuns) C.tRuns.add(n);
     for (const g of D.gates) C.gates.add(g);
     for (const a of D.acts) C.acts.add(a);
+    if (D.after) { (C.after ||= []).push(...D.after); D.after = null; }
     if (D.late) { for (const [n, b] of D.late) { (C.late ||= new Map()).set(n, b || !!C.late.get(n)); if (n.late) { n.late.delete(D); n.late.add(C); } } if (lateBlocked.delete(D)) lateBlocked.add(C); D.late = null; }
     if (D.parked) { for (const n of D.parked) { n.parked.D = C; (C.parked ||= new Set()).add(n); } D.parked = null; }
     if (D.atEnd) { for (const n of D.atEnd) (C.atEnd ||= new Set()).add(n); D.atEnd = null; }
@@ -715,13 +721,13 @@ export function createEngine(options = {}) {
     } finally { ses = prev; if (!prev) { S.C = null; S.inlA.length = 0; S.order.length = 0; if (S.touched.size) S.touched.clear(); if (S.moved.size) S.moved.clear(); if (S.forced.size) S.forced.clear(); } } // (a finished pass keeps nothing alive)
   }
   // one pass at a time: one session object, reused
-  const S = { C: null, inl: null, inlA: [], oi: 0, order: [], joins: new Set(), touched: new Set(), moved: new Set(), tentative: false, forced: new Set(), refresh: new Set(), lateOK: false, hasT: false };
+  const S = { C: null, inl: null, inlA: [], oi: 0, order: [], joins: new Set(), wj: null, touched: new Set(), moved: new Set(), tentative: false, forced: new Set(), refresh: new Set(), lateOK: false, hasT: false };
   function newSession(C0, tentative) {
     sEpoch++;
     const C = root(C0);
     S.C = C; S.oi = 0; S.order.length = 0; S.inlA.length = 0; S.tentative = tentative; S.lateOK = false; S.hasT = false;
     S.inl = fastPath && !tentative && C.kind === "plain" && !C.installed && !C.gates.size ? S.inlA : null;
-    if (S.joins.size) S.joins.clear(); if (S.touched.size) S.touched.clear(); if (S.moved.size) S.moved.clear(); if (S.forced.size) S.forced.clear(); if (S.refresh.size) S.refresh.clear();
+    S.wj = null; if (S.joins.size) S.joins.clear(); if (S.touched.size) S.touched.clear(); if (S.moved.size) S.moved.clear(); if (S.forced.size) S.forced.clear(); if (S.refresh.size) S.refresh.clear();
     return S;
   }
   function drain() {
@@ -741,6 +747,15 @@ export function createEngine(options = {}) {
             }
           } else { ses.lateOK = true; for (const o of late) update(o); ses.lateOK = false; }
           continue;
+        }
+        if (ses.wj) {
+          const wj = ses.wj; ses.wj = null;
+          for (const [n, H0] of wj) {
+            const H = root(H0); if (H.done || same(H, ses.C)) continue;
+            const r = runIn(n, root(ses.C)); let observes = false;
+            if (r && r.odeps) for (const x of r.odeps.keys()) if (H.writes.has(x)) { observes = true; break; }
+            if (!observes) ses.joins.add(H);
+          }
         }
         if (ses.joins.size) { for (const H of ses.joins) if (!same(H, ses.C)) merge(ses.C, H); ses.joins.clear(); ses.C = root(ses.C); continue; }
         if ((ses.tentative || ses.hasT) && !ready(root(ses.C))) { ses.tentative = false; ses.hasT = false; resolveContests(); continue; }
@@ -845,7 +860,7 @@ export function createEngine(options = {}) {
       const r = n[slot];
       if (r && !r.dead && !n.disposed && (r.state !== OK || presumes(r)) && !C.writes.has(n)) { // nothing on screen consumes it: it carries on by itself
         if (!rest) { rest = mkChange("plain"); rest.installed = true; live.add(rest); }
-        n.stale = true; r.change = rest; if (slot === "t") { if (n.w && !n.w.dead) dropRun(n, n.w, r); n.t = null; n.w = r; } rest.runs.add(n);
+        n.stale = true; r.change = rest; if (slot === "t") { if (n.w && !n.w.dead) { const D = root(n.w.change); dropRun(n, n.w, r); if (D !== C && !D.done) (rest.after ||= []).push([D, n]); } n.t = null; n.w = r; } rest.runs.add(n); // (a change that waited here derives the node again once the request that carries on has shown)
         continue;
       }
       n[slot] = null;
@@ -917,6 +932,7 @@ export function createEngine(options = {}) {
       workOf(D).force.add(n); settleQ.add(D);
     }
     if (lateBlocked.size) lateRetry(C, null);
+    if (C.after) { for (const [D0, n] of C.after) { const D = root(D0); if (!D.done && D !== C && !n.disposed) { workOf(D).force.add(n); settleQ.add(D); } } C.after = null; }
     for (const e of C.newEffects) if (!e.disposed) effectQueue.add(e);
     if (C.obs && !C.obs.done) dropChange(C.obs);
     if (lost && (C.kind !== "obs" || !C.of)) for (const x of lost) obsTouch(x, shown);
@@ -932,6 +948,7 @@ export function createEngine(options = {}) {
     for (const n of [...F.tRuns]) dropRun(n, n.t);
     for (const sig of F.writes.keys()) if (sig.wc && same(sig.wc, F)) sig.wc = null;
     if (held) for (const x of held) obsTouch(x, null, true);
+    if (F.after) { for (const [D0, n] of F.after) { const D = root(D0); if (!D.done && D !== F && !n.disposed) { workOf(D).force.add(n); settleQ.add(D); } } F.after = null; }
     work.delete(F); settleQ.delete(F); lateDone(F);
     release(F);
   }
@@ -1095,11 +1112,10 @@ export function createEngine(options = {}) {
           for (const { node, v } of f.guesses) {
             const old = node.guess;
             if (old && !root(old.G).done) G = merge(G, old.G);
-            // a guess over a slot another open action guesses: their held changes are one (D-33)
-            if (old) for (const o of old.acts) if (o !== act && !o.ended && !act.ended && !root(o.A).done && !root(act.A).done) merge(act.A, o.A);
             const acts = new Set(old ? old.acts : []); acts.add(act);
             node.guess = { value: v, acts, G, q: undefined, shown: false };
             act.guesses.add(node);
+            if (node.wc) { const P = root(node.wc); if (P !== root(G) && !P.done) P.writes.delete(node); } // a newer guess replaces what an older one left on the slot
             G.writes.set(node, v); node.wc = G; workOf(G).changed.add(node);
             newGuesses.push(node);
           }
@@ -1125,6 +1141,8 @@ export function createEngine(options = {}) {
       if (A.done) { // the frame is over: decide in a fresh change
         const C = mkChange("plain"); for (const a of g.acts) a.A = C; workOf(C).force.add(n);
       } else workOf(A).force.add(n);
+      // a change that waits with a new value for what the guess sat on derives the slot again once the guess is gone
+      for (const r of [n.src.w, n.src.wc && { change: n.src.wc }]) if (r && !r.dead) { const P = root(r.change); if (!P.done && P !== root(act.A)) { workOf(P).force.add(n); settleQ.add(P); } }
     }
   }
   function endAction(act) {
@@ -1179,8 +1197,9 @@ export function createEngine(options = {}) {
     else src = sigNode(init, name + ".base");
     const n = mkNode(MEMO, () => read(src), name); n.opt = true; n.src = src; n.guess = null; n.equals = equals;
     inSession(() => evalNode(n));
-    const set = v => { ensureBatch().guesses.push({ node: n, v, act: curAction }); };
     const g = getter(n); g.source = src;
+    const newest = () => { if (batch) for (let i = batch.guesses.length - 1; i >= 0; i--) if (batch.guesses[i].node === n) return batch.guesses[i].v; const pn = curNode, pr = curRun; curNode = null; curRun = null; try { return read(n); } finally { curNode = pn; curRun = pr; } };
+    const set = v => { if (typeof v === "function") v = v(newest()); ensureBatch().guesses.push({ node: n, v, act: curAction }); };
     return [g, set];
   }
   // refresh() re-asks the same question (D-34, F-9). Outside an action, while the node's answer is still out, it waits
