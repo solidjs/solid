@@ -1034,14 +1034,19 @@ const CLIENT_HOLE: ClientHole = /* @__PURE__ */ (() => {
 })();
 const isClientHole = (source: unknown): boolean => source === CLIENT_HOLE;
 
+// Plain createEffect swallows NotReadyError and never affects SSR markup (#5897).
+let inPlainEffect = false;
+
 /**
  * A final (client-hole) suspension is only meaningful where a `<Loading>`
- * boundary can catch it and take the client-continue route. Read outside a
- * Loading discovery pass (`_loadingPhase`), it would wedge the stream as an
- * unresolvable top-level hole — throw a real error instead, loudly.
+ * boundary can catch it and take the client-continue route (or inside a plain
+ * `createEffect` compute, which swallows `NotReadyError` and never blocks or
+ * changes markup). Read outside a Loading discovery pass (`_loadingPhase`), it
+ * would wedge the stream as an unresolvable top-level hole — throw a real error
+ * instead, loudly.
  */
 function clientHoleRead(): never {
-  if (!(sharedConfig.context as any)?._loadingPhase) {
+  if (!inPlainEffect && !(sharedConfig.context as any)?._loadingPhase) {
     const message =
       `[ASYNC_OUTSIDE_LOADING_BOUNDARY] ssrSource: "client" read during SSR outside a <Loading> ` +
       `boundary — the server cannot run this source, so a boundary must own the position's ` +
@@ -2641,10 +2646,13 @@ function serverEffect<T>(
     if (Array.isArray(disposal)) disposal.unshift(cleanup);
     else node._disposal = disposal ? [cleanup, disposal] : cleanup;
   }
+  const prevPlainEffect = inPlainEffect;
+  inPlainEffect = !effectFn;
   try {
     const result = runWithOwner(owner, () =>
       runWithObserver(comp, () => (compute as ComputeFunction<any, T>)(undefined))
     );
+    inPlainEffect = prevPlainEffect;
     if (ssrSource) {
       processResult(comp, result, owner, ctx, options?.deferStream, ssrSource);
     }
@@ -2653,6 +2661,7 @@ function serverEffect<T>(
     // comes, so the effect function simply never fires (#2811).
     if (effectFn && !options?.defer) apply((ssrSource ? (comp.value ?? result) : result) as T);
   } catch (err) {
+    inPlainEffect = prevPlainEffect;
     if (err instanceof NotReadyError) {
       // A pending read must never throw through the middle of the render —
       // that forces the surrounding Loading boundary to rebuild its whole

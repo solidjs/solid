@@ -6,6 +6,8 @@ import {
   createSignal,
   createStore,
   createProjection,
+  createEffect,
+  createRenderEffect,
   NotReadyError,
   getOwner,
   For,
@@ -1886,6 +1888,123 @@ describe("ssrSource server modes", () => {
       },
       { id: "t" }
     );
+  });
+
+  test("plain createEffect reading bare ssrSource 'client' succeeds outside and inside <Loading> (#5897)", () => {
+    const { context, serialized, registeredFragments } = createMockSSRContext();
+    sharedConfig.context = context;
+
+    let outsideOut: any;
+    let insideOut: any;
+    const effectFn = vi.fn();
+    createRoot(
+      () => {
+        const [raw] = createSignal(() => "browser", { ssrSource: "client" });
+        createEffect(raw, effectFn);
+        outsideOut = "ready";
+      },
+      { id: "t1" }
+    );
+    expect(outsideOut).toBe("ready");
+    expect(effectFn).not.toHaveBeenCalled();
+
+    // No sharedConfig.context at all
+    sharedConfig.context = undefined;
+    let noCtxOut: any;
+    createRoot(
+      () => {
+        const [raw] = createSignal(() => "browser", { ssrSource: "client" });
+        createEffect(raw, effectFn);
+        noCtxOut = "ready";
+      },
+      { id: "t2" }
+    );
+    expect(noCtxOut).toBe("ready");
+
+    // Inside <Loading>: fallback is not invoked and no fragment/$$f is registered
+    sharedConfig.context = context;
+    createRoot(
+      () => {
+        insideOut = Loading({
+          get fallback(): string {
+            throw new Error("fallback called");
+          },
+          get children() {
+            const [raw] = createSignal(() => "browser", { ssrSource: "client" });
+            createEffect(raw, effectFn);
+            return "ready";
+          }
+        });
+      },
+      { id: "t3" }
+    );
+    expect(insideOut().t[0]).toBe("ready");
+    expect(registeredFragments.size).toBe(0);
+    expect([...serialized.values()]).not.toContain("$$f");
+    expect(effectFn).not.toHaveBeenCalled();
+  });
+
+  test("bare ssrSource 'client' read in createRenderEffect, nested render effect, or memo still throws outside <Loading> (#5897)", () => {
+    const { context } = createMockSSRContext();
+    sharedConfig.context = context;
+
+    createRoot(
+      () => {
+        const [raw] = createSignal(() => "browser", { ssrSource: "client" });
+        const store = (createProjection as any)(
+          (d: any) => (d.v = 1),
+          { v: 0 },
+          { ssrSource: "client" }
+        );
+        expect(() => createRenderEffect(raw, () => {})).toThrow(/ASYNC_OUTSIDE_LOADING_BOUNDARY/);
+        expect(() =>
+          createEffect(
+            () => {
+              createRenderEffect(raw, () => {});
+            },
+            () => {}
+          )
+        ).toThrow(/ASYNC_OUTSIDE_LOADING_BOUNDARY/);
+
+        // A nested effect that swallows a client hole must not silence a sibling read or real error
+        let leaked: any;
+        createEffect(
+          () => {
+            leaked = createMemo(() => store.v);
+          },
+          () => {}
+        );
+        expect(() => leaked()).toThrow(/ASYNC_OUTSIDE_LOADING_BOUNDARY/);
+        expect(() =>
+          createEffect(
+            () => {
+              throw new Error("boom");
+            },
+            () => {}
+          )
+        ).toThrow("boom");
+      },
+      { id: "t" }
+    );
+  });
+
+  test("plain createEffect reading bare ssrSource 'client' store succeeds outside <Loading> (#5897)", () => {
+    const { context } = createMockSSRContext();
+    sharedConfig.context = context;
+
+    const effectFn = vi.fn();
+    createRoot(
+      () => {
+        const store = (createProjection as any)(
+          (d: any) => (d.v = 1),
+          { v: 0 },
+          { ssrSource: "client" }
+        );
+        createEffect(() => store.v, effectFn);
+      },
+      { id: "t" }
+    );
+    expect(effectFn).not.toHaveBeenCalled();
   });
 
   // The boundary flows for bare client sources. A final hole detected before
