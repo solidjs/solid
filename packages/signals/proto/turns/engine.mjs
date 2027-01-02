@@ -472,7 +472,11 @@ export function createEngine(options = {}) {
       }
       else { merge(C, D); C = root(ses.C); if (!forced && !stOf(n)) { setDirty(n); } stDel(n); existing = runIn(n, C); }
     }
-    if (n.opt && n.guess && authority(n, C)) return;
+    if (n.opt && n.guess && authority(n, C)) {
+      const K = root(ses.C), r = forced ? runIn(n, K) : null; // the guess stands: a rollback of an older guess that this change still carries is gone
+      if (r && !r.dead && same(r.change, K) && !K.writes.has(n)) { dropRun(n, r); ses.moved.add(n); markObservers(n, DIRTY); }
+      return;
+    }
     if (n.opt && !n.guess && n.wc) { // a confirmed guess that has not shown yet still holds the value
       const H = root(n.wc);
       if (!H.done && H.writes.has(n) && ahead(H, root(ses.C))) {
@@ -1107,6 +1111,7 @@ export function createEngine(options = {}) {
           if (f.guesses.length) implicit.push(act);
         }
         const newGuesses = [];
+        let rb = null;
         if (f.guesses.length) {
           let G = mkChange("guess"); G.acts.add(act);
           for (const { node, v } of f.guesses) {
@@ -1116,6 +1121,7 @@ export function createEngine(options = {}) {
             node.guess = { value: v, acts, G, q: undefined, shown: false };
             act.guesses.add(node);
             if (node.wc) { const P = root(node.wc); if (P !== root(G) && !P.done) P.writes.delete(node); } // a newer guess replaces what an older one left on the slot
+            if (node.w && !node.w.dead && root(node.w.change) !== root(G)) { (rb ||= []).push(node); } // and the rollback of an older guess that a change still carries: it derives the slot again
             G.writes.set(node, v); node.wc = G; workOf(G).changed.add(node);
             newGuesses.push(node);
           }
@@ -1125,6 +1131,7 @@ export function createEngine(options = {}) {
         for (const { node } of f.refresh) { workOf(A).refresh.add(node); A.installed = A.installed || false; }
         pump();
         for (const node of newGuesses) if (node.guess) { const r = runIn(node.src, root(act.A)); node.guess.q = r ? r.q : node.src.q; }
+        if (rb) { for (const node of rb) if (node.w && !node.w.dead && node.guess && root(node.w.change) !== root(node.guess.G)) { const P = root(node.w.change); workOf(P).force.add(node); settleQ.add(P); } pump(); }
       }
       pump();
       for (const act of implicit) { finalize(act); }
