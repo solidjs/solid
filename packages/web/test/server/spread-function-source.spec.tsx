@@ -288,6 +288,11 @@ describe("SSR form defaults supplied by spreads", () => {
     ["input", "defaultValue", 0, '<input value="0" />'],
     ["input", "defaultValue", null, "<input />"],
     ["input", "defaultValue", undefined, "<input />"],
+    ["textarea", "defaultValue", "Ada & Grace", "<textarea>Ada &amp; Grace</textarea>"],
+    ["textarea", "defaultValue", "", "<textarea></textarea>"],
+    ["textarea", "defaultValue", 0, "<textarea>0</textarea>"],
+    ["textarea", "defaultValue", null, "<textarea></textarea>"],
+    ["textarea", "defaultValue", undefined, "<textarea></textarea>"],
     ["input", "defaultChecked", true, "<input checked />"],
     ["input", "defaultChecked", false, "<input />"],
     ["option", "defaultSelected", true, "<option selected></option>"],
@@ -311,7 +316,10 @@ describe("SSR form defaults supplied by spreads", () => {
     ["input", "value", "defaultValue", "Ada", '<input value="Ada" />'],
     ["input", "checked", "defaultChecked", false, "<input />"],
     ["option", "selected", "defaultSelected", false, "<option></option>"],
-    ["input", "value", "defaultValue", undefined, "<input />"]
+    ["input", "value", "defaultValue", undefined, "<input />"],
+    ["textarea", "value", "defaultValue", "Ada", "<textarea>Ada</textarea>"],
+    ["textarea", "value", "defaultValue", "", "<textarea></textarea>"],
+    ["textarea", "value", "defaultValue", undefined, "<textarea></textarea>"]
   ] as const)(
     "%s %s yields to %s regardless of source order",
     (tag, prop, defaultProp, value, expected) => {

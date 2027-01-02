@@ -201,7 +201,7 @@ describe("ssrElement with multiple sources", () => {
         { value: "shadowed", id: "t" },
         { defaultValue: "d", value: "v" }
       ])
-    ).toBe('<textarea id="t">v</textarea>');
+    ).toBe('<textarea id="t">d</textarea>');
   });
 
   test("nullish sources are empty and function sources resolve once, without ids", () => {
