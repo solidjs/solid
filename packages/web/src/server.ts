@@ -2949,6 +2949,7 @@ export function renderToStream(code, options = {}) {
   let context;
   let writable;
   let tmp = "";
+  let shellAwaited = false;
   let tasks = "";
   let firstFlushed = false;
   let completed = false;
@@ -3587,6 +3588,7 @@ export function renderToStream(code, options = {}) {
       });
     shellCompleted = true;
     shellEdits.length = 0;
+    html = "";
   }
   // Flush attempts run on microtasks — never paying a macrotask of
   // first-byte latency — with two guards:
@@ -3756,6 +3758,7 @@ export function renderToStream(code, options = {}) {
           buffer.write(tmp);
           // Shell TTFB is never deferred — flush the handoff synchronously.
           buffer.flush();
+          if (!shellAwaited) tmp = "";
           firstFlushed = true;
           if (completed) {
             dispose();
@@ -3792,6 +3795,7 @@ export function renderToStream(code, options = {}) {
       // Document mode only: a custom serializer/sink addresses records by
       // key and keeps its own delivery order.
       if (canBatchStubs) stableOrder = true;
+      shellAwaited = true;
       const freezeHead = () => {
         if (requestEvent && requestEvent.response)
           commitResponseStub(requestEvent.response, { event: requestEvent });
@@ -3911,6 +3915,7 @@ export function renderToStream(code, options = {}) {
             buffer.write(tmp);
             // Shell TTFB is never deferred — flush the handoff synchronously.
             buffer.flush();
+            if (!shellAwaited) tmp = "";
             firstFlushed = true;
             if (completed) {
               dispose();
