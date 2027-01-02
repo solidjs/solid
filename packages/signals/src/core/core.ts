@@ -286,6 +286,8 @@ export function setContextInternal(v: Owner | null): void {
 }
 export let stale = false;
 export let context: Owner | null = null;
+/** The node whose replaced frame is being torn down (`retire`). */
+export let retiring: Owner | null = null;
 
 export let snapshotCaptureActive = false;
 /** The lane at the root of the running chain of first passes, inherited by
@@ -2069,12 +2071,6 @@ export function read<T>(el: any): T {
       // staging (F-2, S-57).
       committed = laneServedHook!(c as Computed<any>, el, true) as boolean;
   }
-  if (
-    el._statusFlags & STATUS_PENDING &&
-    el._flags & REACTIVE_DISPOSED &&
-    !(el._statusFlags & STATUS_UNINITIALIZED)
-  )
-    committed = true;
   if (el._statusFlags & STATUS_PENDING && !committed) {
     // Untracked, an uninitialized node has nothing to serve and throws. A
     // frame-only reader sees the frame (D-29), and so does a ref callback's
@@ -2524,6 +2520,17 @@ export function runWithOwner(owner: Owner | null, fn: (arg?: unknown) => unknown
     tracking = prevTracking;
     if (__DEV__ && prevEntry !== undefined) setAncestorEntry(prevEntry);
   }
+}
+
+/** Tears down the frame a commit replaced. Its cleanups are imperative: they
+ * run with no reader, so a read in one sees the screen and never waits (F-1,
+ * #5884). `getOwner` still answers the node (#4165). */
+export function retire(n: Owner): void {
+  const prev = context;
+  context = null;
+  disposeChildren((retiring = n), false, true);
+  context = prev;
+  retiring = null;
 }
 
 export function staleValues<T>(fn: () => T, set = true): T {

@@ -796,7 +796,9 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
   if (__OBSERVE__ && attrHooks !== null && userWrite && obsReconciling === 0)
     noteWrite(t, key, prev, v);
   if ((node as any).pxv !== undefined) (node as any).px = (node as any).pxv = undefined;
-  if (n0 && !t.r && t._fam === null && prev === ABSENT && !hasOwn.call(t.v, key)) {
+  // An added key lists where it was written, not where a read first made its
+  // node (#5883).
+  if (n0 && !t.r && prev === ABSENT && !hasOwn.call(t.v, key)) {
     delete t.n![key];
     t.n![key] = node;
   }

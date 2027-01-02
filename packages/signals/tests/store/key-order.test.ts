@@ -11,6 +11,7 @@ import {
   createOptimisticStore,
   createProjection,
   createRoot,
+  createSignal,
   createStore,
   flush,
   snapshot
@@ -46,6 +47,40 @@ describe("store key order", () => {
     } finally {
       dispose();
     }
+  });
+
+  it("orders a derived store's and an optimistic store's added keys by writes too", () => {
+    const order = ["first", "second", "third"];
+    const [step, setStep] = createSignal(0);
+    const [opt, setOpt] = createOptimisticStore<Record<string, boolean>>({});
+    let derived!: Record<string, boolean>;
+    const dispose = createRoot(dispose => {
+      derived = createProjection<Record<string, boolean>>(d => {
+        for (const key of order.slice(0, step())) d[key] = true;
+      }, {});
+      for (const key of ["third", "second"])
+        for (const s of [derived, opt])
+          createEffect(
+            () => s[key],
+            () => {}
+          );
+      return dispose;
+    });
+    flush();
+    for (let i = 1; i <= 3; i++) {
+      setStep(i);
+      flush();
+    }
+    expect(Object.keys(derived)).toEqual(order);
+
+    let seen!: string[];
+    setOpt(d => {
+      for (const key of order) d[key] = true;
+      seen = Object.keys(d);
+    });
+    expect(seen).toEqual(order);
+    flush();
+    dispose();
   });
 
   it("lists an index key added to a record before its named keys", () => {

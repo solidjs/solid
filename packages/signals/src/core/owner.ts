@@ -20,6 +20,7 @@ import {
   exitDisposal,
   ext,
   PRIMITIVE_IN_FORBIDDEN_SCOPE_MESSAGE,
+  retiring,
   runWithOwner,
   tracking
 } from "./core.js";
@@ -123,12 +124,7 @@ export function disposeChildren(node: Owner, self: boolean = false, zombie?: boo
   // tree (#3561). Death only (`self`): a re-pass leaves the frame reacting
   // until the commit.
   if (self) {
-    if (
-      !zombie &&
-      node._x !== null &&
-      (node._x._pendingFirstChild !== null || node._x._pendingDisposal !== null)
-    )
-      disposeChildren(node, false, true);
+    if (!zombie && node._x) disposeChildren(node, false, true);
     (node as any)._flags = flags | REACTIVE_DISPOSED;
     if (__OBSERVE__ && node._parent === null && (node as Root)._root) unregisterRoot(node);
     if (__DEV__) clearSignals(node);
@@ -192,7 +188,7 @@ export function disposeChildren(node: Owner, self: boolean = false, zombie?: boo
     self &&
     !zombie &&
     !(flags & REACTIVE_ZOMBIE) &&
-    node._parent !== null &&
+    node._parent &&
     !((node._parent as any)._flags & REACTIVE_DISPOSED)
   ) {
     unlink(node);
@@ -370,7 +366,7 @@ export function getObserver(): Owner | null {
  * ```
  */
 export function getOwner(): Owner | null {
-  return context;
+  return context || retiring;
 }
 
 /**
