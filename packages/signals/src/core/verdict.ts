@@ -72,6 +72,7 @@ import {
   isThenable,
   notifyStatus,
   releaseFlightTeardown,
+  repoll,
   settlePendingSource
 } from "./async.js";
 import { forgetThrownRead, warnStrictReadUntracked } from "./dev.js";
@@ -108,6 +109,7 @@ import {
   heldRewrites,
   queuePendingNode,
   guessing,
+  reasks,
   resolveTx,
   sameLane,
   schedule,
@@ -208,13 +210,7 @@ function provisionalVerdict(c: Computed<any>, notFinal: boolean): void {
 /** A re-ask of the answered question is quiet (F-9); so is a node pending
  * only through quiet flights. */
 function quietPending(el: Computed<any>): boolean {
-  const x = el._x;
-  if (!x) return false;
-  if (x._pendingSources) {
-    for (const source of x._pendingSources) if (!source._x?._reask) return false;
-    return true;
-  }
-  return x._reask;
+  return !!el._x && reasks(el);
 }
 
 /** `isPending` of a held node with a committed value (F-9, D-23): a flight
@@ -975,15 +971,7 @@ function unwake(n: Signal<any>): void {
 }
 /** A pass whose every source is at its committed value is a quiet re-ask
  * (F-9). Not under a guess or in a lane, nor with no committed value. */
-function pass(el: Computed<any>, tail?: 1): boolean {
-  if (!tail) {
-    // Not on the extension's literal: writing it on every `_x` would change its shape.
-    el._x!._aheadError =
-      (el._config & (CONFIG_STAGED_ERROR | CONFIG_HELD)) === (CONFIG_STAGED_ERROR | CONFIG_HELD)
-        ? el._pendingValue
-        : undefined;
-    return false;
-  }
+function quietPass(el: Computed<any>): boolean {
   if (
     (guessing && flushTransaction !== null && resolveTx(flushTransaction)._guessed) ||
     passLane !== null ||
@@ -1001,6 +989,21 @@ function pass(el: Computed<any>, tail?: 1): boolean {
     if (d === el._depsTail) break;
   }
   return true;
+}
+function pass(el: Computed<any>, tail?: 1): boolean {
+  if (tail) {
+    const quiet = quietPass(el);
+    // The flight its readers are pending on was a quiet re-ask and now answers a new
+    // question: nothing else tells the probes below (F-9, D-23, #5901).
+    if (!quiet && el._x!._reask) repoll(el, undefined, CONFIG_VERDICT);
+    return quiet;
+  }
+  // Not on the extension's literal: writing it on every `_x` would change its shape.
+  el._x!._aheadError =
+    (el._config & (CONFIG_STAGED_ERROR | CONFIG_HELD)) === (CONFIG_STAGED_ERROR | CONFIG_HELD)
+      ? el._pendingValue
+      : undefined;
+  return false;
 }
 
 installVerdictHooks(

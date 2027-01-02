@@ -6,10 +6,12 @@
 import { describe, expect, it } from "vitest";
 import {
   action,
+  createEffect,
   createMemo,
   createOptimisticStore,
   createProjection,
   createRoot,
+  createSignal,
   createStore,
   flush,
   snapshot
@@ -22,6 +24,129 @@ const plainKeys = (seed: object, write: (o: any) => void) => {
 };
 
 describe("store key order", () => {
+  it("orders newly added properties by writes, even if they were read first", () => {
+    const [state, setState] = createStore<Record<string, boolean>>({});
+    const dispose = createRoot(dispose => {
+      for (const key of ["third", "second"])
+        createEffect(
+          () => state[key],
+          () => {}
+        );
+      return dispose;
+    });
+
+    try {
+      flush();
+      for (const key of ["first", "second", "third"]) {
+        setState(draft => {
+          draft[key] = true;
+        });
+        flush();
+      }
+      expect(Object.keys(state)).toEqual(["first", "second", "third"]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("orders a derived store's and an optimistic store's added keys by writes too", () => {
+    const order = ["first", "second", "third"];
+    const [step, setStep] = createSignal(0);
+    const [opt, setOpt] = createOptimisticStore<Record<string, boolean>>({});
+    let derived!: Record<string, boolean>;
+    const dispose = createRoot(dispose => {
+      derived = createProjection<Record<string, boolean>>(d => {
+        for (const key of order.slice(0, step())) d[key] = true;
+      }, {});
+      for (const key of ["third", "second"])
+        for (const s of [derived, opt])
+          createEffect(
+            () => s[key],
+            () => {}
+          );
+      return dispose;
+    });
+    flush();
+    for (let i = 1; i <= 3; i++) {
+      setStep(i);
+      flush();
+    }
+    expect(Object.keys(derived)).toEqual(order);
+
+    let seen!: string[];
+    setOpt(d => {
+      for (const key of order) d[key] = true;
+      seen = Object.keys(d);
+    });
+    expect(seen).toEqual(order);
+    flush();
+    dispose();
+  });
+
+  it("keeps a shown key's place while its delete and re-add waits", async () => {
+    const [s, set] = createStore<Record<string, number>>({});
+    set(d => {
+      d.a = 1;
+      d.b = 2;
+    });
+    flush();
+    let answer!: () => void;
+    const done = action(function* () {
+      set(d => {
+        delete d.a;
+        d.a = 2;
+      });
+      yield new Promise<void>(r => (answer = r));
+    })();
+    expect(Object.keys(s)).toEqual(["a", "b"]);
+    flush();
+    expect([s.a, Object.keys(s)]).toEqual([1, ["a", "b"]]);
+    answer();
+    await done;
+    flush();
+    expect(s.a).toBe(2);
+  });
+
+  it("keeps the truth's order once a guess that deleted and re-added a key ends", async () => {
+    const [s, set] = createRoot(() =>
+      createOptimisticStore<Record<string, number>>(() => ({ a: 1, b: 2 }), {})
+    );
+    flush();
+    let answer!: () => void;
+    const done = action(function* () {
+      set(d => {
+        delete d.a;
+        d.a = 2;
+      });
+      yield new Promise<void>(r => (answer = r));
+    })();
+    flush();
+    expect(s.a).toBe(2);
+    answer();
+    await done;
+    flush();
+    expect([s.a, Object.keys(s)]).toEqual([1, ["a", "b"]]);
+  });
+
+  it("lists a key set twice in one write where it was first set", () => {
+    const [s, set] = createStore<Record<string, number>>({});
+    void s.b;
+    createRoot(() =>
+      createEffect(
+        () => [s.b, s.a],
+        () => {}
+      )
+    );
+    flush();
+    set(d => {
+      d.a = 1;
+      d.b = 2;
+      d.a = 3;
+    });
+    flush();
+    expect(Object.keys(s)).toEqual(["a", "b"]);
+  });
+
   it("lists an index key added to a record before its named keys", () => {
     const write = (d: any) => {
       d[0] = "x";

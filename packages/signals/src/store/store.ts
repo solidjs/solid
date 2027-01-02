@@ -796,8 +796,18 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
   if (__OBSERVE__ && attrHooks !== null && userWrite && obsReconciling === 0)
     noteWrite(t, key, prev, v);
   if ((node as any).pxv !== undefined) (node as any).px = (node as any).pxv = undefined;
+  // An added key lists where it was written, not where a read first made its
+  // node (#5883). `t.x`: the store has such a key. One the screen still shows
+  // (`_value`) keeps its place: the write may wait, or be a guess that ends.
+  if (!t.r && t.x && prev === ABSENT && n0?._value === ABSENT && !hasOwn.call(t.v, key)) {
+    delete t.n![key];
+    t.n![key] = node;
+  }
   // A function value is set as itself, not run as an updater.
   put(t, node, typeof v === "function" ? () => v : v);
+  // A deleted key nobody reads goes once the delete commits: no reader will
+  // leave it later.
+  if (v === ABSENT && t.x && node._subs === null) (staged ??= new Set()).add(node);
   t.w = true;
   const h = t.h?.[key];
   if (h !== undefined) put(t, h, v !== ABSENT);

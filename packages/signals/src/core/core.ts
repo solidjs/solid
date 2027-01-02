@@ -286,6 +286,8 @@ export function setContextInternal(v: Owner | null): void {
 }
 export let stale = false;
 export let context: Owner | null = null;
+/** The node whose replaced frame is being torn down (`retire`). */
+export let retiring: Owner | null = null;
 
 export let snapshotCaptureActive = false;
 /** The lane at the root of the running chain of first passes, inherited by
@@ -2322,6 +2324,18 @@ export function isSame(el: Signal<any>, a: unknown, b: unknown): unknown {
     if (!(e instanceof NotReadyError))
       return (notifyStatus(el as Computed<any>, STATUS_ERROR, e), true);
   }
+}
+
+/** Tears down the frame a commit replaced. Its cleanups are imperative: they
+ * run with no reader, so a read in one sees the screen and never waits (F-1,
+ * #5884). `getOwner` still answers the node (#4165). */
+export function retire(n: Owner): void {
+  const prev = context;
+  retiring = n;
+  context = null;
+  disposeChildren(n, false, true);
+  retiring = null;
+  context = prev;
 }
 
 /** Observe: the async node landing through `setSignal`, and whether it passed
