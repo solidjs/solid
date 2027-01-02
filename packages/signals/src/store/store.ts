@@ -797,8 +797,9 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
     noteWrite(t, key, prev, v);
   if ((node as any).pxv !== undefined) (node as any).px = (node as any).pxv = undefined;
   // An added key lists where it was written, not where a read first made its
-  // node (#5883). `t.x`: the store has such a key.
-  if (n0 && !t.r && t.x && prev === ABSENT && !hasOwn.call(t.v, key)) {
+  // node (#5883). `t.x`: the store has such a key. One the screen still shows
+  // (`_value`) keeps its place: the write may wait, or be a guess that ends.
+  if (!t.r && t.x && prev === ABSENT && n0?._value === ABSENT && !hasOwn.call(t.v, key)) {
     delete t.n![key];
     t.n![key] = node;
   }
