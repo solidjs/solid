@@ -801,11 +801,12 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
         guessed &&
         (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED &&
         (effect || n._config & CONFIG_ASYNC) &&
-        lanes.includes((b = creatorPass((n as Computed<any>)._parent)?._x?._transaction as any))
-      ) {
-        list(n, b);
-        (n as Computed<any>)._flags |= REACTIVE_LANE_DIRTY;
-      }
+        (b = madeIn(n as Computed<any>)!)
+      )
+        if (lanes.includes(b)) {
+          list(n, b);
+          (n as Computed<any>)._flags |= REACTIVE_LANE_DIRTY;
+        } else holdNode(n, b);
     }
   }
   // The parent landed: the runs the lane held (blocked on its own judgment
@@ -1030,6 +1031,8 @@ export function guessFlights(l: Transaction): boolean {
   return false;
 }
 
+/** The lane `laneSeam` is judging, its linked ones with it: one reveal unit. */
+let seaming: Transaction | null = null;
 /** The seam's verdict on a lane. Blocked — its own flight is up — nothing
  * moves: the screen keeps what it shows, the lane's runs wait. Unblocked,
  * the lane shows: its values are the screen from now (`_shown`), the
@@ -1042,6 +1045,7 @@ function laneSeam(l: Transaction, leaked: boolean): void {
   // are that answer's, shown only with the question (F-1, D-34 ¶3, #4559), and so
   // are a linked lane's: one reveal unit (#5724). Or content it has yet to show
   // re-ran for a held write, which took that content's request (F-2, F-7).
+  seaming = l;
   l._held =
     leaked ||
     blocked(l) ||
@@ -1050,6 +1054,7 @@ function laneSeam(l: Transaction, leaked: boolean): void {
       l._nodes.some(
         (n: any) => n._type && creatorPass(n._parent)?._config! & CONFIG_STAGED && loads(n)
       ));
+  seaming = null;
   if (l._held) return;
   l._shown = true;
   const p = resolveTx(l._parent!),
@@ -1156,6 +1161,11 @@ function readsChange(c: Computed<any>, t: Transaction): unknown {
         return true;
     } else for (let d = n._deps; d; d = d._nextDep) all.add(d._dep);
 }
+/** The transaction whose pass made `n`. */
+const madeIn = (n: Computed<any>): Transaction | null | undefined => {
+  const t = creatorPass(n._parent)?._x?._transaction;
+  return t && resolveTx(t);
+};
 /** Its answer is still to come. Removed content's never shows (F-3, #5745). */
 const waits = (n: Computed<any>): unknown =>
   !(n._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) &&
@@ -1220,7 +1230,17 @@ function lanesBlocked(t: Transaction): boolean {
         guessed &&
         !(observeFlightHook && isVerdict(l)) &&
         l._nodes.some(
-          (n: any) => waits(n) && !n._type !== reasks(n) && shownBy(n) && ownSource(n, t)
+          (n: any) =>
+            (waits(n) && !n._type !== reasks(n) && shownBy(n) && ownSource(n, t)) ||
+            // New content `t` shows once it lands still loads in the lane, or its
+            // answer shows with the lane (F-2). Not with a lane that waits only on
+            // `t`: each would wait for the other.
+            (n._type &&
+              n._prevValue === undefined &&
+              !(n._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) &&
+              madeIn(n) === t &&
+              (waits(n) ||
+                (l._held && l._queues[0].includes(n) && !(seaming && sameLane(l, seaming)))))
         )
       )
         return true;
