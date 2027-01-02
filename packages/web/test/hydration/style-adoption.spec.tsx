@@ -107,6 +107,32 @@ describe("#3180: style bindings during hydration", () => {
     expect(div.style.fontWeight).toBe("");
   });
 
+  test.each(["binding", "spread"])("%s detects in-place style edits on the first update", mode => {
+    container.innerHTML = '<div _hk="0" style="color:red;font-weight:bold;padding:4px"></div>';
+    const div = container.firstElementChild as HTMLDivElement;
+    const styles: Record<string, string> = { color: "blue", "font-weight": "bold", padding: "8px" };
+    const [value, setValue] = createSignal(styles, { equals: false });
+    const props = () => ({ style: value() });
+
+    dispose = hydrate(
+      () => (mode === "binding" ? <div style={value()} /> : <div {...props()} />),
+      container
+    );
+    expect(container.firstElementChild).toBe(div);
+    expect(div.style.color).toBe("red");
+
+    styles.color = "green";
+    delete styles["font-weight"];
+    styles.width = "10px";
+    setValue(styles);
+    flush();
+
+    expect(div.style.color).toBe("green");
+    expect(div.style.fontWeight).toBe("");
+    expect(div.style.width).toBe("10px");
+    expect(div.style.padding).toBe("4px");
+  });
+
   test("spread style object preserves server styles", () => {
     container.innerHTML = '<div _hk="0" style="color:red"></div>';
     const div = container.firstElementChild as HTMLDivElement;
