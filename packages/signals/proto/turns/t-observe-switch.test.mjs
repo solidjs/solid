@@ -123,9 +123,9 @@ for (const fast of [true, false]) test("a reader that drops one observation kind
   assert.deepEqual(t.debug.bits(data, "reader"), ["pending+latest"]);
   await t.step(() => setMode("pending"));
   assert.deepEqual(t.debug.bits(data, "reader"), ["pending"], "the latest kind ended with the run that used it");
-  counts.push(["pending turns on: evaluated once", await ev(() => t.step(() => setId(2)))]);
+  counts.push(["pending turns on", await ev(() => t.step(() => setId(2)))]);
   counts.push(["a newer question while already pending changes nothing a pending-only reader observes", await ev(() => t.step(() => setId(3)))]);
-  counts.push(["pending turns off with the answer: evaluated once", await ev(() => t.answer())]);
+  counts.push(["pending turns off with the answer", await ev(() => t.answer())]);
   assert.deepEqual(t.debug.bits(data, "reader"), ["pending"]);
 
   // drop both
@@ -145,5 +145,8 @@ for (const fast of [true, false]) test("a reader that drops one observation kind
   // reader is evaluated 1 + 2 times for a write and its answer where once would do: latest() also tracks its
   // dependency as an ordinary one, so the held change derives the reader (pending), derives it again at the answer,
   // and the observation pass runs beside that. Recorded as measured, not as the goal.
-  assert.deepEqual(counts.map(c => c[1]), [1, 2, 1, 0, 1, 0, 2], JSON.stringify(counts));
+  // With OBS_TURN=1 (experiment): pending-only reader: two evaluations when the request goes out (the screen's "pending", and the held change's own
+  // derivation of what it will show, taken as a turn behind the observation) and none at the answer: "not pending" is
+  // published with the change, not after it. Same total as observing the flip after the publication.
+  assert.deepEqual(counts.map(c => c[1]), !process.env.OBS_TURN ? [1, 2, 1, 0, 1, 0, 2] : [1, 2, 2, 0, 0, 0, 2], JSON.stringify(counts));
 });

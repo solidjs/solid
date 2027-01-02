@@ -64,6 +64,8 @@ export function createEngine(options = {}) {
   const getter = n => { const g = () => read(n); g.node = n; return g; };
 
   // ---------------------------------------------------------------- changes
+  // EXPERIMENT, off by default (OBS_TURN=1): the observed change takes a turn at a verdict-only observer. See runObs and publish.
+  const TURN_AT_OBSERVER = typeof process !== "undefined" && !!process.env.OBS_TURN;
   const MOUNT_ALONE = !(typeof process !== "undefined" && process.env.MOUNT_WHOLE);
   function mkChange(kind) {
     stats.changes++;
@@ -608,7 +610,14 @@ export function createEngine(options = {}) {
     if (C.kind !== D.kind) C.kind = C.kind === "guess" || D.kind === "guess" ? "guess" : "plain";
     C.installed = C.installed || D.installed;
     C.newEffects.push(...D.newEffects);
-    if (D.obs && !C.obs) { C.obs = D.obs; D.obs.of = C; }
+    if (D.obs && !D.obs.done && D.obs !== C.obs) {
+      const O = D.obs;
+      if (!C.obs || C.obs.done) { C.obs = O; O.of = C; }
+      else if (!O.installed) { // not started: its readers are queued and will run in the merged change's observation, so turns behind it wait there
+        if (O.holds) { for (const e of O.holds) { e.by = C.obs; (C.obs.holds ||= new Set()).add(e); } O.holds = null; }
+        O.done = true;
+      } else O.of = C;
+    }
     const wd = work.get(D);
     if (wd) { work.delete(D); const wc = workOf(C); for (const k of ["changed", "force", "refresh"]) for (const x of wd[k]) wc[k].add(x); }
     settleQ.delete(D); settleQ.add(C);
@@ -727,6 +736,11 @@ export function createEngine(options = {}) {
       const F = H ? obsFor(H) : mkChange("obs");
       const memos = [...readers].filter(r => r.kind === MEMO), effects = [...readers].filter(r => r.kind === EFFECT);
       F.newEffects.push(...effects);
+      // What the observation leads to on screen (a request asked with "pending", say) is the screen's. What the observed
+      // change itself will show there is still the change's to derive: it takes its turn at the reader behind the
+      // observation, and is ready only when that derivation is (F-1, F-2). The observation never invalidates the change.
+      // (Where the change already has its own derivation of the reader, there is nothing more for it to derive.)
+      if (H && TURN_AT_OBSERVER) for (const m of memos) if (!(m.w && !m.w.dead && same(m.w.change, H)) && !(m.t && !m.t.dead && same(m.t.change, H))) owe(H, m, F);
       if (F.installed) { for (const m of memos) workOf(F).force.add(m); settleQ.add(F); }
       else runSession(F, { changed: EMPTY, force: new Set(memos), refresh: EMPTY }, true);
     }
@@ -752,9 +766,26 @@ export function createEngine(options = {}) {
       }
     }
     const rule3 = []; let rest = null;
+    // What this change derived at an observer of a request that is still out ("not pending any more", and whatever was
+    // derived from that) is true only when that request is shown: it carries on with the request.
+    let later = null;
+    if (TURN_AT_OBSERVER && (C.runs.size || C.tRuns.size)) {
+      const out = n => { const r = (n.w && !n.w.dead && same(n.w.change, C) && n.w) || (n.t && !n.t.dead && same(n.t.change, C) && n.t); return !!r && (r.state !== OK || (later !== null && later.has(n))) && !C.writes.has(n); };
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const set of [C.runs, C.tRuns]) for (const n of set) {
+          const r = set === C.runs ? n.w : n.t;
+          if (!r || r.dead || n.disposed || r.state !== OK || C.writes.has(n) || (later && later.has(n))) continue;
+          let hit = false;
+          if (r.odeps) for (const x of r.odeps.keys()) { for (let y = x; y && !hit; y = y.opt ? y.src : null) if (out(y)) hit = true; if (hit) break; }
+          if (!hit && later) for (const d of r.deps) if (later.has(d)) { hit = true; break; }
+          if (hit) { (later ||= new Set()).add(n); grew = true; }
+        }
+      }
+    }
     if (C.runs.size || C.tRuns.size) for (const [set, slot] of [[C.runs, "w"], [C.tRuns, "t"]]) for (const n of set) {
       const r = n[slot];
-      if (r && !r.dead && !n.disposed && r.state !== OK && !C.writes.has(n)) { // nothing on screen consumes it: it carries on by itself
+      if (r && !r.dead && !n.disposed && (r.state !== OK || (later !== null && later.has(n))) && !C.writes.has(n)) { // nothing on screen consumes it: it carries on by itself
         if (!rest) { rest = mkChange("plain"); rest.installed = true; live.add(rest); }
         n.stale = true; r.change = rest; if (slot === "t") { if (n.w && !n.w.dead) dropRun(n, n.w, r); n.t = null; n.w = r; } rest.runs.add(n);
         continue;
@@ -1072,14 +1103,18 @@ export function createEngine(options = {}) {
       const act = { A: mkChange("plain"), ended: false, guesses: new Set() };
       act.A.gates.add(act); act.A.installed = true;
       const it = gen(...args);
-      let done; const finished = new Promise(r => (done = r));
+      let done, fail; const finished = new Promise((r, j) => { done = r; fail = j; });
+      const after = r => {
+        flush();
+        if (r.done) { endAction(act); flush(); done(r.value); return; }
+        Promise.resolve(r.value).then(x => step(x), e => step(e, true));
+      };
       const step = (v, isErr) => {
         const pa = curAction; curAction = act;
         let r;
         try { r = isErr ? it.throw(v) : it.next(v); } finally { curAction = pa; }
-        flush();
-        if (r.done) { endAction(act); flush(); done(r.value); return; }
-        Promise.resolve(r.value).then(x => step(x), e => step(e, true));
+        // an async generator answers with a promise: only its synchronous part, up to the first await, ran inside the action
+        if (r && typeof r.then === "function") { flush(); r.then(after, e => { endAction(act); flush(); fail(e); }); } else after(r);
       };
       step();
       act.finished = finished;
