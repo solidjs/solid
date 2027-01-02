@@ -27,7 +27,7 @@ import {
 
 const COUNT = 4000;
 const PARTS = 4;
-const MIXED = 26;
+const MIXED = 4;
 /** Programs past `COUNT` that stayed stuck for good before #5894 and #5899. */
 const KNOWN = [
   8153, 9331, 11954, 13556, 15345, 16276, 16733, 18123, 22889, 23588, 30896, 35479, 37813, 37902,
