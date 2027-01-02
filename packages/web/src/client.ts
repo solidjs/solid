@@ -2603,6 +2603,7 @@ export function hydrate(code, element, options = {}) {
   }
   const mount = () => render(code, element, [...element.childNodes], options);
   if (hy.done) return mount();
+  flush();
   // #3081: the server splices useHead's charset/base prelude immediately
   // after the <head> open tag — a byte-placement constraint (charset within
   // the first 1024 bytes, base before URL-bearing tags) the parser has
@@ -2718,6 +2719,7 @@ export function hydrate(code, element, options = {}) {
       let disposer, disposed, settled;
       p.then(
         () => {
+          flush();
           if (disposed) return;
           settled = 1;
           sharedConfig.registry = registry;
@@ -2776,8 +2778,6 @@ export function hydrate(code, element, options = {}) {
         if (settled) return;
         // Only dev's unclaimed-node check reads the registry after this.
         if ("_SOLID_DEV_") registry.clear();
-        // Leave another root's running pass hydrating.
-        if (sharedConfig.registry === registry) sharedConfig.hydrating = false;
         release?.();
       };
     }

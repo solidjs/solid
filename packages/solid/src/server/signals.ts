@@ -30,6 +30,8 @@ export {
 
 export { flatten } from "@solidjs/signals";
 
+const fromOwners = new WeakMap<object, Owner>();
+
 /**
  * Server `from`: the same stream as the client's, so the per-`ssrSource`
  * machinery decides how much of it the server consumes (`processResult`). A
@@ -37,20 +39,20 @@ export { flatten } from "@solidjs/signals";
  * its first value and closes it, and the hydrated client reconnects, so a
  * never-ending source can't hold the response open. An AsyncIterable stays a
  * plain stream. The source is released when the server stops consuming
- * (return()) or when the owner that created it is disposed (a retried pass,
- * the render's final dispose, an abandoned render), whichever comes first.
+ * (return()) or when its owner is disposed. A memo slot shared across
+ * retries belongs to the render, not to the pass that opened it.
  */
 export function from<T>(source: FromSource<T>): AsyncIterable<T> {
   if (isLiveSource(source)) return source as AsyncIterable<T>;
   const inner = signalsFrom(source);
   // The compute's owner: the runtime opens the iterable later, from a seat
   // on its shared multicast, where no owner is current.
-  const owner = currentOwner;
-  return brandFrom(source, {
+  const iterable = brandFrom(source, {
     [Symbol.asyncIterator](): AsyncIterator<T> {
       const done = (): Promise<IteratorResult<T>> =>
         Promise.resolve({ value: undefined, done: true });
-      if (owner?._disposed) return { next: done, return: done };
+      const owner = fromOwners.get(iterable);
+      if (owner && isDisposed(owner)) return { next: done, return: done };
       const it = inner[Symbol.asyncIterator]();
       let closed = false;
       const close = () => {
@@ -58,13 +60,16 @@ export function from<T>(source: FromSource<T>): AsyncIterable<T> {
         closed = true;
         closeAsyncIterator(it);
       };
-      if (owner) runWithOwner(owner as unknown as Owner, () => onCleanup(close));
+      if (owner) runWithOwner(owner, () => onCleanup(close));
       return {
         next: () => (closed ? done() : Promise.resolve(it.next())),
         return: () => (close(), done())
       };
     }
   });
+  const owner = getOwner();
+  if (owner) fromOwners.set(iterable, owner);
+  return iterable;
 }
 export { snapshot, omit, storePath, isStatic, markRaw, $PROXY, $TRACK } from "@solidjs/signals";
 
@@ -144,7 +149,7 @@ import type {
   UntilOptions
 } from "@solidjs/signals";
 
-import { sharedConfig, NoHydrateContext } from "./shared.js";
+import { sharedConfig, NoHydrateContext, renderRootFor } from "./shared.js";
 import {
   IS_DEV,
   IS_OBSERVE,
@@ -1802,13 +1807,34 @@ export type PatchOp =
   | [path: PropertyKey[], value: any]
   | [path: PropertyKey[], value: any, insert: 1];
 
+// A draft proxy's target. The state can hold a draft proxy: a draft read that
+// is written back (`sort`, `reverse`, a swap, an alias) stores the proxy.
+const draftTargets = new WeakMap<object, object>();
+function draftTarget(value: any): any {
+  while (value !== null && typeof value === "object" && draftTargets.has(value))
+    value = draftTargets.get(value);
+  return value;
+}
+
 export function createDeepProxy<T extends object>(
   target: T,
   patches: PatchOp[],
   basePath: PropertyKey[] = [],
-  shallow?: boolean
+  shallow?: boolean,
+  root: object = target
 ): T {
   const childProxies = new Map<PropertyKey, any>();
+
+  // A proxy can outlive its path. After a move the state still holds the
+  // proxy under another key, and a write to the moved value goes through it.
+  // That write must not patch the key the proxy was read at: another value is
+  // there now. An alias keeps both paths, so both still get the patch.
+  const attached = () => {
+    let current: any = root;
+    for (let i = 0; i < basePath.length && current != null; i++)
+      current = draftTarget(current)[basePath[i]];
+    return draftTarget(current) === draftTarget(target);
+  };
 
   const handler: ProxyHandler<any> = {
     get(obj, key, receiver) {
@@ -1817,17 +1843,19 @@ export function createDeepProxy<T extends object>(
           return function () {
             if (obj.length === 0) return undefined;
             const removed = obj[0];
+            const record = attached();
             Array.prototype.shift.call(obj);
             childProxies.clear();
-            patches.push([[...basePath, 0]]);
+            if (record) patches.push([[...basePath, 0]]);
             return removed;
           };
         }
         if (key === "unshift") {
           return function (...items: any[]) {
+            const record = attached();
             const result = Array.prototype.unshift.apply(obj, items);
             childProxies.clear();
-            for (let i = 0; i < items.length; i++) {
+            for (let i = 0; record && i < items.length; i++) {
               patches.push([[...basePath, i], items[i], 1]);
             }
             return result;
@@ -1839,10 +1867,11 @@ export function createDeepProxy<T extends object>(
             const s = start < 0 ? Math.max(len + start, 0) : Math.min(start, len);
             const d =
               arguments.length === 1 ? len - s : Math.min(Math.max(deleteCount ?? 0, 0), len - s);
+            const record = attached();
             const removed = Array.prototype.splice.apply(obj, [s, d, ...items]);
             childProxies.clear();
-            for (let i = 0; i < d; i++) patches.push([[...basePath, s]]);
-            for (let i = 0; i < items.length; i++)
+            for (let i = 0; record && i < d; i++) patches.push([[...basePath, s]]);
+            for (let i = 0; record && i < items.length; i++)
               patches.push([[...basePath, s + i], items[i], 1]);
             return removed;
           };
@@ -1852,7 +1881,7 @@ export function createDeepProxy<T extends object>(
       const value = Reflect.get(obj, key, receiver);
       if (!shallow && typeof key !== "symbol" && isWrappable(value)) {
         if (!childProxies.has(key)) {
-          childProxies.set(key, createDeepProxy(value, patches, [...basePath, key]));
+          childProxies.set(key, createDeepProxy(value, patches, [...basePath, key], false, root));
         }
         return childProxies.get(key);
       }
@@ -1861,18 +1890,20 @@ export function createDeepProxy<T extends object>(
 
     set(obj, key, value) {
       childProxies.delete(key);
-      patches.push([[...basePath, key], value]);
+      if (attached()) patches.push([[...basePath, key], value]);
       return Reflect.set(obj, key, value);
     },
 
     deleteProperty(obj, key) {
       childProxies.delete(key);
-      patches.push([[...basePath, key]]);
+      if (attached()) patches.push([[...basePath, key]]);
       return Reflect.deleteProperty(obj, key);
     }
   };
 
-  return new Proxy(target, handler);
+  const proxy = new Proxy(target, handler);
+  draftTargets.set(proxy, target);
+  return proxy;
 }
 
 /**
@@ -2254,6 +2285,11 @@ function processResult<T>(
         comp.errored = true;
       }
       return;
+    }
+    // A retried <Loading> still needs this slot's first answer (F-4).
+    if (slotted && fromOwners.get(result) === owner) {
+      const root = renderRootFor(owner);
+      if (root) fromOwners.set(result, root);
     }
     // Same effective-mode rule as the thenable flatten above: the live
     // brand selects hybrid under server mode, except in a server-owned

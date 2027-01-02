@@ -1,5 +1,5 @@
 import { getOwner, getNextChildId, getContext, devPeekNextChildId } from "./signals.js";
-import type { Context, ShellContainer } from "./signals.js";
+import type { Context, Owner, ShellContainer } from "./signals.js";
 import type { BoundaryEvent } from "./observe.js";
 import type { NavigationRef, Observe } from "@solidjs/signals";
 
@@ -248,15 +248,19 @@ if (IS_DEV) sharedConfig.devPeekNextContextId = devPeekNextChildId;
 // whichever render started or finished last — possibly another request's.
 const RENDER_ROOTS = Symbol.for("@solidjs/web/render-roots");
 
-export function callerRenderContext(): HydrationContext | undefined {
+export function renderRootFor(owner: Owner | null): Owner | undefined {
   const roots = (globalThis as any)[RENDER_ROOTS] as WeakMap<object, HydrationContext> | undefined;
   if (!roots) return undefined;
   // `_parent` is one of the cross-package owner fields (see `emitFinding`).
   // Disposal unlinks it, so a disposed subtree walks to no render at all.
-  for (let o: any = getOwner(); o; o = o._parent) {
-    const ctx = roots.get(o);
-    if (ctx) return ctx;
+  for (let o: any = owner; o; o = o._parent) {
+    if (roots.has(o)) return o;
   }
+}
+
+export function callerRenderContext(): HydrationContext | undefined {
+  const root = renderRootFor(getOwner());
+  if (root) return (globalThis as any)[RENDER_ROOTS].get(root);
 }
 
 /**

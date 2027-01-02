@@ -268,6 +268,9 @@ function pendingVerdict(c: Computed<any> | null, el: Computed<any>): void {
   if (probing && (!quietPending(el) || heldBeneath(el))) probeFound = true;
   if (c && tracking) {
     if (el._config & CONFIG_HELD) verdictRead(c, txOf(el));
+    // A flight nobody holds, read by a pass of a parked frame: its verdict shows now,
+    // from that frame (F-6). Left to the seam, it would ask again every round.
+    else if (c._x?._transaction?._lane === false && probing) verdictRead(c, txOf(c));
     else if (globalQueue._running) {
       // `latest` of a flight is the committed value in every world (D-22),
       // so the reader joins the verdict lane now; a seam re-derive would ask
@@ -689,7 +692,7 @@ function keepReaders(el: Computed<any>): void {
     if (d !== null) continue;
     // A mount a probing pass opened attaches at the landing, not now (D-25, S-46).
     if (heldMountUnder(r, null)) continue;
-    deleteFromHeap(r, dirtyQueue);
+    deleteFromHeap(r);
     r._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK);
     r._config &= ~CONFIG_HELD;
     queuePendingNode(r);
@@ -865,7 +868,7 @@ const adoptParked = (r: Computed<any>, visit?: number): unknown => {
     // The flight's own reads are the pass's again; the lane pass's are the
     // screen's until the answer commits (D-10).
     r._depsTail = askedTail(r);
-    deleteFromHeap(r, dirtyQueue);
+    deleteFromHeap(r);
     r._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK);
     r._x!._parked = undefined;
     releaseFlightTeardown(r);
@@ -968,7 +971,7 @@ function unwake(n: Signal<any>): void {
           isSame(dep, tickBase(dep), dep._pendingValue));
     }
     if (same) {
-      deleteFromHeap(sub, dirtyQueue);
+      deleteFromHeap(sub);
       sub._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK);
     }
   }

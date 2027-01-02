@@ -4283,6 +4283,78 @@ describe("createDeepProxy unit tests", () => {
     expect(patches).toEqual([[["nested", "b"], 4]]);
     expect(target.nested).toEqual({ b: 4 });
   });
+
+  const moves: Record<string, (rows: { id: number; n: number }[]) => void> = {
+    reverse: rows => rows.reverse(),
+    sort: rows => rows.sort((a, b) => b.id - a.id),
+    "a swap": rows => {
+      const first = rows[0];
+      rows[0] = rows[2];
+      rows[2] = first;
+    },
+    "splice and unshift": rows => {
+      const last = rows[2];
+      rows.splice(2, 1);
+      rows.unshift(last);
+    }
+  };
+  for (const name of Object.keys(moves)) {
+    test(`a write to a row moved by ${name} patches its new index only`, async () => {
+      const { createDeepProxy: deepProxy } = await import("../../src/server/signals.js");
+      type P = import("../../src/server/signals.js").PatchOp;
+      const patches: P[] = [];
+      const rows = () => [
+        { id: 1, n: 0 },
+        { id: 2, n: 0 },
+        { id: 3, n: 0 }
+      ];
+      const target = { rows: rows() };
+      const plain = rows();
+      const proxy = deepProxy(target, patches);
+
+      moves[name](proxy.rows);
+      moves[name](plain);
+      patches.length = 0;
+      proxy.rows[0].n = 9;
+      plain[0].n = 9;
+
+      expect(patches).toEqual([[["rows", "0", "n"], 9]]);
+      expect(JSON.parse(JSON.stringify(target.rows))).toEqual(plain);
+    });
+  }
+
+  test("a nested write under a moved row patches its new index only", async () => {
+    const { createDeepProxy: deepProxy } = await import("../../src/server/signals.js");
+    type P = import("../../src/server/signals.js").PatchOp;
+    const patches: P[] = [];
+    const target = { rows: [{ meta: { tag: "a" } }, { meta: { tag: "b" } }] };
+    const proxy = deepProxy(target, patches);
+
+    proxy.rows.reverse();
+    patches.length = 0;
+    proxy.rows[0].meta.tag = "x";
+
+    expect(patches).toEqual([[["rows", "0", "meta", "tag"], "x"]]);
+    expect(target.rows.map(row => row.meta.tag)).toEqual(["x", "a"]);
+  });
+
+  test("a write through an alias still patches both paths", async () => {
+    const { createDeepProxy: deepProxy } = await import("../../src/server/signals.js");
+    type P = import("../../src/server/signals.js").PatchOp;
+    const patches: P[] = [];
+    const target: any = { rows: [{ n: 0 }, { n: 0 }] };
+    const proxy = deepProxy(target, patches);
+
+    proxy.selected = proxy.rows[1];
+    patches.length = 0;
+    proxy.selected.n = 9;
+
+    expect(patches).toEqual([
+      [["selected", "n"], 9],
+      [["rows", "1", "n"], 9]
+    ]);
+    expect(target.rows[1].n).toBe(9);
+  });
 });
 
 // ============================================================================

@@ -1606,6 +1606,7 @@ export function enableHydration() {
   _lazyHydrationLookup = lazyHydrationLookup;
   sharedConfig.holdHydration = () => {
     _pendingBoundaries++;
+    _hydratingValue = false;
     return () => {
       _pendingBoundaries--;
       checkHydrationComplete();
@@ -2407,6 +2408,7 @@ function resumeBoundaryHydration(
   release: () => boolean,
   shouldHydrate: boolean | 0 = true
 ) {
+  flush();
   // Read before release(): releasing removes the boundaryScopes entry.
   const scope = sharedConfig.boundaryScopes?.get(id);
   // Disposal already released this boundary's pending count (#2917).
