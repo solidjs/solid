@@ -1031,6 +1031,8 @@ export function guessFlights(l: Transaction): boolean {
   return false;
 }
 
+/** The lane `laneSeam` is judging, its linked ones with it: one reveal unit. */
+let seaming: Transaction | null = null;
 /** The seam's verdict on a lane. Blocked — its own flight is up — nothing
  * moves: the screen keeps what it shows, the lane's runs wait. Unblocked,
  * the lane shows: its values are the screen from now (`_shown`), the
@@ -1043,6 +1045,7 @@ function laneSeam(l: Transaction, leaked: boolean): void {
   // are that answer's, shown only with the question (F-1, D-34 ¶3, #4559), and so
   // are a linked lane's: one reveal unit (#5724). Or content it has yet to show
   // re-ran for a held write, which took that content's request (F-2, F-7).
+  seaming = l;
   l._held =
     leaked ||
     blocked(l) ||
@@ -1051,6 +1054,7 @@ function laneSeam(l: Transaction, leaked: boolean): void {
       l._nodes.some(
         (n: any) => n._type && creatorPass(n._parent)?._config! & CONFIG_STAGED && loads(n)
       ));
+  seaming = null;
   if (l._held) return;
   l._shown = true;
   const p = resolveTx(l._parent!),
@@ -1229,12 +1233,14 @@ function lanesBlocked(t: Transaction): boolean {
           (n: any) =>
             (waits(n) && !n._type !== reasks(n) && shownBy(n) && ownSource(n, t)) ||
             // New content `t` shows once it lands still loads in the lane, or its
-            // answer shows with the lane (F-2).
+            // answer shows with the lane (F-2). Not with a lane that waits only on
+            // `t`: each would wait for the other.
             (n._type &&
               n._prevValue === undefined &&
               !(n._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE)) &&
-              (waits(n) || (l._held && l._queues[0].includes(n))) &&
-              madeIn(n) === t)
+              madeIn(n) === t &&
+              (waits(n) ||
+                (l._held && l._queues[0].includes(n) && !(seaming && sameLane(l, seaming)))))
         )
       )
         return true;
