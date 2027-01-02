@@ -31,12 +31,16 @@ function setup(next: 0 | 1, memo = false) {
   let panel!: { key: number; pending: boolean; live: boolean };
   let write!: (key: number, version?: number) => void,
     guess!: (key: number, keep?: boolean) => void;
-  let end!: () => void;
+  let end!: () => void, shownKey!: number;
   const dispose = createRoot(d => {
     const [version, setVersion] = createSignal(0);
     const [real, setReal] = createSignal(1);
     const [guessed, setGuessed] = createOptimistic<number | null>(null);
     const key = () => guessed() ?? real();
+    const other = createMemo(() => {
+      const v = version();
+      return new Promise<number>(r => asks.push(() => r(v)));
+    });
     const data = [0, 1, 2].map(i =>
       createMemo(() => {
         const v = version();
@@ -44,12 +48,8 @@ function setup(next: 0 | 1, memo = false) {
         return i ? new Promise<string>(r => asks.push(() => r(i + "." + v))) : "none";
       })
     );
-    const other = createMemo(() => {
-      const v = version();
-      return new Promise<number>(r => asks.push(() => r(v)));
-    });
     createRenderEffect(other, () => {});
-    createRenderEffect(key, () => {});
+    createRenderEffect(key, k => void (shownKey = k));
     const build = () => {
       const k = key();
       const o: typeof panel = {
@@ -83,11 +83,11 @@ function setup(next: 0 | 1, memo = false) {
     });
     return d;
   });
-  const answer = async () => {
-    while (asks.length) {
-      for (const a of asks.splice(0)) a();
+  const answer = async (n?: number) => {
+    do {
+      for (const a of asks.splice(0, n ?? asks.length)) a();
       await tick();
-    }
+    } while (n === undefined && asks.length);
   };
   flush();
   return {
@@ -96,7 +96,8 @@ function setup(next: 0 | 1, memo = false) {
     guess: (k: number, keep?: boolean) => (guess(k, keep), flush()),
     end: () => end(),
     dispose,
-    panel: () => panel
+    panel: () => panel,
+    shownKey: () => shownKey
   };
 }
 
@@ -187,6 +188,20 @@ it("a panel a memo builds stays alive when a guess ends and its new panel waits"
   s.end();
   await tick();
   expect(s.panel()).toEqual({ key: 1, pending: true, live: true });
+  await s.answer();
+  expect(s.panel()).toEqual({ key: 2, pending: false, live: true });
+  s.dispose();
+});
+
+it("a panel keeps the key beside it when a guess ends and the change still waits", async () => {
+  const s = setup(1);
+  await s.answer();
+  s.write(2, 1);
+  await s.answer(2);
+  s.guess(2);
+  s.end();
+  await tick();
+  expect([s.shownKey(), s.panel()]).toEqual([1, { key: 1, pending: true, live: true }]);
   await s.answer();
   expect(s.panel()).toEqual({ key: 2, pending: false, live: true });
   s.dispose();

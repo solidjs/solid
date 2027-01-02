@@ -1052,8 +1052,8 @@ function laneSeam(l: Transaction, leaked: boolean, own: unknown[]): void {
         (n: any) => n._type && creatorPass(n._parent)?._config! & CONFIG_STAGED && loads(n)
       ));
   if (l._held) return;
-  // A reader it was served the screen shows that first: the guess's pass may wait,
-  // and what the screen's pass replaced is gone (F-2).
+  // A reader served the screen that rebuilt its content shows it first: re-derived
+  // now, it may wait, and the content it replaced is gone (F-2).
   if (
     guessed &&
     !l._shown &&
@@ -1651,7 +1651,8 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
         !hasDep(e, (d: any) => d._statusFlags & STATUS_PENDING && asks.has(d))
     );
   // So do the runs of a hold that lands at this very seam: one a waiting lane has
-  // taken over is the lane's, as at any later landing (F-1, F-7).
+  // taken over is the lane's, as at any later landing (F-1, F-7). Not one that
+  // re-derived its readers this round: it may wait for them.
   if (
     t &&
     ((!t._reguessed && last.some(shows)) ||

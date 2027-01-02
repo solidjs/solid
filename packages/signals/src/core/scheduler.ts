@@ -1449,7 +1449,6 @@ export class GlobalQueue implements IQueue {
           : own[i];
     }
     if (deferredZombies.length !== 0) {
-      // (A seated round keeps them for the landing.)
       // Survivors are the displayed frame of a held pass: they rerun for the
       // live write, parents before children. Of a frame that landed at its own
       // seam, only the effects: a memo would ask again for what just landed.
@@ -1538,8 +1537,8 @@ export function reruns(u: Transaction, seat?: boolean): number | undefined {
     // removing, which no parked round re-runs: it waits for the commit. So does
     // a probe: asked again in the hold, it would hold what it reports on, and
     // show the held content it opens (F-1, F-6, #5789, #5796).
-    // And one another frame runs, or that reads what a lane shows: that re-derives
-    // after the landing too (#4491).
+    // So do one that reads what a lane answered, which the landing may change
+    // (#4491), and content a guess has yet to show: no landing waits for it (F-2).
     const probe = observeFlightHook && r._config & CONFIG_VERDICT;
     if (
       seat &&
