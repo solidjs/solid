@@ -27,12 +27,32 @@ export function createEngine(options = {}) {
   const trace = (options.trace ?? (typeof process !== "undefined" && !!process.env.TURNS_TRACE)) ? (...a) => console.log("  ·", ...a) : null;
 
   // ---------------------------------------------------------------- nodes
-  function mkNode(kind, fn, name, unread) {
+  // Screen dependencies are an exact array (most nodes have one or two). Screen observers are nothing, then an array
+  // while few, then a Set. Deleting from the array replaces it, so a loop over the old one is not disturbed.
+  const toArr = set => { const n = set.size; if (n === 1) { for (const d of set) return [d]; } const a = new Array(n); let i = 0; for (const d of set) a[i++] = d; return a; };
+  const inDeps = (c, x) => (c instanceof Set ? c.has(x) : c.includes(x));
+  const obsHas = (d, n) => { const s = d.sObs; return s instanceof Set ? s.has(n) : s.includes(n); };
+  function obsAdd(d, n) {
+    const s = d.sObs;
+    if (s === EMPTY) d.sObs = [n];
+    else if (s instanceof Set) s.add(n);
+    else if (!s.includes(n)) { if (s.length < 8) s.push(n); else (d.sObs = new Set(s)).add(n); }
+  }
+  function obsDel(d, n) {
+    const s = d.sObs;
+    if (s instanceof Set) { s.delete(n); return; }
+    const i = s.indexOf(n);
+    if (i < 0) return;
+    if (s.length === 1) { d.sObs = EMPTY; return; }
+    const out = []; for (let k = 0; k < s.length; k++) if (k !== i) out.push(s[k]);
+    d.sObs = out;
+  }
+  function mkNode(kind, fn, name) {
     // every field a node can have, so that all nodes have one shape; an effect is never observed, and few nodes ever have waiting observers
     const n = { id: nextId++, kind, fn, name, value: undefined, hasValue: false, fresh: true, w: null, t: null, wc: null,
-      sObs: unread || kind === EFFECT ? EMPTY : new Set(), wObs: EMPTY, oObs: null, obsA: false, deps: null, depA: null, odeps: null, children: null, disposed: false, q: 0,
-      sm: 0, ss: 0, ie: 0, ic: false, nv: undefined, ndeps: null, nkids: null, cb: null, cleanup: null, equals: undefined, leaf: false, opt: false, src: null, guess: null,
-      isList: false, isCleanup: false, pendingCb: false, stale: false, obsOn: false, screenRows: null, rw: null };
+      sObs: EMPTY, wObs: EMPTY, oObs: null, obsA: false, deps: null, odeps: null, children: null, disposed: false, q: 0,
+      sm: 0, ss: 0, ie: 0, ic: false, nv: undefined, ndeps: null, nkids: null, cb: null, equals: undefined, leaf: false, opt: false, src: null, guess: null,
+      isList: false, pendingCb: false, stale: false, obsOn: false, screenRows: null, rw: null, pv: undefined, cc: null };
     if (owner) owner.push(n);
     return n;
   }
@@ -40,7 +60,7 @@ export function createEngine(options = {}) {
     const n = mkNode(SIGNAL, null, name); n.value = v; n.hasValue = true; n.fresh = false; return n;
   }
   // a memo, or an effect born inside a change (its compute runs there; its callback at the showing)
-  const evaluable = n => n.kind === MEMO || (n.kind === EFFECT && n.fresh && !n.isCleanup);
+  const evaluable = n => n.kind === MEMO || (n.kind === EFFECT && n.fresh);
   const getter = n => { const g = () => read(n); g.node = n; return g; };
 
   // ---------------------------------------------------------------- changes
@@ -52,7 +72,8 @@ export function createEngine(options = {}) {
     return c;
   }
   const live = new Set(); // changes that are waiting (for the tests: nothing may be left here)
-  const root = c => { while (c.up) c = c.up; return c; };
+  // (with path compression: a change that merged long ago must not keep every change merged since alive, or be walked through)
+  const root = c => { if (!c.up) return c; let r = c.up; while (r.up) r = r.up; while (c.up !== r) { const n = c.up; c.up = r; c = n; } return r; };
   const same = (a, b) => !!a && !!b && root(a) === root(b);
   // true when the waiting state of H is visible in the world of C
   function ahead(H, C) {
@@ -127,8 +148,8 @@ export function createEngine(options = {}) {
     const da = run.da;
     if (da) { run.da = null; if (run.ci === da.length) return true; for (let k = 0; k < run.ci; k++) run.deps.add(da[k]); return false; }
     const deps = run.deps;
-    if (!old || deps.size !== old.size) return false;
-    for (const d of deps) if (!old.has(d)) return false;
+    if (!old || deps.size !== old.length) return false;
+    for (const d of deps) if (!old.includes(d)) return false;
     deps.clear();
     return true;
   }
@@ -236,7 +257,7 @@ export function createEngine(options = {}) {
   const stSet = (n, v) => { n.sm = sEpoch; n.ss = v; };
   const stDel = n => { if (n.sm === sEpoch) n.ss = 0; };
   function markObservers(x, level) {
-    for (let pass = 0; pass < 2; pass++) { const set = pass ? x.wObs : x.sObs; if (set.size) for (const o of set) {
+    for (let pass = 0; pass < 2; pass++) { const set = pass ? x.wObs : x.sObs; if (set !== EMPTY) for (const o of set) {
       if (o.disposed || !evaluable(o)) continue;
       if (o.w || o.t) { // another state of o exists: which one this change sees, and whether it meets another change here
         if (o.fresh && o.w && !o.w.dead && !same(o.w.change, ses.C) && o.w.deps.has(x) && root(ses.C).kind === "plain" && !screenFirst) {
@@ -247,9 +268,9 @@ export function createEngine(options = {}) {
         }
         // seen through its guess's run, which does not read x, while the screen's run does: the change takes its turn at o behind the guess
         const r = runIn(o, root(ses.C));
-        if (r && !same(r.change, ses.C) && !r.deps.has(x) && x.sObs.has(o) && o.kind === MEMO) owe(ses.C, o, r.change);
-        if (!depsIn(o, root(ses.C)).has(x)) continue;
-      } else if (pass || o.ie === sEpoch) { if (!depsIn(o, null).has(x)) continue; } // (a screen observer's own dependencies contain x by construction)
+        if (r && !same(r.change, ses.C) && !r.deps.has(x) && obsHas(x, o) && o.kind === MEMO) owe(ses.C, o, r.change);
+        if (!inDeps(depsIn(o, root(ses.C)), x)) continue;
+      } else if (pass || o.ie === sEpoch) { if (!inDeps(depsIn(o, null), x)) continue; } // (a screen observer's own dependencies contain x by construction)
       const cur = stOf(o);
       if (cur === DIRTY || cur === level) continue;
       stSet(o, level); ses.order.push(o);
@@ -307,7 +328,7 @@ export function createEngine(options = {}) {
     seen.add(n);
     for (const set of [n.wObs, n.sObs]) for (const o of set) {
       if (o.disposed) continue;
-      if (!depsIn(o, C).has(n)) continue;
+      if (!inDeps(depsIn(o, C), n)) continue;
       if (consumed(o, C, seen)) return true;
     }
     return false;
@@ -361,11 +382,19 @@ export function createEngine(options = {}) {
     if (C) root(C).writes.delete(row.idx);
     row.idx.disposed = true; row.dead = true;
   }
+  // An effect's callback gets the value shown and the one shown before; a function it returns is its cleanup, run before
+  // its next call and at disposal (main's signature, so that no wrapper is needed per effect).
+  function callCb(n, v) {
+    if (n.cc) { const c = n.cc; n.cc = null; c(); }
+    const r = n.cb(v, n.pv); n.pv = v;
+    if (typeof r === "function") n.cc = r;
+  }
   function dispose(n) {
     if (n.disposed) return;
     n.disposed = true;
-    if (n.cleanup) n.cleanup();
-    if (n.deps) for (const d of n.deps) d.sObs.delete(n);
+    if (n.kind === undefined) { n.cleanup(); return; } // an onCleanup entry
+    if (n.cc) { const c = n.cc; n.cc = null; c(); } // the cleanup its callback returned
+    if (n.deps) for (const d of n.deps) obsDel(d, n);
     if (n.odeps) unobserve(n, n.odeps);
     if (n.w) dropRun(n, n.w);
     if (n.t) dropRun(n, n.t);
@@ -428,7 +457,7 @@ export function createEngine(options = {}) {
     let run = light ? pool[depth] : null;
     if (run) { run.node = n; run.change = C; }
     else { run = { node: n, change: C, deps: new Set(), da: null, ci: 0, odeps: null, children: [], state: OK, value: undefined, q: 0, quiet: false, dead: false, rows: null }; if (light) pool[depth] = run; }
-    if (light && n.deps) { run.da = n.depA || (n.depA = [...n.deps]); run.ci = 0; }
+    if (light && n.deps) { run.da = n.deps; run.ci = 0; }
     stats.evals++; trace && trace("eval", (n.name || "") + "#" + n.id + (n.opt ? "(opt)" : n.isList ? "(list)" : ""), "in", C.id, C.kind, forced ? "forced" : "", refreshing ? "refresh" : "");
     const pn = curNode, pr = curRun, po = owner;
     curNode = n; curRun = run; owner = run.children;
@@ -439,7 +468,7 @@ export function createEngine(options = {}) {
         if (n.ie === sEpoch && n.nkids) for (const c of n.nkids) dispose(c); // evaluated twice in this pass: the first content goes
         else if (n.ie !== sEpoch) ses.inl.push(n);
         n.ie = sEpoch;
-        if (sameDeps(run, n.deps)) n.ndeps = null; else { n.ndeps = run.deps; run.deps = new Set(); }
+        if (sameDeps(run, n.deps)) n.ndeps = null; else { n.ndeps = toArr(run.deps); run.deps.clear(); }
         if (run.children.length) { n.nkids = run.children; run.children = []; } else n.nkids = null;
         const changed = !n.hasValue || !eqn(n, n.value, v);
         n.ic = changed; n.nv = v;
@@ -464,7 +493,7 @@ export function createEngine(options = {}) {
     const C = root(ses.C);
     for (const n of list) {
       if (n.ie !== sEpoch) continue;
-      const run = { node: n, change: C, deps: n.ndeps || n.deps, da: null, ci: 0, odeps: null, children: n.nkids || [], state: OK, value: n.ic ? n.nv : n.value, q: ++qCounter, quiet: false, dead: false, rows: null };
+      const run = { node: n, change: C, deps: new Set(n.ndeps || n.deps), da: null, ci: 0, odeps: null, children: n.nkids || [], state: OK, value: n.ic ? n.nv : n.value, q: ++qCounter, quiet: false, dead: false, rows: null };
       n.ie = 0; n.nv = undefined; n.ndeps = n.nkids = null;
       stats.runs++;
       if (n.disposed) { for (const c of run.children) dispose(c); continue; }
@@ -616,7 +645,7 @@ export function createEngine(options = {}) {
         for (const x of w.changed) { ses.moved.add(x); markObservers(x, DIRTY); }
       }
       return drain();
-    } finally { ses = prev; }
+    } finally { ses = prev; if (!prev) { S.C = null; S.inlA.length = 0; S.order.length = 0; if (S.touched.size) S.touched.clear(); if (S.moved.size) S.moved.clear(); if (S.forced.size) S.forced.clear(); } } // (a finished pass keeps nothing alive)
   }
   // one pass at a time: one session object, reused
   const S = { C: null, inl: null, inlA: [], oi: 0, order: [], joins: new Set(), touched: new Set(), moved: new Set(), tentative: false, forced: new Set(), refresh: new Set(), lateOK: false, hasT: false };
@@ -735,15 +764,15 @@ export function createEngine(options = {}) {
       if (C.writes.has(n)) { r.dead = true; for (const c of r.children) dispose(c); continue; } // a guess on the node outranks a derivation of its authority
       (shown ||= new Set()).add(n); (lost ||= []).push(n);
       if (n.children) for (const c of n.children) dispose(c);
-      if (n.deps) for (const d of n.deps) if (!r.deps.has(d)) d.sObs.delete(n);
+      if (n.deps) for (const d of n.deps) if (!r.deps.has(d)) obsDel(d, n);
       const other = n.w && !n.w.dead ? n.w : null;
       for (const d of r.deps) {
         // a dependency the screen gains on something another change is changing: that change covers it
-        if (!d.sObs.has(n)) for (const D0 of [d.wc, d.w && d.w.change, d.t && d.t.change]) {
+        if (!obsHas(d, n)) for (const D0 of [d.wc, d.w && d.w.change, d.t && d.t.change]) {
           const D = D0 && root(D0);
           if (D && D !== C && !D.done && !(other && root(other.change) === D)) { workOf(D).changed.add(d); settleQ.add(D); }
         }
-        d.sObs.add(n); if (!(other && other.deps.has(d))) d.wObs.delete(n);
+        obsAdd(d, n); if (!(other && other.deps.has(d))) d.wObs.delete(n);
       }
       if (n.isList) {
         for (const [k, row] of n.screenRows) if (r.rows.get(k) !== row) disposeRow(row, null);
@@ -752,7 +781,7 @@ export function createEngine(options = {}) {
       }
       n.stale = false;
       const oldObs = n.odeps;
-      n.deps = r.deps; n.depA = null; n.odeps = r.odeps; n.children = r.children; n.q = r.q; n.fresh = false;
+      n.deps = toArr(r.deps); n.odeps = r.odeps; n.children = r.children; n.q = r.q; n.fresh = false;
       if (oldObs) unobserve(n, oldObs);
       if (n.kind === EFFECT) { n.value = r.value; n.hasValue = true; n.pendingCb = true; effectQueue.add(n); continue; }
       if (!n.hasValue || !eqn(n, n.value, r.value)) { n.value = r.value; n.hasValue = true; changed.push(n); if (other) rule3.push(n); if (n.cb) { n.pendingCb = true; effectQueue.add(n); } }
@@ -766,17 +795,17 @@ export function createEngine(options = {}) {
       n.children = n.nkids; n.nkids = null;
       const nd = n.ndeps;
       if (nd) {
-        if (n.deps) for (const d of n.deps) if (!nd.has(d)) d.sObs.delete(n);
+        if (n.deps) { const big = nd.length > 16 ? new Set(nd) : nd; for (const d of n.deps) if (!inDeps(big, d)) obsDel(d, n); }
         for (const d of nd) {
-          if ((d.wc || d.w || d.t) && !d.sObs.has(n)) for (const D0 of [d.wc, d.w && d.w.change, d.t && d.t.change]) { const D = D0 && root(D0); if (D && D !== C && !D.done) { workOf(D).changed.add(d); settleQ.add(D); } }
-          d.sObs.add(n);
+          if ((d.wc || d.w || d.t) && !obsHas(d, n)) for (const D0 of [d.wc, d.w && d.w.change, d.t && d.t.change]) { const D = D0 && root(D0); if (D && D !== C && !D.done) { workOf(D).changed.add(d); settleQ.add(D); } }
+          obsAdd(d, n);
         }
-        n.deps = nd; n.depA = null; n.ndeps = null;
+        n.deps = nd; n.ndeps = null;
       }
       n.q = ++qCounter; n.fresh = false;
       if (n.odeps) { const o = n.odeps; n.odeps = null; unobserve(n, o); } // this evaluation observed nothing
       if (n.kind === EFFECT) { n.value = n.nv; n.hasValue = true; n.pendingCb = true; effectQueue.add(n); }
-      else if (n.ic) { n.value = n.nv; n.hasValue = true; if (n.cb) { n.pendingCb = true; effectQueue.add(n); } if (n.sObs.size || n.wObs.size) changed.push(n); }
+      else if (n.ic) { n.value = n.nv; n.hasValue = true; if (n.cb) { n.pendingCb = true; effectQueue.add(n); } if (n.sObs !== EMPTY || n.wObs.size) changed.push(n); }
       n.nv = undefined;
     }
     for (const x of changed) {
@@ -834,11 +863,11 @@ export function createEngine(options = {}) {
   }
   const epool = []; let edepth = 0;
   function runEffect(n) {
-    if (n.disposed || n.isCleanup) return;
-    if (n.pendingCb) { n.pendingCb = false; if (n.cb) n.cb(n.value); return; }
+    if (n.disposed) return;
+    if (n.pendingCb) { n.pendingCb = false; if (n.cb) callCb(n, n.value); return; }
     const depth = edepth++;
     const run = epool[depth] || (epool[depth] = { deps: new Set(), da: null, ci: 0, odeps: null });
-    if (n.deps) { run.da = n.depA || (n.depA = [...n.deps]); run.ci = 0; } else run.da = null;
+    if (n.deps) { run.da = n.deps; run.ci = 0; } else run.da = null;
     const pn = curNode, pr = curRun;
     curNode = n; curRun = run;
     let v, ok = true;
@@ -846,14 +875,14 @@ export function createEngine(options = {}) {
     const old = n.deps;
     if (!sameDeps(run, old)) {
       const deps = run.deps;
-      if (old) for (const d of old) if (!deps.has(d)) d.sObs.delete(n);
-      for (const d of deps) d.sObs.add(n);
-      n.deps = deps; n.depA = null; run.deps = new Set();
+      if (old) for (const d of old) if (!deps.has(d)) obsDel(d, n);
+      for (const d of deps) obsAdd(d, n);
+      n.deps = toArr(deps); deps.clear();
     }
     const oldObs = n.odeps;
     n.odeps = run.odeps; run.odeps = null;
     if (oldObs) unobserve(n, oldObs);
-    if (ok) { n.value = v; n.hasValue = true; if (n.cb) n.cb(v); }
+    if (ok) { n.value = v; n.hasValue = true; if (n.cb) callCb(n, v); }
   }
   function pump() {
     if (pumping || ses) return;
@@ -902,7 +931,9 @@ export function createEngine(options = {}) {
   }
 
   // ---------------------------------------------------------------- writes
-  function ensureBatch() { if (!batch && autoFlush) queueMicrotask(flush); return (batch ||= { plain: [], guesses: [], refresh: [] }); }
+  let autoQueued = false; // (one microtask however many writes and flushes happen before it runs)
+  const autoRun = () => { autoQueued = false; flush(); };
+  function ensureBatch() { if (!batch && autoFlush && !autoQueued) { autoQueued = true; queueMicrotask(autoRun); } return (batch ||= { plain: [], guesses: [], refresh: [] }); }
   function startWrite(C, sig, v) {
     C = root(C);
     // a second proposal for a slot another change holds: the two finish together (D-8)
@@ -1011,7 +1042,7 @@ export function createEngine(options = {}) {
   // Where its compute meets another change's waiting run it tries the screen first, which a memo does not (S-12).
   function createRenderEffect(fn, cb, name) {
     // one node: a compute with runs like a memo's, that nothing reads, and whose callback runs when its value is shown
-    const n = mkNode(MEMO, fn, name, true); n.leaf = true; n.cb = cb;
+    const n = mkNode(MEMO, fn, name); n.leaf = true; n.cb = cb;
     if (ses) evalNode(n); else inSession(() => evalNode(n));
   }
   function createOptimistic(init, name, equals) {
@@ -1086,9 +1117,9 @@ export function createEngine(options = {}) {
     let out;
     try { out = inSession(fn); } finally { owner = po; }
     pump();
-    return { value: out, dispose: () => nodes.forEach(dispose) };
+    return { value: out, dispose: () => { for (const n of nodes) dispose(n); nodes.length = 0; } };
   }
-  const onCleanup = fn => { const n = mkNode(EFFECT, null, "cleanup"); n.cleanup = fn; n.isCleanup = true; };
+  const onCleanup = fn => { if (owner) owner.push({ disposed: false, cleanup: fn }); };
   const unowned = fn => { const po = owner; owner = null; try { return fn(); } finally { owner = po; } };
   const untrack = fn => { const r = curRun; curRun = null; try { return fn(); } finally { curRun = r; } };
   return { createSignal, createMemo, createEffect, createOptimistic, createRoot, action, flush, isPending, latest, refresh, mapList, createRenderEffect, untrack, unowned, onCleanup, stats,

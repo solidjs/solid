@@ -22,12 +22,7 @@ export const createRoot = fn => {
 };
 export const createSignal = (v, o) => { if (typeof v === "function") throw new Unsupported("createSignal(fn)"); return e.createSignal(v, opts(o).name); };
 export const createMemo = (fn, o) => e.createMemo(fn, opts(o).name, opts(o).equals === false ? () => false : opts(o).equals);
-const effect = (fn, cb, name) => {
-  if (typeof cb !== "function") return e.createRenderEffect(fn, null, name);
-  let clean, prev;
-  e.onCleanup(() => { if (clean) { const c = clean; clean = undefined; c(); } });
-  e.createRenderEffect(fn, v => { if (clean) { const c = clean; clean = undefined; c(); } const r = cb(v, prev); prev = v; if (typeof r === "function") clean = r; }, name);
-};
+const effect = (fn, cb, name) => e.createRenderEffect(fn, typeof cb === "function" ? cb : null, name);
 export const createRenderEffect = (fn, cb, o) => (env.LEAF ? e.createEffect(fn, cb) : effect(fn, cb, opts(o).name));
 export const createEffect = (fn, cb, o) => { if (cb && typeof cb === "object") throw new Unsupported("createEffect with an error handler"); return effect(fn, cb, opts(o).name); };
 export const flush = () => e.flush();
