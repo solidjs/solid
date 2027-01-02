@@ -242,7 +242,12 @@ export function createEngine(options = {}) {
       // (a first load suspends the reader, which then runs at the commit); unowned it is false (D-24).
       if (x.kind === MEMO && !x.hasValue) { if (curNode && curRun) { const r = C && runIn(x, C); if (!(r && r.state === OK)) read(x); } continue; } // (answered in this pass's world: the reader is shown with it, and does not come to depend on it)
       const H = pendingOf(x);
-      if (H && !(C && ahead(H, C))) res = true;
+      // A request this change itself has out is outstanding in its own world too (F-9): the reader is told so and does
+      // not need the answer to be shown. Only a read of the value makes the request required for publication (F-2).
+      if (C && C.kind !== "obs" && curNode && x.sm === sEpoch && x.ss) update(x); // asked of what this pass has already changed
+      const own = C && C.kind !== "obs" && x.kind === MEMO && !x.opt ? runIn(x, C) : null;
+      if (own && own.state !== OK && !own.quiet && same(own.change, C)) res = true;
+      else if (H && !(C && ahead(H, C))) res = true;
       else if (H && curRun && curRun.pre !== undefined) (curRun.pre ||= new Set()).add(x); // "not pending" in this change's own world presumes x's answer is shown with it
     }
     return res;
@@ -1040,6 +1045,8 @@ export function createEngine(options = {}) {
       queueMicrotask(() => { if (!n.disposed) { ensureBatch().refresh.push({ node: n, act: null }); flush(); } });
     }
     workOf(C).changed.add(run.node); settleQ.add(C);
+    // readers in this change that were told the request is outstanding are told it is answered
+    if (run.node.oObs) for (const [o, bits] of run.node.oObs) if (bits & PEND && !o.disposed) { const r = runIn(o, C); if (r && same(r.change, C) && r.odeps && r.odeps.get(run.node) & PEND) workOf(C).force.add(o); }
     for (const n of awaiting) {
       if (!n.guess || n.disposed) { awaiting.delete(n); continue; }
       const A = root([...n.guess.acts][0].A);

@@ -148,5 +148,5 @@ for (const fast of [true, false]) test("a reader that drops one observation kind
   // With OBS_TURN=1 (experiment): pending-only reader: two evaluations when the request goes out (the screen's "pending", and the held change's own
   // derivation of what it will show, taken as a turn behind the observation) and none at the answer: "not pending" is
   // published with the change, not after it. Same total as observing the flip after the publication.
-  assert.deepEqual(counts.map(c => c[1]), !process.env.OBS_TURN ? [1, 2, 1, 0, 1, 0, 2] : [1, 2, 2, 0, 0, 0, 2], JSON.stringify(counts));
+  assert.deepEqual(counts.map(c => c[1]), !process.env.OBS_TURN ? [1, 2, 1, 0, 1, 0, 2] : [1, 2, 2, 0, 1, 0, 2], JSON.stringify(counts)); // (round 11: the change's own request reads pending in its own world, so the reader is told at the answer)
 });
