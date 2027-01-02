@@ -41,7 +41,7 @@ const LinkAttributes = /*#__PURE__*/ new Set([
 // slot in the same parent" without consulting external bookkeeping.
 const $$SLOT = /*#__PURE__*/ Symbol("slot");
 
-// Index stamp `reconcileArrays` leaves on each node of the new window, checked
+// Index stamp `reconcileArrays` leaves on each node it places, checked
 // against the new array on read, so a stale stamp is harmless.
 const $$INDEX = /*#__PURE__*/ Symbol("index");
 

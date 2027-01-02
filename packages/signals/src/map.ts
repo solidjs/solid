@@ -17,6 +17,7 @@ import {
 } from "./core/index.js";
 import { accessor, type Accessor } from "./signals.js";
 import { attrHooks } from "./core/attribution-hooks.js";
+import { diffLists } from "./list-diff.js";
 import { $TRACK } from "./store/types.js";
 
 export type Maybe<T> = T | void | null | undefined | false;
@@ -76,8 +77,7 @@ export function mapArray<Item, MappedItem>(
     | ((value: Accessor<Item>, index: Accessor<number>) => MappedItem),
   options?: { keyed?: boolean | ((item: Item) => any); fallback?: Accessor<any>; name?: string }
 ): Accessor<MappedItem[]> {
-  const keyFn = typeof options?.keyed === "function" ? options.keyed : undefined;
-  const indexes = map.length > 1;
+  const keyed = options?.keyed;
   const wrappedMap =
     __DEV__ && options?.name
       ? (((...args: any[]) => {
@@ -97,10 +97,8 @@ export function mapArray<Item, MappedItem>(
     _map: wrappedMap,
     _mappings: [],
     _nodes: [],
-    _key: keyFn,
-    _rows: keyFn || options?.keyed === false ? [] : undefined,
-    _indexes: indexes && options?.keyed !== false ? [] : undefined,
-    _byIndex: options?.keyed === false,
+    _key: keyed === false ? byPosition : keyed === true ? undefined : keyed,
+    _indexes: map.length > 1 && keyed !== false,
     _fallback: options?.fallback
   };
   const node = computed(
@@ -111,288 +109,19 @@ export function mapArray<Item, MappedItem>(
   return accessor(node);
 }
 
-const pureOptions = { ownedWrite: true };
+const pureOptions = __DEV__ ? { ownedWrite: true } : undefined;
+/** `keyed: false`: all items share one key, so rows pair by position. */
+const byPosition = () => 0;
 
 // Exception safety (#2903): a map callback can throw NotReadyError mid-pass
 // (async read), and the computed re-runs the whole pass after settle. Every
 // pass therefore STAGES its work — new rows are created into temp arrays and
 // removals are deferred — and commits to `this` only after every mapper
 // succeeded. An aborted pass disposes just the owners it created and leaves
-// `_items`/`_mappings`/`_nodes`/`_rows`/`_indexes`/`_len` exactly as they
+// `_items`/`_mappings`/`_nodes`/`_len` exactly as they
 // were, so the retry diffs against uncorrupted state. Consequence of the
 // strong-abort ordering: removed rows now dispose AFTER the pass's new rows
 // are created (you cannot destroy state before knowing the pass will land).
-
-/** SMALL-MOVE fast path (jfb-reorder profile, 2026-09-02): rotates, swaps,
- * small displacements, and removals leave a keyed window that is the old
- * window SHIFTED, with 32-or-fewer genuinely displaced identities — but the
- * general diff pays O(newLen) regardless (window key-map, four full-length
- * staged arrays, element-copied prefix/suffix): ~50-140µs/op on 1000 rows
- * against ~20µs of actual DOM work.
- *
- * Scoped to the PLAIN identity-keyed mode (no row signals, no index
- * accessors — the hot For shape); other modes keep the general path, which
- * halves this function's size for the same benchmark wins.
- *
- * PHASE 1 (scan, zero allocation beyond two small ledgers): a two-pointer
- * walk records ALIGNED RUNS — at most ledger+1 — realigning at boundaries
- * with bounded lookahead (interleaved splices stack shift offsets past
- * single-step). A compare BUDGET bails hopeless shapes (reverse, shuffle)
- * almost immediately. PHASE 2 (commit, success only): slice() the live
- * arrays (native memcpy keeps the fresh-identity contract downstream change
- * propagation relies on), copy only shifted runs, patch displaced pairs,
- * dispose leftover sources (dif < 0). Unmatched destinations (replacements,
- * insertions) bail with nothing staged. Kept OUT of updateKeyedMap:
- * inlining deoptimized the general path (JIT function-size budget). */
-/** Dev-only engagement counter (tests prove the fast path actually ran). */
-let smallMoveHits = 0;
-/** @internal */
-export function __smallMoveHits(): number {
-  return smallMoveHits;
-}
-
-function trySmallMove<Item, MappedItem>(
-  data: MapData<Item, MappedItem>,
-  newItems: Item[],
-  newLen: number,
-  start: number
-): boolean {
-  const oldItems = data._items;
-  const oldEnd = data._len - 1;
-  const srcPos: number[] = [];
-  const dstPos: number[] = [];
-  const runs: number[] = []; // flat triples: oldStart, newStart, length
-  let budget = 256;
-  let i = start;
-  let j = start;
-  while (i <= oldEnd && j <= newLen - 1) {
-    const oldItem = oldItems[i];
-    const newItem = newItems[j];
-    if (oldItem === newItem) {
-      const from = i;
-      do j++;
-      while (++i <= oldEnd && j < newLen && oldItems[i] === newItems[j]);
-      runs.push(from, j - i + from, i - from);
-      continue;
-    }
-    // Bounded realignment lookahead, shorter distance wins.
-    let del = -1;
-    let lim = Math.min(32 - srcPos.length, oldEnd - i, budget);
-    for (let a = 1; a <= lim; a++) {
-      if (oldItems[i + a] === newItem) {
-        del = a;
-        break;
-      }
-    }
-    budget -= del === -1 ? lim : del;
-    let ins = -1;
-    lim = Math.min(32 - dstPos.length, newLen - 1 - j, budget);
-    for (let a = 1; a <= lim; a++) {
-      if (newItems[j + a] === oldItem) {
-        ins = a;
-        break;
-      }
-    }
-    budget -= ins === -1 ? lim : ins;
-    if (del !== -1 && (ins === -1 || del <= ins)) {
-      while (del-- > 0) srcPos.push(i++);
-      continue;
-    }
-    if (ins !== -1) {
-      while (ins-- > 0) dstPos.push(j++);
-      continue;
-    }
-    if (budget <= 0 || srcPos.length === 32 || dstPos.length === 32) return false;
-    srcPos.push(i++);
-    dstPos.push(j++);
-  }
-  for (; i <= oldEnd; i++) {
-    if (srcPos.length === 32) return false;
-    srcPos.push(i);
-  }
-  for (; j <= newLen - 1; j++) {
-    if (dstPos.length === 32) return false;
-    dstPos.push(j);
-  }
-  return commitSmallMove(data, newItems, newLen, start, srcPos, dstPos, runs);
-}
-
-/** PHASE 2 of the small-move path, in its OWN function so that a pass which
- * only SCANS and bails (a full replace: the first structural pass of a page,
- * typically) compiles nothing but the scan — V8 parses and compiles lazily
- * per function, and cold `replace` measured +0.5 ms with both phases in one
- * body. Pairs displaced sources with destinations (an unmatched destination
- * is a replacement/insertion → general path), then commits: slice() the live
- * arrays, copy shifted runs, patch displaced pairs, dispose leftovers. */
-function commitSmallMove<Item, MappedItem>(
-  data: MapData<Item, MappedItem>,
-  newItems: Item[],
-  newLen: number,
-  start: number,
-  srcPos: number[],
-  dstPos: number[],
-  runs: number[]
-): boolean {
-  const oldItems = data._items;
-  let i: number;
-  let j: number;
-  let consumed: boolean[] | undefined;
-  if (dstPos.length !== 0) {
-    consumed = new Array(srcPos.length);
-    for (j = 0; j < dstPos.length; j++) {
-      let found = -1;
-      for (i = 0; i < srcPos.length; i++) {
-        if (!consumed[i] && oldItems[srcPos[i]] === newItems[dstPos[j]]) {
-          found = i;
-          break;
-        }
-      }
-      if (found === -1) return false;
-      consumed[found] = true;
-      dstPos[j] = (dstPos[j] << 6) | found; // pack pairing (found < 32)
-    }
-  }
-  // DUPLICATES: the general path pairs equal identities by OCCURRENCE ORDER
-  // (the chained index map). Displaced↔displaced pairing above is ascending
-  // on both sides, so it agrees; but an aligned run was matched by POSITION,
-  // and if a displaced identity also occurs inside a run the two algorithms
-  // can hand different occurrences different owners (row-local state moves;
-  // a shrink could dispose the wrong one). Decline that case — general path.
-  // Every displaced identity is a `srcPos` item; any other one in the window sits in a run.
-  for (i = 0; i < srcPos.length; i++) {
-    const item = oldItems[srcPos[i]];
-    // `indexOf` skips holes, which the scan above read as `undefined` rows.
-    if (item === undefined) return false;
-    for (j = start - 1; (j = oldItems.indexOf(item, j + 1)) !== -1; )
-      if (!srcPos.includes(j)) return false;
-  }
-  // PHASE 2: commit.
-  if (__DEV__) smallMoveHits++;
-  const oldMappings = data._mappings;
-  const oldNodes = data._nodes;
-  const mappings = oldMappings.slice(0, newLen);
-  const nodes = oldNodes.slice(0, newLen);
-  for (let r = 0; r < runs.length; r += 3) {
-    const ro = runs[r];
-    const rn = runs[r + 1];
-    if (ro !== rn) {
-      for (let a = 0; a < runs[r + 2]; a++) {
-        mappings[rn + a] = oldMappings[ro + a];
-        nodes[rn + a] = oldNodes[ro + a];
-      }
-    }
-  }
-  for (j = 0; j < dstPos.length; j++) {
-    const p = dstPos[j] >> 6;
-    const q = srcPos[dstPos[j] & 63];
-    mappings[p] = oldMappings[q];
-    nodes[p] = oldNodes[q];
-  }
-  data._mappings = mappings;
-  data._nodes = nodes;
-  data._len = newLen;
-  data._items = newItems;
-  // Dispose unmatched sources LAST (general-path ordering).
-  for (i = 0; i < srcPos.length; i++) {
-    if (consumed === undefined || !consumed[i]) oldNodes[srcPos[i]].dispose();
-  }
-  return true;
-}
-
-/** Stage a PURE REMOVAL without the key map: when the new window is the old
- * window with items dropped, in order (one-item removals, every-nth, the
- * table filters), a two-pointer walk lands every survivor in the window
- * stage with one key call per item and returns the leavers; a shape that is
- * not an ordered subsequence returns null with the node stage cleared, and
- * the map path below starts from scratch (it rewrites every window slot of
- * `temp` / `rows` / `indexes`, so only `tempNodes`' `!== undefined` probe
- * needs the reset). The stage arrays are scratch — nothing live is touched. */
-function stageRemoval<Item, MappedItem>(
-  data: MapData<Item, MappedItem>,
-  newItems: readonly Item[],
-  start: number,
-  end: number,
-  newEnd: number,
-  temp: MappedItem[],
-  tempNodes: Root[],
-  rows: Signal<Item>[] | undefined,
-  indexes: Signal<number>[] | undefined
-): Root[] | null {
-  const key = data._key;
-  const oldItems = data._items;
-  const nodes = data._nodes;
-  const removed: Root[] = [];
-  let i = start;
-  for (let j = start; j <= newEnd; i++, j++) {
-    const nk = key ? key(newItems[j]) : newItems[j];
-    while (i <= end && (key ? key(oldItems[i]) : oldItems[i]) !== nk) removed.push(nodes[i++]);
-    if (i > end) {
-      tempNodes.fill(undefined as any);
-      return null;
-    }
-    temp[j] = data._mappings[i];
-    tempNodes[j - start] = nodes[i];
-    if (rows) rows[j - start] = data._rows![i];
-    if (indexes) indexes[j - start] = data._indexes![i];
-  }
-  for (; i <= end; i++) removed.push(nodes[i]);
-  return removed;
-}
-
-/** Land a staged window into the live bookkeeping arrays in place: shift the
- * suffix by `dif` (a loop walked from the side that never overwrites an
- * unread slot), take the window from the stage, write survivors' row and
- * index signals. Its own function so the general path's body stays under
- * the JIT's optimization budget — the inlined commit measured ~10% slower on
- * full-window reorders (the small-move note has the same finding). */
-function commitWindow<Item>(
-  data: MapData<Item, unknown>,
-  newItems: readonly Item[],
-  newLen: number,
-  start: number,
-  end: number,
-  newEnd: number,
-  tempNodes: Root[],
-  rows: Signal<Item>[] | undefined,
-  indexes: Signal<number>[] | undefined
-): void {
-  const nodes = data._nodes;
-  const liveRows = data._rows;
-  const liveIndexes = data._indexes;
-  const oldLen = data._len;
-  const dif = newLen - oldLen;
-  let i: number, j: number;
-  if (dif > 0) {
-    // Grow first: a store past the end from the top is a third slower than
-    // filling a pre-sized tail (measured on 1k refs, 2026-10-15).
-    nodes.length = newLen;
-    if (liveRows) liveRows.length = newLen;
-    if (liveIndexes) liveIndexes.length = newLen;
-    for (i = oldLen - 1, j = newLen - 1; i > end; i--, j--) {
-      nodes[j] = nodes[i];
-      if (liveRows) liveRows[j] = liveRows[i];
-      if (liveIndexes) liveIndexes[j] = liveIndexes[i];
-    }
-  } else if (dif < 0) {
-    for (i = end + 1, j = newEnd + 1; i < oldLen; i++, j++) {
-      nodes[j] = nodes[i];
-      if (liveRows) liveRows[j] = liveRows[i];
-      if (liveIndexes) liveIndexes[j] = liveIndexes[i];
-    }
-    nodes.length = newLen;
-    if (liveRows) liveRows.length = newLen;
-    if (liveIndexes) liveIndexes.length = newLen;
-  }
-  for (j = start; j <= newEnd; j++) {
-    nodes[j] = tempNodes[j - start];
-    if (liveRows) writeRow((liveRows[j] = rows![j - start]), newItems[j]);
-    if (liveIndexes) setSignal((liveIndexes[j] = indexes![j - start]), j);
-  }
-  for (j = newEnd + 1; j < newLen; j++) {
-    if (liveRows) writeRow(liveRows[j], newItems[j]);
-    if (liveIndexes && dif !== 0) setSignal(liveIndexes[j], j);
-  }
-}
 
 // Checks the row itself, not `_items`: an aborted pass can leave a row written or staged.
 const writeRow = <Item>(row: Signal<Item>, v: Item) =>
@@ -408,9 +137,9 @@ function updateKeyedMap<Item, MappedItem>(this: MapData<Item, MappedItem>): any[
   (this._owner as Root)._parentComputed = getOwner() as Root["_parentComputed"];
   let newItems = this._list() || [];
   (newItems as any)[$TRACK]; // top level tracking (a store array's container node)
-  const newLen = newItems.length;
+  newItems.length;
   laneRows(this);
-  runWithOwner(this._owner, (updateKeyedRows<Item, MappedItem>).bind(this, newItems, newLen));
+  runWithOwner(this._owner, (updateKeyedRows<Item, MappedItem>).bind(this, newItems));
 
   return this._mappings;
 }
@@ -434,7 +163,7 @@ function laneRows(d: any): void {
       // Never shown: it dies now, no zombie.
       disposeChildren(d._nodes[i], true);
       // `_mappings` is the value the list's readers hold: never edited in place.
-      all ||= [d._items, d._rows, d._indexes, d._nodes, (d._mappings = d._mappings.slice())];
+      all ||= [d._items, d._nodes, (d._mappings = d._mappings.slice())];
       k || (d._offset >= 0 && d._offset++);
     } else {
       if (all) for (const a of all) a && (a[k] = a[i]);
@@ -450,290 +179,90 @@ function laneRows(d: any): void {
 // Not a per-call closure: V8 drops a dead closure's optimized code at each major GC.
 function updateKeyedRows<Item, MappedItem>(
   this: MapData<Item, MappedItem>,
-  list: readonly Item[],
-  newLen: number
+  list: readonly Item[]
 ): void {
   // The next pass's `_items`, taken first: a store list answers each read of a slot through a trap.
-  const newItems = list.slice(0);
-  let i: number,
-    j: number,
-    // The stage slot a mapper writes its row/index signal into: `j` on the
-    // create-all path, `j - start` on the general path, whose stage arrays
-    // are sized to the changed WINDOW, not the list.
-    slot: number,
-    rows: Signal<Item>[] | undefined,
-    indexes: Signal<number>[] | undefined,
-    // Mappers write freshly-created row/index signals into the STAGE
-    // arrays (`rows`/`indexes`), never into `this._rows`/`this._indexes`.
-    mapper = this._rows
-      ? this._byIndex
-        ? () => {
-            rows![slot] = signal(newItems[j], pureOptions);
-            return this._map(accessor(rows![slot]), j);
-          }
-        : () => {
-            rows![slot] = signal(newItems[j], pureOptions);
-            indexes && (indexes[slot] = signal(j, pureOptions));
-            return this._map(
-              accessor(rows![slot]),
-              indexes ? accessor(indexes[slot]) : (undefined as any)
+  const items = list.slice(0),
+    nodes = this._nodes,
+    was = this._mappings,
+    rows = nodes.slice(),
+    mapped = was.slice(),
+    take = (i: number, j: number) => {
+      rows[j] = nodes[i];
+      mapped[j] = was[i];
+    },
+    left: number[] = [],
+    fresh: number[] = [],
+    // The fallback is a row of its own, for an item no list has.
+    old: any[] = nodes.length > this._len ? [byPosition] : this._items,
+    next: any[] = items.length || !this._fallback ? items : [byPosition],
+    key = this._len && items.length && this._key,
+    keyOf = (item: any) => (key ? key(item) : item);
+  rows.length = mapped.length = next.length;
+  diffLists(old, next, left, fresh, take, key as any);
+
+  // Every row matched in place: the mapped array keeps its identity, so its readers do not re-run.
+  if (left.length + fresh.length) {
+    const created: Row[] = [],
+      createdItems: Item[] = [],
+      byKey = new Map<any, number | undefined>(),
+      after: (number | undefined)[] = [],
+      mapper = (j: number) =>
+        next !== items
+          ? this._fallback!()
+          : this._map(
+              this._key ? accessor((rows[j]._row = signal(items[j], pureOptions))) : items[j],
+              this._key === byPosition
+                ? j
+                : this._indexes
+                  ? accessor((rows[j]._index = signal(j, pureOptions)))
+                  : undefined
             );
-          }
-      : this._indexes
-        ? () => {
-            const item = newItems[j];
-            indexes![slot] = signal(j, pureOptions);
-            return this._map(item, accessor<number>(indexes![slot]));
-          }
-        : () => {
-            const item = newItems[j];
-            return (this._map as (value: Item) => MappedItem)(item);
-          };
-
-  // fast path for empty arrays
-  if (newLen === 0) {
-    if (this._len !== 0) {
-      for (const n of this._nodes) n.dispose();
-      this._nodes = [];
-      this._items = [];
-      this._mappings = [];
-      this._len = 0;
-      this._rows && (this._rows = []);
-      this._indexes && (this._indexes = []);
+    let k: number | undefined, id: any;
+    // Equal keys pair in order.
+    for (k = fresh.length && left.length; k--; ) {
+      after[k] = byKey.get((id = keyOf(old[left[k]])));
+      byKey.set(id, k);
     }
-    if (this._fallback && !this._mappings.length) {
-      // an aborted fallback attempt leaves an owner without a mapping;
-      // dispose it before re-creating (never shown: it dies now, no zombie)
-      this._nodes[0] && disposeChildren(this._nodes[0], true);
-      this._mappings[0] = runWithOwner<MappedItem>(
-        (this._nodes[0] = createOwner()),
-        this._fallback
-      );
-    }
-  }
-  // fast path for new create
-  else if (this._len === 0) {
-    const mappings: MappedItem[] = new Array(newLen);
-    const nodes: Root[] = new Array(newLen);
-    rows = this._rows && new Array(newLen);
-    indexes = this._indexes && new Array(newLen);
-
+    // Staged: a mapper that throws (an async read) leaves the live rows as they were (#2903).
     try {
-      for (j = 0; j < newLen; j++) {
-        slot = j;
-        mappings[j] = runWithOwner<MappedItem>((nodes[j] = createOwner()), mapper)!;
-      }
+      for (const j of fresh)
+        if ((k = byKey.get((id = keyOf(next[j])))) !== undefined) {
+          byKey.set(id, after[k]);
+          take(left[k], j);
+          left[k] = -1;
+        } else {
+          created.push((rows[j] = createOwner()));
+          if (__OBSERVE__ && attrHooks !== null) createdItems.push(next[j]);
+          mapped[j] = (runWithOwner as any)(rows[j], mapper, j);
+        }
     } catch (err) {
-      for (i = 0; i <= j!; i++) nodes[i] && disposeChildren(nodes[i], true);
+      for (const row of created) disposeChildren(row, true);
       throw err;
     }
-
-    // commit
-    if (this._nodes[0]) this._nodes[0].dispose(); // previous fallback
-    this._mappings = mappings;
-    this._nodes = nodes;
-    rows && (this._rows = rows);
-    indexes && (this._indexes = indexes);
-    this._items = newItems;
-    this._len = newLen;
-  } else {
-    let start: number,
-      end: number,
-      newEnd: number,
-      item: Item,
-      key: any,
-      newIndices: Map<Item, number>,
-      newIndicesNext: number[],
-      removed: Root[] | undefined,
-      created: Root[] | undefined,
-      // Dev (attribution engine installed): the items behind the exited and
-      // entered rows, for the list-identity census.
-      removedItems: Item[] | undefined,
-      createdItems: Item[] | undefined;
-
-    // The pass's write to a per-slot signal (a row accessor in index mode,
-    // an index accessor in keyed mode). The list's frame lives in these
-    // writes as much as in the computed's result, so under a LANE pass they
-    // are the lane's frame too (F1): a plain `setSignal` staged them into
-    // the action's transaction and the row readers were served the
-    // committed value until the action landed — `<For>` without `keyed`
-    // showed the pre-action list for the whole action while the keyed modes
-    // showed the optimistic one. The engine publishes the write as a
-    // derived override on the slot (lanes stage, A17) and lands or
-    // supersedes it when a plain pass later writes a slot still carrying
-    // one (A18) — `landOnOverride`'s slot arm. Decided once per pass, not
-    // per slot: a lane pass marks the map (`_laneSlots`: its slots may
-    // carry overrides), a marked map routes every slot write through the
-    // engine while any lane is live — a slot's override resolves with its
-    // lane's transaction, or with the batch for an orphan lane
-    // (resolveOptimisticNodes, then cleanupCompletedLanes, both before the
-    // completion wakes any recompute), so a pass that finds no lane live
-    // knows the slots are clean and drops the mark — and an unmarked map
-    // takes `writeRow` directly. The engine is installed whenever a lane
-    // is active.
-    // CARVE 2: the lane-slot arm (`_landOnOverride`, F1) went with the engine.
-
-    // skip common prefix
-    for (
-      start = 0, end = Math.min(this._len, newLen);
-      start < end &&
-      (this._items[start] === newItems[start] ||
-        (this._rows && compare(this._key, this._items[start], newItems[start])));
-      start++
-    ) {
-      if (this._rows) writeRow(this._rows[start], newItems[start]);
+    this._nodes = rows;
+    this._mappings = mapped;
+    if (__OBSERVE__ && attrHooks !== null && this._len && items.length && createdItems.length) {
+      const removedItems = left.filter(i => i >= 0).map(i => old[i]);
+      if (removedItems.length)
+        attrHooks.listChurn(
+          this._owner._parentComputed!,
+          removedItems,
+          createdItems,
+          items.length,
+          !!this._key
+        );
     }
-
-    // skip common suffix — counted only; retained entries land in one pass
-    // at commit instead of being staged and copied twice
-    for (
-      end = this._len - 1, newEnd = newLen - 1;
-      end >= start &&
-      newEnd >= start &&
-      (this._items[end] === newItems[newEnd] ||
-        (this._rows && compare(this._key, this._items[end], newItems[newEnd])));
-      end--, newEnd--
-    );
-
-    // no structural change (every position matched in place at equal
-    // length — the common post-reconcile shape): keep the same mapped
-    // array identity so downstream consumers don't re-run at all
-    if (start === newLen && this._len === newLen) {
-      this._items = newItems;
-      return;
-    }
-
-    // SMALL-MOVE FAST PATH: extracted to its own function — inlining it
-    // here bloats updateKeyedMap past the JIT's optimization budget and
-    // deoptimizes the GENERAL path (measured 2x on reverse). Gated to
-    // LARGE trimmed windows: when the trims already shrank the window
-    // (plain removals, tail edits), the general path is window-
-    // proportional and cheap — the fast path would only re-walk what the
-    // trims proved.
-    if (
-      newLen <= this._len &&
-      end - start > 64 &&
-      this._rows === undefined &&
-      this._indexes === undefined
-    ) {
-      // PROBE before the scan: a small move keeps a mid-window item within
-      // ±32 of its old position; a REPLACE (all fresh items — the shape
-      // every page's first structural pass usually is) has it nowhere.
-      // ~65 compares, no allocation, and the scan function is never
-      // compiled for a replace (its cold first-call compile was the cost).
-      const m = start + ((newEnd - start) >> 1);
-      const probe = newItems[m];
-      const hi = Math.min(end, m + 32);
-      let k = Math.max(start, m - 32);
-      while (k <= hi && this._items[k] !== probe) k++;
-      if (k <= hi && trySmallMove(this, newItems, newLen, start)) return;
-    }
-
-    const dif = newLen - this._len;
-    // WINDOW-SIZED STAGING, IN-PLACE COMMIT (2026-10-15). The strong-abort
-    // contract (#2903) only needs the pass to touch nothing live before
-    // every mapper has succeeded; it never needed four fresh newLen-sized
-    // arrays. Only the changed window [start, newEnd] is staged — the
-    // prefix and suffix are, by construction, the rows that did not move
-    // relative to each other — and at commit the bookkeeping arrays
-    // (`_nodes`, `_rows`, `_indexes`) take the window in place with the
-    // suffix shifted by a plain loop (`copyWithin` is a generic
-    // per-element builtin in V8 — 30× slower than the loop on 1k refs,
-    // measured 2026-10-15). `_mappings` alone is
-    // rebuilt: its fresh identity is the change signal downstream relies
-    // on. A one-row edit on a 500-row list used to allocate ~20 KB of
-    // staging plus a position-sized chain array per commit (uibench's
-    // one-item tree ops at 4–6× Octane, jfb-reorder `removefirst` at
-    // 2.5×); now it stages one slot.
-    const wLen = newEnd - start + 1;
-    const temp: MappedItem[] = new Array(newLen);
-    const tempNodes: Root[] = new Array(wLen);
-    rows = this._rows ? new Array(wLen) : undefined;
-    indexes = this._indexes ? new Array(wLen) : undefined;
-
-    // A shrinking pass is tried as a pure removal first (stageRemoval: no
-    // key map, one key call per item); anything else takes the map path.
-    const pure =
-      dif < 0
-        ? stageRemoval(this, newItems, start, end, newEnd, temp, tempNodes, rows, indexes)
-        : null;
-    if (pure !== null) {
-      // (The list-churn census below wants removals AND creations in one
-      // pass; a pure removal has none, so no item ledger is kept here.)
-      if (pure.length !== 0) removed = pure;
-    } else {
-      // 0) prepare a map of all indices in the changed window of newItems,
-      // scanning backwards so we encounter them in natural order
-      newIndices = new Map<Item, number>();
-      newIndicesNext = new Array(wLen);
-      for (j = newEnd; j >= start; j--) {
-        item = newItems[j];
-        key = this._key ? this._key(item) : item;
-        i = newIndices.get(key)!;
-        newIndicesNext[j - start] = i === undefined ? -1 : i;
-        newIndices.set(key, j);
-      }
-
-      // 1) step through the old changed window and see if items can be found
-      // in the new set; if so, stage them at their new positions; if not,
-      // queue them for disposal at commit
-      for (i = start; i <= end; i++) {
-        item = this._items[i];
-        key = this._key ? this._key(item) : item;
-        j = newIndices.get(key)!;
-        if (j !== undefined && j !== -1) {
-          temp[j] = this._mappings[i];
-          tempNodes[j - start] = this._nodes[i];
-          rows && (rows[j - start] = this._rows![i]);
-          indexes && (indexes[j - start] = this._indexes![i]);
-          j = newIndicesNext[j - start];
-          newIndices.set(key, j);
-        } else {
-          (removed ??= []).push(this._nodes[i]);
-          if (__OBSERVE__ && attrHooks !== null) (removedItems ??= []).push(item);
-        }
-      }
-
-      // 2) create new rows into the window stage; an abort disposes only these
-      try {
-        for (j = start; j <= newEnd; j++) {
-          if (tempNodes[j - start] !== undefined) continue;
-          (created ??= []).push((tempNodes[j - start] = createOwner()));
-          if (__OBSERVE__ && attrHooks !== null) (createdItems ??= []).push(newItems[j]);
-          slot = j - start;
-          temp[j] = runWithOwner<MappedItem>(tempNodes[j - start], mapper)!;
-        }
-      } catch (err) {
-        if (created) for (i = 0; i < created.length; i++) disposeChildren(created[i], true);
-        throw err;
-      }
-    }
-
-    // 3) commit: the retained prefix and suffix land in the fresh mapped
-    // array; the bookkeeping arrays take the staged window IN PLACE (own
-    // function: kept out of this body on purpose, see commitWindow); then
-    // the exited rows dispose
-    for (i = 0; i < start; i++) temp[i] = this._mappings[i];
-    for (j = newEnd + 1; j < newLen; j++) temp[j] = this._mappings[j - dif];
-    commitWindow(this, newItems, newLen, start, end, newEnd, tempNodes, rows, indexes);
-    this._mappings = temp;
-    this._len = newLen;
-    this._items = newItems;
-    if (removed) for (i = 0; i < removed.length; i++) removed[i].dispose();
-    if (
-      __OBSERVE__ &&
-      attrHooks !== null &&
-      removedItems !== undefined &&
-      createdItems !== undefined
-    )
-      attrHooks.listChurn(
-        this._owner._parentComputed!,
-        removedItems,
-        createdItems,
-        newLen,
-        this._key !== undefined
-      );
   }
+  this._items = items;
+  this._len = items.length;
+  if (this._key || this._indexes)
+    for (let j = 0; j < items.length; j++) {
+      const row = this._nodes[j];
+      row._row && writeRow(row._row, items[j]);
+      row._index && writeRow(row._index, j);
+    }
+  for (const i of left) i < 0 || nodes[i].dispose();
 }
 
 /**
@@ -868,10 +397,6 @@ function updateRepeatRows<MappedItem>(
   this._len = newLen;
 }
 
-function compare<Item>(key: ((i: any) => any) | undefined, a: Item, b: Item): boolean {
-  return key ? key(a) === key(b) : true;
-}
-
 interface RepeatData<MappedItem = any> {
   _owner: Root;
   _len: number;
@@ -884,19 +409,22 @@ interface RepeatData<MappedItem = any> {
   _fallback?: Accessor<any>;
 }
 
+/** A row's owner, with the signals behind its accessors. */
+interface Row extends Root {
+  _row?: Signal<any>;
+  _index?: Signal<number>;
+}
+
 interface MapData<Item = any, MappedItem = any> {
   _owner: Root;
   _len: number;
   _list: Accessor<Maybe<readonly Item[]>>;
   _items: Item[];
   _mappings: MappedItem[];
-  _nodes: Root[];
+  _nodes: Row[];
   _map: (value: any, index: any) => any;
-  _key: ((i: any) => any) | undefined;
-  _rows?: Signal<Item>[];
-  _indexes?: Signal<number>[];
-  _byIndex: boolean;
+  /** Pairs rows by what it returns; by identity without one. */
+  _key?: (item: any) => any;
+  _indexes: boolean;
   _fallback?: Accessor<any>;
-  /** A lane pass has run over this map: its slot signals may carry a lane's
-   * derived override, so every slot write routes through the engine (F1). */
 }
