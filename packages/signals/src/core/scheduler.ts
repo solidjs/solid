@@ -3,7 +3,6 @@ import {
   CONFIG_AUTHORITATIVE,
   CONFIG_SLOT_NODE,
   CONFIG_AHEAD,
-  CONFIG_FRAME,
   CONFIG_HELD,
   CONFIG_HELD_FRAME,
   CONFIG_IN_SNAPSHOT_SCOPE,
@@ -1544,7 +1543,7 @@ export function reruns(u: Transaction, seat?: boolean): number | undefined {
     // a probe: asked again in the hold, it would hold what it reports on, and
     // show the held content it opens (F-1, F-6, #5789, #5796).
     const probe = observeFlightHook && r._config & CONFIG_VERDICT;
-    if (seat && (probe || !(r._config & CONFIG_FRAME) || r._flags & REACTIVE_ZOMBIE)) {
+    if (seat && (probe || !((r as any)._type || r._subs) || r._flags & REACTIVE_ZOMBIE)) {
       u._reruns.push(r);
     } else if (!(r._flags & REACTIVE_DISPOSED) && (probe || r._flags & REACTIVE_FRAME_READ)) {
       // Any reader, memo or effect: the held runs read it, so shown first they
