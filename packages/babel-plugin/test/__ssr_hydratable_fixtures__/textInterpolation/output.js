@@ -1,4 +1,5 @@
 import { ssrElement as _$ssrElement } from "r-server";
+import { ssrHoles as _$ssrHoles } from "r-server";
 import { scope as _$scope } from "r-server";
 import { escape as _$escape } from "r-server";
 import { ssr as _$ssr } from "r-server";
@@ -136,8 +137,8 @@ const escapeCompAttribute = Div({
   title: "Search&hellip;"
 });
 var _v$31 = _$ssrHydrationKey(),
-  _v$32 = _$scope(() => _$escape(expr()));
-const lastElementExpression = _$ssr(_tmpl$17, _v$31, _v$32);
+  _v$32 = _i$ => _$escape(expr());
+const lastElementExpression = _$ssrHoles(_tmpl$17, 1, _v$31, _v$32);
 var _v$33 = _$ssrHydrationKey();
 const nonAsciiText = _$ssr(_tmpl$18, _v$33);
 const nonAsciiSpreadTail = _$ssrElement(

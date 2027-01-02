@@ -19,6 +19,12 @@ pub(super) struct SsrTemplate<'a> {
     /// Static `innerHTML` markup spliced into a part, as (part, byte range):
     /// opaque to `validate`, like the DOM's property write.
     pub(super) opaque: std::vec::Vec<(usize, std::ops::Range<usize>)>,
+    /// Set when the values are `_$ssrHoles`'s key and hole function: a bit per
+    /// hole that has its own id scope.
+    pub(super) scoped_holes: Option<u32>,
+    /// A link claim reuses values its anchor's attribute holes captured, so
+    /// they must retry together.
+    pub(super) grouped_claim: bool,
 }
 
 impl<'a> SsrTemplate<'a> {
@@ -30,6 +36,8 @@ impl<'a> SsrTemplate<'a> {
             post_declarations: std::vec::Vec::new(),
             groupable: std::vec::Vec::new(),
             opaque: std::vec::Vec::new(),
+            scoped_holes: None,
+            grouped_claim: false,
         }
     }
 
@@ -72,6 +80,7 @@ impl<'a> SsrTemplate<'a> {
         self.declarations.extend(child.declarations);
         self.post_declarations.extend(child.post_declarations);
         self.groupable.extend(child.groupable);
+        self.grouped_claim |= child.grouped_claim;
     }
 
     /// The `validate` input, shaped like the DOM's closed-tags variant: tags

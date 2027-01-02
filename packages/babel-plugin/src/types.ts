@@ -112,6 +112,10 @@ export interface TransformResult {
   children?: TransformResult[];
   spreadElement?: boolean;
   groupable?: Set<string>;
+  /** Set when the values are `_$ssrHoles`'s key and hole function: a bit per hole with its own id scope. */
+  scopedHoles?: number;
+  /** A link claim reuses values its anchor's attribute holes captured, so they must retry together. */
+  groupedClaim?: boolean;
   groupId?: t.Identifier;
   /** `sourceNames.locations`: a hole's `{` start, `file:line:col` (shared/location.ts). */
   loc?: string;

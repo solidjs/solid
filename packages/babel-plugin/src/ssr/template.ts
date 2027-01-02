@@ -102,12 +102,19 @@ export function createTemplate(
     }
   }
 
-  const ssrCall = t.callExpression(
-    registerImportMethod(path, "ssr", undefined),
-    Array.isArray(result.template) && result.template.length > 1
-      ? [id, ...(result.templateValues ?? [])]
-      : [id]
-  );
+  const ssrCall =
+    result.scopedHoles !== undefined
+      ? t.callExpression(registerImportMethod(path, "ssrHoles", undefined), [
+          id,
+          t.numericLiteral(result.scopedHoles),
+          ...(result.templateValues as t.Expression[])
+        ])
+      : t.callExpression(
+          registerImportMethod(path, "ssr", undefined),
+          Array.isArray(result.template) && result.template.length > 1
+            ? [id, ...(result.templateValues ?? [])]
+            : [id]
+        );
 
   const declarators = [...result.declarations, ...(result.postDeclarations ?? [])].filter(
     (declaration): declaration is SSRDeclarator =>

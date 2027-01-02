@@ -1,6 +1,7 @@
 import { memo as _$memo } from "r-server";
 import { mergeProps as _$mergeProps } from "r-server";
 import { ssrElement as _$ssrElement } from "r-server";
+import { ssrHoles as _$ssrHoles } from "r-server";
 import { scope as _$scope } from "r-server";
 import { escape as _$escape } from "r-server";
 import { ssr as _$ssr } from "r-server";
@@ -35,8 +36,8 @@ var _v$5 = _$ssrHydrationKey(),
   _v$6 = _$escape(Hello({}));
 const template4 = _$ssr(_tmpl$2, _v$5, _v$6);
 var _v$7 = _$ssrHydrationKey(),
-  _v$8 = _$scope(() => _$escape(dynamic.children));
-const template5 = _$ssr(_tmpl$2, _v$7, _v$8);
+  _v$8 = _i$ => _$escape(dynamic.children);
+const template5 = _$ssrHoles(_tmpl$2, 1, _v$7, _v$8);
 const template6 = Module({
   get children() {
     return dynamic.children;
@@ -68,8 +69,8 @@ const template14 = Module({
   children: children
 });
 var _v$11 = _$ssrHydrationKey(),
-  _v$12 = _$scope(() => _$escape(dynamic.children));
-const template15 = _$ssr(_tmpl$2, _v$11, _v$12);
+  _v$12 = _i$2 => _$escape(dynamic.children);
+const template15 = _$ssrHoles(_tmpl$2, 1, _v$11, _v$12);
 const template16 = Module({
   get children() {
     return dynamic.children;
@@ -84,16 +85,16 @@ const template19 = Module({
   }
 });
 var _v$15 = _$ssrHydrationKey(),
-  _v$16 = _$scope(() => _$escape(children()));
-const template20 = _$ssr(_tmpl$2, _v$15, _v$16);
+  _v$16 = _i$3 => _$escape(children());
+const template20 = _$ssrHoles(_tmpl$2, 1, _v$15, _v$16);
 const template21 = Module({
   get children() {
     return children();
   }
 });
 var _v$17 = _$ssrHydrationKey(),
-  _v$18 = _$scope(() => _$escape(state.children()));
-const template22 = _$ssr(_tmpl$2, _v$17, _v$18);
+  _v$18 = _i$4 => _$escape(state.children());
+const template22 = _$ssrHoles(_tmpl$2, 1, _v$17, _v$18);
 const template23 = Module({
   get children() {
     return state.children();
@@ -114,8 +115,8 @@ var _v$22 = _$ssrHydrationKey(),
   _v$23 = () => _$escape((expression(), "static"));
 const comma = _$ssr(_tmpl$6, _v$22, _v$23);
 var _v$24 = _$ssrHydrationKey(),
-  _v$25 = _$scope(() => _$escape(children()()));
-const double = _$ssr(_tmpl$6, _v$24, _v$25);
+  _v$25 = _i$5 => _$escape(children()());
+const double = _$ssrHoles(_tmpl$6, 1, _v$24, _v$25);
 const hello = "hello";
 var _v$26 = _$ssrHydrationKey();
 const staticChildren = _$ssr(_tmpl$7, _v$26);
@@ -155,8 +156,8 @@ function OrderedParent(props) {
 }
 function OrderedNativeParent(props) {
   var _v$31 = _$ssrHydrationKey(),
-    _v$32 = _$scope(() => _$escape(props.children));
-  return _$ssr(_tmpl$9, _v$31, _v$32);
+    _v$32 = _i$6 => _$escape(props.children);
+  return _$ssrHoles(_tmpl$9, 1, _v$31, _v$32);
 }
 function OrderedExpressionParent(props) {
   var _v$33 = _$ssrHydrationKey(),

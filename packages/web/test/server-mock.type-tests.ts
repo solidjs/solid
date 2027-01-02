@@ -60,6 +60,7 @@ mutual<typeof rt.ssrStyleProperties>(mock.ssrStyleProperties, rt.ssrStylePropert
 mutual<typeof rt.ssrAttribute>(mock.ssrAttribute, rt.ssrAttribute);
 mutual<typeof rt.ssrElementAttribute>(mock.ssrElementAttribute, rt.ssrElementAttribute);
 mutual<typeof rt.ssrGroup>(mock.ssrGroup, rt.ssrGroup);
+mutual<typeof rt.ssrHoles>(mock.ssrHoles, rt.ssrHoles);
 mutual<typeof rt.ssrHydrationKey>(mock.ssrHydrationKey, rt.ssrHydrationKey);
 mutual<typeof rt.resolveSSRNode>(mock.resolveSSRNode, rt.resolveSSRNode);
 mutual<typeof rt.escape>(mock.escape, rt.escape);

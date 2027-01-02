@@ -189,6 +189,14 @@ export function ssrScope<T>(fn: () => T): () => T {
   return fn;
 }
 /** @internal */
+export function ssrHoleOwner() {
+  return null;
+}
+/** @internal */
+export function ssrScopedHole<T>(fn: () => T): () => T {
+  return fn;
+}
+/** @internal */
 export function runInServerComponentScope<T>(fn: () => T, _options?: { live?: boolean }): T {
   return fn();
 }

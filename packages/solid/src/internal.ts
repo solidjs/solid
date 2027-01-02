@@ -84,6 +84,26 @@ export const ssrHandleError: (err: any, probe?: boolean) => Promise<any> | undef
 /** Server: wrap `fn` to run under the current request's owner/scope. Client: identity. */
 export const ssrScope: <T>(fn: () => T) => () => unknown = core.ssrScope;
 
+/** The id-bearing owner hole scopes are swapped onto (see `ssrHoles` in @solidjs/web). */
+export interface SSRHoleOwner {
+  id: string;
+  _scopeSlot: number;
+  _childCount: number;
+}
+
+/** Server: the owner `ssrHoles` swaps scopes onto, or null to use `ssrScope`. Client: null. */
+export const ssrHoleOwner: () => SSRHoleOwner | null = core.ssrHoleOwner as any;
+
+/** Server: an `ssrScope` hole over an already reserved slot, resuming at `resume`. Client: identity. */
+export const ssrScopedHole: (
+  fn: () => unknown,
+  owner: SSRHoleOwner,
+  prefix: string,
+  slot: number,
+  resume?: () => unknown,
+  resumeCount?: number
+) => () => unknown = core.ssrScopedHole as any;
+
 /** Server: run `fn` inside the current server-component scope (`live` marks a live component's document render). Client: calls `fn`. */
 export const runInServerComponentScope: <T>(fn: () => T, options?: { live?: boolean }) => T =
   core.runInServerComponentScope;

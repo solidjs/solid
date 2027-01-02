@@ -114,6 +114,17 @@ const z = <p>P</p>;
 const a = <main>{() => <App />}</main>;
 const z = <p>P</p>;
 `,
+  "block function child": `
+const a = <main>{() => { return <App />; }}</main>;
+const b = <main class={x()}>{() => { return y(); }}{z()}</main>;
+`,
+  "block function child with a directive": `
+const a = <main>{() => { "use x"; return y(); }}</main>;
+`,
+  "dynamic link beside a text hole": `
+const a = <a href={url()} rel={rel()}>{name()}</a>;
+const b = <p title={x()}><a href={url()}>{name()}</a></p>;
+`,
   "named function expression child": `
 const a = <main>{function tail() { return <App />; }}</main>;
 const z = <p>P</p>;

@@ -910,7 +910,7 @@ function ssrLoadingBoundary(
   return skipLive(() => fallbackResult);
 }
 
-export { ssrScope } from "./signals.js";
+export { ssrScope, ssrHoleOwner, ssrScopedHole } from "./signals.js";
 
 /**
  * Disables hydration for its children during SSR.

@@ -2,6 +2,7 @@ import { scope as _$scope } from "r-server";
 import { escape as _$escape } from "r-server";
 import { ssr as _$ssr } from "r-server";
 import { ssrHydrationKey as _$ssrHydrationKey } from "r-server";
+import { ssrHoles as _$ssrHoles } from "r-server";
 import { ssrElement as _$ssrElement } from "r-server";
 var _tmpl$ = ["<span", ">Hello </span>"];
 var _tmpl$2 = ["<span", "> John</span>"];
@@ -145,10 +146,10 @@ const escapeCompAttribute = Div({
 	normal: "Search…",
 	title: "Search&hellip;"
 });
-var _v$33 = _$ssrHydrationKey(), _v$34 = _$scope(() => {
+var _v$33 = _$ssrHydrationKey(), _v$34 = (_i$) => {
 	return _$escape(expr());
-});
-const lastElementExpression = _$ssr(_tmpl$19, _v$33, _v$34);
+};
+const lastElementExpression = _$ssrHoles(_tmpl$19, 1, _v$33, _v$34);
 var _v$35 = _$ssrHydrationKey();
 const nonAsciiText = _$ssr(_tmpl$20, _v$35);
 const nonAsciiSpreadTail = _$ssrElement("a", spread, undefined, true, _sk$, " title=\"Next &#8594;\" data-static=\"é\"");

@@ -299,6 +299,22 @@ describe("setLinkClaim: the per-render handler and its record", () => {
     ]);
   });
 
+  test("a link whose href suspends is marked once the href resolves", async () => {
+    const App = () => {
+      const href = createMemo(() => wait(5).then(() => "/late"));
+      const name = () => "late";
+      return (
+        <Router pathname="/late">
+          <Loading fallback={<i>...</i>}>
+            <a href={href()}>{name()}</a>
+          </Loading>
+        </Router>
+      );
+    };
+    const html = await collect(() => <App />);
+    expect(html).toMatch(/<a [^>]*href="\/late" data-active aria-current="page"[^>]*>late<\/a>/);
+  });
+
   test("a handler set inside a Loading boundary covers the streamed fragment and the record rides the shell", async () => {
     const hold = wait(20);
     function Held() {

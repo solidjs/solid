@@ -1,3 +1,4 @@
+import { ssrHoles as _$ssrHoles } from "r-server";
 import { scope as _$scope } from "r-server";
 import { ssrElement as _$ssrElement } from "r-server";
 import { ssrGroup as _$ssrGroup } from "r-server";
@@ -28,8 +29,8 @@ var _v$3 = _$ssrHydrationKey(),
     return _$ssrAttribute(
       "data",
       ((_v$15 = _$ssrHydrationKey()),
-      (_v$16 = _$scope(() => _$escape(state.value))),
-      _$ssr(_tmpl$6, _v$15, _v$16))
+      (_v$16 = _i$2 => _$escape(state.value)),
+      _$ssrHoles(_tmpl$6, 1, _v$15, _v$16))
     );
   };
 const dynamicValue = _$ssr(_tmpl$, _v$3, _v$4);
@@ -43,14 +44,14 @@ var _v$7 = _$ssrHydrationKey(),
       _$ssrAttribute(
         "first",
         ((_v$17 = _$ssrHydrationKey()),
-        (_v$18 = _$scope(() => _$escape(state.first))),
-        _$ssr(_tmpl$6, _v$17, _v$18))
+        (_v$18 = _i$3 => _$escape(state.first)),
+        _$ssrHoles(_tmpl$6, 1, _v$17, _v$18))
       ),
       _$ssrAttribute(
         "second",
         ((_v$19 = _$ssrHydrationKey()),
-        (_v$20 = _$scope(() => _$escape(state.second))),
-        _$ssr(_tmpl$9, _v$19, _v$20))
+        (_v$20 = _i$4 => _$escape(state.second)),
+        _$ssrHoles(_tmpl$9, 1, _v$19, _v$20))
       )
     ];
   }, 2);
@@ -70,8 +71,8 @@ const spreadValue = _$ssrElement(
     {
       get data() {
         var _v$10 = _$ssrHydrationKey(),
-          _v$11 = _$scope(() => _$escape(state.value));
-        return _$ssr(_tmpl$6, _v$10, _v$11);
+          _v$11 = _i$ => _$escape(state.value);
+        return _$ssrHoles(_tmpl$6, 1, _v$10, _v$11);
       }
     }
   ],
