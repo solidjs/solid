@@ -69,6 +69,7 @@ import {
   reconcileStore,
   storeRunDirect as runDirect,
   storeSetter as storeSetter,
+  wrapDraft,
   wrapStore,
   nameStore as nameStore
 } from "./store.js";
@@ -77,100 +78,11 @@ import {
   $TARGET,
   isWrappable,
   markRawIngest,
-  setWriteOverride,
-  writeOverride,
   type NoArray,
   type NoFn,
   type ProjectionOptions,
   type Store
 } from "./types.js";
-
-/**
- * Wrap a store proxy as a projection DRAFT: every operation carries the write
- * override (the derive is the author — its ops must not hit the status gate,
- * even in a continuation after an `await`/`yield` where the sync write scope
- * has closed).
- *
- * FAKE TARGET, not the store proxy itself (#3060): after a proxy trap
- * returns, the engine runs spec invariant validation against the proxy's
- * TARGET — [[OwnPropertyKeys]] after ownKeys, [[GetOwnProperty]] after
- * set/getOwnPropertyDescriptor/defineProperty. With the store proxy as
- * target those checks re-enter the store's traps OUTSIDE the override
- * bracket, so `Object.keys(state)` in a derive continuation fired the gate.
- */
-function wrapDraft(
-  root: any,
-  isActive: () => boolean,
-  aroundWrite: ((op: () => void) => void) | undefined,
-  shallow: boolean,
-  afterWrite: () => void,
-  asking: () => number
-): any {
-  const read = <T>(op: () => T): T => {
-    const prevOverride = writeOverride;
-    setWriteOverride(true);
-    try {
-      return op();
-    } finally {
-      setWriteOverride(prevOverride);
-    }
-  };
-  const mutate = (op: () => void): true => {
-    if (isActive()) {
-      // A continuation's write is the flight's answer: it asks the flight's
-      // question (A18 provenance — a landing beneath a newer guess is held,
-      // not a correction; lanes.ts `laneWrite`).
-      const prevQ = question;
-      setQuestion(asking());
-      try {
-        read(aroundWrite ? () => aroundWrite(op) : op);
-      } finally {
-        setQuestion(prevQ);
-      }
-      afterWrite();
-    }
-    return true;
-  };
-  // One wrapper per row for this derivation, so a row found by reference is
-  // the row `indexOf` reads (#5526).
-  const drafts = new WeakMap<object, any>();
-  const wrap = (inner: any): any => {
-    let draft = drafts.get(inner);
-    if (draft !== undefined) return draft;
-    const traps: ProxyHandler<any> = {
-      get(_, prop) {
-        const value = read(() => inner[prop]);
-        return !shallow && prop !== $STORE && isWrappable(value) ? wrap(value) : value;
-      },
-      has: (_, prop) => read(() => prop in inner),
-      set: (_, prop, value) =>
-        mutate(() => {
-          inner[prop] = value;
-        }),
-      deleteProperty: (_, prop) =>
-        mutate(() => {
-          delete inner[prop];
-        }),
-      ownKeys: () => read(() => Reflect.ownKeys(inner)),
-      getPrototypeOf: () => protoOf(inner),
-      getOwnPropertyDescriptor(target, prop) {
-        const d = read(() => Reflect.getOwnPropertyDescriptor(inner, prop));
-        if (d) {
-          d.configurable = prop !== "length" || !Array.isArray(target);
-          if (!d.configurable) d.writable = true;
-        }
-        return d;
-      },
-      defineProperty: (_, prop, desc) =>
-        mutate(() => {
-          Reflect.defineProperty(inner, prop, desc);
-        })
-    };
-    drafts.set(inner, (draft = new Proxy(Array.isArray(inner) ? [] : {}, traps)));
-    return draft;
-  };
-  return wrap(root);
-}
 
 function cloneState<T extends object>(v: T, shallow: boolean): T {
   return shallow ? (Array.isArray(v) ? (v.slice() as T) : { ...v }) : JSON.parse(JSON.stringify(v));

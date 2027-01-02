@@ -230,8 +230,13 @@ describe("key-matched rows use the store's write and identity rules", () => {
     set(draft => {
       reconcile(fetchRows(3), "id")(draft.rows);
       draft.ordinary = 3;
-      expect(draft.rows[1]).toBe(row);
-      expect(row.v).toBe(draft.ordinary);
+      // The store proxy keeps the committed row until flush (F-10).
+      expect(state.rows[1]).toBe(row);
+      expect(draft.rows[1].id).toBe(row.id);
+      expect(draft.rows[1].v).toBe(3);
+      expect(draft.ordinary).toBe(3);
+      expect(row.v).toBe(2);
+      expect(state.ordinary).toBe(2);
     });
     expect(state.rows[1]).toBe(row);
     expect(row.v).toBe(state.ordinary);

@@ -73,6 +73,7 @@ import {
   observeFlightHook,
   passLane,
   question,
+  setQuestion,
   resolveTx,
   schedule,
   txOf,
@@ -91,6 +92,7 @@ import {
   isRawValue,
   isWrappable,
   markRaw,
+  setWriteOverride,
   writeOverride
 } from "./types.js";
 
@@ -289,6 +291,7 @@ const storeProxies = new WeakSet<object>();
 export const isStoreProxy = (v: any): boolean =>
   v !== null && typeof v === "object" && v[$STORE] !== undefined;
 export function wrapStore(v: any, fam: StoreFamily | null = null, u: Target | null = null): any {
+  v = fromDraft(v);
   const map: WeakMap<object, any> = fam?.map ?? targets;
   let t: Target | undefined = map.get(v);
   if (t === undefined) {
@@ -352,7 +355,7 @@ const wrap = wrapStore;
  * (the raw resolves to that one proxy again); a derived store's proxy in a
  * plain store stays the proxy. */
 const held = (t: Target, v: any): any =>
-  !isStoreProxy(v)
+  !isStoreProxy((v = fromDraft(v)))
     ? v
     : t._fam === null
       ? v[$STORE]._fam === null
@@ -403,6 +406,7 @@ let scopes: object[] = [];
  * through the setter's own draft. */
 let session = 0,
   sessions = 0;
+let draftView = false;
 const scopeOf = (t: Target): object => t._fam ?? t.rt;
 function inDraft(t: Target): boolean {
   if (writing !== 0) {
@@ -415,7 +419,120 @@ function inDraft(t: Target): boolean {
   }
   return writeOverride && t._fam !== null;
 }
-export const unwrapStore = (v: any): any => (isStoreProxy(v) ? v[$STORE].v : v);
+/** Store proxy reads stay on the committed value during a user setter (F-10). */
+function seesDraft(t: Target): boolean {
+  return inDraft(t) && (!userWrite || draftView || writeOverride);
+}
+const draftSource = new WeakMap<object, any>();
+const fromDraft = (v: any): any => (v !== null && typeof v === "object" && draftSource.get(v)) || v;
+function asDraft<T>(v: any, op: (inner: any) => T): T {
+  const inner = fromDraft(v);
+  return inner === v ? op(v) : asWriter(() => op(inner));
+}
+function asWriter<T>(op: () => T): T {
+  if (!userWrite || draftView) return op();
+  draftView = true;
+  try {
+    return op();
+  } finally {
+    draftView = false;
+  }
+}
+/**
+ * Wrap a store proxy as a DRAFT: every operation carries the write
+ * override (the derive is the author — its ops must not hit the status gate,
+ * even in a continuation after an `await`/`yield` where the sync write scope
+ * has closed).
+ *
+ * FAKE TARGET, not the store proxy itself (#3060): after a proxy trap
+ * returns, the engine runs spec invariant validation against the proxy's
+ * TARGET — [[OwnPropertyKeys]] after ownKeys, [[GetOwnProperty]] after
+ * set/getOwnPropertyDescriptor/defineProperty. With the store proxy as
+ * target those checks re-enter the store's traps OUTSIDE the override
+ * bracket, so `Object.keys(state)` in a derive continuation fired the gate.
+ */
+export function wrapDraft(
+  root: any,
+  isActive: () => boolean,
+  aroundWrite: ((op: () => void) => void) | undefined,
+  shallow: boolean,
+  afterWrite: () => void,
+  asking: () => number,
+  user = false
+): any {
+  const read = <T>(op: () => T): T => {
+    if (user) return asWriter(op);
+    const prevOverride = writeOverride;
+    setWriteOverride(true);
+    try {
+      return op();
+    } finally {
+      setWriteOverride(prevOverride);
+    }
+  };
+  const mutate = (op: () => void): true => {
+    if (isActive()) {
+      if (user) read(op);
+      else {
+        // A continuation's write is the flight's answer: it asks the flight's
+        // question (A18 provenance — a landing beneath a newer guess is held,
+        // not a correction; lanes.ts `laneWrite`).
+        const prevQ = question;
+        setQuestion(asking());
+        try {
+          read(aroundWrite ? () => aroundWrite(op) : op);
+        } finally {
+          setQuestion(prevQ);
+        }
+        afterWrite();
+      }
+    }
+    return true;
+  };
+  // One wrapper per row for this derivation, so a row found by reference is
+  // the row `indexOf` reads (#5526).
+  const drafts = new WeakMap<object, any>();
+  const wrap = (inner: any): any => {
+    let draft = drafts.get(inner);
+    if (draft !== undefined) return draft;
+    const traps: ProxyHandler<any> = {
+      get(_, prop) {
+        const value = read(() => inner[prop]);
+        return !shallow && prop !== $STORE && isWrappable(value) && (!user || !isRawValue(value))
+          ? wrap(value)
+          : value;
+      },
+      has: (_, prop) => read(() => prop in inner),
+      set: (_, prop, value) =>
+        mutate(() => {
+          inner[prop] = value;
+        }),
+      deleteProperty: (_, prop) =>
+        mutate(() => {
+          delete inner[prop];
+        }),
+      ownKeys: () => read(() => Reflect.ownKeys(inner)),
+      getPrototypeOf: () => protoOf(inner),
+      getOwnPropertyDescriptor(target, prop) {
+        const d = read(() => Reflect.getOwnPropertyDescriptor(inner, prop));
+        if (d) {
+          d.configurable = prop !== "length" || !Array.isArray(target);
+          if (!d.configurable) d.writable = true;
+        }
+        return d;
+      },
+      defineProperty: (_, prop, desc) =>
+        mutate(() => {
+          Reflect.defineProperty(inner, prop, desc);
+        })
+    };
+    drafts.set(inner, (draft = new Proxy(Array.isArray(inner) ? [] : {}, traps)));
+    if (user) draftSource.set(draft, inner);
+    return draft;
+  };
+  return wrap(root);
+}
+export const unwrapStore = (v: any): any => ((v = fromDraft(v)), isStoreProxy(v) ? v[$STORE].v : v);
 
 /** The reader's frame of a node: the draft reads its own staging; everyone
  * else reads through core (tracked or not: a pass joins a hold either way). */
@@ -431,7 +548,7 @@ let draftRead: any = null;
 function peek(node: Signal<any>, t: Target, mode = 0): any {
   if (writerView && guessed !== null && t._fam?.opt) return guessed(node);
   // An optimistic family's user draft composes on what the user sees.
-  if (guessed !== null && t._fam?.opt && inDraft(t)) {
+  if (guessed !== null && t._fam?.opt && seesDraft(t)) {
     if (userWrite) {
       // An action's read of a live guess is noted (#4788, D-33): core's
       // read does it outside a computation.
@@ -455,7 +572,7 @@ function peek(node: Signal<any>, t: Target, mode = 0): any {
     // The derive writes the truth: it composes on the truth beneath a guess.
     if (node._config & CONFIG_GUESS) return under!(node);
   }
-  if (inDraft(t)) {
+  if (seesDraft(t)) {
     if (node._pendingValue === NOT_PENDING) return node._value;
     // A user setter that reads a held write joins its hold at its exit (D-33).
     if (mode === 1 && userWrite && (node._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD)
@@ -499,7 +616,7 @@ function nodeOf(t: Target, key: PropertyKey, init: any = seed(t, key)): Signal<a
 function holdsKeys(t: Target): boolean {
   const k = t.k;
   const obs: any = getObserver();
-  if (k === null || obs === null || inDraft(t)) return false;
+  if (k === null || obs === null || seesDraft(t)) return false;
   const l: any = k._subsTail;
   return (
     l !== null &&
@@ -684,7 +801,7 @@ function keyNode(t: Target): Signal<any> {
 }
 /** An index (>= 0), "length" (-1), or neither (-2). */
 export function track(t: Target): void {
-  if (!inDraft(t) && getObserver() !== null) {
+  if (!seesDraft(t) && getObserver() !== null) {
     read(observeSlot(keyNode(t)));
     if (t.ks)
       for (const [q, o] of t.ks)
@@ -876,7 +993,7 @@ export function installStands(fn: typeof stands, inFn: typeof stoodIn): void {
 function pullFamily(t: Target): void {
   const fam = t._fam!;
   const fw = fam.node;
-  if (fw === null || inDraft(t)) return;
+  if (fw === null || seesDraft(t)) return;
   // A reader the derive itself reads through (its row handed back into its
   // own source, #4970 / #4972) is the derive's input, not its reader: it
   // reads the leaves as the derive last wrote them, like any signal. Pulling
@@ -1047,7 +1164,7 @@ class Box {
 const carries = (n: any): boolean => n != null && (n._config & CONFIG_OVERRIDE) !== 0;
 /** Pollution guard; `constructor` withheld from drafts only (#4670). */
 const polluting = (t: Target, key: PropertyKey): boolean =>
-  key === "__proto__" || key === "prototype" || (key === "constructor" && inDraft(t));
+  key === "__proto__" || key === "prototype" || (key === "constructor" && seesDraft(t));
 const protoOf = Object.getPrototypeOf;
 const arraySlice = Array.prototype.slice;
 /** A whole-list copy (`mapArray`'s `slice(0)`) reads each slot once: the
@@ -1068,7 +1185,7 @@ function storeSlice(this: any, s?: number, e?: number): any[] {
       (getObserver() !== null ||
         ((verdict === null || affectsHooks === null) &&
           !(__DEV__ && (asyncTailFlights !== 0 || (strictRead && strictReadActive()))))) &&
-      !inDraft(t);
+      !seesDraft(t);
   if (__DEV__ && lean && getObserver() === null) checkForeignRead();
   for (let i = 0, v, node: any; i < n; i++) {
     if (lean && (node = t.n?.[i]) !== undefined) {
@@ -1159,7 +1276,7 @@ const BASE: ProxyHandler<any> = {
     if (t._fam !== null) pullFamily(t);
     if (t.c !== null) return chainGet(t, key);
     if (sym && key === $TRACK) return (track(t), undefined);
-    const tracked = tracking && context !== null && !inDraft(t);
+    const tracked = tracking && context !== null && !seesDraft(t);
     let node = t.n?.[key];
     if (
       __DEV__ &&
@@ -1168,7 +1285,7 @@ const BASE: ProxyHandler<any> = {
       typeof key === "string" &&
       key !== "then" &&
       getObserver() === null &&
-      !inDraft(t) &&
+      !seesDraft(t) &&
       (node !== undefined || hasOwn.call(t.v, key))
     )
       checkPostAwaitRead(node, devRoot!.get(t) ?? t, undefined, key, false);
@@ -1180,7 +1297,7 @@ const BASE: ProxyHandler<any> = {
       typeof key === "string" &&
       key !== "then" &&
       getObserver() === null &&
-      !inDraft(t) &&
+      !seesDraft(t) &&
       strictReadActive()
     )
       warnStrictReadUntracked(strictRead, {
@@ -1250,9 +1367,9 @@ const BASE: ProxyHandler<any> = {
     if (t.c !== null) return chainHas(t, key);
     if (t.l) {
       const i = L!.ix(key);
-      if (i !== -2) return L!.has(t, i, !inDraft(t) && getObserver() !== null);
+      if (i !== -2) return L!.has(t, i, !seesDraft(t) && getObserver() !== null);
     }
-    if (!inDraft(t) && getObserver() !== null) {
+    if (!seesDraft(t) && getObserver() !== null) {
       const h = (t.h ??= Object.create(null) as Record<PropertyKey, Signal<boolean>>);
       if (h[key] === undefined) {
         // Presence without the value (an accessor is not run for `in`).
@@ -1318,90 +1435,98 @@ const BASE: ProxyHandler<any> = {
     };
   },
   defineProperty(_, key, d) {
-    const t: Target = _[$S];
-    if (!inDraft(t)) return (__DEV__ && warnOutside(t, key, "defineProperty"), true);
-    if (key === "__proto__") return true;
-    // A plain data property is a write; anything else is boxed whole into
-    // the slot (staged with the frame like any value).
-    if (!d.get && !d.set && d.enumerable !== false && d.writable !== false)
-      writeSlot(t, key, held(t, d.value));
-    else write(t, key, new Box(d.get || d.set ? d : { ...d, value: unwrapStore(d.value) }));
-    return true;
+    return asWriter(() => {
+      const t: Target = _[$S];
+      if (!inDraft(t)) return (__DEV__ && warnOutside(t, key, "defineProperty"), true);
+      if (key === "__proto__") return true;
+      // A plain data property is a write; anything else is boxed whole into
+      // the slot (staged with the frame like any value).
+      if (!d.get && !d.set && d.enumerable !== false && d.writable !== false)
+        writeSlot(t, key, held(t, d.value));
+      else write(t, key, new Box(d.get || d.set ? d : { ...d, value: unwrapStore(d.value) }));
+      return true;
+    });
   },
   set(_, key, value) {
-    const t: Target = _[$S];
-    if (!inDraft(t)) return (__DEV__ && !internalWrite && warnOutside(t, key, "set"), true);
-    if (key === "__proto__") return true;
-    // #4808: a nested write through a store still loading its first answer
-    // is dropped, as a write to that store is (A25); the chain stays.
-    if (t.c !== null && t.c[$STORE]._fam?.node?._statusFlags & STATUS_UNINITIALIZED)
-      return (__DEV__ && devWriteThroughLoading(subKeys!.get(t)), true);
-    if (t.s) return (rawStore(value), writeSlot(t, key, value), true);
-    // #4845: a derive's draft write of another store's proxy chains the
-    // key to it, as the return form does (CS-R3/CS-R5).
-    // The chain's own child put back at its key is the value the chain
-    // shows there (#3672: a guess equal to the truth).
-    const v =
-      t.c !== null && isStoreProxy(value) && unwrapStore(value) === valueOf(t.c[$STORE], key)
-        ? value[$STORE].v
-        : held(t, value);
-    // A derive's new child over a child carrying guesses: the truth lands
-    // into it, so the guesses re-base over it (D-34, #4336).
-    // A row the derive carried over is the store's own: its raw is not a new answer.
-    if (
-      t._fam?.opt &&
-      !userWrite &&
-      guessed !== null &&
-      isWrappable(v) &&
-      !(isStoreProxy(value) && value[$STORE]._fam === t._fam)
-    ) {
-      const pv = valueOf(t, key);
-      let pt = isWrappable(pv) ? (t._fam.map.get(pv) as unknown as Target | undefined) : undefined;
-      const kf = t._fam.key;
-      const k = kf ? kf(v) : undefined;
+    return asWriter(() => {
+      const t: Target = _[$S];
+      if (!inDraft(t)) return (__DEV__ && !internalWrite && warnOutside(t, key, "set"), true);
+      if (key === "__proto__") return true;
+      // #4808: a nested write through a store still loading its first answer
+      // is dropped, as a write to that store is (A25); the chain stays.
+      if (t.c !== null && t.c[$STORE]._fam?.node?._statusFlags & STATUS_UNINITIALIZED)
+        return (__DEV__ && devWriteThroughLoading(subKeys!.get(t)), true);
+      if (t.s) return (rawStore(value), writeSlot(t, key, value), true);
+      // #4845: a derive's draft write of another store's proxy chains the
+      // key to it, as the return form does (CS-R3/CS-R5).
+      // The chain's own child put back at its key is the value the chain
+      // shows there (#3672: a guess equal to the truth).
+      const v =
+        t.c !== null && isStoreProxy(value) && unwrapStore(value) === valueOf(t.c[$STORE], key)
+          ? value[$STORE].v
+          : held(t, value);
+      // A derive's new child over a child carrying guesses: the truth lands
+      // into it, so the guesses re-base over it (D-34, #4336).
+      // A row the derive carried over is the store's own: its raw is not a new answer.
       if (
-        pt === undefined ||
-        pt.r !== Array.isArray(v) ||
-        !famGuessing(t._fam) ||
-        (t.l && k !== undefined && keyAt(kf!, pt) !== k)
+        t._fam?.opt &&
+        !userWrite &&
+        guessed !== null &&
+        isWrappable(v) &&
+        !(isStoreProxy(value) && value[$STORE]._fam === t._fam)
       ) {
-        // A keyed row: paired by key with the guessed row it answers
-        // (#4329, store/optimistic.ts `pairRows`).
-        pt = undefined;
-        if (k !== undefined)
-          for (const n of t._fam.g ?? []) {
-            const c: Target = (n as any)._host;
-            if (c !== t && c.r === Array.isArray(v) && carries(n) && kf!(c.p) === k) {
-              pt = c;
-              break;
+        const pv = valueOf(t, key);
+        let pt = isWrappable(pv)
+          ? (t._fam.map.get(pv) as unknown as Target | undefined)
+          : undefined;
+        const kf = t._fam.key;
+        const k = kf ? kf(v) : undefined;
+        if (
+          pt === undefined ||
+          pt.r !== Array.isArray(v) ||
+          !famGuessing(t._fam) ||
+          (t.l && k !== undefined && keyAt(kf!, pt) !== k)
+        ) {
+          // A keyed row: paired by key with the guessed row it answers
+          // (#4329, store/optimistic.ts `pairRows`).
+          pt = undefined;
+          if (k !== undefined)
+            for (const n of t._fam.g ?? []) {
+              const c: Target = (n as any)._host;
+              if (c !== t && c.r === Array.isArray(v) && carries(n) && kf!(c.p) === k) {
+                pt = c;
+                break;
+              }
             }
+        }
+        if (pt !== undefined) {
+          reconcileStore(pt.p, v, t._fam.key ?? null, 0);
+          if (pv !== pt.v) writeSlot(t, key, pt.v);
+          return true;
+        }
+        // A row another store's guess lent as it is (a chain to that store's
+        // proxy, not a copy) keeps it when the landing returns its key (Q-D):
+        // the lent row takes the server object as its truth, so a guess of
+        // that store's still out on the row shows until its action ends
+        // (F-11, #4902).
+        if (k !== undefined && t.l && carries(t.k))
+          for (const g of L!.screen(t)!) {
+            const c = isWrappable(g) ? (t._fam.map.get(g) as any)?.c : null;
+            if (c && kf!(c) === k)
+              return (reconcileStore(c, v, kf!, 0), writeSlot(t, key, chainSlot(t, c)), true);
           }
       }
-      if (pt !== undefined) {
-        reconcileStore(pt.p, v, t._fam.key ?? null, 0);
-        if (pv !== pt.v) writeSlot(t, key, pt.v);
-        return true;
-      }
-      // A row another store's guess lent as it is (a chain to that store's
-      // proxy, not a copy) keeps it when the landing returns its key (Q-D):
-      // the lent row takes the server object as its truth, so a guess of
-      // that store's still out on the row shows until its action ends
-      // (F-11, #4902).
-      if (k !== undefined && t.l && carries(t.k))
-        for (const g of L!.screen(t)!) {
-          const c = isWrappable(g) ? (t._fam.map.get(g) as any)?.c : null;
-          if (c && kf!(c) === k)
-            return (reconcileStore(c, v, kf!, 0), writeSlot(t, key, chainSlot(t, c)), true);
-        }
-    }
-    writeSlot(t, key, v);
-    return true;
+      writeSlot(t, key, v);
+      return true;
+    });
   },
   deleteProperty(_, key) {
-    const t: Target = _[$S];
-    if (inDraft(t)) write(t, key, ABSENT);
-    else if (__DEV__) warnOutside(t, key, "deleteProperty");
-    return true;
+    return asWriter(() => {
+      const t: Target = _[$S];
+      if (inDraft(t)) write(t, key, ABSENT);
+      else if (__DEV__) warnOutside(t, key, "deleteProperty");
+      return true;
+    });
   },
   getPrototypeOf: _ => protoNow(_[$S]),
   setPrototypeOf: () => false
@@ -1417,7 +1542,7 @@ const chainOf = (t: Target): any =>
 /** A read through the chain. A user's draft composes on what the user
  * sees: the chain's own guesses too (the writer's view, #3672 shadow). */
 const inner = (t: Target, fn: (chain: any) => any): any => {
-  if (!inDraft(t)) return fn(chainOf(t));
+  if (!seesDraft(t)) return fn(chainOf(t));
   const was = writerView;
   writerView ||= userWrite;
   try {
@@ -1428,7 +1553,7 @@ const inner = (t: Target, fn: (chain: any) => any): any => {
 };
 const cvOf = (t: Target): Signal<any> => (t.cv ??= slot(t, t.c, isEqual, $PROXY));
 function chainTracked(t: Target): boolean {
-  if (inDraft(t) || getObserver() === null) return false;
+  if (seesDraft(t) || getObserver() === null) return false;
   read(cvOf(t));
   return true;
 }
@@ -1796,18 +1921,31 @@ export function storeSetter<T>(proxy: T, fn: (draft: T) => T | void, guard = tru
     pw = t0.ws;
   t0.ws = session = ++sessions;
   let result: any;
+  // A projection already passes a draft; a live store proxy gets one here (F-10).
+  const draft =
+    t0?.p === proxy
+      ? wrapDraft(
+          proxy,
+          () => true,
+          undefined,
+          t0.s,
+          () => {},
+          () => 0,
+          true
+        )
+      : proxy;
   try {
-    result = fn(proxy);
+    result = fn(draft);
     // The sync writes stand (they notified); a thenable is the async-setter
     // mistake, thrown before any adoption (store.ts `storeSetter`).
     if (__DEV__ && guard) devGuardStoreSetterResult(result);
-    if (result !== undefined && result !== proxy && isWrappable(result)) {
+    if (result !== undefined && result !== proxy && result !== draft && isWrappable(result)) {
       const t: Target = (proxy as any)[$STORE];
       // A user's returned value is a shallow diff on every store: the
       // keyed diff is the derive's. On an optimistic store it is the guess,
       // one write per key or index that differs (D-33); rows the setter
       // carried over are the store's own.
-      replace(t, unwrapStore(result));
+      asWriter(() => replace(t, unwrapStore(result)));
     }
   } finally {
     // The writes made stand, as a record's do when the setter throws.
@@ -1890,14 +2028,16 @@ export function reconcileStore(
   keyFn: ((v: any) => any) | null,
   root: 0 | 1 | 2 = 1 // nested | root (a different entity swaps) | user root (throws)
 ): void {
-  pass = {};
-  if (!__OBSERVE__) return reconcileTarget(proxy[$STORE], next, keyFn, root);
-  obsReconciling++;
-  try {
-    reconcileTarget(proxy[$STORE], next, keyFn, root);
-  } finally {
-    obsReconciling--;
-  }
+  asDraft(proxy, inner => {
+    pass = {};
+    if (!__OBSERVE__) return reconcileTarget(inner[$STORE], next, keyFn, root);
+    obsReconciling++;
+    try {
+      reconcileTarget(inner[$STORE], next, keyFn, root);
+    } finally {
+      obsReconciling--;
+    }
+  });
 }
 // Descend only where a proxy exists below: a subtree nobody read has no
 // identity or readers to keep, so the new value just takes the slot.
@@ -2196,6 +2336,9 @@ function shownAt(t: Target, k: PropertyKey): any {
 }
 /** Plain copy of the reader's frame; untouched subtrees keep source identity. */
 export function storeSnapshot(value: any): any {
+  return asDraft(value, inner => storeSnapshotWalk(inner));
+}
+function storeSnapshotWalk(value: any): any {
   const seen = new Map<object, any>();
   // Objects met again while they stood as their own raw.
   const met = new Map<object, any>();
@@ -2307,6 +2450,9 @@ function copyOf(t: Target, raw: any, keys: PropertyKey[], seen: Map<object, any>
  * returns snapshot()'s copy (its shape and identity). */
 const isObj = (v: any): boolean => v !== null && typeof v === "object";
 export function storeDeep(value: any): any {
+  return asDraft(value, inner => storeDeepWalk(inner));
+}
+function storeDeepWalk(value: any): any {
   const seen = new Set<Target>();
   // The traps called directly: a Proxy's invariant checks cost as much again.
   const walk = (v: any) => {
@@ -2315,7 +2461,7 @@ export function storeDeep(value: any): any {
     seen.add(t);
     // A plain store's target is one node for it (bumped by every write to
     // it, its key set's too): values and keys are read, not tracked.
-    if (t._fam === null && t.c === null && !inDraft(t) && getObserver() !== null) {
+    if (t._fam === null && t.c === null && !seesDraft(t) && getObserver() !== null) {
       read((t.dv ??= slot(t, 0, isEqual, $DEEP)) as any);
       for (const k of keysOf(t)) {
         // A leaf's node outside any lane, primitive staged and committed:
@@ -2338,7 +2484,7 @@ export function storeDeep(value: any): any {
   };
   walk(value);
   // One untracked frame for the copy, not one per value read.
-  return untrack(() => storeSnapshot(value));
+  return untrack(() => storeSnapshotWalk(value));
 }
 
 // Devtools `DEV.setSignal` on a store slot node goes through the setter.
