@@ -797,8 +797,8 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
     noteWrite(t, key, prev, v);
   if ((node as any).pxv !== undefined) (node as any).px = (node as any).pxv = undefined;
   // An added key lists where it was written, not where a read first made its
-  // node (#5883).
-  if (n0 && !t.r && prev === ABSENT && !hasOwn.call(t.v, key)) {
+  // node (#5883). `t.x`: the store has such a key.
+  if (n0 && !t.r && t.x && prev === ABSENT && !hasOwn.call(t.v, key)) {
     delete t.n![key];
     t.n![key] = node;
   }
@@ -806,7 +806,7 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
   put(t, node, typeof v === "function" ? () => v : v);
   // A deleted key nobody reads goes once the delete commits: no reader will
   // leave it later.
-  if (v === ABSENT && node._subs === null) (staged ??= new Set()).add(node);
+  if (v === ABSENT && t.x && node._subs === null) (staged ??= new Set()).add(node);
   t.w = true;
   const h = t.h?.[key];
   if (h !== undefined) put(t, h, v !== ABSENT);
