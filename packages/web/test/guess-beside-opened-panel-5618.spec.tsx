@@ -58,9 +58,6 @@ const panels: Record<string, (p: Reads) => any> = {
     );
   }
 };
-// Opened first, a condition held in one object with the guess still lets the panel's
-// change show before its request is back.
-const late = (name: string) => (name === "object memo" ? test.fails : test);
 const before = ["never loaded", "loaded for another key", "asked again before it opens"] as const;
 
 function setup(panel: (p: Reads) => any) {
@@ -125,21 +122,18 @@ for (const name of Object.keys(panels))
       t.dispose();
     });
 
-    late(name)(
-      `${name}, ${data}: a guess made while the panel waits does not open it`,
-      async () => {
-        const t = await start();
-        await t.open(key);
-        expect(t.screen()).toBe("idle shut closed");
-        await t.save();
-        expect(t.screen()).toBe("saving shut closed");
-        await t.land("b");
-        expect(t.screen()).toBe("saving open [b]");
-        await t.end();
-        expect(t.screen()).toBe("idle open [b]");
-        t.dispose();
-      }
-    );
+    test(`${name}, ${data}: a guess made while the panel waits does not open it`, async () => {
+      const t = await start();
+      await t.open(key);
+      expect(t.screen()).toBe("idle shut closed");
+      await t.save();
+      expect(t.screen()).toBe("saving shut closed");
+      await t.land("b");
+      expect(t.screen()).toBe("saving open [b]");
+      await t.end();
+      expect(t.screen()).toBe("idle open [b]");
+      t.dispose();
+    });
   }
 
 test("the panel's request made by the action's own flush: the guess shows, the panel waits", async () => {
@@ -157,20 +151,17 @@ test("the panel's request made by the action's own flush: the guess shows, the p
 
 for (const name of Object.keys(panels))
   for (const guess of ["before", "after"])
-    (guess === "after" ? late(name) : test)(
-      `${name}, guess ${guess}: closing the panel while it waits ends the wait`,
-      async () => {
-        const t = setup(panels[name]);
-        await tick();
-        if (guess === "before") await t.save();
-        t.title("new");
-        await t.open();
-        if (guess === "after") await t.save();
-        expect(t.screen()).toBe("saving shut closed");
-        expect(t.title()).toBe("");
-        await t.shut();
-        expect(t.screen()).toBe("saving shut closed");
-        expect(t.title()).toBe("new");
-        t.dispose();
-      }
-    );
+    test(`${name}, guess ${guess}: closing the panel while it waits ends the wait`, async () => {
+      const t = setup(panels[name]);
+      await tick();
+      if (guess === "before") await t.save();
+      t.title("new");
+      await t.open();
+      if (guess === "after") await t.save();
+      expect(t.screen()).toBe("saving shut closed");
+      expect(t.title()).toBe("");
+      await t.shut();
+      expect(t.screen()).toBe("saving shut closed");
+      expect(t.title()).toBe("new");
+      t.dispose();
+    });

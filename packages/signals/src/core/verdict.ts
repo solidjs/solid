@@ -493,7 +493,7 @@ function verdictValue(el: Signal<any> | Computed<any>, c: Computed<any> | null):
         const t = askedBeneath(owner);
         if (t) {
           probeFound = true;
-          if (tracked) staleReader(c!, t);
+          if (owned) staleReader(c!, t);
         }
       }
       if (__TEST__) shadowActual(latestActive && !flying ? SLOT_LV : SLOT_DV);

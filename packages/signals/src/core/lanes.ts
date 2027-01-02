@@ -112,6 +112,7 @@ import {
   takenBy,
   seam,
   seaming,
+  seats,
   reruns,
   liveTx,
   resolveTx,
@@ -361,6 +362,8 @@ export function enterLane(l: Transaction, c: Computed<any>): void {
 export function isVerdict(l: Transaction | null | undefined): boolean {
   return l?._parent?._verdict === l;
 }
+/** The hold lane `l` reads and shows with (`over`), still live. */
+const liveOver = (l: Transaction): Transaction | null | undefined => l.over && liveTx(l.over);
 /** One link group (a shared array) for both lanes' groups. */
 function linkLanes(a: Transaction, b: Transaction): void {
   const ga = a._links ?? (a._links = [a]);
@@ -437,12 +440,6 @@ export function laneStage(
   create: boolean,
   errored: boolean | Computed<any>
 ): boolean {
-  // F-2's producer clause (S-57): a pass this flush dirtied — it read the
-  // flush's staging — that ran as a lane's and asked: the flush holds on
-  // that flight and reveals with the lane, whatever the async's source (the
-  // lane took the only question). A new pass supersedes the wait; it waits
-  // again below only if it still asks as the frame's work (S-57).
-  l.waits?.splice(l.waits.indexOf(el) >>> 0, 1);
   if (guessed) {
     madeStaged(el);
     // Content the flush's write opens in the lane waits for its answer with that
@@ -794,7 +791,7 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
       if (
         effect &&
         ((n as any)._prevValue === undefined ||
-          lanes.some(u => u._queues[effect - 1].includes(n as any)))
+          [...lanes, ...transactions].some(u => u._queues[effect - 1].includes(n as any)))
       )
         enqueueSub(n as Computed<any>);
       // Content another waiting lane built asks as that lane's work from now (F-7).
@@ -1045,7 +1042,12 @@ function laneSeam(l: Transaction, leaked: boolean, own: unknown[]): void {
   // are that answer's, shown only with the question (F-1, D-34 ¶3, #4559), and so
   // are a linked lane's: one reveal unit (#5724). Or content it has yet to show
   // re-ran for a held write, which took that content's request (F-2, F-7).
-  if (guessed) seam(l._links || [l]);
+  if (guessed) {
+    const o = liveOver(l);
+    seam(
+      o ? lanes.filter(k => sameLane(k, l) || (k.over && liveTx(k.over) === o)) : l._links || [l]
+    );
+  }
   l._held =
     leaked ||
     blocked(l) ||
@@ -1069,7 +1071,15 @@ function laneSeam(l: Transaction, leaked: boolean, own: unknown[]): void {
   l._shown = true;
   const p = resolveTx(l._parent!),
     v = p._reruns.filter(r => (r as any)._modified && r._x?._transaction === l);
-  if (reruns(l)) revealing.push(p);
+  if (reruns(l))
+    revealing.push(
+      p,
+      ...(guessed
+        ? transactions.filter(u =>
+            u._reruns.some(r => r._config & CONFIG_ASYNC && r._x?._transaction === l)
+          )
+        : [])
+    );
   // The parent lands this seam and re-derives readers whose runs the lane
   // stashed, voiding them (`reruns`: they are for the frame being replaced).
   // Beside other runs of the lane they show first: the lane's readers show
@@ -1219,29 +1229,22 @@ export function askStaged(): void {
  * parent, not the lane (A17, `linkBlocked`). */
 function lanesBlocked(t: Transaction): boolean {
   if (guessed && !t._lane && t._nodes.some(n => marked.has(n) && inFlight(n))) return true;
-  // A lane flight one of the frame's own passes asked (`laneWait`, S-57):
-  // the frame holds on it and reveals with the lane. Kept on the lane, and
-  // the frame found through `over`, so a frame merged since still waits.
-  if (!t._lane)
+  // A lane over this hold (`laneWait`, `seats`; S-57) asks with what it holds: the
+  // hold waits for the answer and shows with it.
+  if (guessed && !t._lane)
     for (let i = 0; i < lanes.length; i++) {
       const l = lanes[i];
-      if (
-        l.waits !== undefined &&
-        l.over !== undefined &&
-        liveTx(l.over) === t &&
-        l.waits.some(waits)
-      )
-        return true;
       // A memo in a guess's lane keeps showing the old answer of `t`'s flight:
       // landing first, `t` would put its change beside it (F-1, F-2).
       // A render effect the lane took off a re-ask, until its pass there: a store's
       // leaves do not link it to the derive, so `blockedBy` misses it (F-6, #5821).
       if (
-        guessed &&
         !(observeFlightHook && isVerdict(l)) &&
         l._nodes.some(
           (n: any) =>
-            (waits(n) && !n._type !== reasks(n) && shownBy(n) && ownSource(n, t)) ||
+            (waits(n) &&
+              ((liveOver(l) === t && readsChange(n, t)) ||
+                (!n._type !== reasks(n) && shownBy(n) && ownSource(n, t)))) ||
             // New content `t` shows once it lands still loads in the lane, or its
             // answer shows with the lane (F-2). Not with a lane that waits only on
             // `t`: each would wait for the other.
@@ -1371,7 +1374,7 @@ function laneWait(el: Computed<any>, l: Transaction): void {
   // over another live frame (a keyed rebase over a landing's answer,
   // #4536) cannot take a second: the write publishes as before, beside the
   // lane's answer to its old question (the limit of this build).
-  const o = l.over && liveTx(l.over);
+  const o = liveOver(l);
   if (o && o !== t) return;
   // A flight that is only a re-ask holds nothing new (D-34 ¶3): the frame
   // does not take it as its question, so the lane does not wait on it.
@@ -1382,7 +1385,6 @@ function laneWait(el: Computed<any>, l: Transaction): void {
   joinFuture(null);
   if (own) return staleReader(el, flushTransaction!);
   l.over = flushTransaction!;
-  (l.waits ??= []).push(el);
   // Not a staged reader to re-derive on the committed world at this seam:
   // that would ask the question of the old world again.
   const k = stagedReaders.indexOf(el);
@@ -1478,6 +1480,9 @@ function walk(u: Transaction): void {
       if (!c._type) q.push(c);
     }
 }
+/** `r`'s pass read a node `t` holds. */
+const readsFrom = (r: Computed<any>, t: Transaction): unknown =>
+  hasDep(r, d => d._config & CONFIG_HELD && txOf(d) === t);
 /** `r`'s pass read a node a transaction holds (#4439). */
 const readsHeld = (r: Computed<any>): unknown => hasDep(r, d => d._config & CONFIG_HELD);
 const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => {
@@ -1559,8 +1564,8 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
       if (
         r._flags & REACTIVE_DISPOSED ||
         (l?._lane
-          ? (guessed && madeBy(r)) ||
-            (l._links || [l]).some(u => u.over && liveTx(u.over) == t) ||
+          ? (guessed && r._statusFlags & STATUS_UNINITIALIZED && madeBy(r)) ||
+            (l._links || [l]).some(u => t && liveOver(u) === t) ||
             !(observeFlightHook && isVerdict(l) && r._config & CONFIG_VERDICT
               ? r._flags & REACTIVE_PROBE_UNANSWERED || (guessed && blocked(t!))
               : blocked(t!))
@@ -1661,9 +1666,33 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
   if (
     t &&
     ((!t._reguessed && last.some(shows)) ||
-      (!blocked(t) && t._reruns.every(r => r._x?._transaction?._lane)))
+      (!blocked(t) && t._reruns.every(r => r._x?._transaction?._lane && !(guessed && seats(r, t)))))
   )
     releaseQueues({ _queues: own } as Transaction);
+  // A hold lands the truth of a guess that a lane shows only with another
+  // hold: the lane asks for it beside the screen instead, and the landing waits for
+  // that answer (F-1, D-9).
+  if (guessed)
+    for (const l of lanes) {
+      const p = resolveTx(l._parent!),
+        o = liveOver(l);
+      if (
+        o &&
+        o !== p &&
+        !blocked(p) &&
+        l._nodes.some(n => n._config & CONFIG_GUESS && (n._x!._shown || n._config & CONFIG_HELD))
+      ) {
+        revealing.push(p);
+        for (const k of l._links || [l]) {
+          k.over = undefined;
+          for (const n of k._nodes as Computed<any>[])
+            if (!(n as any)._type && n._x!._transaction === k && readsFrom(n, o)) {
+              n._flags |= REACTIVE_LANE_DIRTY;
+              enqueueSub(n);
+            }
+        }
+      }
+    }
   // (verdict.ts `r5`: the round's armed readers and re-asked passes ran.)
   if (r5Hook) r5Hook(null, null);
 };

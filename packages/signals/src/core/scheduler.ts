@@ -384,11 +384,6 @@ export interface Transaction {
   /** `affects()` marks declared in it (affects.ts): released at the landing.
    * Not nodes — a mark holds nothing (`blocked` never sees one). */
   _marks: Signal<any>[] | null;
-  /** On a lane: the flights of it a frame's own passes asked (F-2, S-57)
-   * — a pass the frame dirtied that ran as the lane's and went pending.
-   * The frame (`over`) holds on them and reveals with the lane (lanes.ts
-   * `lanesBlocked`). */
-  waits?: Computed<any>[];
   /** How many of `_nodes` lanes.ts `collectMounts` has looked at (S-58). */
   scanned?: number;
   /** #4806: a verdict lane whose pass opened content over the hold's staging. */
@@ -1527,6 +1522,22 @@ export class GlobalQueue implements IQueue {
   }
 }
 
+/** The lanes of one reveal unit in which `r` re-asks before hold `u` lands: they
+ * read what `u` holds from then on, and show with it (F-1, F-2). Not one over
+ * another hold already. Content not shown yet waits for no landing (F-2). */
+export function seats(r: Computed<any>, u: Transaction): Transaction[] | undefined {
+  const l = r._x?._transaction;
+  if (
+    !l?._lane ||
+    (observeFlightHook && l._parent!._verdict === l) ||
+    r._statusFlags & STATUS_UNINITIALIZED ||
+    (r as any)._type
+  )
+    return;
+  const g = l._links || [l];
+  if (g.every(k => !k.over || (liveTx(k.over) || u) === u)) return g;
+}
+
 /** A15's stale readers: a frame whose LAST pass read a held node as
  * committed re-derives on the landed world — next round, after the commits.
  * One re-derived since (any later pass cleared the bit: in the transaction,
@@ -1551,6 +1562,7 @@ export function reruns(u: Transaction, seat?: boolean): number | undefined {
         probe ||
         (!r._subs && !(r as any)._type) ||
         (laneSeamsHook &&
+          !(guessing && seats(r, u)) &&
           (hasDep(r, d => d._x?._transaction?._lane) ||
             (r._x?._transaction?._lane && !r._x._transaction._shown))))
     ) {
@@ -1562,6 +1574,7 @@ export function reruns(u: Transaction, seat?: boolean): number | undefined {
       // question (F-6, S-51): the held runs park with the landed world's.
       frame = 1;
       r._flags &= ~REACTIVE_FRAME_READ;
+      if (guessing && seat) seats(r, u)?.forEach(k => (k.over = u));
       if (laneSeamsHook) {
         (r as any)._modified = false;
         // Born into a hold but with no run parked there, its content is shown:
