@@ -1968,13 +1968,16 @@ describe("ssrSource server modes", () => {
 
         // A nested effect that swallows a client hole must not silence a sibling read or real error
         let leaked: any;
+        let leakedSync: any;
         createEffect(
           () => {
             leaked = createMemo(() => store.v);
+            leakedSync = createMemo(() => store.v, { sync: true });
           },
           () => {}
         );
         expect(() => leaked()).toThrow(/ASYNC_OUTSIDE_LOADING_BOUNDARY/);
+        expect(() => leakedSync()).toThrow(/ASYNC_OUTSIDE_LOADING_BOUNDARY/);
         expect(() =>
           createEffect(
             () => {

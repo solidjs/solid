@@ -1769,7 +1769,10 @@ function createSyncMemo<T>(
     // the source since (promises settle on microtasks, server renders are
     // pure), so a second pull could only re-run the compute to meet the
     // same NotReady — re-raise it instead.
-    if (pending !== undefined && pending.e !== undefined) throw pending.e;
+    if (pending !== undefined && pending.e !== undefined) {
+      if ((pending.e as any)?.source === CLIENT_HOLE) clientHoleRead();
+      throw pending.e;
+    }
     // Stale epoch (a commit happened since this computed — frame renders
     // only) or never computed: (re)pull. Purity is the memo contract, so an
     // epoch recompute is the client's source-driven re-run, pull-paced.
