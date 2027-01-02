@@ -232,6 +232,9 @@ export function createEngine(options = {}) {
     let res = false;
     for (const x of probe(arg)) {
       observe(x, PEND);
+      // F-9: a node without a committed value has no verdict. Inside an owner isPending of it does what the read does
+      // (a first load suspends the reader, which then runs at the commit); unowned it is false (D-24).
+      if (x.kind === MEMO && !x.hasValue) { if (curNode && curRun) { const r = C && runIn(x, C); if (!(r && r.state === OK)) read(x); } continue; } // (answered in this pass's world: the reader is shown with it, and does not come to depend on it)
       const H = pendingOf(x);
       if (H && !(C && ahead(H, C))) res = true;
     }
@@ -370,7 +373,7 @@ export function createEngine(options = {}) {
     if (run.rows) {
       for (const row of run.rows.values()) if (!row.onScreen && !(replacement && replacement.rows && replacement.rows.get(row.key) === row)) disposeRow(row, run.change);
     }
-    for (const c of run.children) dispose(c);
+    disposeAll(run.children);
     const C = root(run.change);
     if (n.w === run) { n.w = null; C.runs.delete(n); }
     if (n.t === run) { n.t = null; C.tRuns.delete(n); }
@@ -380,7 +383,7 @@ export function createEngine(options = {}) {
     if (!replacement && C.holds) for (const e of [...C.holds]) if (e.n === n) { unowe(e); if (!e.X.done && !n.disposed) { workOf(e.X).force.add(n); settleQ.add(e.X); } }
   }
   function disposeRow(row, C) {
-    for (const c of row.nodes) dispose(c);
+    disposeAll(row.nodes);
     if (C) root(C).writes.delete(row.idx);
     row.idx.disposed = true; row.dead = true;
   }
@@ -391,6 +394,8 @@ export function createEngine(options = {}) {
     const r = n.cb(v, n.pv); n.pv = v;
     if (typeof r === "function") n.cc = r;
   }
+  // disposal unwinds: what was registered last goes first (#3572)
+  function disposeAll(list) { for (let i = list.length - 1; i >= 0; i--) dispose(list[i]); }
   function dispose(n) {
     if (n.disposed) return;
     n.disposed = true;
@@ -400,7 +405,7 @@ export function createEngine(options = {}) {
     if (n.odeps) unobserve(n, n.odeps);
     if (n.w) dropRun(n, n.w);
     if (n.t) dropRun(n, n.t);
-    if (n.children) for (const c of n.children) dispose(c);
+    if (n.children) disposeAll(n.children);
     if (n.screenRows) for (const row of n.screenRows.values()) disposeRow(row, null);
     effectQueue.delete(n);
   }
@@ -467,7 +472,7 @@ export function createEngine(options = {}) {
     try { v = n.fn(n.value, run); } catch (e) { if (e instanceof NotReady) err = e; else throw e; } finally { curNode = pn; curRun = pr; owner = po; pdepth = depth; }
     if (light) {
       if (ses.inl !== null && !err && !run.odeps && !(v && typeof v.then === "function")) { // a plain value: it stays on the node
-        if (n.ie === sEpoch && n.nkids) for (const c of n.nkids) dispose(c); // evaluated twice in this pass: the first content goes
+        if (n.ie === sEpoch && n.nkids) disposeAll(n.nkids); // evaluated twice in this pass: the first content goes
         else if (n.ie !== sEpoch) ses.inl.push(n);
         n.ie = sEpoch;
         if (sameDeps(run, n.deps)) n.ndeps = null; else { n.ndeps = toArr(run.deps); run.deps.clear(); }
@@ -486,7 +491,7 @@ export function createEngine(options = {}) {
     install(n, run, existing, toT, refreshing);
   }
   const pool = []; let pdepth = 0;
-  function uninline(n) { if (n.nkids) for (const c of n.nkids) dispose(c); n.ie = 0; n.nv = undefined; n.ndeps = n.nkids = null; }
+  function uninline(n) { if (n.nkids) disposeAll(n.nkids); n.ie = 0; n.nv = undefined; n.ndeps = n.nkids = null; }
   // The pass has met something that waits: what stayed on the nodes becomes runs of the change, and the pass goes on as before.
   function deinline() {
     const list = ses && ses.inl;
@@ -498,7 +503,7 @@ export function createEngine(options = {}) {
       const run = { node: n, change: C, deps: new Set(n.ndeps || n.deps), da: null, ci: 0, odeps: null, children: n.nkids || [], state: OK, value: n.ic ? n.nv : n.value, q: ++qCounter, quiet: false, dead: false, rows: null };
       n.ie = 0; n.nv = undefined; n.ndeps = n.nkids = null;
       stats.runs++;
-      if (n.disposed) { for (const c of run.children) dispose(c); continue; }
+      if (n.disposed) { disposeAll(run.children); continue; }
       n.w = run; C.runs.add(n);
       for (const d of run.deps) (d.wObs === EMPTY ? (d.wObs = new Set()) : d.wObs).add(n);
       ses.touched.add(n); if (n.ic) ses.moved.add(n);
@@ -792,9 +797,9 @@ export function createEngine(options = {}) {
       }
       n[slot] = null;
       if (n.disposed || !r || r.dead) continue;
-      if (C.writes.has(n)) { r.dead = true; for (const c of r.children) dispose(c); continue; } // a guess on the node outranks a derivation of its authority
+      if (C.writes.has(n)) { r.dead = true; disposeAll(r.children); continue; } // a guess on the node outranks a derivation of its authority
       (shown ||= new Set()).add(n); (lost ||= []).push(n);
-      if (n.children) for (const c of n.children) dispose(c);
+      if (n.children) disposeAll(n.children);
       if (n.deps) for (const d of n.deps) if (!r.deps.has(d)) obsDel(d, n);
       const other = n.w && !n.w.dead ? n.w : null;
       for (const d of r.deps) {
@@ -821,8 +826,8 @@ export function createEngine(options = {}) {
     if (inl) for (const n of inl) { // results that stayed on their nodes
       if (n.ie !== sEpoch) continue;
       n.ie = 0;
-      if (n.disposed) { if (n.nkids) for (const c of n.nkids) dispose(c); n.nv = undefined; n.ndeps = n.nkids = null; continue; }
-      if (n.children) for (const c of n.children) dispose(c);
+      if (n.disposed) { if (n.nkids) disposeAll(n.nkids); n.nv = undefined; n.ndeps = n.nkids = null; continue; }
+      if (n.children) disposeAll(n.children);
       n.children = n.nkids; n.nkids = null;
       const nd = n.ndeps;
       if (nd) {
@@ -1152,7 +1157,9 @@ export function createEngine(options = {}) {
     let out;
     try { out = inSession(fn); } finally { owner = po; }
     pump();
-    return { value: out, dispose: () => { for (const n of nodes) dispose(n); nodes.length = 0; } };
+    const r = { value: out, dispose: () => { disposeAll(nodes); nodes.length = 0; } };
+    if (po) po.push({ disposed: false, cleanup: r.dispose }); // a root made inside an owner goes with it
+    return r;
   }
   const onCleanup = fn => { if (owner) owner.push({ disposed: false, cleanup: fn }); };
   const unowned = fn => { const po = owner; owner = null; try { return fn(); } finally { owner = po; } };
