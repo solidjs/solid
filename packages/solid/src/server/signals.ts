@@ -30,6 +30,8 @@ export {
 
 export { flatten } from "@solidjs/signals";
 
+const fromOwners = new WeakMap<object, Owner>();
+
 /**
  * Server `from`: the same stream as the client's, so the per-`ssrSource`
  * machinery decides how much of it the server consumes (`processResult`). A
@@ -37,20 +39,20 @@ export { flatten } from "@solidjs/signals";
  * its first value and closes it, and the hydrated client reconnects, so a
  * never-ending source can't hold the response open. An AsyncIterable stays a
  * plain stream. The source is released when the server stops consuming
- * (return()) or when the owner that created it is disposed (a retried pass,
- * the render's final dispose, an abandoned render), whichever comes first.
+ * (return()) or when its owner is disposed. A memo slot shared across
+ * retries belongs to the render, not to the pass that opened it.
  */
 export function from<T>(source: FromSource<T>): AsyncIterable<T> {
   if (isLiveSource(source)) return source as AsyncIterable<T>;
   const inner = signalsFrom(source);
   // The compute's owner: the runtime opens the iterable later, from a seat
   // on its shared multicast, where no owner is current.
-  const owner = currentOwner;
-  return brandFrom(source, {
+  const iterable = brandFrom(source, {
     [Symbol.asyncIterator](): AsyncIterator<T> {
       const done = (): Promise<IteratorResult<T>> =>
         Promise.resolve({ value: undefined, done: true });
-      if (owner?._disposed) return { next: done, return: done };
+      const owner = fromOwners.get(iterable);
+      if (owner && isDisposed(owner)) return { next: done, return: done };
       const it = inner[Symbol.asyncIterator]();
       let closed = false;
       const close = () => {
@@ -58,13 +60,16 @@ export function from<T>(source: FromSource<T>): AsyncIterable<T> {
         closed = true;
         closeAsyncIterator(it);
       };
-      if (owner) runWithOwner(owner as unknown as Owner, () => onCleanup(close));
+      if (owner) runWithOwner(owner, () => onCleanup(close));
       return {
         next: () => (closed ? done() : Promise.resolve(it.next())),
         return: () => (close(), done())
       };
     }
   });
+  const owner = getOwner();
+  if (owner) fromOwners.set(iterable, owner);
+  return iterable;
 }
 export { snapshot, omit, storePath, isStatic, markRaw, $PROXY, $TRACK } from "@solidjs/signals";
 
@@ -144,7 +149,7 @@ import type {
   UntilOptions
 } from "@solidjs/signals";
 
-import { sharedConfig, NoHydrateContext } from "./shared.js";
+import { sharedConfig, NoHydrateContext, renderRootFor } from "./shared.js";
 import {
   IS_DEV,
   IS_OBSERVE,
@@ -2254,6 +2259,11 @@ function processResult<T>(
         comp.errored = true;
       }
       return;
+    }
+    // A retried <Loading> still needs this slot's first answer (F-4).
+    if (slotted && fromOwners.get(result) === owner) {
+      const root = renderRootFor(owner);
+      if (root) fromOwners.set(result, root);
     }
     // Same effective-mode rule as the thenable flatten above: the live
     // brand selects hybrid under server mode, except in a server-owned
