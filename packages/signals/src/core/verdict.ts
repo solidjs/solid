@@ -273,7 +273,8 @@ function pendingVerdict(c: Computed<any> | null, el: Computed<any>): void {
         flushTransaction ||
           (joinFuture(null), ((flushTransaction as Transaction | null)!.latest = 1));
       } else if (flushTransaction?.latest) return route(c, flushTransaction);
-      provisionalVerdict(c, false); // decided above
+      // A write beside a quiet flight is held if the flush parks: the seam answers (F-9).
+      provisionalVerdict(c, !probeFound && !!heldBeneath(el, true));
     }
   }
 }
@@ -990,9 +991,10 @@ function quietPass(el: Computed<any>): boolean {
   }
   return true;
 }
-function pass(el: Computed<any>, tail?: 1): boolean {
+function pass(el: Computed<any>, tail?: 1, reask?: boolean): boolean {
   if (tail) {
-    const quiet = quietPass(el);
+    // A `refresh()` beside a write to what it reads asks a new question (F-9).
+    const quiet = reask ? !heldBeneath(el, true) : quietPass(el);
     // The flight its readers are pending on was a quiet re-ask and now answers a new
     // question: nothing else tells the probes below (F-9, D-23, #5901).
     if (!quiet && el._x!._reask) repoll(el, undefined, CONFIG_VERDICT);
