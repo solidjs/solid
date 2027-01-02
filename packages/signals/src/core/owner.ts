@@ -168,7 +168,7 @@ export function disposeChildren(node: Owner, self: boolean = false, zombie?: boo
     // comes back to life (post-unmount runs, leaked cleanups, #2983).
     // deleteFromHeap self-guards on the in-heap flags (and tolerates plain
     // Owners, whose _flags is undefined), so no gate here.
-    deleteFromHeap(child, dirtyQueue);
+    deleteFromHeap(child);
     clearDeps(child);
     // The chain is detached above so a node a cleanup links mid-drain lands
     // on the fresh head and survives. Pointing each drained child's prev at

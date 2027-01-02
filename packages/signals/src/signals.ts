@@ -792,10 +792,11 @@ export function createReaction(
 function afterFlush(start: (own: Transaction | null) => void): void {
   const owner = getOwner();
   const own = flushTransaction;
-  if (!scheduled) return start(own);
-  queueMicrotask(() => {
-    if (!owner || !(owner._flags & REACTIVE_DISPOSED)) runWithOwner(owner, () => start(own));
-  });
+  if (scheduled)
+    queueMicrotask(() => {
+      if (!(owner?._flags! & REACTIVE_DISPOSED)) runWithOwner(owner, () => start(own));
+    });
+  else start(own);
 }
 
 /** A promise over a reactive expression (`resolve`, `until`): a pass that
@@ -1124,10 +1125,10 @@ export function until<T>(fn: () => T, options?: UntilOptions): Promise<Truthy<T>
       // contains). Updates that do not flip the predicate reveal freely.
       createRoot(dispose => {
         let timer: ReturnType<typeof setTimeout> | undefined;
-        let onAbort: (() => void) | undefined;
+        const onAbort = () => settle(() => rej(signal!.reason));
         const settle = (fire: () => void) => {
-          if (timer !== undefined) clearTimeout(timer);
-          if (onAbort !== undefined) signal!.removeEventListener("abort", onAbort);
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", onAbort);
           fire();
           dispose();
         };
@@ -1154,10 +1155,7 @@ export function until<T>(fn: () => T, options?: UntilOptions): Promise<Truthy<T>
         );
         if (options?.timeout !== undefined)
           timer = setTimeout(() => settle(() => rej(new TimeoutError())), options.timeout);
-        if (signal !== undefined) {
-          onAbort = () => settle(() => rej(signal.reason));
-          signal.addEventListener("abort", onAbort, { once: true });
-        }
+        signal?.addEventListener("abort", onAbort, { once: true });
       });
     })
   );

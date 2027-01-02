@@ -4,6 +4,7 @@ import {
   REACTIVE_DIRTY,
   REACTIVE_IN_HEAP,
   REACTIVE_IN_HEAP_HEIGHT,
+  REACTIVE_OWNER_READS,
   REACTIVE_RECOMPUTING_DEPS
 } from "./constants.js";
 import { dirtyQueue } from "./scheduler.js";
@@ -18,7 +19,9 @@ import type { Computed, Owner, Root } from "./types.js";
  */
 export function enqueueSub(node: Computed<any>): void {
   if (dirtyQueue._min > node._height) dirtyQueue._min = node._height;
-  insertIntoHeap(node, dirtyQueue);
+  // Its owner reads it: the owner re-runs too.
+  if (node._flags & REACTIVE_OWNER_READS) markNode(node._parent as Computed<any>, REACTIVE_CHECK);
+  insertIntoHeap(node);
 }
 
 export interface Heap {
@@ -28,27 +31,21 @@ export interface Heap {
   _max: number;
 }
 
-export function increaseHeapSize(n: number, heap: Heap): void {
-  if (n > heap._heap.length) {
-    heap._heap.length = n;
-  }
-}
-
-function actualInsertIntoHeap(n: Computed<unknown>, heap: Heap) {
+function actualInsertIntoHeap(n: Computed<unknown>) {
   const above = creatorPass(n._parent)?._height! + 1;
   if (above > n._height) liftOwned(n, (n._height = above));
   const height = n._height;
-  const heapAtHeight = heap._heap[height];
-  if (heapAtHeight === undefined) heap._heap[height] = n;
+  const heapAtHeight = dirtyQueue._heap[height];
+  if (heapAtHeight === undefined) dirtyQueue._heap[height] = n;
   else {
     const tail = heapAtHeight._prevHeap;
     tail._nextHeap = n;
     n._prevHeap = tail;
     heapAtHeight._prevHeap = n;
   }
-  if (height > heap._max) heap._max = height;
+  if (height > dirtyQueue._max) dirtyQueue._max = height;
 }
-export function insertIntoHeap(n: Computed<any>, heap: Heap) {
+export function insertIntoHeap(n: Computed<any>) {
   let flags = n._flags;
   // RECOMPUTING refusals are not always losses: a genuinely missed wake (a
   // write to a link this pass already validated) is latched link-side in
@@ -68,29 +65,37 @@ export function insertIntoHeap(n: Computed<any>, heap: Heap) {
     // parked in the heap for a synchronous mount (each row writing a ref
     // signal its effect subscribes to), mounting N rows was O(N²) (#3350).
     // markNode's own guard skips an already-DIRTY node.
-    if (heap._marked) markNode(n);
+    if (dirtyQueue._marked) markNode(n);
   }
-  if (!(flags & REACTIVE_IN_HEAP_HEIGHT)) actualInsertIntoHeap(n, heap);
+  if (!(flags & REACTIVE_IN_HEAP_HEIGHT)) actualInsertIntoHeap(n);
 }
 
-export function insertIntoHeapHeight(n: Computed<unknown>, heap: Heap) {
-  let flags = n._flags;
-  if (flags & (REACTIVE_IN_HEAP | REACTIVE_RECOMPUTING_DEPS | REACTIVE_IN_HEAP_HEIGHT)) return;
-  n._flags = flags | REACTIVE_IN_HEAP_HEIGHT;
-  actualInsertIntoHeap(n, heap);
+/** `el`'s height changed: each reader checks its own at its turn. */
+export function heightSubs(el: Computed<unknown>) {
+  for (let s = el._subs; s !== null; s = s._nextSub) {
+    const n = s._sub;
+    // (Not an owner reading it: it sits below its child by construction,
+    // REACTIVE_OWNER_READS, and a seat below the cursor is never visited.)
+    if (
+      n !== el._parent &&
+      !(n._flags & (REACTIVE_IN_HEAP | REACTIVE_RECOMPUTING_DEPS | REACTIVE_IN_HEAP_HEIGHT))
+    ) {
+      n._flags |= REACTIVE_IN_HEAP_HEIGHT;
+      actualInsertIntoHeap(n);
+    }
+  }
 }
 
-export function deleteFromHeap(n: Computed<unknown>, heap: Heap) {
-  const flags = n._flags;
-  if (!(flags & (REACTIVE_IN_HEAP | REACTIVE_IN_HEAP_HEIGHT))) return;
-  n._flags = flags & ~(REACTIVE_IN_HEAP | REACTIVE_IN_HEAP_HEIGHT);
+export function deleteFromHeap(n: Computed<unknown>) {
+  if (!(n._flags & (REACTIVE_IN_HEAP | REACTIVE_IN_HEAP_HEIGHT))) return;
+  n._flags &= ~(REACTIVE_IN_HEAP | REACTIVE_IN_HEAP_HEIGHT);
   const height = n._height;
-  if (n._prevHeap === n) heap._heap[height] = undefined;
+  if (n._prevHeap === n) dirtyQueue._heap[height] = undefined;
   else {
     const next = n._nextHeap;
-    const dhh = heap._heap[height]!;
+    const dhh = dirtyQueue._heap[height]!;
     const end = next ?? dhh;
-    if (n === dhh) heap._heap[height] = next;
+    if (n === dhh) dirtyQueue._heap[height] = next;
     else n._prevHeap._nextHeap = next;
     end._prevHeap = n._prevHeap;
   }
@@ -98,40 +103,39 @@ export function deleteFromHeap(n: Computed<unknown>, heap: Heap) {
   n._nextHeap = undefined;
 }
 
-export function markHeap(heap: Heap) {
-  if (heap._marked) return;
-  heap._marked = true;
-  for (let i = 0; i <= heap._max; i++) {
-    for (let el = heap._heap[i]; el !== undefined; el = el._nextHeap) {
+export function markHeap() {
+  if (dirtyQueue._marked) return;
+  dirtyQueue._marked = true;
+  for (let i = 0; i <= dirtyQueue._max; i++) {
+    for (let el = dirtyQueue._heap[i]; el !== undefined; el = el._nextHeap) {
       if (el._flags & REACTIVE_IN_HEAP) markNode(el);
     }
   }
 }
 
 export function markNode(el: Computed<unknown>, newState = REACTIVE_DIRTY) {
-  const flags = el._flags;
-  if ((flags & (REACTIVE_CHECK | REACTIVE_DIRTY)) >= newState) return;
-  el._flags = (flags & ~(REACTIVE_CHECK | REACTIVE_DIRTY)) | newState;
+  if ((el._flags & (REACTIVE_CHECK | REACTIVE_DIRTY)) >= newState) return;
+  el._flags = (el._flags & ~(REACTIVE_CHECK | REACTIVE_DIRTY)) | newState;
   for (let link = el._subs; link !== null; link = link._nextSub) {
     markNode(link._sub, REACTIVE_CHECK);
   }
 }
 
-export function runHeap(heap: Heap, recompute: (el: Computed<unknown>) => void): void {
-  heap._marked = false;
-  for (heap._min = 0; heap._min <= heap._max; heap._min++) {
-    let el = heap._heap[heap._min];
+export function runHeap(recompute: (el: Computed<unknown>) => void): void {
+  dirtyQueue._marked = false;
+  for (dirtyQueue._min = 0; dirtyQueue._min <= dirtyQueue._max; dirtyQueue._min++) {
+    let el = dirtyQueue._heap[dirtyQueue._min];
     while (el !== undefined) {
       if (el._flags & REACTIVE_IN_HEAP) recompute(el);
-      else adjustHeight(el, heap);
-      el = heap._heap[heap._min];
+      else adjustHeight(el);
+      el = dirtyQueue._heap[dirtyQueue._min];
     }
   }
-  heap._max = 0;
+  dirtyQueue._max = 0;
 }
 
-function adjustHeight(el: Computed<unknown>, heap: Heap) {
-  deleteFromHeap(el, heap);
+function adjustHeight(el: Computed<unknown>) {
+  deleteFromHeap(el);
   let newHeight = el._height;
   // This pass's reads only (the link stamped with its generation, as
   // async.ts tells a stale link): links past `_depsTail` are an earlier
@@ -148,34 +152,38 @@ function adjustHeight(el: Computed<unknown>, heap: Heap) {
     )
       newHeight = (dep as Computed<unknown>)._height + 1;
   }
-  if (el._height !== newHeight) {
-    el._height = newHeight;
-    liftOwned(el, newHeight);
-    // (Not an owner reading it: it sits below its child by construction,
-    // REACTIVE_OWNER_READS, and a seat below the cursor is never visited.)
-    for (let s = el._subs; s !== null; s = s._nextSub)
-      if (s._sub !== el._parent) insertIntoHeapHeight(s._sub, heap);
+  if (newHeight > el._height) {
+    liftOwned(el, (el._height = newHeight));
+    heightSubs(el);
   }
 }
 
 /**
- * A raised node's owned computations (through roots) move above it (#4848).
- * The heap places a node above its direct owner only, at insert, so an owner
- * raised after its children's birth left a grandchild at or below it, to run
- * before the owner whose run disposes it. Paid when a height changes, never
- * per insert. A child waiting in the heap keeps its seat this pass (its next
- * insert lifts it above its owner); what it owns moves either way.
+ * A raised node's owned computations (through roots) move above it (#4848), and
+ * above a condition created before them that it reads (REACTIVE_OWNER_READS,
+ * #5869): either may dispose them. Paid when a height changes, never per
+ * insert. A child waiting in the heap moves with it: left at its seat it runs
+ * before the owner whose run disposes it.
  */
 export function liftOwned(o: Owner, h: number) {
-  for (let c = o._firstChild as Computed<any> | null; c; c = c._nextSibling as Computed<any> | null)
+  // Creation order: the list is newest first.
+  let c = o._firstChild as Computed<any> | null;
+  while (c?._nextSibling) c = c._nextSibling as Computed<any>;
+  for (; c; c = c._prevSibling as Computed<any> | null) {
     if ((c as unknown as Root)._root) liftOwned(c, h);
-    else if (c._height <= h) {
-      // A child waiting in the heap moves with it: left at its seat it runs
-      // before the owner whose run disposes it.
-      const f = c._flags & (REACTIVE_IN_HEAP | REACTIVE_IN_HEAP_HEIGHT);
-      deleteFromHeap(c, dirtyQueue);
+    if (c._height <= h) {
+      const f = c._flags;
+      deleteFromHeap(c);
       c._height = h + 1;
-      if (f) (f & REACTIVE_IN_HEAP ? insertIntoHeap : insertIntoHeapHeight)(c, dirtyQueue);
-      liftOwned(c, h + 1);
+      if (c._flags !== f) {
+        c._flags = f;
+        actualInsertIntoHeap(c);
+      }
+      liftOwned(c, c._height);
     }
+    if (c._flags & REACTIVE_OWNER_READS) h = c._height;
+  }
+  // A raised condition lifts what its reader created after it.
+  if ((o as Computed<any>)._flags & REACTIVE_OWNER_READS)
+    liftOwned(o._parent!, (o._parent as Computed<any>)._height);
 }
