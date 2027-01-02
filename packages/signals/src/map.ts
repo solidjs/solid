@@ -259,12 +259,29 @@ function commitSmallMove<Item, MappedItem>(
   // can hand different occurrences different owners (row-local state moves;
   // a shrink could dispose the wrong one). Decline that case — general path.
   // Every displaced identity is a `srcPos` item; any other one in the window sits in a run.
-  for (i = 0; i < srcPos.length; i++) {
-    const item = oldItems[srcPos[i]];
-    // `indexOf` skips holes, which the scan above read as `undefined` rows.
-    if (item === undefined) return false;
-    for (j = start - 1; (j = oldItems.indexOf(item, j + 1)) !== -1; )
-      if (!srcPos.includes(j)) return false;
+  const srcLen = srcPos.length;
+  if (srcLen < 24) {
+    for (i = 0; i < srcLen; i++) {
+      const item = oldItems[srcPos[i]];
+      // `indexOf` skips holes, which the scan above read as `undefined` rows.
+      if (item === undefined) return false;
+      for (j = start - 1; (j = oldItems.indexOf(item, j + 1)) !== -1; )
+        if (!srcPos.includes(j)) return false;
+    }
+  } else {
+    const displaced = new Set<Item>();
+    for (i = 0; i < srcLen; i++) {
+      const item = oldItems[srcPos[i]];
+      // `indexOf` skips holes, which the scan above read as `undefined` rows.
+      if (item === undefined) return false;
+      // Match `indexOf`'s `===` semantics: `NaN` never matches itself.
+      if (item === item) displaced.add(item);
+    }
+    if (displaced.size !== 0) {
+      for (j = start; j < oldItems.length; j++) {
+        if (displaced.has(oldItems[j]) && !srcPos.includes(j)) return false;
+      }
+    }
   }
   // PHASE 2: commit.
   if (__DEV__) smallMoveHits++;
