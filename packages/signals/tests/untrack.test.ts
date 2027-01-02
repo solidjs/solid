@@ -92,6 +92,38 @@ it("should not affect deep dependency being created", () => {
   expect(memo).toHaveBeenCalledTimes(4);
 });
 
+it("reads through a memo chain in the current flush without subscribing to it", () => {
+  const { dispose, setSource, setSuffix, last, reader, snapshot } = createRoot(dispose => {
+    const [source, setSource] = createSignal("init");
+    const [suffix, setSuffix] = createSignal("");
+    const first = createMemo(() => source() + suffix());
+    const last = createMemo(() => first());
+    const snapshot = vi.fn(() => {
+      source();
+      return untrack(last);
+    });
+    return { dispose, setSource, setSuffix, last, reader: createMemo(snapshot), snapshot };
+  });
+
+  try {
+    expect(reader()).toBe("init");
+    setSource("next");
+    expect(reader()).toBe("init");
+    flush();
+    expect(last()).toBe("next");
+    expect(reader()).toBe("next");
+    expect(snapshot).toHaveBeenCalledTimes(2);
+
+    setSuffix("!");
+    flush();
+    expect(last()).toBe("next!");
+    expect(reader()).toBe("next");
+    expect(snapshot).toHaveBeenCalledTimes(2);
+  } finally {
+    dispose();
+  }
+});
+
 it("should track owner across peeks", () => {
   const [$x, setX] = createSignal(0);
 
