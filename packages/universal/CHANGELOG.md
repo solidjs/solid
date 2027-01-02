@@ -1,5 +1,24 @@
 # @solidjs/universal
 
+## 2.0.7
+
+### Patch Changes
+
+- 832b358: A custom-renderer component that forwards an optional `ref` through a `const` no longer throws when the caller leaves the `ref` out, matching `@solidjs/web`.
+- Updated dependencies [1151069]
+- Updated dependencies [7b675b6]
+- Updated dependencies [6cae1f5]
+- Updated dependencies [5e60521]
+- Updated dependencies [2e15576]
+- Updated dependencies [21b3c46]
+- Updated dependencies [9f98d75]
+- Updated dependencies [f5f413e]
+- Updated dependencies [99117bb]
+- Updated dependencies [7aaf2da]
+- Updated dependencies [c1a54a6]
+- Updated dependencies [b58aa5c]
+  - solid-js@2.0.7
+
 ## 2.0.6
 
 ### Patch Changes
