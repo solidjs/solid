@@ -45,7 +45,7 @@ import {
   markUnflushedStaged,
   recompute,
   resyncUnflushedCompanions,
-  runWithOwner
+  retire
 } from "./core.js";
 import {
   DEV,
@@ -59,7 +59,7 @@ import {
 import { sweepDormant, trimStaleDeps } from "./graph.js";
 import { deleteFromHeap, enqueueSub, runHeap, type Heap } from "./heap.js";
 import { devCheckQuiescent } from "./invariants.js";
-import { disposeChildren, rethrowCleanupError } from "./owner.js";
+import { rethrowCleanupError } from "./owner.js";
 import type { Computed, Owner, Signal } from "./types.js";
 
 // Optional-module hooks: module bindings, not `GlobalQueue` statics, so a
@@ -1904,12 +1904,7 @@ export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>): 
   if (!(n._statusFlags! & STATUS_PENDING)) n._statusFlags! &= ~STATUS_UNINITIALIZED;
   // L2: the children this commit publishes are the frame's now — the frame
   // they replace, parked by the pass (`recompute`), goes.
-  if (!inFlight && n._x && (n._x._pendingFirstChild !== null || n._x._pendingDisposal !== null))
-    // Under its node, as the cleanups would have run inside the pass that
-    // replaced them (#4165, #5459).
-    runWithOwner(n as Computed<unknown>, () =>
-      disposeChildren(n as Computed<unknown>, false, true)
-    );
+  if (!inFlight && n._x) retire(n as Computed<unknown>);
 }
 
 function commitPendingNodes() {

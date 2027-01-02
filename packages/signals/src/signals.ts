@@ -28,6 +28,7 @@ import {
   CONFIG_REDERIVE,
   CONFIG_AUTHORITATIVE
 } from "./core/index.js";
+import { context } from "./core/core.js";
 import { emitDiagnostic, forgetThrownRead, registerGraph, reportDiagnostic } from "./core/dev.js";
 import {
   dirtyQueue,
@@ -103,7 +104,7 @@ import { truthConfirmed, truthRead } from "./core/truth.js";
  */
 export function onCleanup(fn: Disposable): Disposable {
   if (__DEV__) {
-    const owner = getOwner();
+    const owner = context;
     if (!owner) {
       const message =
         "[NO_OWNER_CLEANUP] onCleanup called outside a reactive context will never be run";
@@ -1256,7 +1257,7 @@ export function until<T>(fn: () => T, options?: UntilOptions): Promise<Truthy<T>
  *   on owner disposal
  */
 export function onSettled(callback: () => void | (() => void)): void {
-  const owner = getOwner();
+  const owner = context;
   owner && !(owner._config & CONFIG_CHILDREN_FORBIDDEN)
     ? trackedEffect(() => untrack(callback), __OBSERVE__ ? { name: "onSettled" } : undefined)
     : globalQueue.enqueue(EFFECT_USER, function fire() {
@@ -1334,7 +1335,7 @@ export function onSettled(callback: () => void | (() => void)): void {
  */
 export function onFlush(callback: () => void): void {
   if (__DEV__) {
-    const owner = getOwner();
+    const owner = context;
     if (owner && !(owner._config & CONFIG_CHILDREN_FORBIDDEN) && !inRefCallback()) {
       const message =
         "[ON_FLUSH_IN_OWNED_SCOPE] onFlush called in an owned scope (a component body or a computation). It is meant for event handlers and effect callbacks; to run work after this scope's first stable render, use onSettled.";
