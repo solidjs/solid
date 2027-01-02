@@ -1391,9 +1391,10 @@ const BASE: ProxyHandler<any> = {
   setPrototypeOf: () => false
 };
 
-/** A chained target's reads (the traps ask after the pull): a key with no own value reads the chained
- * store's proxy (its identity, its nodes: inner writes flow with no
- * re-derive, #2941); a switch of chain notifies through `cv`. */
+/** A chained target's reads (the traps ask after the pull): a key with no
+ * own value reads the chained store's proxy (its identity, its nodes: inner
+ * writes flow with no re-derive, #2941); a switch of chain notifies through
+ * `cv`. */
 /** The chain in the reader's frame: a held switch shows with its hold (F-1). */
 const chainOf = (t: Target): any =>
   (t.cv !== null && (context !== null || t.cv._config & CONFIG_HELD) && peek(t.cv, t)) || t.c;
