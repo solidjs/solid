@@ -15,10 +15,10 @@ const map = [
 ];
 const verified = new Set(["async-reads-ahead-matrix.test.ts", "overlapping-flights.test.ts", "onCleanup.test.ts", "graph.test.ts", "probe-pulled-pass-4429.test.ts", "two-sources-answered-reasked-4495.test.ts", "strict-read-unowned-settled-5307.test.ts", "owner-height-4848.test.ts"]);
 const d = JSON.parse(fs.readFileSync("all-default.json")), t = JSON.parse(fs.readFileSync("all-turn.json"));
-const tk = new Map(); for (const x of t) { const k = x.f + "::" + x.name; tk.set(k, (tk.get(k) || []).concat(x.k)); }
+const tByF = {}; for (const x of t) (tByF[x.f] ||= []).push(x); const pos = {}; // results with the switch, matched by position in the file (test names repeat)
 const real = x => ["assertion", "error", "timeout"].includes(x.k) || (x.k === "order only" && !/ahead-second|optimistic-read-lane|settle-folds/.test(x.f));
 const rows = [], tot = {}, files = {};
-for (const x of d) { if (!real(x)) continue; const withTurn = (tk.get(x.f + "::" + x.name) || []).shift(); let c = (map.find(m => m[0].test(x.f)) || [0, D])[1]; if (withTurn === "pass") c = T;
+for (const x of d) { const i = (pos[x.f] = (pos[x.f] ?? -1) + 1); const y = (tByF[x.f] || [])[i]; const withTurn = y && y.name === x.name ? y.k : undefined; if (!real(x)) continue;  let c = (map.find(m => m[0].test(x.f)) || [0, D])[1]; if (withTurn === "pass") c = T;
   tot[c] = (tot[c] || 0) + 1; (files[c] ||= new Set()).add(x.f); rows.push([x.f, x.name.replace(/\t/g, " "), c, verified.has(x.f) || c === T ? "experiment" : "reading one failure per file"].join("\t")); }
 fs.writeFileSync("failure-causes-round9.tsv", "file\ttest\tcause\tevidence\n" + rows.join("\n") + "\n");
 let n = 0; for (const [c, v] of Object.entries(tot).sort((a, b) => b[1] - a[1])) { n += v; console.log(String(v).padStart(4), String(files[c].size).padStart(3) + " files", c); }
