@@ -41,6 +41,7 @@ import {
   adopter,
   dispatchingEvent,
   ext,
+  hasDep,
   isSame,
   markUnflushedStaged,
   recompute,
@@ -1374,6 +1375,8 @@ export class GlobalQueue implements IQueue {
     // This flush's own runs, the lanes' reveals, and the landings' held runs
     // are collected apart and ordered below.
     const own = this._queues;
+    // A seated round's runs show with the landing (F-1).
+    if (t?._reguessed) for (let i = 0; i < 2; i++) append(t._queues[i], own[i].splice(0));
     let lanes: [QueueItem[], QueueItem[]] | null = null;
     // The passes that read this frame's stagings as the screen read held
     // writes if it parked: the lane seam re-derives them on the committed
@@ -1393,13 +1396,8 @@ export class GlobalQueue implements IQueue {
       // One publication decision per frame (F-1, F-2): the frame's readers it
       // served the screen re-derive in it first, in a round of its own, and it is
       // judged again with the requests they make; one landing publishes all of it.
-      // Beside a reader a lane runs, which no parked round re-derives with them,
-      // they all re-derive after the landing (`land`, #4491).
-      if (
-        !u._reguessed &&
-        (u._reguessed = reruns(u, true))
-      ) {
-        this._queues[1].push(() => (joinFuture(u), releaseQueues(resolveTx(u))));
+      if (!u._reguessed && (u._reguessed = reruns(u, true))) {
+        this._queues[1].push(() => joinFuture(u));
         break;
       }
       // A landed transaction holds nothing (#5161): the flush stops calling
@@ -1453,6 +1451,7 @@ export class GlobalQueue implements IQueue {
           : own[i];
     }
     if (deferredZombies.length !== 0 && !live?._reguessed) {
+      // (A seated round keeps them for the landing.)
       // Survivors are the displayed frame of a held pass: they rerun for the
       // live write, parents before children. Of a frame that landed at its own
       // seam, only the effects: a memo would ask again for what just landed.
@@ -1541,8 +1540,17 @@ export function reruns(u: Transaction, seat?: boolean): number | undefined {
     // removing, which no parked round re-runs: it waits for the commit. So does
     // a probe: asked again in the hold, it would hold what it reports on, and
     // show the held content it opens (F-1, F-6, #5789, #5796).
+    // And one another frame runs, or that reads what a lane shows: that re-derives
+    // after the landing too (#4491).
     const probe = observeFlightHook && r._config & CONFIG_VERDICT;
-    if (seat && (probe || !((r as any)._type || r._subs) || r._flags & REACTIVE_ZOMBIE || (r._x?._transaction && txOf(r) !== u))) {
+    if (
+      seat &&
+      (probe ||
+        !((r as any)._type || r._subs) ||
+        r._flags & REACTIVE_ZOMBIE ||
+        (laneSeamsHook &&
+          ((r._x?._transaction && txOf(r) !== u) || hasDep(r, d => d._x?._transaction?._lane))))
+    ) {
       u._reruns.push(r);
     } else if (!(r._flags & REACTIVE_DISPOSED) && (probe || r._flags & REACTIVE_FRAME_READ)) {
       // Any reader, memo or effect: the held runs read it, so shown first they
