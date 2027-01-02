@@ -1112,10 +1112,10 @@ const protoNow = (t: Target): any => (t.o ? peek(t.o, t) : protoOf(t.v));
  * view calls it directly (types.ts `storeKeys`): the Proxy's invariant
  * checks cost twice the trap. */
 function ownKeysOf(t: Target): (string | symbol)[] {
-  if (t.c !== null) return CHAIN.ownKeys!({ [$S]: t } as any) as any;
-  if (verdict !== null && affectsHooks !== null && getObserver() === null)
+  if (verdict !== null && affectsHooks !== null && t.c === null && getObserver() === null)
     affectsHooks._witness(t as any, undefined);
   if (t._fam !== null) pullFamily(t);
+  if (t.c !== null) return CHAIN.ownKeys!({ [$S]: t } as any) as any;
   track(t);
   return keysOf(t);
 }
@@ -1127,7 +1127,6 @@ const BASE: ProxyHandler<any> = {
     // A marked view is witnessed where it is read, not at its source.
     if (verdict !== null && affectsHooks !== null && getObserver() === null)
       affectsHooks._witness(t as any, typeof key === "symbol" ? undefined : key);
-    if (t.c !== null) return CHAIN.get!(_, key, receiver);
     // Brands are symbols: a string key skips their checks.
     const sym = typeof key === "symbol";
     if (sym) {
@@ -1137,7 +1136,9 @@ const BASE: ProxyHandler<any> = {
       if (key === $TARGET || key === $RECORD) return undefined;
       if (key === $REFRESH) return t._fam?.node ?? undefined;
     }
+    // The derive can chain or unchain the target (#5889): pull, then ask.
     if (t._fam !== null) pullFamily(t);
+    if (t.c !== null) return CHAIN.get!(_, key, receiver);
     if (sym && key === $TRACK) return (track(t), undefined);
     const tracked = tracking && context !== null && !inDraft(t);
     let node = t.n?.[key];
@@ -1223,11 +1224,11 @@ const BASE: ProxyHandler<any> = {
   },
   has(_, key) {
     const t: Target = _[$S];
-    if (t.c !== null) return CHAIN.has!(_, key);
     if (verdict !== null && affectsHooks !== null && getObserver() === null)
       affectsHooks._witness(t as any, key);
     if (key === $STORE || key === $PROXY || key === $TRACK) return true;
     if (t._fam !== null) pullFamily(t);
+    if (t.c !== null) return CHAIN.has!(_, key);
     if (t.l) {
       const i = L!.ix(key);
       if (i !== -2) return L!.has(t, i, !inDraft(t) && getObserver() !== null);
@@ -1267,6 +1268,8 @@ const BASE: ProxyHandler<any> = {
   ownKeys: _ => ownKeysOf(_[$S]),
   getOwnPropertyDescriptor(_, key) {
     const t: Target = _[$S];
+    // An enumerator's pass pulled for its key set.
+    if (t._fam !== null && !holdsKeys(t)) pullFamily(t);
     if (t.c !== null) return CHAIN.getOwnPropertyDescriptor!(_, key);
     if (verdict !== null && affectsHooks !== null && getObserver() === null)
       affectsHooks._witness(t as any, key);
@@ -1410,8 +1413,6 @@ function chainTracked(t: Target): boolean {
   return true;
 }
 function chainHas(t: Target, key: PropertyKey): boolean {
-  if (key === $STORE || key === $PROXY || key === $TRACK) return true;
-  if (t._fam !== null) pullFamily(t);
   const tr = chainTracked(t);
   if (t.l) {
     const i = L!.ix(key);
@@ -1423,10 +1424,6 @@ function chainHas(t: Target, key: PropertyKey): boolean {
   return v === DELEGATE ? inner(t, c => key in c) : v !== ABSENT;
 }
 function chainGet(t: Target, key: PropertyKey, receiver: any): any {
-  if (key === $STORE) return t;
-  if (key === $PROXY) return receiver;
-  if (key === $REFRESH) return t._fam?.node ?? undefined;
-  if (t._fam !== null) pullFamily(t);
   const tr = chainTracked(t);
   if (key === $TRACK) return (track(t), inner(t, c => c[$TRACK]));
   if (t.l) {
@@ -1456,7 +1453,6 @@ const CHAIN: ProxyHandler<any> = {
   has: (_, key) => chainHas(_[$S], key),
   ownKeys(_) {
     const t: Target = _[$S];
-    if (t._fam !== null) pullFamily(t);
     if (chainTracked(t)) (track(t), Reflect.ownKeys(chainOf(t)));
     return keysOf(t);
   },
