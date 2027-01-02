@@ -1397,10 +1397,6 @@ export class GlobalQueue implements IQueue {
       // they all re-derive after the landing (`land`, #4491).
       if (
         !u._reguessed &&
-        !(
-          laneSeamsHook &&
-          u._reruns.some(r => r._x?._transaction?._lane && !(r._config & CONFIG_VERDICT))
-        ) &&
         (u._reguessed = reruns(u, true))
       ) {
         this._queues[1].push(() => (joinFuture(u), releaseQueues(resolveTx(u))));
@@ -1546,7 +1542,7 @@ export function reruns(u: Transaction, seat?: boolean): number | undefined {
     // a probe: asked again in the hold, it would hold what it reports on, and
     // show the held content it opens (F-1, F-6, #5789, #5796).
     const probe = observeFlightHook && r._config & CONFIG_VERDICT;
-    if (seat && (probe || !((r as any)._type || r._subs) || r._flags & REACTIVE_ZOMBIE)) {
+    if (seat && (probe || !((r as any)._type || r._subs) || r._flags & REACTIVE_ZOMBIE || (r._x?._transaction && txOf(r) !== u))) {
       u._reruns.push(r);
     } else if (!(r._flags & REACTIVE_DISPOSED) && (probe || r._flags & REACTIVE_FRAME_READ)) {
       // Any reader, memo or effect: the held runs read it, so shown first they
