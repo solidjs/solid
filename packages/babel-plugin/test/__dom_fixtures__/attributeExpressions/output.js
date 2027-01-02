@@ -81,7 +81,9 @@ var _tmpl$ = /*#__PURE__*/ _$template(`<div><h1><a href=/>Welcome`),
   _tmpl$55 = /*#__PURE__*/ _$template(`<input type=text>`),
   _tmpl$56 = /*#__PURE__*/ _$template(`<input>`),
   _tmpl$57 = /*#__PURE__*/ _$template(`<input type=Checkbox>`),
-  _tmpl$58 = /*#__PURE__*/ _$template(`<input type=email>`);
+  _tmpl$58 = /*#__PURE__*/ _$template(`<input type=email>`),
+  _tmpl$59 = /*#__PURE__*/ _$template(`<div style=margin:0>`),
+  _tmpl$60 = /*#__PURE__*/ _$template(`<div style="display:none !important">`);
 import * as styles from "./styles.module.css";
 import { binding } from "somewhere";
 function refFn() {}
@@ -976,4 +978,40 @@ _$spread(
   false
 );
 const template111 = _el$135;
+var _el$136 = _tmpl$59();
+_$effect(
+  () => ({
+    ...props.style,
+    color: "red"
+  }),
+  (_v$, _$p) => {
+    _$style(_el$136, _v$, _$p);
+  }
+);
+const template112 = _el$136;
+var _el$137 = _tmpl$4();
+_$effect(
+  () => ({
+    ...props.style,
+    color: undefined,
+    width: "2px",
+    ...rest
+  }),
+  (_v$, _$p) => {
+    _$style(_el$137, _v$, _$p);
+  }
+);
+const template113 = _el$137;
+var _el$138 = _tmpl$60();
+_$effect(
+  () => ({
+    ...props.style,
+    color: "red",
+    display: "none !important"
+  }),
+  (_v$, _$p) => {
+    _$style(_el$138, _v$, _$p);
+  }
+);
+const template114 = _el$138;
 _$delegateEvents(["click", "input"]);
