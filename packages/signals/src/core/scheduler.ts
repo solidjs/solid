@@ -41,6 +41,7 @@ import {
   adopter,
   dispatchingEvent,
   ext,
+  hasDep,
   isSame,
   markUnflushedStaged,
   recompute,
@@ -1398,13 +1399,7 @@ export class GlobalQueue implements IQueue {
       // One publication decision per frame (F-1, F-2): the frame's readers it
       // served the screen re-derive in it first, in a round of its own, and it is
       // judged again with the requests they make; one landing publishes all of it.
-      // Beside a reader a lane runs, which no parked round re-derives with them,
-      // they all re-derive after the landing (`land`, #4491).
-      if (
-        !u._reguessed &&
-        !(laneSeamsHook && u._reruns.some(r => r._x?._transaction?._lane)) &&
-        (u._reguessed = reruns(u, true))
-      ) {
+      if (!u._reguessed && (u._reguessed = reruns(u, true))) {
         this._queues[1].push(() => (joinFuture(u), releaseQueues(resolveTx(u))));
         break;
       }
@@ -1547,8 +1542,18 @@ export function reruns(u: Transaction, seat?: boolean): number | undefined {
     // removing, which no parked round re-runs: it waits for the commit. So does
     // a probe: asked again in the hold, it would hold what it reports on, and
     // show the held content it opens (F-1, F-6, #5789, #5796).
+    // So do one that reads what a lane answered, which the landing may change
+    // (#4491), and content a guess has yet to show: no landing waits for it (F-2).
     const probe = observeFlightHook && r._config & CONFIG_VERDICT;
-    if (seat && (r._flags & REACTIVE_ZOMBIE || probe || (!r._subs && !(r as any)._type))) {
+    if (
+      seat &&
+      (r._flags & REACTIVE_ZOMBIE ||
+        probe ||
+        (!r._subs && !(r as any)._type) ||
+        (laneSeamsHook &&
+          (hasDep(r, d => d._x?._transaction?._lane) ||
+            (r._x?._transaction?._lane && !r._x._transaction._shown))))
+    ) {
       u._reruns.push(r);
     } else if (!(r._flags & REACTIVE_DISPOSED) && (probe || r._flags & REACTIVE_FRAME_READ)) {
       // Any reader, memo or effect: the held runs read it, so shown first they

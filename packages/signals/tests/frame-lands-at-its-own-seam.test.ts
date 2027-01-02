@@ -95,6 +95,7 @@ function nested(opts: { page: number; item: number; request: boolean; effect: bo
     setItem: (v: number) => void;
     guessItem: (v: number | null) => void;
     guessPage: (v: number | null) => void;
+    guessNote: (v: number | null) => void;
     hold: () => void;
   };
   createRoot(d => {
@@ -102,10 +103,17 @@ function nested(opts: { page: number; item: number; request: boolean; effect: bo
     const [realItem, setItem] = createSignal(opts.item);
     const [guessedItem, guessItem] = createOptimistic<number | null>(null);
     const [guessedPage, guessPage] = createOptimistic<number | null>(null);
+    const [note, guessNote] = createOptimistic<number | null>(null);
     const [other, setOther] = createSignal(0);
     const waits = createMemo(() => ask("other", other()));
     createRenderEffect(waits, () => {});
-    Object.assign(api, { setItem, guessItem, guessPage, hold: () => setOther(n => n + 1) });
+    Object.assign(api, {
+      setItem,
+      guessItem,
+      guessPage,
+      guessNote,
+      hold: () => setOther(n => n + 1)
+    });
     const page = () => guessedPage() ?? opts.page;
     const item = () => guessedItem() ?? realItem();
     const piece = (key: number): Piece => {
@@ -127,7 +135,14 @@ function nested(opts: { page: number; item: number; request: boolean; effect: bo
       createRenderEffect(opts.effect ? makeItem : createMemo(makeItem), v => void (p.item = v));
       return p;
     };
-    createRenderEffect(createMemo(makePage), v => void (shown = v));
+    createRenderEffect(
+      opts.request && opts.effect ? makePage : createMemo(makePage),
+      v => void (shown = v)
+    );
+    createRenderEffect(
+      () => [page(), item(), note()],
+      () => {}
+    );
   });
   flush();
   const one = (p: Piece) => p.key + (p.live ? "" : " cleaned up");
@@ -195,4 +210,23 @@ test("a held write inside a guess's content keeps the content on screen until it
   end();
   await settle();
   expect(t.screen()).toBe("page 2, item 2");
+});
+
+test("an answer for an item a guess is replacing does not wait for the guess's item", async () => {
+  const t = nested({ page: 1, item: 1, request: true, effect: true });
+  await answer();
+  const endNote = guess(() => t.guessNote(0));
+  t.setItem(2);
+  flush();
+  endNote();
+  const end = guess(() => t.guessPage(1));
+  expect(t.screen()).toBe("page 1, item 1, answer 1");
+  const now = asks.splice(0);
+  now.forEach(a => a.go());
+  end();
+  await settle();
+  for (let i = 0; i < 4; i++) {
+    expect(t.screen()).toBe("page 1, item 2, answer 2");
+    await answer();
+  }
 });

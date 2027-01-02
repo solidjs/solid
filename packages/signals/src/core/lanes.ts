@@ -1038,7 +1038,7 @@ export function guessFlights(l: Transaction): boolean {
  * the lane shows: its values are the screen from now (`_shown`), the
  * staging its passes made since the last reveal is promoted, their frames
  * (children) apply, the stale readers re-derive (#3460), its runs go. */
-function laneSeam(l: Transaction, leaked: boolean): void {
+function laneSeam(l: Transaction, leaked: boolean, own: unknown[]): void {
   // Blocked — or one of its passes read a write the frame holds this seam:
   // its runs wait, the pass re-derives on the screen next round.
   // Re-based over a question still parked on another read (#4525): its rows
@@ -1056,6 +1056,16 @@ function laneSeam(l: Transaction, leaked: boolean): void {
         )));
   if (guessed) seam(null);
   if (l._held) return;
+  // A reader served the screen that rebuilt its content shows it first: re-derived
+  // now, it may wait, and the content it replaced is gone (F-2).
+  if (
+    guessed &&
+    !l._shown &&
+    l._reruns.some(r => (r as any)._modified && (r._firstChild || r._disposal) && own.includes(r))
+  ) {
+    globalQueue._queues[1].push(() => (reruns(l), schedule()));
+    return;
+  }
   l._shown = true;
   const p = resolveTx(l._parent!),
     v = p._reruns.filter(r => (r as any)._modified && r._x?._transaction === l);
@@ -1619,7 +1629,7 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
   // next round: its reveal is whole (#4775).
   for (let k = lanes.length - 1; k >= 0; k--)
     if ((k < judged && lanes[k]._reguessed !== clock) || (observeFlightHook && isVerdict(lanes[k])))
-      laneSeam(lanes[k], leaked.includes(lanes[k]));
+      laneSeam(lanes[k], leaked.includes(lanes[k]), t ? [] : own.flat());
   // A verdict reader that entered a lane this seam held: its run waits with
   // the lane, and the verdict beside it would freeze — it re-derives next
   // round from the frame's seat, a stale reader of the lane (#4284). Not one
@@ -1646,8 +1656,13 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
         !hasDep(e, (d: any) => d._statusFlags & STATUS_PENDING && asks.has(d))
     );
   // So do the runs of a hold that lands at this very seam: one a waiting lane has
-  // taken over is the lane's, as at any later landing (F-1, F-7).
-  if (t && (last.some(shows) || (!blocked(t) && t._reruns.every(r => r._x?._transaction?._lane))))
+  // taken over is the lane's, as at any later landing (F-1, F-7). Not one that
+  // re-derived its readers this round: it may wait for them.
+  if (
+    t &&
+    ((!t._reguessed && last.some(shows)) ||
+      (!blocked(t) && t._reruns.every(r => r._x?._transaction?._lane)))
+  )
     releaseQueues({ _queues: own } as Transaction);
   // (verdict.ts `r5`: the round's armed readers and re-asked passes ran.)
   if (r5Hook) r5Hook(null, null);
