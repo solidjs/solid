@@ -1030,12 +1030,8 @@ export function guessFlights(l: Transaction): boolean {
   return false;
 }
 
-/** The seam's verdict on a lane. Blocked — its own flight is up — nothing
- * moves: the screen keeps what it shows, the lane's runs wait. Unblocked,
- * the lane shows: its values are the screen from now (`_shown`), the
- * staging its passes made since the last reveal is promoted, their frames
- * (children) apply, the stale readers re-derive (#3460), its runs go. */
-function laneSeam(l: Transaction, leaked: boolean, own: unknown[]): void {
+/** Whether `l` waits at this seam (`_held`). */
+function judgeLane(l: Transaction, leaked: boolean): void {
   // Blocked — or one of its passes read a write the frame holds this seam:
   // its runs wait, the pass re-derives on the screen next round.
   // Re-based over a question still parked on another read (#4525): its rows
@@ -1057,13 +1053,24 @@ function laneSeam(l: Transaction, leaked: boolean, own: unknown[]): void {
           (n: any) => n._type && creatorPass(n._parent)?._config! & CONFIG_STAGED && loads(n)
         )));
   if (guessed) seam(null);
+}
+/** The seam's verdict on a lane. Blocked — its own flight is up — nothing
+ * moves: the screen keeps what it shows, the lane's runs wait. Unblocked,
+ * the lane shows: its values are the screen from now (`_shown`), the
+ * staging its passes made since the last reveal is promoted, their frames
+ * (children) apply, the stale readers re-derive (#3460), its runs go. */
+function revealLane(l: Transaction, leaked: boolean): void {
+  judgeLane(l, leaked);
   if (l._held) return;
-  // A reader served the screen that rebuilt its content shows it first: re-derived
-  // now, it may wait, and the content it replaced is gone (F-2).
+  // A reader served the screen that rebuilt its content owes the lane a run, which
+  // may wait: it re-derives before the lane, or one linked to it, first shows (F-1, F-2).
   if (
     guessed &&
-    !l._shown &&
-    l._reruns.some(r => (r as any)._modified && (r._firstChild || r._disposal) && own.includes(r))
+    (l._links || [l]).some(
+      u =>
+        !(u._shown || u._held) &&
+        u._reruns.some(r => (r as any)._modified && (r._firstChild || r._disposal))
+    )
   ) {
     globalQueue._queues[1].push(() => (reruns(l), schedule()));
     return;
@@ -1632,9 +1639,13 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
   // as its work so that this seam reveals them (#3444).
   // A lane a guess re-asked at this seam is judged with that guess's passes,
   // next round: its reveal is whole (#4775).
-  for (let k = lanes.length - 1; k >= 0; k--)
-    if ((k < judged && lanes[k]._reguessed !== clock) || (observeFlightHook && isVerdict(lanes[k])))
-      laneSeam(lanes[k], leaked.includes(lanes[k]), t ? [] : own.flat());
+  const seams = lanes.filter(
+    (l, k) => (k < judged && l._reguessed !== clock) || (observeFlightHook && isVerdict(l))
+  );
+  // All are judged before one reveals, and again then: a verdict showing first leaves a
+  // waiting guess the run it has taken over (`takenBy`, F-7).
+  for (const l of seams) judgeLane(l, leaked.includes(l));
+  for (let l; (l = seams.pop()); ) revealLane(l, leaked.includes(l));
   // A verdict reader that entered a lane this seam held: its run waits with
   // the lane, and the verdict beside it would freeze — it re-derives next
   // round from the frame's seat, a stale reader of the lane (#4284). Not one
