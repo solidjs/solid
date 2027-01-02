@@ -7447,7 +7447,8 @@ export function createSSRResponse(
  *   (`data.reason: "consumer"`). A `Location` set after the flush
  *   can only be honored client-side, so stream completion appends
  *   `<script>window.location=...</script>` for relative or HTTP(S) targets
- *   (carrying `options.nonce` for strict `script-src` CSPs) before closing.
+ *   (carrying `options.nonce` for strict `script-src` CSPs) before closing,
+ *   ahead of the `</body></html>` that ends a streamed document.
  *   A render that fails (`onError` hears `handling: "failed"`) or is
  *   aborted through its `signal` before the shell flushes has no page: the
  *   promise resolves with a bodyless 500 (a pre-flush `Location` still
@@ -7483,6 +7484,12 @@ export function createSSRResponse(result, event, options = {}) {
     let controller;
     let closed = false;
     let flushed = false;
+    let heldTail = "";
+    // The late `Location` the completion script would navigate to, if any.
+    const lateTarget = () => {
+      const location = stub && stub.headers.get("Location");
+      return location && isHttpNavigationTarget(location) ? location : "";
+    };
     // Enqueueing after the client disconnects throws; the render must
     // never crash the server over a consumer that went away.
     const enqueue = value => {
@@ -7531,7 +7538,12 @@ export function createSSRResponse(result, event, options = {}) {
             )
           );
         }
-        enqueue(transformChunk ? transformChunk(chunk) : chunk);
+        const html = transformChunk ? transformChunk(chunk) : chunk;
+        if (heldTail) enqueue(heldTail);
+        // With a late target the closing tags wait for `end()`, which writes
+        // its script ahead of them: a later transform can change the target.
+        heldTail = lateTarget() ? documentTail(html) : "";
+        enqueue(heldTail ? html.slice(0, -heldTail.length) : html);
       },
       end() {
         // An empty document's shell reaches the sink as no write at all.
@@ -7540,8 +7552,8 @@ export function createSSRResponse(result, event, options = {}) {
         // A Location that appears here was written after the head went out
         // (a pre-flush one short-circuited above) — client-side is the only
         // side that can still honor it.
-        const location = stub && stub.headers.get("Location");
-        if (location && isHttpNavigationTarget(location)) {
+        const location = lateTarget();
+        if (location) {
           const attr = nonceAttr(nonce, "script");
           enqueue(
             `<script${attr}>window.location=${JSON.stringify(location).replace(
@@ -7550,6 +7562,7 @@ export function createSSRResponse(result, event, options = {}) {
             )}</script>`
           );
         }
+        if (heldTail) enqueue(heldTail);
         closed = true;
         try {
           controller.close();
