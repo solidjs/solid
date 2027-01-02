@@ -1653,9 +1653,19 @@ export function installHydrationRuntime() {
     // tracks no node, so it cannot tell a swap happened: the region is
     // re-claimed (#4374).
     reclaimRegion(current, parent, marker) {
-      if (!sharedConfig.hydrating || current == null || !parent.isConnected) return current;
+      if (!sharedConfig.hydrating || parent == null || !parent.isConnected) return current;
+      // An empty fallback tracks no node (`undefined` / `""` / `[]`), or only
+      // the hole's empty placeholder text; those stay put when the fragment
+      // swaps in (#5502).
+      const vacant =
+        current == null ||
+        current === "" ||
+        (Array.isArray(current) && current.every(n => !n || (n.nodeType === 3 && !n.data)));
       // A swap can take a middle node of the region, past a live head (#4807).
-      if (Array.isArray(current) ? current.every(n => !n || n.isConnected) : current.isConnected)
+      if (
+        !vacant &&
+        (Array.isArray(current) ? current.every(n => !n || n.isConnected) : current.isConnected)
+      )
         return current;
       let nodes;
       if (marker) {
@@ -1674,8 +1684,13 @@ export function installHydrationRuntime() {
           nodes.unshift(node);
           node = node.previousSibling;
         }
-      } else return collectClaimNodes(parent.childNodes, true);
-      return collectClaimNodes(nodes);
+      } else nodes = parent.childNodes;
+      nodes = collectClaimNodes(nodes, !marker);
+      // The placeholder is a client node the swap left beside the fragment.
+      if (!vacant || !nodes.some(n => n.nodeType !== 3 || n.data)) return nodes;
+      const kept = [];
+      for (const n of nodes) n.nodeType === 3 && !n.data ? n.remove() : kept.push(n);
+      return kept;
     },
     // eventHandler(): replayed server events are deduped against the live
     // event queue during hydration.
