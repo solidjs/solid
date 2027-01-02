@@ -1543,9 +1543,9 @@ export function reruns(u: Transaction, seat?: boolean): number | undefined {
     const probe = observeFlightHook && r._config & CONFIG_VERDICT;
     if (
       seat &&
-      (probe ||
-        !((r as any)._type || r._subs) ||
-        r._flags & REACTIVE_ZOMBIE ||
+      (r._flags & REACTIVE_ZOMBIE ||
+        probe ||
+        (!r._subs && !(r as any)._type) ||
         (laneSeamsHook &&
           (hasDep(r, d => d._x?._transaction?._lane) ||
             (r._x?._transaction?._lane && !r._x?._transaction._shown && !(r as any)._type))))
