@@ -85,6 +85,53 @@ it("stays subscribed below a non-enumerable symbol key of an owned record", () =
   }
 });
 
+it("shares a child across plain and descriptor-backed branches and tracks replacements", () => {
+  const shared = { count: 0 };
+  const branch = Object.defineProperty({ shared }, "hidden", { value: 1 });
+  const s = setup({ list: [shared], branch });
+  try {
+    s.setStore(d => {
+      d.branch.shared.count++;
+    });
+    flush();
+    expect(s.last().list[0]).toBe(s.last().branch.shared);
+    expect(s.last().list[0].count).toBe(1);
+    s.setStore(d => {
+      d.list[0] = { count: 2 };
+    });
+    flush();
+    s.setStore(d => {
+      d.list[0].count++;
+    });
+    flush();
+    expect(s.last().list[0].count).toBe(3);
+    expect(s.last().branch.shared.count).toBe(1);
+    expect(s.last()).toEqual(snapshot(s.store));
+  } finally {
+    s.dispose();
+  }
+});
+
+it("copies an unwritten parent its written child points back at", () => {
+  const parent: any = { first: { v: 0 }, second: { v: 0 } };
+  parent.first.up = parent;
+  const s = setup({ parent });
+  try {
+    for (const v of [1, 2]) {
+      s.setStore(d => {
+        d.parent.second.v = v;
+      });
+      flush();
+      const out = s.last();
+      expect(out.parent.second.v).toBe(v);
+      expect(out.parent.first.up).toBe(out.parent);
+    }
+    expect(s.runs()).toBe(3);
+  } finally {
+    s.dispose();
+  }
+});
+
 it("re-runs for writes to a record reached only through a shared subtree", () => {
   const leaf = { deep: { count: 0 } };
   const s = setup({ left: { leaf }, right: { leaf } });
