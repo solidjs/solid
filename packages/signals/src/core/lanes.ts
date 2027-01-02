@@ -1655,7 +1655,11 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
     );
   // So do the runs of a hold that lands at this very seam: one a waiting lane has
   // taken over is the lane's, as at any later landing (F-1, F-7).
-  if (t && (last.some(shows) || (!blocked(t) && t._reruns.every(r => r._x?._transaction?._lane))))
+  if (
+    t &&
+    ((!t._reguessed && last.some(shows)) ||
+      (!blocked(t) && t._reruns.every(r => r._x?._transaction?._lane)))
+  )
     releaseQueues({ _queues: own } as Transaction);
   // (verdict.ts `r5`: the round's armed readers and re-asked passes ran.)
   if (r5Hook) r5Hook(null, null);

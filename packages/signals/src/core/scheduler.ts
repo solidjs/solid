@@ -1375,8 +1375,6 @@ export class GlobalQueue implements IQueue {
     // This flush's own runs, the lanes' reveals, and the landings' held runs
     // are collected apart and ordered below.
     const own = this._queues;
-    // A seated round's runs show with the landing (F-1).
-    if (t?._reguessed) for (let i = 0; i < 2; i++) append(t._queues[i], own[i].splice(0));
     let lanes: [QueueItem[], QueueItem[]] | null = null;
     // The passes that read this frame's stagings as the screen read held
     // writes if it parked: the lane seam re-derives them on the committed
@@ -1397,7 +1395,7 @@ export class GlobalQueue implements IQueue {
       // served the screen re-derive in it first, in a round of its own, and it is
       // judged again with the requests they make; one landing publishes all of it.
       if (!u._reguessed && (u._reguessed = reruns(u, true))) {
-        this._queues[1].push(() => joinFuture(u));
+        this._queues[1].push(() => (joinFuture(u), releaseQueues(resolveTx(u))));
         break;
       }
       // A landed transaction holds nothing (#5161): the flush stops calling
@@ -1548,8 +1546,7 @@ export function reruns(u: Transaction, seat?: boolean): number | undefined {
       (probe ||
         !((r as any)._type || r._subs) ||
         r._flags & REACTIVE_ZOMBIE ||
-        (laneSeamsHook &&
-          ((r._x?._transaction && txOf(r) !== u) || hasDep(r, d => d._x?._transaction?._lane))))
+        (laneSeamsHook && hasDep(r, d => d._x?._transaction?._lane)))
     ) {
       u._reruns.push(r);
     } else if (!(r._flags & REACTIVE_DISPOSED) && (probe || r._flags & REACTIVE_FRAME_READ)) {
