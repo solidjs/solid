@@ -1548,7 +1548,7 @@ export function reruns(u: Transaction, seat?: boolean): number | undefined {
         (!r._subs && !(r as any)._type) ||
         (laneSeamsHook &&
           (hasDep(r, d => d._x?._transaction?._lane) ||
-            (r._x?._transaction?._lane && !r._x?._transaction._shown && !(r as any)._type))))
+            (r._x?._transaction?._lane && !r._x._transaction._shown))))
     ) {
       u._reruns.push(r);
     } else if (!(r._flags & REACTIVE_DISPOSED) && (probe || r._flags & REACTIVE_FRAME_READ)) {

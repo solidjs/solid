@@ -192,7 +192,25 @@ it("a panel a memo builds stays alive when a guess ends and its new panel waits"
   s.dispose();
 });
 
-it("a row stays alive while rows beside it ask again at a landing", async () => {
+it("a panel stays alive when a write replaces what a guess waits for", async () => {
+  const s = setup(1);
+  await s.answer();
+  s.write(1, 1);
+  expect(s.panel()).toEqual({ key: 1, pending: true, live: true });
+  s.guess(2);
+  expect(s.panel().live).toBe(true);
+  s.write(0);
+  expect(s.panel().live).toBe(true);
+  s.end();
+  await s.answer();
+  expect(s.panel()).toEqual({ key: 0, pending: false, live: true });
+  s.dispose();
+});
+
+it.each([
+  ["", false],
+  [", beside a label that checks isPending", true]
+])("a row stays alive while rows beside it ask again at a landing%s", async (_, label) => {
   type Row = { id: number; text: string; live: boolean };
   let asks: (() => void)[] = [];
   const answer = async () => {
@@ -212,6 +230,11 @@ it("a row stays alive while rows beside it ask again at a landing", async () => 
     const ask = <T>(v: T) => new Promise<T>(r => asks.push(() => r(v)));
     const slow = createMemo(() => ask(other()));
     createRenderEffect(slow, () => {});
+    if (label)
+      createRenderEffect(
+        () => tab() + isPending(slow),
+        () => {}
+      );
     createRenderEffect(
       mapArray(ids, id => {
         const row: Row = { id, text: "empty", live: true };
