@@ -1682,8 +1682,10 @@ const laneServed = (
       return false;
     const u = (el as Computed<any>)._x?._transaction || flushTransaction;
     if (u) staleReader(c, resolveTx(u));
-    // A re-ask's answer shown is the answer: nothing is left to wait on (D-34 ¶3).
-    if (!reasks(el as Computed<any>)) served.set(c, [el as Computed<any>, c._depGen]);
+    // A re-ask lets a reader born held derive from the shown answer (D-34).
+    // A reader with a committed value must keep an existing pending frame (F-1).
+    if (c._statusFlags === STATUS_PENDING || !reasks(el as Computed<any>))
+      served.set(c, [el as Computed<any>, c._depGen]);
     return true;
   }
   const from = (el as Computed<any>)._x?._pendingSources;
