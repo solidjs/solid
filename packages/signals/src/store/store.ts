@@ -336,7 +336,11 @@ export function wrapStore(v: any, fam: StoreFamily | null = null, u: Target | nu
       sv: v
     };
     const shell: any = r ? [] : {};
-    Object.defineProperty(shell, $S, { value: t, configurable: true });
+    // Dev: hidden, or Node's `util.inspect` and a failed `assert.equal` print the
+    // whole graph through it (#5842). In production defining it would nearly
+    // double the cost of wrapping an object.
+    if (__DEV__) Object.defineProperty(shell, $S, { value: t, configurable: true });
+    else shell[$S] = t;
     t.rt = u === null ? t : u.rt;
     t.p = new Proxy(shell, BASE);
     map.set(v, t);
