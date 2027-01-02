@@ -1543,7 +1543,7 @@ export function reruns(u: Transaction, seat?: boolean): number | undefined {
     // a probe: asked again in the hold, it would hold what it reports on, and
     // show the held content it opens (F-1, F-6, #5789, #5796).
     const probe = observeFlightHook && r._config & CONFIG_VERDICT;
-    if (seat && (probe || !((r as any)._type || r._subs) || r._flags & REACTIVE_ZOMBIE)) {
+    if (seat && (r._flags & REACTIVE_ZOMBIE || probe || (!r._subs && !(r as any)._type))) {
       u._reruns.push(r);
     } else if (!(r._flags & REACTIVE_DISPOSED) && (probe || r._flags & REACTIVE_FRAME_READ)) {
       // Any reader, memo or effect: the held runs read it, so shown first they
