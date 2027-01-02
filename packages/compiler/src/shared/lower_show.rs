@@ -41,6 +41,9 @@ pub(crate) fn lower_show<'a>(
     module_name: &str,
     built_ins: &[String],
 ) {
+    if !may_have_show(program, module_name, built_ins) {
+        return;
+    }
     let scoping = SemanticBuilder::new()
         .build(program)
         .semantic
@@ -59,6 +62,69 @@ pub(crate) fn lower_show<'a>(
         context: vec![Context::Statement],
     };
     lower.visit_program(program);
+}
+
+/// Fast pre-check so files that neither import `Show` from Solid nor contain a
+/// `<Show>` JSX element skip `SemanticBuilder`.
+fn may_have_show(program: &Program<'_>, module_name: &str, built_ins: &[String]) -> bool {
+    for statement in &program.body {
+        let Statement::ImportDeclaration(import) = statement else {
+            continue;
+        };
+        if import.import_kind.is_type() {
+            continue;
+        }
+        let source = import.source.value.as_str();
+        if !SOLID_SOURCES.contains(&source) && source != module_name {
+            continue;
+        }
+        let Some(specifiers) = &import.specifiers else {
+            continue;
+        };
+        for specifier in specifiers {
+            let ImportDeclarationSpecifier::ImportSpecifier(specifier) = specifier else {
+                continue;
+            };
+            if !specifier.import_kind.is_type() && specifier.imported.name() == "Show" {
+                return true;
+            }
+        }
+    }
+
+    if !built_ins.iter().any(|b| b == "Show") {
+        return false;
+    }
+
+    struct HasShowJsx {
+        found: bool,
+    }
+    impl<'a> Visit<'a> for HasShowJsx {
+        fn visit_statement(&mut self, it: &Statement<'a>) {
+            if !self.found {
+                walk::walk_statement(self, it);
+            }
+        }
+        fn visit_expression(&mut self, it: &Expression<'a>) {
+            if !self.found {
+                walk::walk_expression(self, it);
+            }
+        }
+        fn visit_jsx_opening_element(&mut self, it: &JSXOpeningElement<'a>) {
+            if self.found {
+                return;
+            }
+            if let JSXElementName::IdentifierReference(id) = &it.name
+                && id.name == "Show"
+            {
+                self.found = true;
+                return;
+            }
+            walk::walk_jsx_opening_element(self, it);
+        }
+    }
+    let mut scanner = HasShowJsx { found: false };
+    scanner.visit_program(program);
+    scanner.found
 }
 
 #[derive(Default)]

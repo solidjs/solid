@@ -30,7 +30,7 @@ use oxc_ast::ast::{
     Expression, FormalParameters, FunctionBody, ImportDeclarationSpecifier, Program, Statement,
 };
 use oxc_ast_visit::{Visit, walk};
-use oxc_semantic::{Semantic, SemanticBuilder};
+use oxc_semantic::Semantic;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
@@ -45,54 +45,67 @@ const RESPOND: &str = "respond";
 const GET_REQUEST_EVENT: &str = "getRequestEvent";
 const WEB_SOURCE: &str = "@solidjs/web";
 
+pub(crate) fn has_broadcast_import(program: &Program<'_>, code: &str, sources: &[&str]) -> bool {
+    if !code.contains(BROADCAST) {
+        return false;
+    }
+    program
+        .body
+        .iter()
+        .filter_map(|statement| match statement {
+            Statement::ImportDeclaration(import)
+                if sources.contains(&import.source.value.as_str()) =>
+            {
+                import.specifiers.as_ref()
+            }
+            _ => None,
+        })
+        .flatten()
+        .any(|specifier| {
+            matches!(
+                specifier,
+                ImportDeclarationSpecifier::ImportSpecifier(named)
+                    if named.imported.name() == BROADCAST
+            )
+        })
+}
+
 /// Checks every function passed to `broadcast` imported from one of the
 /// runtime `sources`, returning a
 /// human-readable error for the first outer-body read.
 pub(crate) fn validate_broadcast_captures(
     program: &Program<'_>,
+    semantic: &Semantic<'_>,
     code: &str,
     filename: &str,
     sources: &[&str],
 ) -> Result<(), String> {
-    if !code.contains(BROADCAST) {
-        return Ok(());
-    }
     // Imported from the runtime under its own name, possibly renamed:
     // `import { broadcast as shared } from "@solidjs/web/server-functions"`.
-    let specifiers = || {
-        program
-            .body
-            .iter()
-            .filter_map(|statement| match statement {
-                Statement::ImportDeclaration(import)
-                    if sources.contains(&import.source.value.as_str()) =>
-                {
-                    import.specifiers.as_ref()
-                }
-                _ => None,
-            })
-            .flatten()
-            .filter_map(|specifier| match specifier {
-                ImportDeclarationSpecifier::ImportSpecifier(named)
-                    if named.imported.name() == BROADCAST =>
-                {
-                    Some(&named.local)
-                }
-                _ => None,
-            })
-    };
-    if specifiers().next().is_none() {
+    let callees: HashSet<SymbolId> = program
+        .body
+        .iter()
+        .filter_map(|statement| match statement {
+            Statement::ImportDeclaration(import)
+                if sources.contains(&import.source.value.as_str()) =>
+            {
+                import.specifiers.as_ref()
+            }
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|specifier| match specifier {
+            ImportDeclarationSpecifier::ImportSpecifier(named)
+                if named.imported.name() == BROADCAST =>
+            {
+                named.local.symbol_id.get()
+            }
+            _ => None,
+        })
+        .collect();
+    if callees.is_empty() {
         return Ok(());
     }
-    // Populates the symbol and reference cells read below; nodes are needed
-    // to find a binding's declaration.
-    let semantic = SemanticBuilder::new()
-        .with_build_nodes(true)
-        .build(program)
-        .semantic;
-    let callees: HashSet<SymbolId> = specifiers()
-        .filter_map(|local| local.symbol_id.get())
-        .collect();
     // `respond` and `getRequestEvent` come from `@solidjs/web` or a framework
     // re-export of it.
     let from_web = |name: &str| -> HashSet<SymbolId> {
@@ -123,7 +136,7 @@ pub(crate) fn validate_broadcast_captures(
     let request_reads = from_web(GET_REQUEST_EVENT);
 
     let mut finder = BroadcastFinder {
-        semantic: &semantic,
+        semantic,
         callees,
         responders,
         request_reads,

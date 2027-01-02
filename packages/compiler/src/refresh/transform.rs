@@ -33,9 +33,9 @@ use crate::shared::ast::{
     expression_to_argument, import_named, object_property, variable_statement,
 };
 use crate::shared::ast_builder::AstBuilder;
-use crate::shared::location::line_column;
+use crate::shared::location::LineIndex;
 
-use super::signature::{CommentInfo, Printer};
+use super::signature::{CommentIndex, CommentInfo, Printer};
 
 const SPAN: Span = Span::new(0, 0);
 
@@ -113,7 +113,10 @@ pub(crate) struct RefreshTransform<'a> {
     allocator: &'a Allocator,
     config: RefreshConfig,
     source: &'a str,
-    comments: Vec<CommentInfo>,
+    line_index: LineIndex<'a>,
+    relative_filename: Option<String>,
+    debug_signature: bool,
+    comments: CommentIndex,
     analysis: Analysis,
     taken: std::collections::HashSet<String>,
     imports: std::collections::HashMap<String, String>,
@@ -127,11 +130,19 @@ pub(crate) struct RefreshTransform<'a> {
 
 impl<'a> RefreshTransform<'a> {
     pub(crate) fn new(allocator: &'a Allocator, config: RefreshConfig, source: &'a str) -> Self {
+        let relative_filename = config
+            .filename
+            .as_deref()
+            .map(|filename| relative_id(None, filename));
+        let debug_signature = std::env::var_os("REFRESH_SIG_DEBUG").is_some();
         Self {
             allocator,
             config,
             source,
-            comments: Vec::new(),
+            line_index: LineIndex::new(source),
+            relative_filename,
+            debug_signature,
+            comments: CommentIndex::empty(),
             analysis: Analysis {
                 render_statements: std::collections::HashSet::new(),
                 context_calls: std::collections::HashSet::new(),
@@ -154,16 +165,18 @@ impl<'a> RefreshTransform<'a> {
     }
 
     pub(crate) fn run(&mut self, program: &mut Program<'a>) -> bool {
-        self.comments = program
-            .comments
-            .iter()
-            .map(|comment| CommentInfo {
-                span: comment.span,
-                attached_to: comment.attached_to,
-                is_line: comment.kind == CommentKind::Line,
-                is_leading: comment.position == CommentPosition::Leading,
-            })
-            .collect();
+        self.comments = CommentIndex::new(
+            program
+                .comments
+                .iter()
+                .map(|comment| CommentInfo {
+                    span: comment.span,
+                    attached_to: comment.attached_to,
+                    is_line: comment.kind == CommentKind::Line,
+                    is_leading: comment.position == CommentPosition::Leading,
+                })
+                .collect(),
+        );
 
         // First matching pragma anywhere in the file wins.
         let mut reload = false;
@@ -562,12 +575,7 @@ impl<'a> RefreshTransform<'a> {
     /// declarator's span (the `const Badge = /* @refresh component */
     /// styled...` position from #3090).
     fn has_component_pragma(&self, stmt_start: u32, declarator_span: Span) -> bool {
-        self.comments.iter().any(|comment| {
-            let attached = (comment.is_leading && comment.attached_to == stmt_start)
-                || (comment.span.start >= stmt_start && comment.span.end <= declarator_span.end);
-            if !attached {
-                return false;
-            }
+        let is_pragma = |comment: &CommentInfo| {
             let text = &self.source[comment.span.start as usize..comment.span.end as usize];
             let content = if comment.is_line {
                 text.trim_start_matches("//")
@@ -575,7 +583,12 @@ impl<'a> RefreshTransform<'a> {
                 text.trim_start_matches("/*").trim_end_matches("*/")
             };
             content.trim() == "@refresh component"
-        })
+        };
+        self.comments.leading_for(stmt_start).any(is_pragma)
+            || self
+                .comments
+                .in_range(stmt_start, declarator_span.end)
+                .any(is_pragma)
     }
 
     /// solid-refresh#76 / vite-plugin-solid#145 (deliberate divergence from
@@ -1084,9 +1097,9 @@ impl<'a> RefreshTransform<'a> {
         let component_import = self.get_import("$$component");
 
         let mut properties = ast.vec();
-        if let Some(filename) = self.config.filename.clone() {
-            let (line, column) = line_column(self.source, location_span.start);
-            let location = format!("{}:{line}:{column}", relative_id(None, &filename));
+        if let Some(filename) = &self.relative_filename {
+            let (line, column) = self.line_index.line_column_zero_based(location_span.start);
+            let location = format!("{filename}:{line}:{column}");
             properties.push(object_property(
                 self.allocator,
                 SPAN,
@@ -1096,7 +1109,7 @@ impl<'a> RefreshTransform<'a> {
         }
         if self.config.granular {
             let printed = self.print_signature(&component, synthesized);
-            if std::env::var_os("REFRESH_SIG_DEBUG").is_some() {
+            if self.debug_signature {
                 eprintln!("SIG[{name}] = {printed:?}");
             }
             let signature = format!("{:x}", xxhash32(&printed, 0));

@@ -55,6 +55,7 @@ use crate::error::{Error, Result};
 use crate::pass::{TransformResult, secondary_source_type};
 use crate::shared::ast::object_property;
 use crate::shared::ast_builder::AstBuilder;
+use crate::shared::location::LineIndex;
 
 /// The modules whose primitives the pass names.
 const PRIMITIVE_SOURCES: &[&str] = &["solid-js", "@solidjs/signals"];
@@ -376,6 +377,28 @@ fn collect_imports(program: &Program<'_>) -> Imports {
     imports
 }
 
+fn has_primitive_imports(program: &Program<'_>) -> bool {
+    program.body.iter().any(|statement| {
+        let Statement::ImportDeclaration(import) = statement else {
+            return false;
+        };
+        if !PRIMITIVE_SOURCES.contains(&import.source.value.as_str()) {
+            return false;
+        }
+        import
+            .specifiers
+            .iter()
+            .flatten()
+            .any(|specifier| match specifier {
+                ImportDeclarationSpecifier::ImportSpecifier(specifier) => {
+                    primitive_by_name(specifier.imported.name().as_str()).is_some()
+                }
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => true,
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(_) => false,
+            })
+    })
+}
+
 /// `location_base` is the root-relative path the `loc` strings start with;
 /// `None` writes no `loc`.
 fn collect_targets<'s>(
@@ -383,6 +406,9 @@ fn collect_targets<'s>(
     source: &'s str,
     location_base: Option<&'s str>,
 ) -> Vec<Target> {
+    if !has_primitive_imports(program) {
+        return Vec::new();
+    }
     // Semantic first: it is what fills the symbol ids the import scan reads.
     let semantic = SemanticBuilder::new().build(program).semantic;
     let imports = collect_imports(program);
@@ -393,7 +419,7 @@ fn collect_targets<'s>(
     let mut collector = Collector {
         scoping: semantic.scoping(),
         imports: &imports,
-        source,
+        line_index: LineIndex::new(source),
         location_base,
         functions: Vec::new(),
         pending_function_name: None,
@@ -406,7 +432,7 @@ fn collect_targets<'s>(
 struct Collector<'s> {
     scoping: &'s Scoping,
     imports: &'s Imports,
-    source: &'s str,
+    line_index: LineIndex<'s>,
     /// The path every `loc` starts with; `None` writes no `loc`.
     location_base: Option<&'s str>,
     /// Enclosing functions, innermost last; `None` for an anonymous one that
@@ -473,9 +499,9 @@ impl Collector<'_> {
         };
         // The location is the call's start, `createSignal(` — the
         // expression a stack frame would point at.
-        let loc = self.location_base.map(|base| {
-            crate::shared::location::source_location(base, self.source, call.span.start)
-        });
+        let loc = self
+            .location_base
+            .map(|base| self.line_index.source_location(base, call.span.start));
         self.targets.push(Target {
             span: call.span,
             name,

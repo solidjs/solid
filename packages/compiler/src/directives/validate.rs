@@ -38,7 +38,7 @@
 
 use oxc_ast::ast::{Expression, Program, PropertyKind};
 use oxc_ast_visit::{Visit, walk};
-use oxc_semantic::{Scoping, SemanticBuilder};
+use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::scope::ScopeId;
 
@@ -47,20 +47,13 @@ use oxc_syntax::scope::ScopeId;
 /// original (untransformed) AST.
 pub(crate) fn validate_captures(
     program: &Program<'_>,
+    scoping: &Scoping,
     code: &str,
     filename: &str,
     directive: &str,
 ) -> Result<(), String> {
-    // Cheap gate: the directive has to appear literally somewhere.
-    if !code.contains(directive) {
-        return Ok(());
-    }
-
-    // Populates the scope_id / reference_id cells the validator reads.
-    let semantic = SemanticBuilder::new().build(program).semantic;
-
     let mut validator = CaptureValidator {
-        scoping: semantic.scoping(),
+        scoping,
         directive,
         server_scope: None,
         binds_own_this: false,
