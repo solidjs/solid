@@ -1,5 +1,35 @@
 # @solidjs/web
 
+## 2.0.7
+
+### Patch Changes
+
+- 1151069: A client-rendered root no longer throws `Cannot get child id from owner without an id` when it renders while another root's `hydrate()` waits for modules, or when its update is still queued as a hydration pass starts (#5858).
+- 2d1ae78: `clientOnly` keeps the server-rendered layout when its module resolves during hydration before a lazy page chunk: the unused fast-path read no longer marks the enclosing pass stale and replays it over the claimed DOM (#5592).
+- fe60578: Tear down `renderToStream` when the first render pass throws so pending `<Loading>` boundaries cannot crash the server after the caller catches the error.
+- f790b0b: Frames: a server component's root-level stylesheets (registered with `useHead` or as a module's CSS before its first flush) are now inserted into the head when the component mounts from a frame stream, such as on client navigation, and the root content waits for them before it shows, as a `<Loading>` segment's content already does (#5282).
+- 4151b59: Hydrating a page with a pending `<Loading>` or `lazy()` boundary no longer copies every inserted list to look for server nodes to keep. It now copies one only where such a node exists.
+- f5f413e: fix: stream resolved content from nested Loading boundaries and visible fallbacks
+- e71dffc: fix(signals): keep a new selection's content together while it waits for a re-asked list beside an optimistic update (#5651)
+- 5699300: A large object passed to a server component slot is no longer read in full to compare it when nothing replaced it.
+- 768682a: A server component slot argument that builds a new object per read (`row={{ id: r.id }}`) no longer halts the page. It is compared by its contents, so an unchanged object is sent once instead of on every commit, and an object that changes in the response's last flush now arrives with its data.
+- ffd5493: Preserve the server-rendered selection of spread options with synchronous dynamic or numeric text children.
+- 21e727f: `renderToStream` disposes its root once. Awaiting a stream and then piping it, or a consumer that failed after the render ended, disposed it again; by then the pooled root could belong to another request's render, which lost its content or failed with "Cannot get child id from owner without an id" (#5805).
+- 7f2adf9: Preserve textarea default content when an SSR spread supplies an undefined value.
+- Updated dependencies [1151069]
+- Updated dependencies [7b675b6]
+- Updated dependencies [6cae1f5]
+- Updated dependencies [5e60521]
+- Updated dependencies [2e15576]
+- Updated dependencies [21b3c46]
+- Updated dependencies [9f98d75]
+- Updated dependencies [f5f413e]
+- Updated dependencies [99117bb]
+- Updated dependencies [7aaf2da]
+- Updated dependencies [c1a54a6]
+- Updated dependencies [b58aa5c]
+  - solid-js@2.0.7
+
 ## 2.0.6
 
 ### Patch Changes

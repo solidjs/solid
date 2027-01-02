@@ -1,5 +1,16 @@
 # @solidjs/babel-plugin
 
+## 2.0.6
+
+### Patch Changes
+
+- b4fc088: Update the bundled `parse5` to 8.1.1, the first patched release for GHSA-wp8c-jm64-5g84, and move it to `devDependencies`. The plugin only runs its bundled copy, so installing it no longer adds `parse5` to a project or its audit.
+- 7a061bd: Static `textContent`, `innerHTML`, `innerText`, `prop:*`, `<select value>` and `<option value>` strings no longer show raw entities such as `&amp;`, fail to build on a line break, or leave the matching option unselected in server-rendered HTML.
+- cef2569: Client-rendered `<pre>` and `<listing>` keep a line break that follows a leading dynamic child. `<pre>{title()}{"\n"}{line()}</pre>` lost the break, and an element with a handler or binding after it threw on mount.
+- e48d389: Keep hydration keys aligned after nested JSX conditionals so sibling elements retain their event handlers.
+- 3a2fd02: A comparison or arithmetic in server-rendered JSX uses its operands as written. The server escaped them first, so `disabled={"name" in errors()}` threw and `hidden={user() !== selected()}` treated two different objects as equal.
+- 5bbaccf: A literal written after a spread in a `style` object overrides the spread in client-rendered elements. `style={{ ...props.style, color: "red" }}` showed the color from `props.style`, while the server rendered red.
+
 ## 2.0.5
 
 ### Patch Changes
