@@ -81,7 +81,7 @@ test("a second write while the unconsumed request is out asks for the new input 
   assert.equal(t.debug.open(), 0);
 });
 
-test("EXPERIMENT: a refresh asked again before it answered still shows its answer; requests are not delayed", async () => {
+test("refresh while the answer is out waits for it and re-asks once (#5094, PR #5101); an action's refresh asks at once", async () => {
   const t = setup();
   let server = 0, data;
   t.createRoot(() => { data = t.createMemo(() => t.ask("d" + server, "v" + server), "data"); t.show(data, "data"); t.show(() => (t.isPending(data) ? "busy" : "idle")); });
@@ -90,13 +90,20 @@ test("EXPERIMENT: a refresh asked again before it answered still shows its answe
   server = 1; await t.step(() => t.refresh(data));
   server = 2; await t.step(() => t.refresh(data));
   server = 3; await t.step(() => t.refresh(data));
-  assert.deepEqual(t.asked, ["d0", "d1", "d2", "d3"], "every refresh asks at once");
+  assert.deepEqual(t.asked, ["d0", "d1"], "the second and third wait for the answer that is out");
   assert.equal(t.screen(), "data v0 | idle", "a refresh is quiet (F-9)");
   await t.answer("d1");
-  assert.equal(t.screen(), "data v1 | idle");
+  assert.equal(t.screen(), "data v1 | idle", "the answer in flight is shown");
+  assert.deepEqual(t.asked, ["d0", "d1", "d3"], "one re-ask for both");
   await t.answer("d3");
   assert.equal(t.screen(), "data v3 | idle");
-  await t.answer("d2");
-  assert.equal(t.screen(), "data v3 | idle", "an older answer never replaces a newer one");
+  assert.deepEqual(t.asked, ["d0", "d1", "d3"], "nothing is owed after it");
+  // inside an action: at once, in the action's hold (D-31)
+  server = 4; await t.step(() => t.refresh(data));
+  server = 5; const end = t.hold(() => t.refresh(data));
+  await t.step(() => {});
+  assert.deepEqual(t.asked, ["d0", "d1", "d3", "d4", "d5"]);
+  await t.answer(); await end(); await t.answer();
+  assert.equal(t.screen(), "data v5 | idle");
   assert.equal(t.debug.open(), 0);
 });

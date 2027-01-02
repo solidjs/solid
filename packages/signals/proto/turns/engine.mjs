@@ -10,7 +10,7 @@ const eq = Object.is;
 const eqn = (n, a, b) => Object.is(a, b) || (!!n.equals && a !== NotReady && b !== NotReady && a !== undefined && b !== undefined && n.equals(a, b));
 
 export function createEngine(options = {}) {
-  const stats = { evals: 0, changes: 0, merges: 0, turns: 0, wasted: 0, voided: 0, published: 0, runs: 0, interim: 0 };
+  const stats = { evals: 0, changes: 0, merges: 0, turns: 0, wasted: 0, voided: 0, published: 0, runs: 0 };
   let nextId = 1, qCounter = 1;
   let ses = null, curNode = null, curRun = null, owner = null, probing = null;
   let batch = null, curAction = null, pumping = false;
@@ -22,7 +22,7 @@ export function createEngine(options = {}) {
   // COUNTERFACTUAL, off by default: a plain write is scheduled like a guess (it shows at once if nothing of its
   // own has to wait, and merges only when it must). This contradicts S-12's memo arm.
   const fastPath = options.fastPath ?? !(typeof process !== "undefined" && !!process.env.NO_FAST);
-  const interim = options.interim ?? !(typeof process !== "undefined" && !!process.env.NO_INTERIM);
+  const autoFlush = !!options.autoFlush; // writes flush by themselves in a microtask, as in @solidjs/signals
   const screenFirst = options.screenFirst ?? (typeof process !== "undefined" && !!process.env.SCREEN_FIRST);
   const trace = (options.trace ?? (typeof process !== "undefined" && !!process.env.TURNS_TRACE)) ? (...a) => console.log("  ·", ...a) : null;
 
@@ -32,7 +32,7 @@ export function createEngine(options = {}) {
     const n = { id: nextId++, kind, fn, name, value: undefined, hasValue: false, fresh: true, w: null, t: null, wc: null,
       sObs: unread || kind === EFFECT ? EMPTY : new Set(), wObs: EMPTY, oObs: null, deps: null, depA: null, odeps: null, children: null, disposed: false, q: 0,
       sm: 0, ss: 0, ie: 0, ic: false, nv: undefined, ndeps: null, nkids: null, cb: null, cleanup: null, equals: undefined, leaf: false, opt: false, src: null, guess: null,
-      isList: false, isCleanup: false, pendingCb: false, stale: false, obsOn: false, screenRows: null, iord: 0 };
+      isList: false, isCleanup: false, pendingCb: false, stale: false, obsOn: false, screenRows: null, rw: null };
     if (owner) owner.push(n);
     return n;
   }
@@ -328,6 +328,7 @@ export function createEngine(options = {}) {
     if (!run || run.dead) return;
     trace && trace("drop run of", n.id, "in", root(run.change).id, replacement ? "replaced" : "", new Error().stack.split("\n")[2].trim().slice(0, 60));
     run.dead = true;
+    if (!replacement && (run.rw || run.again)) { for (const f of [...(run.rw || EMPTY_A), ...(run.again || EMPTY_A)]) f(n.value); run.rw = run.again = null; }
     if (run.state === PENDING) stats.wasted++;
     const other = n.w === run ? n.t : n.w;
     for (const d of run.deps) if (!(other && !other.dead && other.deps.has(d)) && !(replacement && replacement.deps.has(d))) d.wObs.delete(n);
@@ -462,11 +463,14 @@ export function createEngine(options = {}) {
   }
   // what an evaluation produced: a value, a request, or nothing yet
   function settle(n, run, v, err, existing, refreshing) {
+    if (n.rw || (existing && (existing.rw || existing.again))) { // whoever waits for a refresh of n waits for this evaluation's answer
+      run.rw = [...(n.rw || EMPTY_A), ...((existing && existing.rw) || EMPTY_A), ...((existing && existing.again) || EMPTY_A)];
+      n.rw = null; if (existing) existing.rw = existing.again = null;
+    }
     if (err) { run.state = BLOCKED; run.blocker = err.node; }
     else if (v && typeof v.then === "function") {
       run.state = PENDING;
       if (refreshing && (existing ? existing.state === OK || existing.quiet : n.hasValue)) { run.quiet = true; run.value = existing ? existing.value : n.value; }
-      if (refreshing && existing && existing.state === PENDING && existing.quiet) { existing.next = run; existing.ord ||= ++qCounter; run.ord = ++qCounter; }
       v.then(x => land(run, x));
     } else run.value = v;
   }
@@ -867,23 +871,14 @@ export function createEngine(options = {}) {
     } finally { pumping = false; }
   }
   function land(run, v) {
-    if (run.dead) {
-      // EXPERIMENT (interim refresh answers): a refresh that was asked again before it answered still shows its answer,
-      // when the change that re-asked holds nothing else. Otherwise repeated refreshes could postpone the screen forever.
-      const n = run.node; let r2 = run.next;
-      while (r2 && r2.dead) r2 = r2.next;
-      if (interim && r2 && (run.ord || 0) > (n.iord || 0) && !r2.dead && r2.state === PENDING && r2.quiet && n.w === r2 && !n.disposed) {
-        const D = root(r2.change);
-        let guessed = false; for (const o of n.sObs) if (o.opt && (o.guess || o.wc)) { guessed = true; break; } // an authority beneath a live guess answers once (D-34, D-35)
-        if (!guessed && !D.writes.size && !D.gates.size) {
-          r2.value = v; n.iord = run.ord || 0; stats.interim++;
-          if (!eqn(n, n.value, v)) { const K = mkChange("plain"); K.writes.set(n, v); workOf(K).changed.add(n); pump(); } // shown like a write of the answer
-        }
-      }
-      return;
-    }
+    if (run.dead) return;
     run.state = OK; run.quiet = false; run.value = v;
     const C = root(run.change);
+    if (run.rw) { for (const f of run.rw) f(v); run.rw = null; }
+    if (run.again) { // refreshes that arrived while this answer was out: one re-ask, after this landing has been handled
+      const n = run.node; n.rw = [...(n.rw || EMPTY_A), ...run.again]; run.again = null;
+      queueMicrotask(() => { if (!n.disposed) { ensureBatch().refresh.push({ node: n, act: null }); flush(); } });
+    }
     workOf(C).changed.add(run.node); settleQ.add(C);
     for (const n of awaiting) {
       if (!n.guess || n.disposed) { awaiting.delete(n); continue; }
@@ -894,7 +889,7 @@ export function createEngine(options = {}) {
   }
 
   // ---------------------------------------------------------------- writes
-  function ensureBatch() { return (batch ||= { plain: [], guesses: [], refresh: [] }); }
+  function ensureBatch() { if (!batch && autoFlush) queueMicrotask(flush); return (batch ||= { plain: [], guesses: [], refresh: [] }); }
   function startWrite(C, sig, v) {
     C = root(C);
     // a second proposal for a slot another change holds: the two finish together (D-8)
@@ -1016,7 +1011,18 @@ export function createEngine(options = {}) {
     const g = getter(n); g.source = src;
     return [g, set];
   }
-  function refresh(g) { let n = g.node; if (n.opt) n = n.src; ensureBatch().refresh.push({ node: n, act: curAction }); }
+  // refresh() re-asks the same question (D-34, F-9). Outside an action, while the node's answer is still out, it waits
+  // for that answer and re-asks once after it has landed; calls made meanwhile share that one re-ask (#5094, PR #5101).
+  // Inside an action it re-asks at once, in the action's hold (D-31). The promise settles with the answer that lands.
+  function refresh(g) {
+    let n = g.node; if (n.opt) n = n.src;
+    let res; const p = new Promise(r => (res = r));
+    const out = !curAction && n.w && !n.w.dead && n.w.state === PENDING ? n.w : null;
+    if (out) { (out.again ||= []).push(res); return p; }
+    (n.rw ||= []).push(res);
+    ensureBatch().refresh.push({ node: n, act: curAction });
+    return p;
+  }
   function action(gen) {
     return (...args) => {
       const act = { A: mkChange("plain"), ended: false, guesses: new Set() };
@@ -1028,7 +1034,7 @@ export function createEngine(options = {}) {
         let r;
         try { r = isErr ? it.throw(v) : it.next(v); } finally { curAction = pa; }
         flush();
-        if (r.done) { endAction(act); flush(); done(); return; }
+        if (r.done) { endAction(act); flush(); done(r.value); return; }
         Promise.resolve(r.value).then(x => step(x), e => step(e, true));
       };
       step();
