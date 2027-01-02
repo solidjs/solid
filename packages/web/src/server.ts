@@ -2976,6 +2976,17 @@ export function renderToStream(code, options = {}) {
   }
   let rootHoles = null;
   let nextHoleId = 0;
+  // Re-pulled root holes' markup, each for its first marker: spliced in when `html` is next read.
+  const landed = new Map();
+  function landHoles() {
+    if (!landed.size) return;
+    html = html.replace(/<!--rh\d+-->/g, marker => {
+      const markup = landed.get(marker);
+      landed.delete(marker);
+      return markup ?? marker;
+    });
+    landed.clear();
+  }
   // Markup of fragments that settled pre-flush while their placeholder was
   // still inside a pending root hole — an <Errored> holding its children
   // over a shell suspension keeps the boundary's placeholder in its own
@@ -3010,6 +3021,7 @@ export function renderToStream(code, options = {}) {
   // markup, or markup that was never inserted, has none (#4287).
   function shellFind(markup) {
     if (typeof html !== "string") return;
+    landHoles();
     const now = shellText(markup);
     if (!now.includes(" _hk=") && !now.includes('<template id="pl-')) return;
     const at = html.indexOf(now);
@@ -3126,6 +3138,7 @@ export function renderToStream(code, options = {}) {
     },
     replace(id, payloadFn) {
       if (firstFlushed) return;
+      landHoles();
       const placeholder = `<!--!$${id}-->`;
       const first = html.indexOf(placeholder);
       if (first === -1) return;
@@ -3487,21 +3500,17 @@ export function renderToStream(code, options = {}) {
     if (!rootHoles) return true;
     const pending = [];
     for (const { id, fn } of rootHoles) {
-      const marker = `<!--rh${id}-->`;
       const res = resolveSSRNode(fn);
-      if (!res.h.length) {
-        html = html.replace(marker, () => res.t[0]);
-      } else {
-        let out = res.t[0];
-        for (let j = 0; j < res.h.length; j++) {
-          const newId = nextHoleId++;
-          pending.push({ id: newId, fn: res.h[j] });
-          out += `<!--rh${newId}-->` + res.t[j + 1];
-        }
-        html = html.replace(marker, () => out);
-        for (const p of res.p) blockingPromises.add(p);
+      let out = res.t[0];
+      for (let j = 0; j < res.h.length; j++) {
+        const newId = nextHoleId++;
+        pending.push({ id: newId, fn: res.h[j] });
+        out += `<!--rh${newId}-->` + res.t[j + 1];
       }
+      for (const p of res.p) blockingPromises.add(p);
+      landed.set(`<!--rh${id}-->`, out);
     }
+    landHoles();
     if (parkedInlines) {
       for (const [key, { value, splices }] of parkedInlines) {
         if (!html.includes(`<template id="pl-${key}">`)) continue;
