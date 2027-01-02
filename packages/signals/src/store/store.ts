@@ -1115,7 +1115,10 @@ function ownKeysOf(t: Target): (string | symbol)[] {
   if (verdict !== null && affectsHooks !== null && t.c === null && getObserver() === null)
     affectsHooks._witness(t as any, undefined);
   if (t._fam !== null) pullFamily(t);
-  if (t.c !== null) return CHAIN.ownKeys!({ [$S]: t } as any) as any;
+  if (t.c !== null) {
+    if (chainTracked(t)) (track(t), Reflect.ownKeys(chainOf(t)));
+    return keysOf(t);
+  }
   track(t);
   return keysOf(t);
 }
@@ -1138,7 +1141,7 @@ const BASE: ProxyHandler<any> = {
     }
     // The derive can chain or unchain the target (#5889): pull, then ask.
     if (t._fam !== null) pullFamily(t);
-    if (t.c !== null) return CHAIN.get!(_, key, receiver);
+    if (t.c !== null) return chainGet(t, key);
     if (sym && key === $TRACK) return (track(t), undefined);
     const tracked = tracking && context !== null && !inDraft(t);
     let node = t.n?.[key];
@@ -1228,7 +1231,7 @@ const BASE: ProxyHandler<any> = {
       affectsHooks._witness(t as any, key);
     if (key === $STORE || key === $PROXY || key === $TRACK) return true;
     if (t._fam !== null) pullFamily(t);
-    if (t.c !== null) return CHAIN.has!(_, key);
+    if (t.c !== null) return chainHas(t, key);
     if (t.l) {
       const i = L!.ix(key);
       if (i !== -2) return L!.has(t, i, !inDraft(t) && getObserver() !== null);
@@ -1270,7 +1273,7 @@ const BASE: ProxyHandler<any> = {
     const t: Target = _[$S];
     // An enumerator's pass pulled for its key set.
     if (t._fam !== null && !holdsKeys(t)) pullFamily(t);
-    if (t.c !== null) return CHAIN.getOwnPropertyDescriptor!(_, key);
+    if (t.c !== null) return chainDesc(t, key);
     if (verdict !== null && affectsHooks !== null && getObserver() === null)
       affectsHooks._witness(t as any, key);
     if (t.r && key === "length")
@@ -1388,7 +1391,7 @@ const BASE: ProxyHandler<any> = {
   setPrototypeOf: () => false
 };
 
-/** A chained target's traps: a key with no own value reads the chained
+/** A chained target's reads (the traps ask after the pull): a key with no own value reads the chained
  * store's proxy (its identity, its nodes: inner writes flow with no
  * re-derive, #2941); a switch of chain notifies through `cv`. */
 /** The chain in the reader's frame: a held switch shows with its hold (F-1). */
@@ -1423,7 +1426,7 @@ function chainHas(t: Target, key: PropertyKey): boolean {
   const v = node === undefined ? DELEGATE : tr ? read(observeSlot(node)) : peek(node, t);
   return v === DELEGATE ? inner(t, c => key in c) : v !== ABSENT;
 }
-function chainGet(t: Target, key: PropertyKey, receiver: any): any {
+function chainGet(t: Target, key: PropertyKey): any {
   const tr = chainTracked(t);
   if (key === $TRACK) return (track(t), inner(t, c => c[$TRACK]));
   if (t.l) {
@@ -1448,22 +1451,12 @@ function chainGet(t: Target, key: PropertyKey, receiver: any): any {
   }
   return v === ABSENT ? undefined : child(t, v);
 }
-const CHAIN: ProxyHandler<any> = {
-  get: (_, key, receiver) => chainGet(_[$S], key, receiver),
-  has: (_, key) => chainHas(_[$S], key),
-  ownKeys(_) {
-    const t: Target = _[$S];
-    if (chainTracked(t)) (track(t), Reflect.ownKeys(chainOf(t)));
-    return keysOf(t);
-  },
-  getOwnPropertyDescriptor(_, key) {
-    const t: Target = _[$S];
-    if (t.r && key === "length")
-      return { value: valueOf(t, key), writable: true, enumerable: false, configurable: false };
-    if (!chainHas(t, key)) return undefined;
-    return { value: chainGet(t, key, t.p), writable: true, enumerable: true, configurable: true };
-  }
-};
+function chainDesc(t: Target, key: PropertyKey): PropertyDescriptor | undefined {
+  if (t.r && key === "length")
+    return { value: valueOf(t, key), writable: true, enumerable: false, configurable: false };
+  if (!chainHas(t, key)) return undefined;
+  return { value: chainGet(t, key), writable: true, enumerable: true, configurable: true };
+}
 /** A chained target's child read through the chain is this family's own
  * proxy, chained to the inner child: a write through it stays in this store
  * (#2932, each level its own proxies). */
