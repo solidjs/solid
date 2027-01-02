@@ -30,7 +30,7 @@ export function createEngine(options = {}) {
   function mkNode(kind, fn, name, unread) {
     // every field a node can have, so that all nodes have one shape; an effect is never observed, and few nodes ever have waiting observers
     const n = { id: nextId++, kind, fn, name, value: undefined, hasValue: false, fresh: true, w: null, t: null, wc: null,
-      sObs: unread || kind === EFFECT ? EMPTY : new Set(), wObs: EMPTY, oObs: null, deps: null, depA: null, odeps: null, children: null, disposed: false, q: 0,
+      sObs: unread || kind === EFFECT ? EMPTY : new Set(), wObs: EMPTY, oObs: null, obsA: false, deps: null, depA: null, odeps: null, children: null, disposed: false, q: 0,
       sm: 0, ss: 0, ie: 0, ic: false, nv: undefined, ndeps: null, nkids: null, cb: null, cleanup: null, equals: undefined, leaf: false, opt: false, src: null, guess: null,
       isList: false, isCleanup: false, pendingCb: false, stale: false, obsOn: false, screenRows: null, rw: null };
     if (owner) owner.push(n);
@@ -44,6 +44,7 @@ export function createEngine(options = {}) {
   const getter = n => { const g = () => read(n); g.node = n; return g; };
 
   // ---------------------------------------------------------------- changes
+  const MOUNT_ALONE = !(typeof process !== "undefined" && process.env.MOUNT_WHOLE);
   function mkChange(kind) {
     stats.changes++;
     const c = { id: nextId++, kind, up: null, gates: new Set(), acts: new Set(), writes: new Map(), runs: new Set(), tRuns: new Set(),
@@ -150,6 +151,7 @@ export function createEngine(options = {}) {
 
   // ---------------------------------------------------------------- observations
   function pendingOf(x) {
+    if (x.kind === MEMO && !x.hasValue) return null; // before its first value a node has no verdict (F-9: a first load is loading, not pending)
     if (x.w && !x.w.dead && !(x.w.quiet && x.w.q === x.q)) return root(x.w.change);
     if (x.opt) return pendingOf(x.src);
     if (x.kind === SIGNAL && x.wc) { const H = root(x.wc); if (!H.done && H.writes.has(x)) return H; }
@@ -160,9 +162,13 @@ export function createEngine(options = {}) {
   // the engine itself knows the value ahead moved (a write, a waiting run with a new value, a dropped change).
   // No copy of the observed value is kept: x.obsOn is one flag, "a pending notification has been sent".
   const PEND = 1, AHEAD = 2;
+  const aheadOf = x => !!(x.w && !x.w.dead && (x.w.state === OK || x.w.quiet));
   function obsTouch(x, exclude, moved) {
     if (!x.oObs || !x.oObs.size) return;
     const p = pendingOf(x), on = !!p, flipped = on !== x.obsOn;
+    if (moved && x.kind === MEMO && !x.opt) { // a request going out or replaced moves nothing that latest() returns
+      const has = aheadOf(x); if (!has && !x.obsA) moved = false; x.obsA = has;
+    }
     if (!flipped && !moved) return;
     x.obsOn = on;
     for (const [r, bits] of x.oObs) {
@@ -171,21 +177,26 @@ export function createEngine(options = {}) {
     }
   }
   function observe(x, bit) {
-    if (!curNode) return;
-    (curRun.odeps ||= new Set()).add(x);
+    if (!curNode || !curRun) return; // (an untracked probe observes nothing)
+    const m = (curRun.odeps ||= new Map()); m.set(x, (m.get(x) || 0) | bit); // what this run observes of x
     for (let y = x; y; y = y.opt ? y.src : null) {
       if (!y.oObs) y.oObs = new Map();
-      if (!y.oObs.size) y.obsOn = !!pendingOf(y); // nobody was told while nobody listened
+      if (!y.oObs.size) { y.obsOn = !!pendingOf(y); y.obsA = aheadOf(y); } // nobody was told while nobody listened
       y.oObs.set(curNode, (y.oObs.get(curNode) || 0) | bit); stats.obsSubs = (stats.obsSubs || 0) + 1;
     }
   }
-  // A reader's subscriptions live as long as one of its runs (the screen's or a waiting one) still observes.
+  // A reader's subscriptions live as long as one of its runs (the screen's or a waiting one) still observes, and
+  // carry exactly the kinds those runs observe: a run that stops calling isPending(x) but still calls latest(x)
+  // keeps only the latest subscription.
   function unobserve(n, old, replacement) {
     if (!old) return;
     let keep = null;
-    const add = set => { if (set) for (const x of set) for (let y = x; y; y = y.opt ? y.src : null) (keep ||= new Set()).add(y); };
+    const add = m => { if (m) for (const [x, bits] of m) for (let y = x; y; y = y.opt ? y.src : null) (keep ||= new Map()).set(y, (keep.get(y) || 0) | bits); };
     if (!n.disposed) { add(n.odeps); if (n.w && !n.w.dead) add(n.w.odeps); if (n.t && !n.t.dead) add(n.t.odeps); if (replacement) add(replacement.odeps); }
-    for (const x of old) for (let y = x; y; y = y.opt ? y.src : null) if (y.oObs && !(keep && keep.has(y))) y.oObs.delete(n);
+    for (const x of old.keys()) for (let y = x; y; y = y.opt ? y.src : null) if (y.oObs) {
+      const bits = keep ? keep.get(y) : 0;
+      if (!bits) y.oObs.delete(n); else if (y.oObs.get(n) !== bits) y.oObs.set(n, bits);
+    }
   }
   function probe(arg) {
     if (arg.node) return [arg.node];
@@ -209,7 +220,7 @@ export function createEngine(options = {}) {
     return latestOf(arg.node);
   }
   function latestOf(x) {
-    observe(x, AHEAD | PEND);
+    observe(x, AHEAD);
     const C = ses ? root(ses.C) : null;
     if (C && !(C.kind === "obs")) return read(x);
     if (x.wc) { const H = root(x.wc); if (!H.done && H.writes.has(x)) return H.writes.get(x); }
@@ -267,22 +278,23 @@ export function createEngine(options = {}) {
   function deferrable(n) {
     if (!n.odeps || root(ses.C).kind === "obs") return false;
     const C = root(ses.C);
-    for (const x of n.odeps) { if (C.writes.has(x)) return true; const r = x.w; if (r && same(r.change, C)) return true; }
+    for (const x of n.odeps.keys()) { if (C.writes.has(x)) return true; const r = x.w; if (r && same(r.change, C)) return true; }
     return false;
   }
   // Does the screen's run of o have to be evaluated again because of what it observes? Only if a pending state it
   // observes flipped since it was told, or a value it reads ahead moved in this pass.
   function needsPass(o) {
     if (!o.odeps || !o.hasValue) return true;
-    for (const x of o.odeps) for (let y = x; y; y = y.opt ? y.src : null) {
+    for (const x of o.odeps.keys()) for (let y = x; y; y = y.opt ? y.src : null) {
       const bits = (y.oObs && y.oObs.get(o)) || 0;
       if (bits & PEND && !!pendingOf(y) !== y.obsOn) return true;
-      if (bits & AHEAD && ses.moved.has(y)) return true;
+      if (bits & AHEAD && ses.moved.has(y) && (y.kind !== MEMO || y.opt || y.obsA || aheadOf(y))) return true;
     }
     return false;
   }
   function hasWaits(C) {
     if (C.gates.size) return true;
+    if (C.mount && !C.writes.size) return false;
     for (const n of C.runs) if (n.w.state !== OK && consumed(n, C, null)) return true;
     for (const n of C.tRuns) if (n.t.state !== OK && consumed(n, C, null)) return true;
     return false;
@@ -762,6 +774,7 @@ export function createEngine(options = {}) {
         n.deps = nd; n.depA = null; n.ndeps = null;
       }
       n.q = ++qCounter; n.fresh = false;
+      if (n.odeps) { const o = n.odeps; n.odeps = null; unobserve(n, o); } // this evaluation observed nothing
       if (n.kind === EFFECT) { n.value = n.nv; n.hasValue = true; n.pendingCb = true; effectQueue.add(n); }
       else if (n.ic) { n.value = n.nv; n.hasValue = true; if (n.cb) { n.pendingCb = true; effectQueue.add(n); } if (n.sObs.size || n.wObs.size) changed.push(n); }
       n.nv = undefined;
@@ -786,7 +799,7 @@ export function createEngine(options = {}) {
     for (const e of C.newEffects) if (!e.disposed) effectQueue.add(e);
     if (C.obs && !C.obs.done) dropChange(C.obs);
     if (lost && (C.kind !== "obs" || !C.of)) for (const x of lost) obsTouch(x, shown);
-    if (rest) for (const n of rest.runs) if (n.oObs && n.oObs.size) { n.obsOn = false; obsTouch(n, null, false); } // still pending, now for the change that carries on
+    if (rest) for (const n of rest.runs) if (n.hasValue && n.oObs && n.oObs.size) { n.obsOn = false; obsTouch(n, null, false); } // still pending, now for the change that carries on
     release(C);
   }
   function dropChange(F) {
@@ -983,7 +996,7 @@ export function createEngine(options = {}) {
   }
   function inSession(fn) {
     if (ses) return fn();
-    const M = mkChange("plain");
+    const M = mkChange("plain"); M.mount = MOUNT_ALONE; // creation outside any change joins nothing: what is ready shows, the rest follows
     let out;
     runSession(M, null, false, () => { out = fn(); });
     pump();
@@ -1079,5 +1092,5 @@ export function createEngine(options = {}) {
   const unowned = fn => { const po = owner; owner = null; try { return fn(); } finally { owner = po; } };
   const untrack = fn => { const r = curRun; curRun = null; try { return fn(); } finally { curRun = r; } };
   return { createSignal, createMemo, createEffect, createOptimistic, createRoot, action, flush, isPending, latest, refresh, mapList, createRenderEffect, untrack, unowned, onCleanup, stats,
-    debug: { subscribers: g => (g.node.oObs ? g.node.oObs.size : 0), owed: () => owedCount, waiting: n => !!(n.node.w || n.node.t), open: () => live.size, tentative: () => { let k = 0; for (const c of live) k += root(c).tRuns.size; return k; } } };
+    debug: { bits: (g, reader) => { const m = g.node.oObs; if (!m) return []; const out = []; for (const [r, b] of m) if (!reader || r.name === reader) out.push((b & PEND ? "pending" : "") + (b & PEND && b & AHEAD ? "+" : "") + (b & AHEAD ? "latest" : "")); return out; }, subscribers: g => (g.node.oObs ? g.node.oObs.size : 0), owed: () => owedCount, waiting: n => !!(n.node.w || n.node.t), open: () => live.size, tentative: () => { let k = 0; for (const c of live) k += root(c).tRuns.size; return k; } } };
 }

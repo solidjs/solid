@@ -88,3 +88,62 @@ test("one reader uses both latest and isPending of the same dependency, then dro
   assert.equal(t.debug.subscribers(data), 1);
   assert.equal(t.debug.open(), 0);
 });
+
+// One reader observes BOTH kinds of one dependency, then stops using one of them. What is checked is what the
+// engine does afterwards: the kinds it keeps for the reader, and whether it evaluates the reader at all.
+for (const fast of [true, false]) test("a reader that drops one observation kind of a dependency is no longer told about that kind" + (fast ? "" : " (always runs)"), async () => {
+  const t = setup(fast ? undefined : { fastPath: false });
+  const [id, setId] = t.createSignal(0, "id"), [mode, setMode] = t.createSignal("both", "mode");
+  let data, runs = 0;
+  t.createRoot(() => {
+    data = t.createMemo(() => t.ask("d" + id(), "v" + id()), "data");
+    t.show(data, "data"); // a consumer, so that a change of id is held (F-2)
+    t.createRenderEffect(() => {
+      runs++;
+      const m = mode();
+      const p = m === "both" || m === "pending" ? t.isPending(data) : "-";
+      const l = m === "both" || m === "latest" ? t.latest(data) : "-";
+      return p + "/" + l;
+    }, () => {}, "reader");
+  });
+  await t.answer();
+  const counts = [];
+  const ev = async f => { const b = runs; await f(); return runs - b; };
+  assert.deepEqual(t.debug.bits(data, "reader"), ["pending+latest"]);
+
+  // keep latest, drop isPending
+  await t.step(() => setMode("latest"));
+  assert.deepEqual(t.debug.bits(data, "reader"), ["latest"], "the pending kind ended with the run that used it");
+  counts.push(["latest only: a request goes out", await ev(() => t.step(() => setId(1)))]);
+  counts.push(["the answer moves the newest value: evaluated once", await ev(() => t.answer())]);
+  assert.deepEqual(t.debug.bits(data, "reader"), ["latest"]);
+
+  // both again, then keep isPending, drop latest
+  await t.step(() => setMode("both"));
+  assert.deepEqual(t.debug.bits(data, "reader"), ["pending+latest"]);
+  await t.step(() => setMode("pending"));
+  assert.deepEqual(t.debug.bits(data, "reader"), ["pending"], "the latest kind ended with the run that used it");
+  counts.push(["pending turns on: evaluated once", await ev(() => t.step(() => setId(2)))]);
+  counts.push(["a newer question while already pending changes nothing a pending-only reader observes", await ev(() => t.step(() => setId(3)))]);
+  counts.push(["pending turns off with the answer: evaluated once", await ev(() => t.answer())]);
+  assert.deepEqual(t.debug.bits(data, "reader"), ["pending"]);
+
+  // drop both
+  await t.step(() => setMode("none"));
+  assert.deepEqual(t.debug.bits(data, "reader"), []);
+  counts.push(["no observation left: never evaluated", await ev(async () => { await t.step(() => setId(4)); await t.answer(); })]);
+
+  // drop a kind while a request is out (the change of mode is not held: the reader does not consume data)
+  await t.step(() => setMode("both"));
+  await t.step(() => setId(5));
+  assert.deepEqual(t.debug.bits(data, "reader"), ["pending+latest"]);
+  await t.step(() => setMode("latest"));
+  assert.deepEqual(t.debug.bits(data, "reader"), ["latest"]);
+  counts.push(["answer after dropping pending mid-request", await ev(() => t.answer())]);
+  assert.equal(t.debug.subscribers(data), 1);
+  // Evaluations of the reader at each step. The pending-only and the unsubscribed reader are exact. The latest-only
+  // reader is evaluated 1 + 2 times for a write and its answer where once would do: latest() also tracks its
+  // dependency as an ordinary one, so the held change derives the reader (pending), derives it again at the answer,
+  // and the observation pass runs beside that. Recorded as measured, not as the goal.
+  assert.deepEqual(counts.map(c => c[1]), [1, 2, 1, 0, 1, 0, 2], JSON.stringify(counts));
+});
