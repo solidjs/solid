@@ -804,6 +804,9 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
   }
   // A function value is set as itself, not run as an updater.
   put(t, node, typeof v === "function" ? () => v : v);
+  // A deleted key nobody reads goes once the delete commits: no reader will
+  // leave it later.
+  if (v === ABSENT && node._subs === null) (staged ??= new Set()).add(node);
   t.w = true;
   const h = t.h?.[key];
   if (h !== undefined) put(t, h, v !== ABSENT);
