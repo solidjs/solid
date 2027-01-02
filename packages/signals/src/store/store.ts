@@ -1912,10 +1912,14 @@ function resent(t: Target, next: any, pv: any): boolean {
 const curOf = (t: Target, key: PropertyKey): any =>
   !t.w && t.c === null ? seed(t, key) : valueOf(t, key);
 /** A row no write moved off its raw keys by the raw (no proxy read). */
-function keyOf(map: WeakMap<object, any>, keyFn: (v: any) => any, p: any): any {
+function keyOf(
+  map: WeakMap<object, any>,
+  keyFn: (v: any) => any,
+  p: any,
+  pt: any = map.get(p)
+): any {
   if (!isWrappable(p)) return undefined;
-  const pt = map.get(p);
-  return pt !== undefined && (pt.w || pt.c !== null) ? keyAt(keyFn, pt) : keyFn(p);
+  return pt && (pt.w || pt.c) ? keyAt(keyFn, pt) : keyFn(p);
 }
 /** A written row's key: a named key (`reconcile(v, "id")`, its keyFn
  * carries the name) is read off the draft, not through the proxy, unless
@@ -1932,10 +1936,6 @@ function keyAt(keyFn: (v: any) => any, pt: Target): any {
 /** The mark (`sv`) of a row being merged: a loop leads to it again. One per
  * pass, so a pass that threw leaves none standing. */
 let pass: any = {};
-/** The source last merged into a plain store's row, re-sent and nothing
- * written since: the row stays, with nothing to diff. */
-const kept = (t: Target, next: any, map: WeakMap<object, any>, pv: any, nv: any): boolean =>
-  t._fam === null && map.get(pv)?.sv === nv && !map.has(nv) && !resent(t, next, pv);
 function merge(
   t: Target,
   next: any,
@@ -1943,10 +1943,10 @@ function merge(
   keyFn: ((v: any) => any) | null,
   pv: any,
   nv: any,
-  paired?: boolean
+  paired?: boolean,
+  pt: any = map.get(pv)
 ): any {
   if (typeof nv !== "object" || nv === null) return nv;
-  let pt: Target | undefined = map.get(pv);
   const row = pv !== nv && isStoreProxy(nv);
   if (row) {
     // A store inside a derive's value: the slot chains to it (#2864).
@@ -1962,7 +1962,7 @@ function merge(
     pv === nv ||
     !pt ||
     pt.c ||
-    !isWrappable(nv) ||
+    ((!paired || row) && !isWrappable(nv)) ||
     pt.r !== Array.isArray(nv) ||
     map.has(nv) ||
     resent(t, next, pv)
@@ -2061,11 +2061,19 @@ function reconcileTarget(
       // The source last merged into the row at this slot, re-sent and
       // nothing written since: no pairing or diff (`merge`'s identity skip,
       // and the slot keeps its row, so the write is a no-op).
-      if ((nv != null || cur === ABSENT) && kept(t, next, map, pv, nv)) continue;
+      let pt = map.get(pv);
+      if (
+        (nv != null || cur === ABSENT) &&
+        !t._fam &&
+        pt?.sv === nv &&
+        !map.has(nv) &&
+        !resent(t, next, pv)
+      )
+        continue;
       const nk = keyFn !== null && isWrappable(nv) ? keyFn(nv) : undefined;
       if (
         nk !== undefined &&
-        (oldKeys !== null && i < len ? oldKeys[i] : keyOf(map, keyFn!, pv)) !== nk
+        (oldKeys && i < len ? oldKeys[i] : keyOf(map, keyFn!, pv, pt)) !== nk
       ) {
         if (byKey === null) {
           // Every slot before `i` kept its own row (paired by key at its
@@ -2095,13 +2103,13 @@ function reconcileTarget(
               }
             }
         }
-        pv = byKey.get(nk);
+        pt = map.get((pv = byKey.get(nk)));
       }
       // The truth of a row the guess made is the guess's hold's until it
       // commits: the screen keeps the row as guessed (D-34).
       const hi = holdIn;
       if (made?.has(pv)) holdIn = L!.hold(t);
-      const m = merge(t, next, map, keyFn, pv, nv, nk !== undefined);
+      const m = merge(t, next, map, keyFn, pv, nv, nk !== undefined, pt);
       holdIn = hi;
       if (t._fam !== null) write(t, i, m);
       else if (!Object.is(cur, m)) write(t, i, m, cur);
@@ -2129,8 +2137,10 @@ function reconcileTarget(
   const keys = ownOf(next);
   // Only a record with a key `Object.keys` leaves out can hide one.
   const hides = Object.keys(next).length !== keys.length;
-  for (const key of keys) {
-    const pv = curOf(t, key);
+  // A key at the index the raw's own keys put it is its own: read it as `seed` does.
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const pv = !t.w && !t.c && t.mk![i] === key ? t.v[key] : curOf(t, key);
     const nv = next[key];
     // A key `next` hides keeps its attribute (A29, #3706).
     if (hides && !propertyIsEnumerable.call(next, key)) {
