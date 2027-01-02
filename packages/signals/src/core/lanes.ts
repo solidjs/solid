@@ -73,6 +73,7 @@ import {
   creatorReads,
   ext,
   hasDep,
+  isSame,
   stagedRead,
   throwShown,
   tracking
@@ -485,7 +486,7 @@ export function laneStage(
     // answer, or it would show beside it (F-1, F-2).
     else if (
       guessed &&
-      !reasks(el) &&
+      !(el._flags & REACTIVE_FRAME_READ || reasks(el)) &&
       hasDep(el, d => !(d._config & CONFIG_OVERRIDE) && d._pendingValue !== NOT_PENDING)
     ) {
       joinFuture(null);
@@ -677,7 +678,7 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
     // A guess's truth: a landing held beneath it, else the value it covered.
     const truth = guess ? underOf(n) : NOT_PENDING;
     n._config &= ~(CONFIG_OVERRIDE | CONFIG_GUESS);
-    n._x!._shown = n._x!._revert = false;
+    x._shown = x._revert = false;
     if (guess) covers.delete(n);
     if (into === null) {
       // The parent landed: a guess lands the truth beneath it or reverts to
@@ -751,35 +752,33 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
         // would publish the empty slot as the node's error (#4748).
         n._pendingValue = NOT_PENDING;
         n._config &= ~CONFIG_STAGED_ERROR;
-        if ((n as Computed<any>)._statusFlags & STATUS_PENDING) {
-          x._inFlight = null;
+        x._inFlight = null;
+        // Only a derivation re-derives: a plain signal of the lane (an
+        // optimistic store's own signal holding a failed re-ask's staged
+        // error) has no pass and no owner to queue under (#5467).
+        if (
+          (n as Computed<any>)._fn &&
+          (hadStaged || (n as Computed<any>)._statusFlags & STATUS_PENDING)
+        )
           enqueueSub(n as Computed<any>);
-        } else if (hadStaged && (n as Computed<any>)._fn) {
-          // Only a derivation re-derives: a plain signal of the lane (an
-          // optimistic store's own signal holding a failed re-ask's staged
-          // error) has no pass and no owner to queue under (#5467).
-          enqueueSub(n as Computed<any>);
-        }
       }
-      if (l._shown) {
+      if (l._shown && !(x._pendingFirstChild || x._pendingDisposal)) {
         // A derivation born in the lane (its staging, voided above, was its
         // only value) whose frame stays: nothing in the truth may notify it
         // (a row the truth keeps, its fields equal) — it re-derives on the
         // truth now (D-34, F-1; #4861).
-        const born = !effect && (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED;
+        const born = (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED;
         commitPendingNode(n);
         if (!effect) {
           // Not a store leaf, which its derive writes: a reader would take its
           // held value beside the others' screen (F-1, #5790).
           if ((n as any)._fn) n._config |= CONFIG_INPUTS_PUBLISHED;
           // No answer yet, so its readers wait for the re-derivation (F-1).
-          if (born) {
-            (n as Computed<any>)._statusFlags |= STATUS_UNINITIALIZED;
-            enqueueSub(n as Computed<any>);
-          }
+          (n as Computed<any>)._statusFlags |= born;
         }
       } else {
-        // Its frame was never on screen and the parked one is: still
+        // Its frame was never on screen (or not yet, in a lane that has shown,
+        // F-2) and the parked one is: still
         // CONFIG_STAGED, the re-derivation drops the first and keeps the
         // second until its own commit (`recompute`; F-1, D-34).
         n._config &= ~(CONFIG_HELD | CONFIG_HELD_FRAME);
@@ -796,6 +795,17 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
           lanes.some(u => u._queues[effect - 1].includes(n as any)))
       )
         enqueueSub(n as Computed<any>);
+      // Content another waiting lane built asks as that lane's work from now (F-7).
+      let b: Transaction;
+      if (
+        guessed &&
+        (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED &&
+        (effect || n._config & CONFIG_ASYNC) &&
+        lanes.includes((b = creatorPass((n as Computed<any>)._parent)?._x?._transaction as any))
+      ) {
+        list(n, b);
+        (n as Computed<any>)._flags |= REACTIVE_LANE_DIRTY;
+      }
     }
   }
   // The parent landed: the runs the lane held (blocked on its own judgment
@@ -982,8 +992,9 @@ export function laneRead(c: Computed<any> | null, el: Signal<any> | Computed<any
       }
       // A verdict reader reads ahead of the seam's verdict: re-derived on the
       // screen if the lane holds (#4284).
-      if (observeFlightHook && guessed && c._config & CONFIG_VERDICT && !isVerdict(l))
-        entered.push(c);
+      if (observeFlightHook)
+        if (isVerdict(l)) ext(c)._askedIn = clock;
+        else if (guessed && c._config & CONFIG_VERDICT) entered.push(c);
     }
   }
   // A render effect or memo of the lane reading a member that waits on
@@ -1076,9 +1087,18 @@ function laneSeam(l: Transaction, leaked: boolean): void {
         n._x!._shown = true;
       }
     // The frame this pass built is the screen's now; the one it replaced
-    // goes (as `commitPendingNode` retires a committed pass's).
-    if (x._pendingFirstChild !== null || x._pendingDisposal !== null)
+    // goes (as `commitPendingNode` retires a committed pass's). Not an effect's
+    // whose run is the frame's, or was cancelled: what it replaces is still shown (F-2).
+    if (x._pendingFirstChild !== null || x._pendingDisposal !== null) {
+      if (
+        (n as any)._type &&
+        ((n as any)._modified
+          ? !l._queues[(n as any)._type - 1].includes(n as any)
+          : n._flags & REACTIVE_IN_HEAP && !v.includes(n))
+      )
+        continue;
       disposeChildren(n, false, true);
+    }
     n._config &= ~CONFIG_STAGED;
   }
   releaseQueues(l);
@@ -1365,7 +1385,7 @@ function laneWrite<T>(el: Signal<T> | Computed<T>, v: T): T {
   // held beneath it (guesses.ts `guessWrite`).
   if (guessed && el._config & CONFIG_GUESS) return (guessWriteHook!(el, v), v);
   const l = txOf(el);
-  if (el._equals && el._equals(latestOf(el) as T, v)) return v;
+  if (isSame(el, latestOf(el), v)) return v;
   el._pendingValue = v;
   if ((el as any)._fn !== undefined) (el as Computed<T>)._time = clock;
   laneDirty(el, l);
@@ -1591,6 +1611,7 @@ const laneSeams = (t: Transaction | null, own: Transaction["_queues"]): void => 
     for (let r; (r = entered.pop()); )
       if (
         r._x?._transaction?._held &&
+        (r._x._askedIn === clock || r._statusFlags & STATUS_PENDING) &&
         !(r._flags & REACTIVE_DISPOSED || isVerdict(txOf(r)) || loads(r))
       ) {
         r._flags &= ~REACTIVE_LANE_DIRTY;

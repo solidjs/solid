@@ -17,7 +17,7 @@ import {
   STATUS_UNINITIALIZED
 } from "./constants.js";
 import { attrHooks } from "./attribution-hooks.js";
-import { creatorPass, ext } from "./core.js";
+import { creatorPass, ext, isSame } from "./core.js";
 import { devWarnOptimisticWhileLoading } from "./dev.js";
 import { enqueueSub } from "./heap.js";
 import { covers, latestOf, underOf } from "./truth.js";
@@ -117,7 +117,7 @@ function applyGuesses(parent: Transaction | null): void {
     // A guess over a slot another frame holds entangles the frames (D-8, D-33).
     let holder: Transaction | null = null;
     if (n._config & CONFIG_OVERRIDE) {
-      changed = !n._equals || !n._equals(latestOf(n), v);
+      changed = !isSame(n, latestOf(n), v);
       if (!(n._config & CONFIG_GUESS)) {
         // What `latest` derived is the truth beneath the guess (F-11, #5118).
         if (!(observeFlightHook && isVerdict(txOf(n)))) n._pendingValue = NOT_PENDING;
@@ -229,7 +229,7 @@ function laneCorrections(): boolean {
       const n = l._nodes[i];
       if (n._config & CONFIG_GUESS && n._x!._transaction === l) {
         const truth = underOf(n);
-        supersede(n, truth, !n._equals || !n._equals(latestOf(n), truth));
+        supersede(n, truth, !isSame(n, latestOf(n), truth));
       }
     }
   }
@@ -242,7 +242,7 @@ export function guessWrite(el: Signal<any> | Computed<any>, v: unknown): void {
   // Provenance (D-34): an older question's answer is held beneath, not judged.
   const older = stale(el, question);
   if (GlobalQueue._laneRebase?.(el, v, older) || older) landBeneath(el, v);
-  else supersede(el, v, !el._equals || !el._equals(latestOf(el), v));
+  else supersede(el, v, !isSame(el, latestOf(el), v));
   schedule();
 }
 
@@ -264,7 +264,7 @@ function laneOutcome(
     landBeneath(el, value);
     return true;
   }
-  supersede(el, value, !el._equals || !el._equals(latestOf(el), value));
+  supersede(el, value, !isSame(el, latestOf(el), value));
   return true;
 }
 

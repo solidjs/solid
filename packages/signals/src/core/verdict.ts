@@ -222,15 +222,13 @@ function quietPending(el: Computed<any>): boolean {
  * re-ask, equal to the shown (non-error) value, or read inside `latest`,
  * whose view is the proposal. Truthy when not final. */
 function heldNotFinal(owner: Computed<any>): unknown {
-  if ((owner._statusFlags & STATUS_PENDING) !== 0 && (!quietPending(owner) || heldBeneath(owner)))
+  if (owner._statusFlags & STATUS_PENDING && (!quietPending(owner) || heldBeneath(owner)))
     return true;
   return (
     owner._pendingValue !== NOT_PENDING &&
     !latestActive &&
     (!owner._x!._reask || heldBeneath(owner)) &&
-    (owner._x!._shownError ||
-      !owner._equals ||
-      !owner._equals(owner._value as any, owner._pendingValue as any))
+    (owner._x!._shownError || !isSame(owner, owner._value, owner._pendingValue))
   );
 }
 
@@ -240,18 +238,15 @@ function aheadError(el: Computed<any>): void {
   if (e) throw e;
 }
 /** A source holds an answer to a new question, so a quiet flight does not make `el` final (F-9). */
-function heldBeneath(el: Computed<any>, staged?: boolean): boolean {
-  for (let d = el._deps; d; d = d._nextDep) {
-    const dep = d._dep;
-    if (
+function heldBeneath(el: Computed<any>, staged?: boolean): unknown {
+  return hasDep(
+    el,
+    dep =>
       (dep._config & CONFIG_HELD || (staged && !(dep._config & CONFIG_OVERRIDE))) &&
       dep._pendingValue !== NOT_PENDING &&
       !dep._x?._reask &&
       !isSame(dep, dep._value, dep._pendingValue)
-    )
-      return true;
-  }
-  return false;
+  );
 }
 /** The hold whose new question a lane's memo still shows the old answer of
  * (D-23, #5621), through the lane's other memos. */
@@ -470,15 +465,13 @@ function verdictValue(el: Signal<any> | Computed<any>, c: Computed<any> | null):
       v = guess ? 0 : latestActive && !flying ? latestOf(el) : screenOf(el);
     if (v !== NOT_PENDING) {
       const inLane = passLane !== null && sameLane(passLane, l);
-      if (tracked) verdictRead(c!, l._parent ?? l);
+      if (tracked) {
+        verdictRead(c!, l._parent ?? l);
+        if ((c as any)._type) ext(c!)._askedIn = clock;
+      }
       if (guess) {
         if (guessed && tracked && latestActive && !inLane) keptEdge(el, c!)._keptGen = c!._depGen;
-        if (
-          probing &&
-          (flying ||
-            (landed(el) &&
-              (!el._equals || !el._equals(latestOf(el) as any, el._pendingValue as any))))
-        )
+        if (probing && (flying || (landed(el) && !isSame(el, latestOf(el), el._pendingValue))))
           probeFound = true;
         if (__TEST__) shadowActual(SLOT_LV);
         return latestOf(el);
@@ -492,7 +485,7 @@ function verdictValue(el: Signal<any> | Computed<any>, c: Computed<any> | null):
         l._held &&
         !el._x!._shown &&
         el._pendingValue !== NOT_PENDING &&
-        (!el._equals || !el._equals(el._value as any, el._pendingValue as any))
+        !isSame(el, el._value, el._pendingValue)
       ) {
         probeFound = true;
         if (tracked) staleReader(c!, l);
@@ -687,9 +680,7 @@ function keepReaders(el: Computed<any>): void {
       (r as any)._type
     )
       continue;
-    let d = r._deps;
-    while (d !== null && (d._dep === el || !(d._dep._config & CONFIG_HELD))) d = d._nextDep;
-    if (d !== null) continue;
+    if (hasDep(r, d => d !== el && d._config & CONFIG_HELD)) continue;
     // A mount a probing pass opened attaches at the landing, not now (D-25, S-46).
     if (heldMountUnder(r, null)) continue;
     deleteFromHeap(r);
@@ -880,11 +871,12 @@ const adoptParked = (r: Computed<any>, visit?: number): unknown => {
     return true;
   }
   // A sync memo re-derived at a landing voids its readers' held runs: they
-  // re-run in the landing's frame (F-1).
+  // re-run in the landing's frame (F-1). Not one its lane has just revealed, of
+  // a memo that builds content: the old content is gone, and the re-run may wait (F-2).
   if (!((r as any)._type || r._config & CONFIG_ASYNC))
     for (let s = r._subs; s !== null; s = s._nextSub) {
       const e = s._sub as any;
-      if (e._type && e._modified) {
+      if (e._type && e._modified && (e._x?._transaction || !(r._firstChild || r._disposal))) {
         e._modified = false;
         enqueueSub(e);
       }
