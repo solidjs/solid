@@ -1104,6 +1104,23 @@ export function throwPendingUntrackedRead(
   throw new Error(message);
 }
 
+/**
+ * Dev: a computation returned a promise or an async iterable while the app
+ * built with `__SOLID_ASYNC__: false`. The value would be stored as is, so
+ * fail with the fix instead.
+ */
+export function checkAsyncDisabled(value: unknown): void {
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    (typeof (value as PromiseLike<unknown>).then === "function" || Symbol.asyncIterator in value)
+  )
+    throw new Error(
+      "A computation returned a promise or an async iterable, but async support is off " +
+        "(__SOLID_ASYNC__ is false). Remove the __SOLID_ASYNC__ define to use async values."
+    );
+}
+
 export function warnStrictReadUntracked(
   strictReadLabel: string,
   fields?: Partial<Omit<DiagnosticEvent, "sequence" | "ownerPath">>
