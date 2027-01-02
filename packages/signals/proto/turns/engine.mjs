@@ -50,9 +50,9 @@ export function createEngine(options = {}) {
   function mkNode(kind, fn, name) {
     // every field a node can have, so that all nodes have one shape; an effect is never observed, and few nodes ever have waiting observers
     const n = { id: nextId++, kind, fn, name, value: undefined, hasValue: false, fresh: true, w: null, t: null, wc: null,
-      sObs: EMPTY, wObs: EMPTY, oObs: null, obsA: false, deps: null, odeps: null, children: null, disposed: false, q: 0,
+      sObs: EMPTY, wObs: EMPTY, oObs: null, obsA: false, deps: null, odeps: null, pre: null, children: null, disposed: false, q: 0,
       sm: 0, ss: 0, ie: 0, ic: false, nv: undefined, ndeps: null, nkids: null, cb: null, equals: undefined, leaf: false, opt: false, src: null, guess: null,
-      isList: false, pendingCb: false, stale: false, obsOn: false, screenRows: null, rw: null, pv: undefined, cc: null };
+      isList: false, pendingCb: false, stale: false, obsOn: false, screenRows: null, rw: null, pv: undefined, cc: null, parked: null };
     if (owner) owner.push(n);
     return n;
   }
@@ -132,6 +132,7 @@ export function createEngine(options = {}) {
       const r = runIn(x, C);
       if (r) {
         if (r.state !== OK && !r.quiet) throw new NotReady(x);
+        if (r.pre !== null && curRun && curRun.pre !== undefined) { const p = (curRun.pre ||= new Set()); for (const y of r.pre) p.add(y); } // what it presumes, its readers presume
         return r.value;
       }
       if (x.w && mayJoin) join(x.w.change);
@@ -186,6 +187,7 @@ export function createEngine(options = {}) {
   // No copy of the observed value is kept: x.obsOn is one flag, "a pending notification has been sent".
   const PEND = 1, AHEAD = 2;
   const aheadOf = x => !!(x.w && !x.w.dead && (x.w.state === OK || x.w.quiet));
+  let anyObs = false; // (nothing below costs a program that never calls isPending or latest)
   function obsTouch(x, exclude, moved) {
     if (!x.oObs || !x.oObs.size) return;
     const p = pendingOf(x), on = !!p, flipped = on !== x.obsOn;
@@ -201,6 +203,7 @@ export function createEngine(options = {}) {
   }
   function observe(x, bit) {
     if (!curNode || !curRun) return; // (an untracked probe observes nothing)
+    anyObs = true;
     const m = (curRun.odeps ||= new Map()); m.set(x, (m.get(x) || 0) | bit); // what this run observes of x
     for (let y = x; y; y = y.opt ? y.src : null) {
       if (!y.oObs) y.oObs = new Map();
@@ -237,6 +240,7 @@ export function createEngine(options = {}) {
       if (x.kind === MEMO && !x.hasValue) { if (curNode && curRun) { const r = C && runIn(x, C); if (!(r && r.state === OK)) read(x); } continue; } // (answered in this pass's world: the reader is shown with it, and does not come to depend on it)
       const H = pendingOf(x);
       if (H && !(C && ahead(H, C))) res = true;
+      else if (H && curRun && curRun.pre !== undefined) (curRun.pre ||= new Set()).add(x); // "not pending" in this change's own world presumes x's answer is shown with it
     }
     return res;
   }
@@ -295,8 +299,13 @@ export function createEngine(options = {}) {
     if (st === CHECK) {
       for (const d of depsIn(x, root(ses.C))) { update(d); if (stOf(x) === DIRTY) break; }
       if (stOf(x) !== DIRTY) { stDel(x); return; }
+    } else if (ses.forced.size && ses.forced.has(x)) for (const d of depsIn(x, root(ses.C))) { update(d); if (d.kind === MEMO && d.odeps && !stOf(d) && !runIn(d, root(ses.C)) && deferrable(d)) evalNode(d); } // what a forced node reads is brought up to date first: one evaluation
+    if (!ses.lateOK && !ses.forced.has(x)) {
+      if (deferrable(x)) return; // stays DIRTY, handled at the end of the session
+      // a reader of such a node waits with it: evaluated now it would pair this change's values with the screen's
+      // verdict, a question that belongs to neither world (S-51)
+      if (anyObs) { const C = root(ses.C); for (const d of depsIn(x, C)) if (d.odeps && d.ie !== sEpoch && !(d.w && !d.w.dead && same(d.w.change, C)) && deferrable(d)) return; }
     }
-    if (!ses.lateOK && !ses.forced.has(x) && deferrable(x)) return; // stays DIRTY, handled at the end of the session
     stDel(x);
     evalNode(x);
   }
@@ -309,11 +318,13 @@ export function createEngine(options = {}) {
   }
   // Does the screen's run of o have to be evaluated again because of what it observes? Only if a pending state it
   // observes flipped since it was told, or a value it reads ahead moved in this pass.
+  // (asked only for a change that is about to wait: what it writes or re-asks is pending on screen once it is installed)
+  const willPend = y => { const C = root(ses.C); return C.writes.has(y) || !!(y.w && !y.w.dead && same(y.w.change, C) && y.hasValue); };
   function needsPass(o) {
     if (!o.odeps || !o.hasValue) return true;
     for (const x of o.odeps.keys()) for (let y = x; y; y = y.opt ? y.src : null) {
       const bits = (y.oObs && y.oObs.get(o)) || 0;
-      if (bits & PEND && !!pendingOf(y) !== y.obsOn) return true;
+      if (bits & PEND && (!!pendingOf(y) || willPend(y)) !== y.obsOn) return true;
       if (bits & AHEAD && ses.moved.has(y) && (y.kind !== MEMO || y.opt || y.obsA || aheadOf(y))) return true;
     }
     return false;
@@ -421,6 +432,14 @@ export function createEngine(options = {}) {
   }
   const visible = r => (r.state === OK || r.quiet ? r.value : NotReady);
 
+  const ADOPT = typeof process !== "undefined" && !!process.env.ADOPT;
+  const peek = (d, C) => { try { return valueIn(d, root(C), false); } catch (e) { if (e instanceof NotReady) return NotReady; throw e; } };
+  function park(n, held, D) {
+    if (ADOPT && held.state === PENDING && held.flight && !held.quiet && !held.children.length) {
+      n.parked = { D, p: held.flight, deps: held.dk, vals: held.dv, odeps: held.odeps, pre: held.pre };
+      (D.parked ||= new Set()).add(n); stats.parked = (stats.parked || 0) + 1;
+    }
+  }
   function evalNode(n) {
     let C = root(ses.C);
     let existing = runIn(n, C);
@@ -431,8 +450,17 @@ export function createEngine(options = {}) {
     if (held) {
       const D = root(held.change), rel = relation(C, D);
       if (rel === "behind") { owe(C, n, D); return; }
-      if (ses.tentative || n.leaf) { toT = true; ses.hasT = true; } // a render effect's compute tries the screen first (D-3, S-12 effect arm)
-      else if (rel === "front") { dropRun(n, held); owe(D, n, C); }
+      if (ses.tentative || n.leaf) {
+        // one waiting run and one attempt beside it: a third change at the same render effect joins the second
+        if (n.t && !n.t.dead && !same(n.t.change, C) && !same(n.t.change, D)) { merge(C, n.t.change); C = root(ses.C); existing = runIn(n, C); }
+        toT = true; ses.hasT = true;
+      } // a render effect's compute tries the screen first (D-3, S-12 effect arm)
+      else if (rel === "front") {
+        // DEMONSTRATION, off by default (ADOPT=1). The displaced run is not kept. What is kept is its outstanding request
+        // and what it had read: one record per node, no value slot, invisible to every reader, gone with its change.
+        park(n, held, D);
+        dropRun(n, held); owe(D, n, C);
+      }
       else { merge(C, D); C = root(ses.C); if (!forced && !stOf(n)) { setDirty(n); } stDel(n); existing = runIn(n, C); }
     }
     if (n.opt && n.guess && authority(n, C)) return;
@@ -455,6 +483,17 @@ export function createEngine(options = {}) {
       ses.touched.add(n);
       return;
     }
+    if (ADOPT && n.parked) { // the change comes back to the node: if nothing it had read has changed, the request it sent is still its question
+      const pk = n.parked; n.parked = null; if (pk.D.parked) pk.D.parked.delete(n);
+      if (!existing && root(pk.D) === C && pk.deps.every((d, i) => Object.is(peek(d, C), pk.vals[i]))) {
+        const run = { node: n, change: C, deps: new Set(pk.deps), da: null, ci: 0, odeps: pk.odeps, pre: pk.pre, children: [], state: PENDING, value: undefined, q: 0, quiet: false, dead: false, rows: null, flight: pk.p };
+        if (pk.odeps) for (const [x, bits] of pk.odeps) for (let y = x; y; y = y.opt ? y.src : null) { if (!y.oObs) y.oObs = new Map(); y.oObs.set(n, (y.oObs.get(n) || 0) | bits); }
+        stats.runs++; stats.adopted = (stats.adopted || 0) + 1;
+        pk.p.then(x => land(run, x));
+        install(n, run, null, false, false);
+        return;
+      }
+    }
     const refreshing = ses.refresh.has(n);
     // Inline results: while a plain change's first pass has met nothing that waits, a result that is a plain value stays
     // on the node (nv, ndeps, nkids) and the evaluation borrows its run from a pool. The run becomes a real one only
@@ -462,8 +501,8 @@ export function createEngine(options = {}) {
     const light = ses.inl !== null && !existing && !toT && !forced && !refreshing && !n.w && !n.t && !n.opt && !n.isList && !n.stale && !(n.oObs && n.oObs.size);
     const depth = pdepth++;
     let run = light ? pool[depth] : null;
-    if (run) { run.node = n; run.change = C; }
-    else { run = { node: n, change: C, deps: new Set(), da: null, ci: 0, odeps: null, children: [], state: OK, value: undefined, q: 0, quiet: false, dead: false, rows: null }; if (light) pool[depth] = run; }
+    if (run) { run.node = n; run.change = C; run.pre = null; }
+    else { run = { node: n, change: C, deps: new Set(), da: null, ci: 0, odeps: null, pre: null, children: [], state: OK, value: undefined, q: 0, quiet: false, dead: false, rows: null }; if (light) pool[depth] = run; }
     if (light && n.deps) { run.da = n.deps; run.ci = 0; }
     stats.evals++; trace && trace("eval", (n.name || "") + "#" + n.id + (n.opt ? "(opt)" : n.isList ? "(list)" : ""), "in", C.id, C.kind, forced ? "forced" : "", refreshing ? "refresh" : "");
     const pn = curNode, pr = curRun, po = owner;
@@ -471,7 +510,7 @@ export function createEngine(options = {}) {
     let v, err = null;
     try { v = n.fn(n.value, run); } catch (e) { if (e instanceof NotReady) err = e; else throw e; } finally { curNode = pn; curRun = pr; owner = po; pdepth = depth; }
     if (light) {
-      if (ses.inl !== null && !err && !run.odeps && !(v && typeof v.then === "function")) { // a plain value: it stays on the node
+      if (ses.inl !== null && !err && !run.odeps && !run.pre && !(v && typeof v.then === "function")) { // a plain value: it stays on the node
         if (n.ie === sEpoch && n.nkids) disposeAll(n.nkids); // evaluated twice in this pass: the first content goes
         else if (n.ie !== sEpoch) ses.inl.push(n);
         n.ie = sEpoch;
@@ -500,7 +539,7 @@ export function createEngine(options = {}) {
     const C = root(ses.C);
     for (const n of list) {
       if (n.ie !== sEpoch) continue;
-      const run = { node: n, change: C, deps: new Set(n.ndeps || n.deps), da: null, ci: 0, odeps: null, children: n.nkids || [], state: OK, value: n.ic ? n.nv : n.value, q: ++qCounter, quiet: false, dead: false, rows: null };
+      const run = { node: n, change: C, deps: new Set(n.ndeps || n.deps), da: null, ci: 0, odeps: null, pre: null, children: n.nkids || [], state: OK, value: n.ic ? n.nv : n.value, q: ++qCounter, quiet: false, dead: false, rows: null };
       n.ie = 0; n.nv = undefined; n.ndeps = n.nkids = null;
       stats.runs++;
       if (n.disposed) { disposeAll(run.children); continue; }
@@ -519,6 +558,7 @@ export function createEngine(options = {}) {
     else if (v && typeof v.then === "function") {
       run.state = PENDING;
       if (refreshing && (existing ? existing.state === OK || existing.quiet : n.hasValue)) { run.quiet = true; run.value = existing ? existing.value : n.value; }
+      if (ADOPT) { run.flight = v; if (run.da) { const da = run.da; run.da = null; for (let k = 0; k < run.ci; k++) run.deps.add(da[k]); } run.dk = [...run.deps]; run.dv = run.dk.map(d => peek(d, ses.C)); }
       v.then(x => land(run, x));
     } else run.value = v;
   }
@@ -612,6 +652,8 @@ export function createEngine(options = {}) {
     for (const n of D.tRuns) C.tRuns.add(n);
     for (const g of D.gates) C.gates.add(g);
     for (const a of D.acts) C.acts.add(a);
+    if (D.parked) { for (const n of D.parked) { n.parked.D = C; (C.parked ||= new Set()).add(n); } D.parked = null; }
+    if (D.atEnd) { for (const n of D.atEnd) (C.atEnd ||= new Set()).add(n); D.atEnd = null; }
     if (C.kind !== D.kind) C.kind = C.kind === "guess" || D.kind === "guess" ? "guess" : "plain";
     C.installed = C.installed || D.installed;
     C.newEffects.push(...D.newEffects);
@@ -705,6 +747,8 @@ export function createEngine(options = {}) {
       return C;
     }
   }
+  const KEEP_OFF = typeof process !== "undefined" && !!process.env.KEEP_OFF;
+  const LEAF_MERGE = typeof process !== "undefined" && !!process.env.LEAF_MERGE;
   function resolveContests() {
     if (ses.inl) deinline();
     let C = root(ses.C);
@@ -715,10 +759,15 @@ export function createEngine(options = {}) {
       if (rel === "behind") { dropRun(n, t); owe(C, n, D); continue; }
       if (rel === "front") {
         for (const o of n.wObs) if (o.w && same(o.w.change, D) && o.w.deps.has(n)) workOf(D).force.add(o);
+        park(n, n.w, D);
         dropRun(n, n.w, t); owe(D, n, C);
         n.t = null; C.tRuns.delete(n); n.w = t; C.runs.add(n);
         continue;
       }
+      // Two independent changes at one render effect do not become one (D-3, D-9: a render effect's existence entangles
+      // nothing). Each keeps its own evaluation of the effect; whichever is ready first shows, and the other's is
+      // re-derived only if it read what the first one showed.
+      if (n.leaf && !LEAF_MERGE && C.kind === "plain" && D.kind === "plain") continue;
       C = merge(C, D); ses.C = C;
     }
   }
@@ -728,6 +777,7 @@ export function createEngine(options = {}) {
     if (!H.obs || H.obs.done) { H.obs = mkChange("obs"); H.obs.of = H; }
     return H.obs;
   }
+  const shows = H => H.writes.size > 0 || H.gates.size > 0 || hasWaits(H);
   function runObs() {
     const items = obsQ.splice(0);
     const byH = new Map();
@@ -745,7 +795,11 @@ export function createEngine(options = {}) {
       // change itself will show there is still the change's to derive: it takes its turn at the reader behind the
       // observation, and is ready only when that derivation is (F-1, F-2). The observation never invalidates the change.
       // (Where the change already has its own derivation of the reader, there is nothing more for it to derive.)
-      if (H && TURN_AT_OBSERVER) for (const m of memos) if (!(m.w && !m.w.dead && same(m.w.change, H)) && !(m.t && !m.t.dead && same(m.t.change, H))) owe(H, m, F);
+      // (Only a change that will show something: a request nothing on screen consumes is not shown with anything, so
+      // there is no frame for "not pending" to be part of; the reader learns of it after, as before.)
+      // While an action still holds the change it cannot be shown anyway: it takes these turns when the action ends,
+      // so its question is asked once, of the world that lands (#4778).
+      if (H && TURN_AT_OBSERVER && shows(H)) for (const m of memos) if (!(m.w && !m.w.dead && same(m.w.change, H)) && !(m.t && !m.t.dead && same(m.t.change, H))) { if (H.gates.size) (H.atEnd ||= new Set()).add(m); else owe(H, m, F); }
       if (F.installed) { for (const m of memos) workOf(F).force.add(m); settleQ.add(F); }
       else runSession(F, { changed: EMPTY, force: new Set(memos), refresh: EMPTY }, true);
     }
@@ -756,6 +810,7 @@ export function createEngine(options = {}) {
     C = root(C);
     if (C.done) return;
     C.done = true; stats.published++; live.delete(C);
+    if (C.parked) { for (const n of C.parked) n.parked = null; C.parked = null; }
     trace && trace("publish", C.id, C.kind, [...C.writes].map(([k, v]) => `${k.name}#${k.id}${k.disposed ? "(disposed)" : ""}=${JSON.stringify(v)}`).join(" "));
     const changed = []; let shown = null, lost = null; // (observers of what this publishes: collected only where there are any)
     for (const [sig, v] of C.writes) {
@@ -773,29 +828,18 @@ export function createEngine(options = {}) {
     const rule3 = []; let rest = null;
     // What this change derived at an observer of a request that is still out ("not pending any more", and whatever was
     // derived from that) is true only when that request is shown: it carries on with the request.
-    let later = null;
-    if (TURN_AT_OBSERVER && (C.runs.size || C.tRuns.size)) {
-      const out = n => { const r = (n.w && !n.w.dead && same(n.w.change, C) && n.w) || (n.t && !n.t.dead && same(n.t.change, C) && n.t); return !!r && (r.state !== OK || (later !== null && later.has(n))) && !C.writes.has(n); };
-      for (let grew = true; grew; ) {
-        grew = false;
-        for (const set of [C.runs, C.tRuns]) for (const n of set) {
-          const r = set === C.runs ? n.w : n.t;
-          if (!r || r.dead || n.disposed || r.state !== OK || C.writes.has(n) || (later && later.has(n))) continue;
-          let hit = false;
-          if (r.odeps) for (const x of r.odeps.keys()) { for (let y = x; y && !hit; y = y.opt ? y.src : null) if (out(y)) hit = true; if (hit) break; }
-          if (!hit && later) for (const d of r.deps) if (later.has(d)) { hit = true; break; }
-          if (hit) { (later ||= new Set()).add(n); grew = true; }
-        }
-      }
-    }
+    // The presumption is recorded on the run when it is evaluated (isPending marks it, readers inherit it), so nothing is searched for here.
+    const out = y => { const r = (y.w && !y.w.dead && same(y.w.change, C) && y.w) || (y.t && !y.t.dead && same(y.t.change, C) && y.t); return !!r && r.state !== OK && !C.writes.has(y); };
+    const presumes = r => { if (r.pre === null) return false; for (const x of r.pre) for (let y = x; y; y = y.opt ? y.src : null) if (out(y)) return true; return false; };
     if (C.runs.size || C.tRuns.size) for (const [set, slot] of [[C.runs, "w"], [C.tRuns, "t"]]) for (const n of set) {
       const r = n[slot];
-      if (r && !r.dead && !n.disposed && (r.state !== OK || (later !== null && later.has(n))) && !C.writes.has(n)) { // nothing on screen consumes it: it carries on by itself
+      if (r && !r.dead && !n.disposed && (r.state !== OK || presumes(r)) && !C.writes.has(n)) { // nothing on screen consumes it: it carries on by itself
         if (!rest) { rest = mkChange("plain"); rest.installed = true; live.add(rest); }
         n.stale = true; r.change = rest; if (slot === "t") { if (n.w && !n.w.dead) dropRun(n, n.w, r); n.t = null; n.w = r; } rest.runs.add(n);
         continue;
       }
       n[slot] = null;
+      if (slot === "w" && n.t && !n.t.dead) { const D = root(n.t.change); n.w = n.t; n.t = null; D.tRuns.delete(n); D.runs.add(n); } // another change's attempt beside it is now the one waiting run
       if (n.disposed || !r || r.dead) continue;
       if (C.writes.has(n)) { r.dead = true; disposeAll(r.children); continue; } // a guess on the node outranks a derivation of its authority
       (shown ||= new Set()).add(n); (lost ||= []).push(n);
@@ -820,7 +864,7 @@ export function createEngine(options = {}) {
       n.deps = toArr(r.deps); n.odeps = r.odeps; n.children = r.children; n.q = r.q; n.fresh = false;
       if (oldObs) unobserve(n, oldObs);
       if (n.kind === EFFECT) { n.value = r.value; n.hasValue = true; n.pendingCb = true; effectQueue.add(n); continue; }
-      if (!n.hasValue || !eqn(n, n.value, r.value)) { n.value = r.value; n.hasValue = true; changed.push(n); if (other) rule3.push(n); if (n.cb) { n.pendingCb = true; effectQueue.add(n); } }
+      if (!n.hasValue || !eqn(n, n.value, r.value)) { n.value = r.value; n.hasValue = true; changed.push(n); if (other && !(n.leaf && !LEAF_MERGE && !KEEP_OFF && n.fn.length === 0 && C.kind === "plain" && root(other.change).kind === "plain" && !other.odeps && !r.odeps)) rule3.push(n); /* a render effect whose compute takes no previous value keeps what another change prepared there */ if (n.cb) { n.pendingCb = true; effectQueue.add(n); } }
     }
     C.runs.clear(); C.tRuns.clear();
     if (inl) for (const n of inl) { // results that stayed on their nodes
@@ -1046,6 +1090,7 @@ export function createEngine(options = {}) {
       if ((root(X) === root(act.A) && by.acts.has(act)) || (root(by) === root(act.A) && X.acts.has(act))) { unowe(e); const M = merge(X, by); workOf(M).force.add(e.n); }
     }
     finalize(act);
+    { const R = root(act.A); if (R.atEnd && !R.gates.size) { for (const n of R.atEnd) if (!n.disposed && !(n.w && !n.w.dead && same(n.w.change, R))) workOf(R).force.add(n); R.atEnd = null; } }
     settleQ.add(root(act.A));
     pump();
   }

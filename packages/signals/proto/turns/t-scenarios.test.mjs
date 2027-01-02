@@ -110,7 +110,8 @@ test("S-51 alone: the badge is the only thing waiting", async () => {
   assert.equal(t.screen(), "0 true badge(0,true)");
   await t.answer("badge(2,false)");
   assert.equal(t.screen(), "2 false badge(2,false)");
-  assert.deepEqual(t.asked, ["badge(2,false)", "badge(0,true)", "badge(2,false)"], "the hold's request is sent twice (the stated cost)");
+  if (process.env.ADOPT) assert.deepEqual(t.asked, ["badge(2,false)", "badge(0,true)"], "demonstration: the hold's outstanding request is adopted when its turn comes");
+  else assert.deepEqual(t.asked, ["badge(2,false)", "badge(0,true)", "badge(2,false)"], "the hold's request is sent twice (the stated cost)");
 });
 
 for (const form of ["inline", "verdict memo", "helper", "prev"]) test(`observation: isPending(id) ? "checking" : fetchDetails(id()) — ${form}`, async () => {
