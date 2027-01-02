@@ -1054,7 +1054,11 @@ function laneSeam(l: Transaction, leaked: boolean, own: unknown[]): void {
   if (l._held) return;
   // A reader it was served the screen shows that first: the guess's pass may wait,
   // and what the screen's pass replaced is gone (F-2).
-  if (guessed && !l._shown && l._reruns.some(r => (r as any)._modified && own.includes(r))) {
+  if (
+    guessed &&
+    !l._shown &&
+    l._reruns.some(r => (r as any)._modified && (r._firstChild || r._disposal) && own.includes(r))
+  ) {
     globalQueue._queues[1].push(() => (reruns(l), schedule()));
     return;
   }
