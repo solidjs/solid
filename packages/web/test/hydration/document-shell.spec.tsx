@@ -168,6 +168,53 @@ describe("document-shell pattern — client hydrate (#3000)", () => {
     setHeadShellStarted(false);
   });
 
+  test("browser extension <style> tags prepended to <head> do not break whole-document hydration (#5480)", async () => {
+    (globalThis as any)._$HY = { events: [], completed: new WeakSet(), r: {}, fe() {} };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { html } = JSON.parse(
+      readFileSync(resolve(artifactsDir, "document-shell-usehead.json"), "utf-8")
+    ) as { html: string };
+
+    document.open();
+    document.write(html);
+    document.close();
+
+    // Simulate Dark Reader prepending multiple <style> elements to <head>
+    // before client hydration runs.
+    const injected: HTMLStyleElement[] = [];
+    for (let i = 3; i >= 0; i--) {
+      const style = document.createElement("style");
+      style.className = `darkreader darkreader--${i}`;
+      style.textContent = `/* layer ${i} */`;
+      document.head.prepend(style);
+      injected.unshift(style);
+    }
+
+    const dynamicMeta = document.head.querySelector('meta[name="shell-owned-dynamic"]');
+    const titleEl = document.head.querySelector("title");
+
+    const dispose = hydrate(() => <HeadShellApp />, document);
+    flush();
+    await sleep(20);
+    flush();
+
+    // Extension <style> tags remain at the start of <head> (CSS cascade preserved).
+    expect([...document.head.childNodes].slice(0, injected.length)).toEqual(injected);
+    // Dynamic head content and shell title are claimed and intact.
+    expect(document.head.querySelector('meta[name="shell-owned-dynamic"]')).toBe(dynamicMeta);
+    expect(document.head.querySelector("title")).toBe(titleEl);
+    expect(titleEl!.textContent).toBe("managed title");
+
+    // <body> hydrated cleanly and reactive updates work.
+    setHeadShellStarted(true);
+    flush();
+    expect(document.getElementById("status")!.textContent).toBe("started");
+
+    warn.mockRestore();
+    dispose();
+    setHeadShellStarted(false);
+  });
+
   test("head of only registry-inserted tags: the prelude move stops after one pass", async () => {
     (globalThis as any)._$HY = { events: [], completed: new WeakSet(), r: {}, fe() {} };
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

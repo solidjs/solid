@@ -2853,8 +2853,25 @@ export function getNextMarker(start: Node): [Node, Array<Node>];
 export function getNextMarker(start) {
   let end = start,
     count = 0,
-    current = [];
+    current = [],
+    p = start?.previousSibling;
   if (isHydrating(start)) {
+    // #5480: foreign nodes prepended before a hydration slot (such as browser
+    // extensions injecting <style> into <head>) shift the positional walk ahead
+    // of the opening `<!--$-->` marker. Seek to it without collecting or moving
+    // the foreign nodes, stopping if a closing `<!--/-->` comes first.
+    if (p && (p.nodeType !== 8 || p.nodeValue !== "$")) {
+      for (p = start; p; p = p.nextSibling) {
+        if (p.nodeType === 8) {
+          const v = p.nodeValue;
+          if (v === "$") {
+            end = p.nextSibling;
+            break;
+          }
+          if (v === "/") break;
+        }
+      }
+    }
     while (end) {
       if (end.nodeType === 8) {
         const v = end.nodeValue;
