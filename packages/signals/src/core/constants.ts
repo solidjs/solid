@@ -194,9 +194,9 @@ export const CONFIG_HAS_SNAPSHOT = 1 << 9;
  * alongside a refresh() mark read the PRE-re-ask value as settled and
  * delivered stale; with the pull, the waiter either parks on the re-ask's
  * pending window (async — woken by the settle walk, which runs on every
- * landing including equal-value ones) or serves its sync answer. resolve()
- * deliberately keeps that race — its contract is "first settled value"
- * (#2930), not "next quiescent state". */
+ * landing including equal-value ones) or serves its sync answer. Not
+ * `resolve()`: it delivers the first settled value, not the next quiescent
+ * state (D-31). */
 export const CONFIG_FRESH_READ = 1 << 16;
 /** F-10: the node was written inside a recompute that ran OUTSIDE a flush
  * (a creation-time compute — boundary machinery, a mapArray's first run). Such

@@ -53,7 +53,7 @@ it("resolve of a rejecting async source inside an action rejects the action (#29
   expect(await race((run as any)())).toBe("rejected: boom");
 });
 
-it("affects + refresh + yield resolve: settles stale-while-revalidate, commit still refetches (#2930)", async () => {
+it("affects + refresh + yield resolve: settles with the refetched value, without deadlocking (#2930, #5877)", async () => {
   let round = 0;
   let m!: () => number;
   createRoot(() => {
@@ -74,11 +74,9 @@ it("affects + refresh + yield resolve: settles stale-while-revalidate, commit st
     return yield resolve(() => m());
   });
 
-  // refresh() is a quiet re-ask (stale-while-revalidate): m() stays settled
-  // at its previous value while refetching, so resolve() settles with the
-  // stale value instead of deadlocking. The affects() mark still gates the
-  // transaction's commit on the refetch landing.
-  expect(await race((run as any)(), 500)).toBe("settled: 1");
+  // The re-ask is the action's hold's: resolve() delivers what lands there, as
+  // it did when anything was yielded between the two (D-31, #5877).
+  expect(await race((run as any)(), 500)).toBe("settled: 2");
 
   await wait(60);
   flush();
