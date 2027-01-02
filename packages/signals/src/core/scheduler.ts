@@ -4,6 +4,7 @@ import {
   CONFIG_SLOT_NODE,
   CONFIG_AHEAD,
   CONFIG_HELD,
+  CONFIG_LAGS,
   CONFIG_HELD_FRAME,
   CONFIG_IN_SNAPSHOT_SCOPE,
   CONFIG_GUESS,
@@ -1268,16 +1269,19 @@ export class GlobalQueue implements IQueue {
           // with a never-resolving flight). Its observers are held and
           // wait on its flight (`blocked`); a user effect waits without
           // blocking (D-6, D-25, #5330).
+          // Nor is a deferred node with a refetch out: that holds nothing, and
+          // new content that reads it opens on the old answer (D-40, #5902).
           if (
             n._pendingValue === NOT_PENDING &&
-            (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED &&
-            // Nor is a render effect behind a fallback, on its first load: it
-            // holds nothing outside its boundary (F-4, #5610).
-            !(
-              (n as any)._type &&
-              (!hiddenHook?.(n as Computed<any>) ||
-                !((n as Computed<any>)._statusFlags & STATUS_PENDING))
-            )
+            (n._config & CONFIG_LAGS ||
+              ((n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED &&
+                // Nor is a render effect behind a fallback, on its first load: it
+                // holds nothing outside its boundary (F-4, #5610).
+                !(
+                  (n as any)._type &&
+                  (!hiddenHook?.(n as Computed<any>) ||
+                    !((n as Computed<any>)._statusFlags & STATUS_PENDING))
+                )))
           )
             continue;
           // A34 (2): a tick whose writes net to the committed value made no

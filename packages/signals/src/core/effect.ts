@@ -149,14 +149,16 @@ function notifyEffectStatus(this: Effect<any>): void {
     // pending is for a world that will not commit (F-1, F-2): void — the
     // effect re-runs when that question settles (`settlePendingSource`). A
     // quiet re-ask keeps it: the pass still answers the question asked (F-9).
+    // Not one owed for an error: the re-ask takes it back, and there is no
+    // value to run with (D-41, #5900).
     this._type === EFFECT_USER
   ) {
     if (
       actualStatus & STATUS_PENDING &&
       this._modified &&
-      !(actualError as any)?.source?._x?._reask
+      (!(actualError as any).source?._x?._reask || this._x!._shownError)
     )
-      ext(this)._blocked = !(this._modified = false);
+      this._x!._blocked = !(this._modified = false);
   } else if (this._type === EFFECT_RENDER) {
     globalQueue.notify(this, STATUS_PENDING | STATUS_ERROR, actualStatus, actualError);
     if (__DEV__ && _hitUnhandledAsync && resetUnhandledAsync()) {

@@ -12,49 +12,18 @@
 // The push half is the verdict readers' re-derivation when a node's marks
 // start and end (`repoll`): the only notification a mark makes.
 
-import {
-  CONFIG_AUTHORITATIVE,
-  CONFIG_SLOT_NODE,
-  CONFIG_VERDICT,
-  REACTIVE_RECOMPUTING_DEPS,
-  STATUS_ERROR
-} from "./core/constants.js";
+import { CONFIG_SLOT_NODE, REACTIVE_RECOMPUTING_DEPS, STATUS_ERROR } from "./core/constants.js";
+import { repoll } from "./core/async.js";
 import { ext } from "./core/core.js";
-import { enqueueSub } from "./core/heap.js";
 import { GlobalQueue } from "./core/scheduler.js";
 import type { Computed, Signal } from "./core/types.js";
+
+export { repoll };
 
 export type Marked = Signal<any> | Computed<any>;
 
 /** Live marks, every declarer — the gate on the probe's walk. */
 let active = 0;
-
-/** The verdict readers downstream of `node` — through derivations, stopping
- * at effects — re-derive: the mark's one notification (a probe's answer
- * changed with no value notifying anyone). Truth readers (`until`, the
- * `refresh` waiter) too, which a lagging flight parked (deferred.ts) — but
- * not through a derived store, whose leaves change only once its derive
- * re-runs: they re-derive at that write. An `affects()` mark parks no truth
- * reader: it repolls verdict readers only — a truth reader re-run at its
- * release re-read a node whose reload had just rejected, a retry that left
- * it pending for good (#5329). */
-export function repoll(
-  node: Marked,
-  seen = new Set<Computed<any>>(),
-  readers = CONFIG_VERDICT | CONFIG_AUTHORITATIVE
-): void {
-  for (let s = node._subs; s !== null; s = s._nextSub) {
-    const sub = s._sub;
-    if (seen.has(sub)) continue;
-    seen.add(sub);
-    if (sub._config & readers) enqueueSub(sub);
-    if (!(sub as any)._type) repoll(sub, seen, readers);
-    // A derived store's derive: its leaves' readers derive from it too
-    // (store/projection.ts; a live target's property, has and keys nodes).
-    const fam = (sub as any)._fam;
-    if (fam) for (const n of fam.live) repoll(n, seen, CONFIG_VERDICT);
-  }
-}
 
 /** A node is covered by a live mark iff it carries one, or derives — through
  * its current dependencies — from one that does. A store slot derives from

@@ -1,5 +1,6 @@
 import {
   CONFIG_ASYNC,
+  CONFIG_AUTHORITATIVE,
   CONFIG_AUTO_DISPOSE,
   CONFIG_REDERIVE,
   CONFIG_GUESS,
@@ -70,7 +71,7 @@ import {
   laneStageHook,
   storeParkHook
 } from "./scheduler.js";
-import type { Computed, Link, Owner } from "./types.js";
+import type { Computed, Link, Owner, Signal } from "./types.js";
 
 // One Set, created lazily, holds every pending source: a single slot
 // promoted to a Set had dual state that stranded pending entries (#2893).
@@ -153,6 +154,33 @@ function walkDependents(
     }
   };
   forEachDependent(el, visit);
+}
+
+/** The verdict readers downstream of `node` — through derivations, stopping
+ * at effects — re-derive: a probe's answer changed with no value notifying
+ * anyone (a mark, or a re-ask's flight replaced by a new question's, F-9).
+ * Truth readers (`until`, the `refresh` waiter) too, which a lagging flight parked (deferred.ts) — but
+ * not through a derived store, whose leaves change only once its derive
+ * re-runs: they re-derive at that write. An `affects()` mark parks no truth
+ * reader: it repolls verdict readers only — a truth reader re-run at its
+ * release re-read a node whose reload had just rejected, a retry that left
+ * it pending for good (#5329). */
+export function repoll(
+  node: Signal<any> | Computed<any>,
+  seen = new Set<Computed<any>>(),
+  readers = CONFIG_VERDICT | CONFIG_AUTHORITATIVE
+): void {
+  for (let s = node._subs; s !== null; s = s._nextSub) {
+    const sub = s._sub;
+    if (seen.has(sub)) continue;
+    seen.add(sub);
+    if (sub._config & readers) enqueueSub(sub);
+    if (!(sub as any)._type) repoll(sub, seen, readers);
+    // A derived store's derive: its leaves' readers derive from it too
+    // (store/projection.ts; a live target's property, has and keys nodes).
+    const fam = (sub as any)._fam;
+    if (fam) for (const n of fam.live) repoll(n, seen, CONFIG_VERDICT);
+  }
 }
 
 // A lazy node left with no subscribers while pending is kept alive by its
