@@ -14,7 +14,9 @@ import {
   createSignal,
   flush,
   isPending,
-  onCleanup
+  mapArray,
+  onCleanup,
+  refresh
 } from "../src/index.js";
 
 async function tick() {
@@ -24,10 +26,11 @@ async function tick() {
   }
 }
 
-function setup(next: 0 | 1) {
+function setup(next: 0 | 1, memo = false) {
   const asks: (() => void)[] = [];
   let panel!: { key: number; pending: boolean; live: boolean };
-  let write!: (key: number, version?: number) => void, guess!: (key: number) => void;
+  let write!: (key: number, version?: number) => void,
+    guess!: (key: number, keep?: boolean) => void;
   let end!: () => void;
   const dispose = createRoot(d => {
     const [version, setVersion] = createSignal(0);
@@ -47,37 +50,36 @@ function setup(next: 0 | 1) {
     });
     createRenderEffect(other, () => {});
     createRenderEffect(key, () => {});
-    createRenderEffect(
-      () => {
-        const k = key();
-        const o: typeof panel = {
-          key: k,
-          pending: isPending(() => data[next ? (k + 1) % 3 : key()]()),
-          live: true
-        };
-        onCleanup(() => (o.live = false));
-        if (!o.pending) {
-          const text = createMemo(() => {
-            const inner = createMemo(() => data[key()]());
-            return () => inner();
-          });
-          createRenderEffect(
-            () => text()(),
-            () => {}
-          );
-        }
-        return o;
-      },
-      o => void (panel = o)
-    );
+    const build = () => {
+      const k = key();
+      const o: typeof panel = {
+        key: k,
+        pending: isPending(() => data[next ? (k + 1) % 3 : key()]()),
+        live: true
+      };
+      onCleanup(() => (o.live = false));
+      if (!o.pending) {
+        const text = createMemo(() => {
+          const inner = createMemo(() => data[key()]());
+          return () => inner();
+        });
+        createRenderEffect(
+          () => text()(),
+          () => {}
+        );
+      }
+      return o;
+    };
+    createRenderEffect(memo ? createMemo(build) : build, o => void (panel = o));
     write = (k, v) => {
       if (v !== undefined) setVersion(v);
       setReal(k);
       flush();
     };
-    guess = action(function* (k: number) {
+    guess = action(function* (k: number, keep?: boolean) {
       setGuessed(k);
       yield new Promise<void>(r => (end = r));
+      if (keep) setReal(k);
     });
     return d;
   });
@@ -91,7 +93,7 @@ function setup(next: 0 | 1) {
   return {
     answer,
     write,
-    guess: (k: number) => (guess(k), flush()),
+    guess: (k: number, keep?: boolean) => (guess(k, keep), flush()),
     end: () => end(),
     dispose,
     panel: () => panel
@@ -172,5 +174,80 @@ it("a panel a memo builds stays alive while its replacement waits for a request"
   expect(panel.live).toBe(true);
   await answer(1);
   expect(panel).toEqual({ key: 1, pending: false, live: true });
+  dispose();
+});
+
+it("a panel a memo builds stays alive when a guess ends and its new panel waits", async () => {
+  const s = setup(1, true);
+  await s.answer();
+  s.write(1, 1);
+  expect(s.panel()).toEqual({ key: 1, pending: true, live: true });
+  s.guess(2, true);
+  expect(s.panel().live).toBe(true);
+  s.end();
+  await tick();
+  expect(s.panel()).toEqual({ key: 1, pending: true, live: true });
+  await s.answer();
+  expect(s.panel()).toEqual({ key: 2, pending: false, live: true });
+  s.dispose();
+});
+
+it("a row stays alive while rows beside it ask again at a landing", async () => {
+  type Row = { id: number; text: string; live: boolean };
+  let asks: (() => void)[] = [];
+  const answer = async () => {
+    for (const a of asks.splice(0)) a();
+    await tick();
+  };
+  let rows: Row[] = [];
+  const view = () => rows.map(r => r.id + r.text + (r.live ? "" : " dead")).join();
+  let write!: () => void, guess!: (ids: number[], again?: boolean) => void;
+  const ends: (() => void)[] = [];
+  const dispose = createRoot(d => {
+    const [tab, setTab] = createSignal("a");
+    const [real] = createSignal([1, 2]);
+    const [guessed, setGuessed] = createOptimistic<number[] | null>(null);
+    const ids = () => guessed() ?? real();
+    const [other, setOther] = createSignal(0);
+    const ask = <T>(v: T) => new Promise<T>(r => asks.push(() => r(v)));
+    const slow = createMemo(() => ask(other()));
+    createRenderEffect(slow, () => {});
+    createRenderEffect(
+      mapArray(ids, id => {
+        const row: Row = { id, text: "empty", live: true };
+        onCleanup(() => (row.live = false));
+        const data = createMemo(() => ask(tab()));
+        createRenderEffect(data, v => void (row.text = v));
+        return row;
+      }),
+      v => void (rows = v)
+    );
+    write = () => (setTab("b"), setOther(1));
+    guess = action(function* (v: number[], again?: boolean) {
+      setGuessed(v);
+      yield new Promise<void>(r => ends.push(r));
+      if (again) refresh(slow);
+    });
+    return d;
+  });
+  flush();
+  await answer();
+  expect(view()).toBe("1a,2a");
+  write();
+  flush();
+  guess([2]);
+  flush();
+  expect(view()).toBe("2a");
+  guess([1, 2, 3], true);
+  flush();
+  const seen: string[] = [];
+  while (asks.length || ends.length) {
+    for (const e of ends.splice(0)) e();
+    for (const a of asks.splice(0)) a();
+    await tick();
+    seen.push(view());
+  }
+  expect(seen.filter(v => v.includes("dead") || v.includes("empty"))).toEqual([]);
+  expect(view()).toBe("1b,2b");
   dispose();
 });
