@@ -1151,6 +1151,8 @@ function frameRead(c: Computed<any>, el: Signal<any> | Computed<any>): boolean {
       // effect sees (D-25, #5509).
       (!(
         c._config & (EFFECT_RENDER << 23) ||
+        // A zombie's removal is staged, so it is still on screen (D-9).
+        c._flags & REACTIVE_ZOMBIE ||
         (lane && (c._parent as any)?._type === EFFECT_RENDER) ||
         quietHook?.(c, el)
       ) ||
