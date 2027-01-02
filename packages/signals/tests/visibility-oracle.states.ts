@@ -155,7 +155,7 @@ export const STATES: State[] = [
       ),
       authoritative: rule(
         1,
-        "A28 (4): until()'s predicate is evaluated inside the flush that carries the write, where the write is promoted — it sees 1"
+        "A28 (4): until()'s predicate is evaluated after the flush that carries the write (#5880) — it sees 1"
       )
     }
   },

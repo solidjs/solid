@@ -853,7 +853,7 @@ export const dirtyQueue: Heap = {
 };
 
 export let clock = 0;
-let scheduled = false;
+export let scheduled = false;
 let halted = false;
 let haltNotified = false;
 // Dev: where the halt happened (the owner path and source lines of its

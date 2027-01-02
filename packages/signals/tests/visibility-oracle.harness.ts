@@ -106,7 +106,7 @@ function readCell(
   reader: Reader,
   x: () => unknown,
   stale: { log: Cell[]; bump: () => void } | null
-): Cell {
+): Cell | Promise<Cell> {
   switch (reader) {
     case "untracked":
       return classify(x);
@@ -175,14 +175,15 @@ function readCell(
     }
     case "authoritative": {
       let seen: Cell = HELD;
-      // until()'s predicate is the authoritative reader; it runs synchronously
-      // on the first evaluation. Resolve immediately so nothing is left open.
+      // until()'s predicate is the authoritative reader. Its first evaluation is
+      // synchronous, or, beside a change not flushed yet, right after that flush
+      // (#5880). Resolve immediately so nothing is left open.
       until(() => {
         seen = classify(x);
         return true;
       }).catch(() => {});
       flush();
-      return seen;
+      return Promise.resolve().then(() => seen);
     }
   }
 }
@@ -244,7 +245,7 @@ export function runOracle(title: string, STATES: State[]): void {
             };
             const built = state.build(installStale);
             const { x, dispose } = built instanceof Promise ? await built : built;
-            const got = readCell(reader, x, stale);
+            const got = await readCell(reader, x, stale);
             dispose();
             await releaseAll();
             if ("value" in exp) expect(got).toEqual(exp.value);
